@@ -189,6 +189,8 @@ export type DataValidation = {
    */
   metadata?: {
     datasets: string[];
+    /** How many dataset nodes the data has; absent from servers older than this field. */
+    total?: number;
     items: { key: string; label: string; found: boolean; missingOn: string[]; suggest: string; why: string }[];
   };
   /** More results or term issues than the report lists (1,000 of each); the summary counts them all. */

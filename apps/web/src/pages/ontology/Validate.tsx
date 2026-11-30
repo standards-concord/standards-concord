@@ -723,6 +723,7 @@ export function ValidateTab() {
           prefixes={{ ...dataPrefixes(report.text), ...prefixes }}
           onTurtle={async () => (await checkHere(report, true)).turtle ?? ''}
           name={`${ontology.slug}-${report.version}-report`}
+          endpointSample={file?.source === 'endpoint' && report.text === file.text}
           drift={file?.source === 'endpoint' && report.text === file.text && report.version === version && src?.version === version ? <EndpointDrift title={ontology.title} namespace={ontology.namespace} prefix={ontology.prefix} counts={driftCounts} terms={report.result.terms} /> : undefined}
           located={turtleReport ? { findings: checks.findings, terms: checks.termFindings, onReveal: stale ? undefined : reveal } : undefined}
         />
@@ -799,7 +800,7 @@ function CheckStatus({ checking, done, ms }: { checking: boolean; done: boolean;
 /** Turtle's problems, as sentences with where each one is in the data. */
 type Located = { findings: Finding[]; terms: Finding[]; onReveal?: (from: number, to: number) => void };
 
-function Report({ report, prefixes, onTurtle, name, stale, located, drift }: { report: DataValidation; prefixes: Record<string, string>; onTurtle: () => Promise<string>; name: string; stale: boolean; located?: Located; drift?: ReactNode }) {
+function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpointSample }: { report: DataValidation; prefixes: Record<string, string>; onTurtle: () => Promise<string>; name: string; stale: boolean; located?: Located; drift?: ReactNode; endpointSample?: boolean }) {
   const [saving, setSaving] = useState(false);
   const shapesPage = usePage(located?.findings ?? []);
   const [saveError, setSaveError] = useState<unknown>();
@@ -945,7 +946,8 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift }: { r
           </section>
         )}
 
-        {report.metadata && <DatasetMetadataSection metadata={report.metadata} prefixes={prefixes} />}
+        {/* An endpoint sample fetches only instances of the standard's own classes, never a dataset description. */}
+        {report.metadata && !endpointSample && <DatasetMetadataSection metadata={report.metadata} prefixes={prefixes} />}
       </div>
     </Card>
   );
@@ -957,6 +959,8 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift }: { r
  */
 function DatasetMetadataSection({ metadata, prefixes }: { metadata: NonNullable<DataValidation['metadata']>; prefixes: Record<string, string> }) {
   const n = metadata.datasets.length;
+  const total = metadata.total ?? n;
+  const blank = (node: string) => node.startsWith('_:');
   return (
     <section aria-labelledby="dataset-metadata-heading" className="space-y-2" data-testid="dataset-metadata">
       <h3 id="dataset-metadata-heading" className="text-sm font-semibold">
@@ -969,7 +973,10 @@ function DatasetMetadataSection({ metadata, prefixes }: { metadata: NonNullable<
       ) : (
         <>
           <p className="text-sm text-muted">
-            {n === 1 ? <>Checked the dataset description <C>{short(metadata.datasets[0], prefixes)}</C>.</> : <>Checked {n} dataset descriptions.</>} This is advice: it doesn’t affect whether the data conforms.
+            {n === 1
+              ? blank(metadata.datasets[0]) ? <>Checked the dataset description (it has no IRI of its own).</> : <>Checked the dataset description <C>{short(metadata.datasets[0], prefixes)}</C>.</>
+              : total > n ? <>Checked the first {n} of {total} dataset descriptions; the rest were not checked.</> : <>Checked {n} dataset descriptions.</>}{' '}
+            This is advice: it doesn’t affect whether the data conforms.
           </p>
           <ul className="space-y-1 text-sm" aria-label="Dataset information">
             {metadata.items.map((item) => (

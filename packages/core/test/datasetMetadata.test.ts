@@ -8,7 +8,7 @@ const found = (m: Awaited<ReturnType<typeof check>>) => Object.fromEntries(m.ite
 
 describe('dataset metadata advice', () => {
   it('says nothing about data that does not describe a dataset, rather than guessing which node is one', async () => {
-    expect(await check('ex:a a ex:Thing ; dcterms:title "A" .')).toEqual({ datasets: [], items: [] });
+    expect(await check('ex:a a ex:Thing ; dcterms:title "A" .')).toEqual({ datasets: [], total: 0, items: [] });
   });
 
   it('finds each piece of information a publisher has to give, and what is missing', async () => {
@@ -34,5 +34,34 @@ describe('dataset metadata advice', () => {
   it('reports which of several datasets lack something', async () => {
     const m = await check('ex:a a dcat:Dataset ; dcterms:license ex:l . ex:b a dcat:Dataset .');
     expect(m.items.find((i) => i.key === 'licence')).toMatchObject({ found: false, missingOn: ['https://example.org/b'] });
+  });
+
+  it('says how many datasets it checked when there are more than it looks at', async () => {
+    const ttl = Array.from({ length: 30 }, (_, i) => `ex:d${i} a dcat:Dataset${i === 25 ? '' : ' ; dcterms:license ex:l'} .`).join('\n');
+    const m = await check(ttl);
+    expect(m.datasets).toHaveLength(20);
+    expect(m.total).toBe(30);
+  });
+
+  it('names a dataset without an IRI as a blank node, and never takes a literal for a node', async () => {
+    const m = await check('[] a dcat:Dataset ; dcat:distribution "https://example.org/other" . ex:other dcterms:license ex:l .');
+    expect(m.datasets).toHaveLength(1);
+    expect(m.datasets[0]).toMatch(/^_:/);
+    expect(found(m).licence).toBe(false);
+  });
+
+  // A long subclass chain listed deepest-first, or thousands of distributions on one dataset, used to take
+  // tens of seconds, past the validator's time limit.
+  it('stays fast on large adversarial data', async () => {
+    const sub = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
+    const chain = Array.from({ length: 25_000 }, (_, i) => DataFactory.quad(DataFactory.namedNode(`https://example.org/C${i + 1}`), DataFactory.namedNode(sub), DataFactory.namedNode(i === 24_999 ? 'http://www.w3.org/ns/dcat#Dataset' : `https://example.org/C${i + 2}`)));
+    const typed = DataFactory.quad(DataFactory.namedNode('https://example.org/x'), DataFactory.namedNode('http://www.w3.org/1999/02/22-rdf-syntax-ns#type'), DataFactory.namedNode('https://example.org/C1'));
+    let started = Date.now();
+    expect(checkDatasetMetadata([typed, ...chain]).datasets).toEqual(['https://example.org/x']);
+    expect(Date.now() - started).toBeLessThan(1000);
+    const dist = Array.from({ length: 25_000 }, (_, i) => DataFactory.quad(DataFactory.namedNode('https://example.org/d'), DataFactory.namedNode('http://www.w3.org/ns/dcat#distribution'), DataFactory.namedNode(`https://example.org/f${i}`)));
+    started = Date.now();
+    checkDatasetMetadata([DataFactory.quad(DataFactory.namedNode('https://example.org/d'), DataFactory.namedNode('http://www.w3.org/1999/02/22-rdf-syntax-ns#type'), DataFactory.namedNode('http://www.w3.org/ns/dcat#Dataset')), ...dist]);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

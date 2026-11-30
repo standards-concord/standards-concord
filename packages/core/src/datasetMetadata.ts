@@ -21,7 +21,7 @@ const RDFS_SUBCLASS = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
 /** Classes whose instances describe a dataset as a whole. */
 export const DATASET_CLASSES = [`${DCAT}Dataset`, `${DCAT}Catalog`, `${VOID}Dataset`, ...SCHEMA.map((s) => `${s}Dataset`), ...SCHEMA.map((s) => `${s}DataCatalog`)];
 
-/** The most dataset nodes a report lists, and checks. */
+/** The most dataset nodes a report lists and checks; `total` says how many there were. */
 export const MAX_DATASETS = 20;
 
 export type DatasetMetadataKey = 'licence' | 'publisher' | 'contact' | 'updates' | 'provenance';
@@ -65,7 +65,7 @@ export const DATASET_METADATA: Wanted[] = [
 export interface DatasetMetadataItem {
   key: DatasetMetadataKey;
   label: string;
-  /** Every dataset node says it. */
+  /** Every dataset node checked says it (only the first MAX_DATASETS are checked: see `total`). */
   found: boolean;
   /** Dataset nodes that don't (the first MAX_DATASETS). */
   missingOn: string[];
@@ -75,8 +75,10 @@ export interface DatasetMetadataItem {
 }
 
 export interface DatasetMetadata {
-  /** Nodes the data describes as a dataset or catalogue (the first MAX_DATASETS); empty when there are none. */
+  /** Nodes the data describes as a dataset or catalogue (the first MAX_DATASETS checked; blank nodes as `_:label`); empty when there are none. */
   datasets: string[];
+  /** How many dataset nodes the data has, checked or not. */
+  total: number;
   /** One item per piece of information, in a fixed order; empty when there are no dataset nodes. */
   items: DatasetMetadataItem[];
 }
@@ -86,27 +88,45 @@ export interface DatasetMetadata {
  * so an ontology class declared a subclass of dcat:Dataset counts too.
  */
 export function checkDatasetMetadata(data: Quad[], hierarchy: Quad[] = []): DatasetMetadata {
+  // Subclasses of the dataset classes, in the ontology and in the data, to any depth: one pass over the quads,
+  // then a walk down from the dataset classes, so the order the quads come in doesn't matter.
+  const children = new Map<string, string[]>();
+  for (const q of [...hierarchy, ...data]) {
+    if (q.predicate.value !== RDFS_SUBCLASS || q.object.termType !== 'NamedNode' || q.subject.termType !== 'NamedNode') continue;
+    const list = children.get(q.object.value);
+    if (list) list.push(q.subject.value);
+    else children.set(q.object.value, [q.subject.value]);
+  }
   const datasetClasses = new Set(DATASET_CLASSES);
-  // Subclasses of the dataset classes, in the ontology and in the data, to any depth.
-  const subclassOf = [...hierarchy, ...data.filter((q) => q.predicate.value === RDFS_SUBCLASS && q.object.termType === 'NamedNode')];
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const q of subclassOf) if (datasetClasses.has(q.object.value) && !datasetClasses.has(q.subject.value)) {
-      datasetClasses.add(q.subject.value);
-      grew = true;
+  const queue = [...DATASET_CLASSES];
+  while (queue.length) {
+    for (const child of children.get(queue.pop()!) ?? []) if (!datasetClasses.has(child)) {
+      datasetClasses.add(child);
+      queue.push(child);
     }
   }
-  const datasets: string[] = [];
+  // Nodes by term type as well as value, so a literal that spells an IRI is never taken for that node.
+  const key = (t: Quad['subject'] | Quad['object']) => (t.termType === 'BlankNode' ? `_:${t.value}` : t.termType === 'NamedNode' ? t.value : undefined);
+  const all = new Set<string>();
   const said = new Map<string, Set<string>>();
   const distributions = new Map<string, string[]>();
   for (const q of data) {
-    const subject = q.subject.value;
-    if (q.predicate.value === RDF_TYPE && datasetClasses.has(q.object.value) && !datasets.includes(subject) && datasets.length < MAX_DATASETS) datasets.push(subject);
-    said.set(subject, (said.get(subject) ?? new Set()).add(q.predicate.value));
-    if (q.predicate.value === `${DCAT}distribution` || SCHEMA.some((ns) => q.predicate.value === `${ns}distribution`))
-      distributions.set(subject, [...(distributions.get(subject) ?? []), q.object.value]);
+    const subject = key(q.subject);
+    if (!subject) continue;
+    if (q.predicate.value === RDF_TYPE && datasetClasses.has(q.object.value)) all.add(subject);
+    const props = said.get(subject);
+    if (props) props.add(q.predicate.value);
+    else said.set(subject, new Set([q.predicate.value]));
+    if (q.predicate.value === `${DCAT}distribution` || SCHEMA.some((ns) => q.predicate.value === `${ns}distribution`)) {
+      const d = key(q.object);
+      if (!d) continue;
+      const list = distributions.get(subject);
+      if (list) list.push(d);
+      else distributions.set(subject, [d]);
+    }
   }
-  if (!datasets.length) return { datasets, items: [] };
+  const datasets = [...all].slice(0, MAX_DATASETS);
+  if (!datasets.length) return { datasets, total: 0, items: [] };
   const has = (node: string, w: Wanted) => {
     const own = said.get(node);
     if (w.properties.some((p) => own?.has(p))) return true;
@@ -114,6 +134,7 @@ export function checkDatasetMetadata(data: Quad[], hierarchy: Quad[] = []): Data
   };
   return {
     datasets,
+    total: all.size,
     items: DATASET_METADATA.map((w) => {
       const missingOn = datasets.filter((d) => !has(d, w));
       return { key: w.key, label: w.label, found: missingOn.length === 0, missingOn, suggest: w.suggest, why: w.why };
