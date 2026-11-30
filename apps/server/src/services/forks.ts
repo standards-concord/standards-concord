@@ -20,6 +20,8 @@ import { get, HttpError, list, mustGet, put, putIf, withFence } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import type { ProposedTerm } from '../llm/schemas.js';
 import { createChangeRequest, draftFromNaturalLanguage, getCR, MAX_EDITS, submit, updateOps } from './changeRequests.js';
+import { addPass, drafted as draftedBy } from './aiDisclosure.js';
+import { CHANGE_DRAFTER } from '../llm/prompts.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { fairContext } from './fairResolution.js';
 import { hostedImportClosure } from './importClosure.js';
@@ -597,6 +599,7 @@ export async function editFork(fork: OntologyFork, user: User | undefined, input
     let ops = input.ops ?? [];
     let warnings: string[] = [];
     let message = input.message;
+    let ai: OntologyFork['aiDrafting'];
     if (!input.ops?.length && input.terms?.length) {
       ({ ops, warnings } = proposalToOps(current, input.terms, `fork ${f.slug}`));
     } else if (!input.ops?.length && input.description?.trim()) {
@@ -604,6 +607,7 @@ export async function editFork(fork: OntologyFork, user: User | undefined, input
       ops = drafted.ops;
       warnings = drafted.warnings;
       message ||= drafted.title;
+      ai = draftedBy('draft-change', drafted.simulated, CHANGE_DRAFTER);
     }
     if (!ops.length) throw new HttpError(400, 'No edits could be worked out. Describe the terms to add (for example “Add a class Shift as a subclass of Session”), or pass them as structured terms.');
     // A fork is proposed as one change request, so it holds no more edits than one may (and checking them all is as slow).
@@ -627,6 +631,8 @@ export async function editFork(fork: OntologyFork, user: User | undefined, input
     const subject = (message || input.description?.split('\n')[0] || 'Edit the fork').slice(0, 120);
     // Keep only the edits that still make a difference (an edit undone later drops out).
     f.ops = outstanding(await ontologyStore.graphAt(p, f.baseCommit), after, [...f.ops, ...ops]).ops;
+    // Disclosed on the change request the fork is proposed as, like edits drafted there.
+    if (ai) f.aiDrafting = addPass(f.aiDrafting, ai);
     await commitAndSave(p, f, from, stamp(after, p, f), subject, user);
     await logActivity({ ontologyId: p.id, actorId: user.id, type: 'fork.edited', message: `edited the fork “${f.title}”: ${subject}`, link: `/o/${p.slug}/forks/${f.slug}` });
     const summary = await forkSummary(f);
@@ -719,8 +725,8 @@ export async function proposeFork(fork: OntologyFork, user: User | undefined, in
     let cr: ChangeRequest;
     try {
       cr = await withFence(fence, async () => {
-        if (!existing) return await createChangeRequest(p, user, { title, description, kind: 'feature', origin: { type: 'fork', forkId: f.id, forkSlug: f.slug }, ops: plan.remaining, submit: true });
-        const updated = await updateOps(existing, user, { ops: plan.remaining, title: input.title?.trim() || undefined, description: input.description?.trim() || undefined });
+        if (!existing) return await createChangeRequest(p, user, { title, description, kind: 'feature', origin: { type: 'fork', forkId: f.id, forkSlug: f.slug }, ops: plan.remaining, submit: true, ...(f.aiDrafting ? { aiDrafting: f.aiDrafting } : {}) });
+        const updated = await updateOps(existing, user, { ops: plan.remaining, title: input.title?.trim() || undefined, description: input.description?.trim() || undefined }, { aiDrafting: f.aiDrafting ?? null });
         // Interrupted before it was submitted: submit it now.
         return updated.status === 'draft' ? submit(updated, user) : updated;
       });

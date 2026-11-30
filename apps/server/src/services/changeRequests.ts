@@ -748,12 +748,13 @@ interface EditsPatch {
 /** Identifies the edits a revision started from, to tell whether someone changed them meanwhile. */
 const editsBasis = (cr: ChangeRequest) => `${cr.opsUpdatedAt ?? cr.createdAt} ${JSON.stringify(cr.ops)}`;
 
-export async function updateOps(cr: ChangeRequest, actor: User, patch: EditsPatch) {
+/** `aiDrafting`, for callers that propose edits a model drafted elsewhere (a fork): replaces what is recorded. */
+export async function updateOps(cr: ChangeRequest, actor: User, patch: EditsPatch, internal: { aiDrafting?: ChangeRequest['aiDrafting'] | null } = {}) {
   const { title, description, ops, basis } = patch;
   if (basis !== undefined && typeof basis !== 'string') throw new HttpError(400, 'basis must be a string');
   checkEditCount(ops);
   await canEdit(cr, actor);
-  return withTriageBudget(actor, () => updateOpsNow(cr, actor, { title, description, ops, basis }));
+  return withTriageBudget(actor, () => updateOpsNow(cr, actor, { title, description, ops, basis, ...('aiDrafting' in internal ? { aiSet: internal.aiDrafting } : {}) }));
 }
 
 async function canEdit(cr: ChangeRequest, actor: User) {
@@ -764,7 +765,7 @@ async function canEdit(cr: ChangeRequest, actor: User) {
 async function updateOpsNow(
   cr: ChangeRequest,
   actor: User,
-  patch: EditsPatch & { tests?: ChangeRequest['tests']; warnings?: string[]; note?: string; ai?: ChangeRequest['aiDrafting'] },
+  patch: EditsPatch & { tests?: ChangeRequest['tests']; warnings?: string[]; note?: string; ai?: ChangeRequest['aiDrafting']; aiSet?: ChangeRequest['aiDrafting'] | null },
 ) {
   // Every path that replaces the edits (an AI revision included) comes through here.
   checkEditCount(patch.ops);
@@ -796,7 +797,7 @@ async function updateOpsNow(
       // Whoever writes the edits can't also be the independent reviewer of them.
       if (actor.id !== c.authorId && !(c.revisedBy ?? []).includes(actor.id)) c.revisedBy = [...(c.revisedBy ?? []), actor.id];
       // An AI revision adds a pass to what's disclosed; a person's own edits are recorded beside it, never hiding it.
-      c.aiDrafting = patch.ai ? addPass(c.aiDrafting, patch.ai) : editedByPerson(c.aiDrafting, actor.id);
+      c.aiDrafting = 'aiSet' in patch ? patch.aiSet ?? undefined : patch.ai ? addPass(c.aiDrafting, patch.ai) : editedByPerson(c.aiDrafting, actor.id);
       if (!c.aiDrafting) delete c.aiDrafting;
       c.timeline.push(ev('ops-updated', 'updated the proposed edits (earlier approvals and votes for no longer count; votes against and objections stand)', actor.id));
       if (c.status === 'voting' || c.status === 'approved') await setStatus(c, 'review', 'returned to review after the edits changed', actor.id);
@@ -1317,9 +1318,10 @@ async function reviseNow(cr: ChangeRequest, actor: User, instruction: string) {
     .map(async (r) => `- ${(await getUser(r.userId))?.name ?? 'Reviewer'} (${r.decision}): ${r.comment}`)))
     .join('\n');
   const issues = cr.validation?.lint.filter((i) => i.severity !== 'info').map((i) => `- ${i.severity}: ${i.message}`).join('\n');
+  const system = `${REVISER}\n\n${UNTRUSTED_TEXT}`;
   const { value, simulated } = await llm.json<Proposal>({
     task: 'revise',
-    system: `${REVISER}\n\n${UNTRUSTED_TEXT}`,
+    system,
     schema: ProposalSchema,
     messages: [
       {
@@ -1340,7 +1342,7 @@ async function reviseNow(cr: ChangeRequest, actor: User, instruction: string) {
     tests: value.competencyQuestionTests.length ? value.competencyQuestionTests : undefined,
     warnings: compiled.warnings,
     note: `AI revision requested by ${actor.name}: “${instruction}”. ${value.rationale}`,
-    ...(value.terms.length ? { ai: drafted('revise', simulated, REVISER) } : {}),
+    ...(value.terms.length ? { ai: drafted('revise', simulated, system) } : {}),
   });
 }
 

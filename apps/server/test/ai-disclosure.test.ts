@@ -5,7 +5,10 @@ import { put } from '../src/db.js';
 import { clock } from '../src/clock.js';
 import { newId } from '../src/ids.js';
 import { createApp, baselineRevision, reportAs, revisionOf, startRunAs } from '../src/services/appChecks.js';
-import { addReview, createChangeRequest, detail, getCR, merge, updateOps } from '../src/services/changeRequests.js';
+import { addReview, addVote, createChangeRequest, detail, getCR, merge, revise, updateOps } from '../src/services/changeRequests.js';
+import { createFork, editFork, proposeFork } from '../src/services/forks.js';
+import { reportGap } from '../src/services/agents.js';
+import { createUseCase, crForViewer, synthesise, withdrawUseCase } from '../src/services/useCases.js';
 import { createProject, setRoles, updateProject } from '../src/services/ontologies.js';
 import { publishRelease } from '../src/services/releases.js';
 import { createUser } from '../src/services/users.js';
@@ -14,13 +17,13 @@ import { ontologyStore } from '../src/services/ontologyStore.js';
 
 const person = (name: string) => createUser({ name, provider: 'demo', subject: randomUUID(), simulated: true });
 
-async function setup() {
+async function setup(rule: Record<string, unknown> = {}) {
   const owner = await person('Disclosure owner');
   const reviewer = await person('Disclosure reviewer');
   const project = await createProject({ title: `AI disclosure ${randomUUID()}`, description: 'Say what the AI did.', prefix: 'disc' }, owner);
   project.governance.requireValidation = false;
   project.governance.automation.autoDraftRelease = false;
-  for (const rule of Object.values(project.governance.changes)) Object.assign(rule, { minApprovals: 1, reviewPeriodDays: 0, autoMerge: false, lazyConsensus: false, vote: undefined });
+  for (const r of Object.values(project.governance.changes)) Object.assign(r, { minApprovals: 1, reviewPeriodDays: 0, autoMerge: false, lazyConsensus: false, vote: undefined, ...rule });
   await updateProject(project);
   await setRoles(project.id, reviewer.id, ['reviewer']);
   return { owner, reviewer, project };
@@ -86,8 +89,103 @@ describe('saying what the AI did', () => {
 
   it('counts changes merged before anything was recorded as unknown, never as written by a person', () => {
     expect(releaseAiUse([{}, { aiDisclosure: 'none' }])).toEqual({ none: 1, reviewed: 0, unreviewed: 0, unknown: 1, models: [] });
-    expect(aiUseSummary({ none: 0, reviewed: 0, unreviewed: 0, unknown: 2, models: [] })).toBe('No change in this version had its edits drafted with AI, though 2 changes merged before Concord recorded this.');
+    // A release right after this shipped used to say "No change ... had its edits drafted with AI" about changes nobody recorded.
+    expect(aiUseSummary({ none: 0, reviewed: 0, unreviewed: 0, unknown: 2, models: [] })).toBe('Concord did not record whether AI drafted the edits of the 2 changes in this version.');
+    expect(aiUseSummary({ none: 1, reviewed: 0, unreviewed: 0, unknown: 1, models: [] })).toBe('People wrote the edits of 1 change. 1 change merged before Concord recorded whether AI drafted it.');
+    expect(aiUseSummary({ none: 3, reviewed: 0, unreviewed: 0, unknown: 0, models: [] })).toBe('People wrote the edits of every change in this version (3 changes).');
     expect(aiUseSummary({ none: 0, reviewed: 0, unreviewed: 0, unknown: 0, models: [] })).toBeUndefined();
     expect(aiUseSummary({ none: 0, reviewed: 1, unreviewed: 2, unknown: 0, models: ['claude-x', 'simulated'] })).toBe('3 of 3 changes had edits drafted with AI (claude-x, and the offline stand-in). Someone other than the author approved 1. 2 merged without anyone other than the author approving them themselves.');
+  });
+
+  describe('who counts as checking AI-drafted edits', () => {
+    const vote = { voterRoles: ['member'], quorum: 0.5, threshold: 0.5, durationDays: 5 };
+
+    it('a change merged with no one else approving it is not reviewed', async () => {
+      const { owner, project } = await setup({ minApprovals: 0 });
+      const cr = await drafted(project, owner, 'Unchecked');
+      expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
+      expect((await getCR(cr.id)).aiDisclosure).toBe('ai-unreviewed');
+    });
+
+    it('an approval from before the edits changed does not count', async () => {
+      const { owner, reviewer, project } = await setup({ minApprovals: 0 });
+      const cr = await drafted(project, owner, 'Stale');
+      await addReview(await getCR(cr.id), reviewer, 'approve', undefined, cr.round);
+      await updateOps(await getCR(cr.id), owner, { ops: [{ op: 'addClass', localName: 'Stale', label: 'stale', definition: 'Rewritten after the approval.' }] });
+      expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
+      expect((await getCR(cr.id)).aiDisclosure).toBe('ai-unreviewed');
+    });
+
+    // The owner (the author) and one other person can vote, so the vote closes once both have; the author's own vote never counts as checking.
+    it('yes votes from the author and a co-writer of the edits do not count as checking them', async () => {
+      const { owner, project } = await setup({ minApprovals: 0, vote });
+      const coWriter = await person('Co-writer');
+      await setRoles(project.id, coWriter.id, ['editor', 'member']);
+      const cr = await drafted(project, owner, 'CoWritten');
+      await updateOps(await getCR(cr.id), coWriter, { ops: [{ op: 'addClass', localName: 'CoWritten', label: 'co-written', definition: 'Rewritten by a co-writer.' }] });
+      await addVote(await getCR(cr.id), coWriter, 'yes', undefined, (await getCR(cr.id)).round);
+      await addVote(await getCR(cr.id), owner, 'yes', undefined, (await getCR(cr.id)).round);
+      expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
+      const merged = await getCR(cr.id);
+      expect(merged.aiDisclosure).toBe('ai-unreviewed');
+      expect(merged.aiDrafting?.editedBy).toEqual([coWriter.id]);
+    });
+
+    it('a yes vote from someone who did not write the edits counts as checking them', async () => {
+      const { owner, project } = await setup({ minApprovals: 0, vote });
+      const voter = await person('Independent voter');
+      await setRoles(project.id, voter.id, ['member']);
+      const cr = await drafted(project, owner, 'VotedFor');
+      await addVote(await getCR(cr.id), voter, 'yes', undefined, cr.round);
+      await addVote(await getCR(cr.id), owner, 'yes', undefined, cr.round);
+      expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
+      const merged = await getCR(cr.id);
+      expect(merged.aiDisclosure).toBe('ai-reviewed');
+      expect(merged.approvedAs?.approvers ?? []).toEqual([]);
+    });
+  });
+
+  it('records each AI pass: drafting, then a revision', async () => {
+    const { owner, project } = await setup();
+    const cr = await drafted(project, owner, 'Revised');
+    const revised = await revise(await getCR(cr.id), owner, 'Add a class Rewritten');
+    expect(revised.aiDrafting).toMatchObject({ tasks: ['draft-change', 'revise'], simulated: true });
+    expect(revised.aiDrafting!.promptHashes).toHaveLength(2);
+    expect(revised.aiDrafting!.promptHashes![0]).not.toBe(revised.aiDrafting!.promptHashes![1]);
+  });
+
+  it('records synthesis from use cases, and nothing for an agent report that proposes no edits', async () => {
+    const { owner, project } = await setup();
+    await createUseCase(project, owner, { status: 'triage', visibility: 'public', sections: { name: 'Volunteer shifts', goal: 'Coordinators plan shifts.' }, terms: [{ label: 'Rota slot', kind: 'class', definition: 'A period a volunteer is scheduled to work.' }] } as Parameters<typeof createUseCase>[2]);
+    const synthesised = await synthesise(project, owner);
+    expect(synthesised.ops.length).toBeGreaterThan(0);
+    expect(synthesised.aiDrafting).toMatchObject({ tasks: ['synthesise'], simulated: true });
+    const report = await reportGap(project, owner, { agentName: 'Test agent', kind: 'missing-concept', summary: 'Nothing covers rota swaps', details: 'Volunteers swap rotas.' });
+    const opened = await getCR(report.changeRequestId!);
+    expect(opened.ops).toEqual([]);
+    expect(opened.aiDrafting).toBeUndefined();
+  });
+
+  // Edits drafted on a fork from plain language used to reach the change request as if a person wrote them.
+  it('carries AI drafting on a fork to the change request it is proposed as', async () => {
+    const { project } = await setup();
+    const forker = await person('Forker');
+    const fork = await createFork(project, forker, { name: `ai-${randomUUID().slice(0, 6)}` });
+    await editFork(fork, forker, { description: 'Add a class Placement' });
+    const { changeRequest } = await proposeFork(fork, forker, { title: 'Placements from the fork' });
+    expect(changeRequest.aiDrafting).toMatchObject({ tasks: ['draft-change'], simulated: true });
+  });
+
+  it('shows nothing about AI drafting on a change whose use case is no longer shared', async () => {
+    const { owner, project } = await setup();
+    const outsider = await person('Outside reader');
+    const source = await createUseCase(project, owner, { status: 'triage', visibility: 'public', sections: { name: 'Hidden source' } });
+    const cr = await createChangeRequest(project, owner, { title: '', description: '', kind: 'feature', origin: { type: 'chat', useCaseId: source.id }, naturalLanguage: 'Add a class Hidden', submit: true });
+    expect(cr.aiDrafting).toBeTruthy();
+    await withdrawUseCase(source, owner);
+    const hidden = await crForViewer(await getCR(cr.id), outsider);
+    expect(hidden.withheld).toBe(true);
+    expect(hidden.aiDrafting).toBeUndefined();
+    expect(hidden.aiDisclosure).toBeUndefined();
   });
 });

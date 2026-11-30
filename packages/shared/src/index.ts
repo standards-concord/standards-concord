@@ -1100,7 +1100,7 @@ export interface AiDrafting {
   model: string;
   /** The offline stand-in drafted it, not a model. */
   simulated?: true;
-  /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-report', 'revise'. */
+  /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-gap', 'revise'. */
   tasks: string[];
   /** Short hashes of the system prompts used, one per task. */
   promptHashes?: string[];
@@ -1144,7 +1144,12 @@ export function aiUseSummary(use: ReleaseAiUse | undefined): string | undefined 
   const drafted = use.reviewed + use.unreviewed;
   const total = drafted + use.none + use.unknown;
   if (!total) return undefined;
-  if (!drafted) return `No change in this version had its edits drafted with AI${use.unknown ? `, though ${changes(use.unknown)} merged before Concord recorded this` : ''}.`;
+  // Only what was recorded is claimed: a change merged before Concord recorded this may have been drafted with AI.
+  if (!drafted) {
+    if (!use.unknown) return `People wrote the edits of every change in this version (${changes(use.none)}).`;
+    if (!use.none) return `Concord did not record whether AI drafted the edits of the ${changes(use.unknown)} in this version.`;
+    return `People wrote the edits of ${changes(use.none)}. ${changes(use.unknown)} merged before Concord recorded whether AI drafted ${use.unknown === 1 ? 'it' : 'them'}.`;
+  }
   return [
     `${drafted} of ${changes(total)} had edits drafted ${draftedBy(use.models)}.`,
     use.reviewed ? `Someone other than the author approved ${use.reviewed === drafted ? (drafted === 1 ? 'it' : 'each of them') : use.reviewed}.` : '',
@@ -1296,6 +1301,8 @@ export interface OntologyFork {
   provenanceFormat?: 2;
   /** Set while a proposal is being made (until: epoch ms), so no other change starts until it has finished or the lease has run out. */
   proposing?: { until: number };
+  /** Some of the fork's edits were drafted by AI from a plain-language description: carried to its change request. */
+  aiDrafting?: AiDrafting;
   createdAt: string;
   updatedAt: string;
 }
