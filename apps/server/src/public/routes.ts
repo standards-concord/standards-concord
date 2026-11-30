@@ -326,7 +326,7 @@ export async function refreshReleasePages(): Promise<boolean> {
     const releases = (await publishedReleases(project.id)).filter((r) => versions.has(r.version));
     const pending: typeof releases = [];
     for (const r of releases)
-      if (state[project.slug] !== PAGE_GENERATOR || (await readSnapshot(project, r.version)).state === 'absent' || (await ontologyStore.readReleaseFile(project, r.version, 'index.html')) === undefined)
+      if (state[project.slug] !== PAGE_GENERATOR || (await readSnapshot(project, r.version)).state === 'absent' || (await ontologyStore.readReleaseFile(project, r.version, 'index.html')) === undefined || (await ontologyStore.readReleaseFile(project, r.version, SKILL_FILE)) === undefined)
         pending.push(r);
     if (!pending.length) {
       state[project.slug] = PAGE_GENERATOR;

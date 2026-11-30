@@ -567,6 +567,25 @@ describe('re-review fixes', () => {
     expect((await getDoc<{ state: Record<string, string> }>('kv', 'public-pages'))?.state.volunteering).toBe(PAGE_GENERATOR);
   });
 
+  // Releases published before agent skills existed get one at start-up, and a release missing its skill gets it
+  // back even when the renderer record says the pages are current (so another renderer bump can't skip it).
+  it('writes the agent skill into releases that were published without one', async () => {
+    await refreshReleasePages();
+    const original = await getReleaseFile('SKILL.md');
+    try {
+      await setReleaseFile('SKILL.md', null);
+      expect(await getReleaseFile('SKILL.md')).toBeUndefined();
+      expect((await getDoc<{ state: Record<string, string> }>('kv', 'public-pages'))?.state.volunteering).toBe(PAGE_GENERATOR);
+      expect(await refreshReleasePages()).toBe(true);
+      const skill = (await getReleaseFile('SKILL.md'))!;
+      expect(skill).toMatch(/^---\nname: volunteering-data\n/);
+      expect(skill).toContain('version 1.0.0');
+      expect((await getReleaseFile('index.html'))!).toContain('href="SKILL.md"');
+    } finally {
+      if (original !== undefined) await setReleaseFile('SKILL.md', original);
+    }
+  });
+
   it('regenerates release pages from trusted state, keeps unreadable snapshots, and backfills missing ones', async () => {
     const project = (await findProject('volunteering'))!;
     // Pages and snapshots as committed (git is where they are read from).

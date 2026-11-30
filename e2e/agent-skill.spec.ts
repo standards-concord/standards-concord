@@ -33,12 +33,22 @@ test.describe('Agent skill for a version', () => {
     expect(skill).toContain('`vol:`');
   });
 
-  test('a signed-in working group member gets the same skill, and the draft says it may change', async ({ page }) => {
+  test('a signed-in working group member gets the same skill, and the draft says it may change', async ({ page, playwright, baseURL }) => {
+    const anonymous = await playwright.request.newContext({ baseURL });
+    const signedOut = await (await anonymous.get(`${PAGE}/latest/SKILL.md`)).text();
+    await anonymous.dispose();
     await signIn(page, { name: 'Skill contributor', role: 'contributor' });
     const latest = await (await page.request.get(`${PAGE}/latest/SKILL.md`)).text();
+    // Membership adds nothing: the skill only ever holds what the public page shows.
+    expect(latest).toBe(signedOut);
     expect(latest).toContain('name: volunteering-data');
     expect(latest).not.toContain('unreleased working draft');
-    const draft = await page.request.get(`${PAGE}/draft/SKILL.md`);
+
+    // The draft's page offers the draft's skill, which warns that its terms may change.
+    await page.goto(`${PAGE}/draft#tab-download`);
+    const view = page.getByRole('tabpanel', { name: 'Download and cite' }).getByRole('link', { name: 'View the skill' });
+    await expect(view).toHaveAttribute('href', /\/def\/volunteering\/draft\/SKILL\.md$/);
+    const draft = await page.request.get((await view.getAttribute('href'))!);
     expect(draft.status()).toBe(200);
     expect(await draft.text()).toContain('unreleased working draft');
     // A version that doesn't exist has no skill.

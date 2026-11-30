@@ -17,7 +17,7 @@ import type { OntologyPageInput } from './render.js';
  */
 
 /** Generous, but keeps the skill small enough to load into an agent's context. */
-export const SKILL_LIMITS = { classes: 60, propertiesPerClass: 15, properties: 120, codes: 150, codesPerList: 30, examples: 10, exampleChars: 4000, text: 400 };
+export const SKILL_LIMITS = { classes: 40, propertiesPerClass: 15, properties: 120, codes: 150, codesPerList: 30, examples: 10, exampleChars: 4000, queryChars: 2000, text: 400 };
 
 export const SKILL_FILE = 'SKILL.md';
 
@@ -30,15 +30,22 @@ export function skillName(slug: string): string {
   return `${base}-data`;
 }
 
+/** Real HTML tags only, so "<18 or >65" and <https://…> survive. */
+const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g;
+
 /**
- * One line of plain text: tags dropped, whitespace collapsed and cut at a word boundary. Community-written text
- * (labels, definitions, use case titles) only ever reaches the skill through this.
+ * One line of plain text: HTML tags dropped, whitespace collapsed, runs of backticks or tildes broken up (so it
+ * can't open or close a code block) and cut at a word boundary. Community-written text (labels, definitions,
+ * use case titles, questions) only ever reaches the skill through this, and never at the start of a line: it
+ * always follows something the server wrote, so it can't become a heading, a list, a rule or a fence.
  */
 function line(text: string | undefined, max = SKILL_LIMITS.text): string {
-  const t = (text ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  if (t.length <= max) return t;
-  const cut = t.slice(0, max);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max * 0.6)).trimEnd()}…`;
+  let t = (text ?? '').replace(HTML_TAG, ' ').replace(/\s+/g, ' ').trim().replace(/([`~])\1{2,}/g, (run) => run.split('').join(' '));
+  if (t.length > max) {
+    const cut = t.slice(0, max);
+    t = `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max * 0.6)).trimEnd()}…`;
+  }
+  return t;
 }
 
 /** A fenced code block whose fence can't be closed by the content. */
@@ -48,8 +55,13 @@ function fenced(lang: string, body: string): string {
   return `${fence}${lang}\n${body.replace(/\s+$/, '')}\n${fence}`;
 }
 
-/** Inline code that survives backticks in the value. */
-const code = (s: string) => (s.includes('`') ? `\`\` ${s} \`\`` : `\`${s}\``);
+/** Inline code that survives backticks in the value: the delimiter is longer than any run inside it. */
+const code = (s: string) => {
+  const longest = Math.max(0, ...[...s.matchAll(/`+/g)].map((m) => m[0].length));
+  if (!longest) return `\`${s}\``;
+  const tick = '`'.repeat(longest + 1);
+  return `${tick} ${s} ${tick}`;
+};
 
 const REQUIRED = (r: Restriction) => (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && (r.cardinality ?? 0) >= 1));
 
@@ -76,10 +88,12 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     .sort((a, b) => (byDomain.get(b.iri)?.length ?? 0) + b.restrictions.length - ((byDomain.get(a.iri)?.length ?? 0) + a.restrictions.length))
     .slice(0, 5)
     .map((k) => nameOf(k).toLowerCase());
+  // Loaded into every session, before the rules: kept short, with community text tightly capped.
+  const shortTitle = line(title, 80);
   const frontDescription = line(
-    `Produce, convert and check data for ${title} (the ${project.prefix}: vocabulary, ${versionLabel}). ` +
-      `Use when creating, mapping or validating data${topics.length ? ` about ${topics.join(', ')}` : ''}, or when asked for data that conforms to ${title}.`,
-    1000,
+    `Produce, convert and check data for ${shortTitle} (the ${line(project.prefix, 20)}: vocabulary, ${versionLabel}). ` +
+      `Use when creating, mapping or validating data${topics.length ? ` about ${topics.map((t) => line(t, 40)).join(', ')}` : ''}, or when asked for data that conforms to this standard.`,
+    500,
   );
 
   const out: string[] = [];
@@ -93,7 +107,8 @@ export function renderAgentSkill(input: OntologyPageInput): string {
   );
 
   /* -------------------------------- rules -------------------------------- */
-  // Written here, before any text the community wrote, so nothing quoted later can stand in for them.
+  // Written before any definition or use case the community wrote (only the title comes first, in a heading), and
+  // community text below never starts a line, so nothing quoted later can stand in for them.
   out.push(
     '## Rules',
     '',
@@ -140,7 +155,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
   const served = input.requirements.useCases.filter((u) => ['addressed', 'covered', 'closed'].includes(String(u.status)));
   if (served.length) {
     out.push('Use cases this version was designed for:', '');
-    for (const u of served.slice(0, 15)) out.push(`- ${line(u.title, 160)}`);
+    for (const u of served.slice(0, 15)) out.push(`- ${line(u.ref, 20) || 'Use case'}: ${line(u.title, 160)}`);
     if (served.length > 15) out.push(`- …and ${served.length - 15} more on the Use cases tab of ${input.pageUrl}`);
     out.push('');
   }
@@ -152,11 +167,11 @@ export function renderAgentSkill(input: OntologyPageInput): string {
   }
   if (properties.length) {
     out.push('### Properties', '', '| Property | Name | Used on | Value | Meaning |', '| --- | --- | --- | --- | --- |');
-    const cell = (s: string) => s.replace(/\|/g, '\\|');
+    const cell = (s: string) => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
     const sorted = [...properties].sort((a, b) => c(a.iri).localeCompare(c(b.iri)));
     for (const p of sorted.slice(0, SKILL_LIMITS.properties)) {
-      const value = p.codeList ? `a code from ${c(p.codeList)}` : p.range.length ? p.range.map(c).join(' or ') : p.rangeExpressions?.join(' or ') ?? (p.kind === 'datatypeProperty' ? 'a literal' : 'a resource');
-      const on = p.domain.length ? p.domain.map(c).join(' or ') : p.domainExpressions?.join(' or ') ?? 'anything';
+      const value = p.codeList ? `a code from ${c(p.codeList)}` : p.range.length ? p.range.map(c).join(' or ') : (p.rangeExpressions && line(p.rangeExpressions.join(' or '), 200)) ?? (p.kind === 'datatypeProperty' ? 'a literal' : 'a resource');
+      const on = p.domain.length ? p.domain.map(c).join(' or ') : (p.domainExpressions && line(p.domainExpressions.join(' or '), 200)) ?? 'anything';
       const once = p.characteristics.includes('functional') ? ' At most one value.' : '';
       out.push(`| ${cell(code(c(p.iri)))} | ${cell(nameOf(p))} | ${cell(on)} | ${cell(value)} | ${cell(line(p.definition || p.comment, 240))}${once} |`);
     }
@@ -171,7 +186,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     for (const s of schemes) {
       const codes = (view.concepts ?? []).filter((k: ConceptView) => live(k) && k.inScheme.includes(s.iri));
       out.push(`#### ${code(c(s.iri))}: ${nameOf(s)}`, '');
-      if (s.definition) out.push(line(s.definition), '');
+      if (s.definition) out.push(`Definition: ${line(s.definition)}`, '');
       const shown = codes.slice(0, Math.max(0, Math.min(SKILL_LIMITS.codesPerList, budget)));
       budget -= shown.length;
       for (const k of shown) out.push(`- ${code(c(k.iri))}${k.notation ? ` (${line(k.notation, 40)})` : ''}: ${nameOf(k)}`);
@@ -205,11 +220,11 @@ export function renderAgentSkill(input: OntologyPageInput): string {
       'The working group wrote these competency questions. Run a query over the data you produced as a self-check: if the data should answer the question and the query finds nothing, something is missing or mapped wrongly.',
       '',
     );
-    for (const e of asked.slice(0, SKILL_LIMITS.examples)) {
-      out.push(`#### ${line(e.question, 200)}`, '');
+    asked.slice(0, SKILL_LIMITS.examples).forEach((e, i) => {
+      out.push(`#### Question ${i + 1}`, '', `Question: ${line(e.question, 200)}`, '');
       if (e.exampleAnswer) out.push(`Example answer: ${line(e.exampleAnswer, 300)}`, '');
-      out.push(fenced('sparql', e.sparql), '');
-    }
+      out.push(e.sparql.length <= SKILL_LIMITS.queryChars ? fenced('sparql', e.sparql) : `The query is long: it is in ${input.pageUrl}/examples.json.`, '');
+    });
     if (asked.length > SKILL_LIMITS.examples) out.push(`${asked.length - SKILL_LIMITS.examples} more questions, with their data and answers: ${input.pageUrl}/examples.json`, '');
   }
 
@@ -217,14 +232,14 @@ export function renderAgentSkill(input: OntologyPageInput): string {
 
   function classEntry(k: ClassView): string[] {
     const lines = [`#### ${code(c(k.iri))}: ${nameOf(k)}`, ''];
-    if (k.definition || k.comment) lines.push(line(k.definition || k.comment), '');
+    if (k.definition || k.comment) lines.push(`Definition: ${line(k.definition || k.comment)}`, '');
     const supers = k.superClasses.filter((s) => s !== 'http://www.w3.org/2002/07/owl#Thing');
     if (supers.length) lines.push(`A kind of ${supers.map((s) => code(c(s))).join(', ')}: it also takes their properties.`, '');
     const facts: string[] = [];
     const seen = new Set<string>();
     for (const r of k.restrictions) {
       seen.add(r.property);
-      const filler = r.filler ? code(c(r.filler)) : r.fillerExpression ? code(r.fillerExpression) : r.literal !== undefined ? code(JSON.stringify(r.literal)) : '';
+      const filler = r.filler ? code(c(r.filler)) : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
       const what =
         r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? 'only values that are' : 'the value';
       facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : ''}`);

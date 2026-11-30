@@ -54,7 +54,7 @@ export interface AppRelease {
 export const APP_RELEASES: AppRelease[] = [
   {
     version: '0.53.0',
-    date: '2026-12-01',
+    date: '2026-11-30',
     title: 'An agent skill for every version',
     changes: [{
       id: 'agent-skill-per-version',
