@@ -53,6 +53,20 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.54.0',
+    date: '2026-12-01',
+    title: 'Say where AI drafted the edits',
+    changes: [{
+      id: 'ai-drafting-disclosure',
+      type: 'feat',
+      title: 'Say where AI drafted the edits',
+      detail: 'A change request whose edits were drafted by AI says so, and once merged says whether someone other than its author approved them themselves (not through autopilot). Each published version says how many of its changes were drafted with AI, in Concord and on its public page.',
+      roles: ['steward', 'contributor', 'member'],
+      to: '{o}/changes',
+      ask: 'Did the note on AI-drafted edits help you decide how closely to check them?',
+    }],
+  },
+  {
     version: '0.53.0',
     date: '2026-11-30',
     title: 'An agent skill for every version',

@@ -36,6 +36,7 @@ import { get, HttpError, list, mustGet, put, putFenced, transaction } from '../d
 import { newId } from '../ids.js';
 import { ontologyDigest, requestText } from '../llm/context.js';
 import { CHANGE_DRAFTER, REVISER, TRIAGE, UNTRUSTED_TEXT } from '../llm/prompts.js';
+import { addPass, disclosureAtMerge, drafted, editedByPerson } from './aiDisclosure.js';
 import { llm } from '../llm/provider.js';
 import { AnalysisSchema, ProposalSchema, type Proposal } from '../llm/schemas.js';
 import { applyAutopilot, autopilotStands, checksFor, onStatusChanged, revisionOf } from './appChecks.js';
@@ -182,6 +183,8 @@ export interface CreateInput {
   warnings?: string[];
   /** Submit straight into review (agents, synthesis) rather than leaving as a draft. */
   submit?: boolean;
+  /** Set by callers whose `ops` a model drafted (synthesis, agent reports). Drafting from `naturalLanguage` records it itself. */
+  aiDrafting?: ChangeRequest['aiDrafting'];
   /** A minimum level someone declared, e.g. a definition edit its author says changes the meaning. */
   declaredLevel?: ChangeRequest['declaredLevel'];
   /**
@@ -221,17 +224,21 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   let warnings = input.warnings ?? [];
   let analysis = input.analysis;
   let title = input.title;
+  let aiDrafting = input.aiDrafting;
   const working = await ontologyStore.working(project);
 
   if (!input.ops && input.naturalLanguage) {
-    const drafted = await draftFromNaturalLanguage(project, working, input.naturalLanguage, input.kind);
-    ops = drafted.ops;
-    warnings = [...warnings, ...drafted.warnings];
-    tests = drafted.tests;
-    title ||= drafted.title;
-    analysis ??= drafted.analysis;
+    const draft = await draftFromNaturalLanguage(project, working, input.naturalLanguage, input.kind);
+    ops = draft.ops;
+    warnings = [...warnings, ...draft.warnings];
+    tests = draft.tests;
+    title ||= draft.title;
+    analysis ??= draft.analysis;
+    aiDrafting = drafted('draft-change', draft.simulated, CHANGE_DRAFTER);
     checkEditCount(ops);
   }
+  // Only edits are disclosed: a request with none has nothing a model wrote into the standard.
+  if (!ops.length) aiDrafting = undefined;
 
   const now = clock.iso();
   const cr: ChangeRequest = {
@@ -243,6 +250,7 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
     kind: input.kind,
     origin: input.origin,
     declaredLevel: input.declaredLevel,
+    ...(aiDrafting ? { aiDrafting } : {}),
     authorId: author.id,
     ops,
     status: 'draft',
@@ -287,7 +295,7 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
 
 /** LLM drafts edits from a plain-language request; falls back to a simple parser. */
 export async function draftFromNaturalLanguage(project: OntologyProject, working: OntologyGraph, text: string, kind: ChangeRequestKind) {
-  const { value } = await llm.json<Proposal>({
+  const { value, simulated } = await llm.json<Proposal>({
     task: 'draft-change',
     system: CHANGE_DRAFTER,
     schema: ProposalSchema,
@@ -303,6 +311,7 @@ export async function draftFromNaturalLanguage(project: OntologyProject, working
   return {
     ops,
     warnings,
+    simulated,
     title: value.title,
     tests: value.competencyQuestionTests.length ? value.competencyQuestionTests : undefined,
     analysis: { summary: value.summary, rationale: value.rationale, risks: value.risks, recommendation: value.terms.length ? 'change-ontology' : 'use-existing-terms' } as AiAnalysis,
@@ -755,7 +764,7 @@ async function canEdit(cr: ChangeRequest, actor: User) {
 async function updateOpsNow(
   cr: ChangeRequest,
   actor: User,
-  patch: EditsPatch & { tests?: ChangeRequest['tests']; warnings?: string[]; note?: string },
+  patch: EditsPatch & { tests?: ChangeRequest['tests']; warnings?: string[]; note?: string; ai?: ChangeRequest['aiDrafting'] },
 ) {
   // Every path that replaces the edits (an AI revision included) comes through here.
   checkEditCount(patch.ops);
@@ -786,6 +795,9 @@ async function updateOpsNow(
       c.reviewStartedAt = c.opsUpdatedAt;
       // Whoever writes the edits can't also be the independent reviewer of them.
       if (actor.id !== c.authorId && !(c.revisedBy ?? []).includes(actor.id)) c.revisedBy = [...(c.revisedBy ?? []), actor.id];
+      // An AI revision adds a pass to what's disclosed; a person's own edits are recorded beside it, never hiding it.
+      c.aiDrafting = patch.ai ? addPass(c.aiDrafting, patch.ai) : editedByPerson(c.aiDrafting, actor.id);
+      if (!c.aiDrafting) delete c.aiDrafting;
       c.timeline.push(ev('ops-updated', 'updated the proposed edits (earlier approvals and votes for no longer count; votes against and objections stand)', actor.id));
       if (c.status === 'voting' || c.status === 'approved') await setStatus(c, 'review', 'returned to review after the edits changed', actor.id);
       c.approvedAs = undefined;
@@ -1153,10 +1165,12 @@ async function mergeNow(cr: ChangeRequest, actor: User | undefined): Promise<Cha
       if (await approvalLost(latest, governance.outcome))
         throw new HttpError(409, 'This request changed while it was being merged (it was edited, reviewed or withdrawn), so it was not merged.');
       // Capture sign-offs before moving the draft invalidates autopilot's revision or membership changes.
+      const say = await ownSay(latest, governance.approvedBy);
       latest.approvedAs = {
         ...(latest.approvedAs ?? { level: latest.classification?.level ?? 'minor', confirmation: needsConfirmation(latest) }),
-        approvers: await Promise.all(governance.approvedBy.map(async (userId) => ({ userId, name: (await getUser(userId))?.name }))),
+        approvers: await Promise.all(governance.approvedBy.map(async (userId) => ({ userId, name: (await getUser(userId))?.name, ...(say.autopilot.has(userId) ? { autopilot: true as const } : {}) }))),
       };
+      latest.aiDisclosure = disclosureAtMerge(latest, say.people.size);
       latest.kgcl = p.kgcl;
       latest.privacyFindings = undefined;
       latest.mergedCommit = commit;
@@ -1226,6 +1240,25 @@ async function passedVote(cr: ChangeRequest): Promise<boolean> {
 }
 
 /** Why an approved request, just re-checked against the latest draft, can't be merged now (or undefined if it can). */
+/**
+ * Who gave their own say for a change about to merge: approvers whose counted review autopilot didn't make, and
+ * people other than its writers who voted yes themselves. Also which approvers autopilot spoke for.
+ */
+async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people: Set<string>; autopilot: Set<string> }> {
+  const { counted, currentVotes } = await roundState(cr);
+  const latestOf = <T extends { userId: string; seq?: number; at: string }>(xs: T[]) => {
+    const m = new Map<string, T>();
+    for (const x of [...xs].sort(decisionOrder)) m.set(x.userId, x);
+    return m;
+  };
+  const reviews = latestOf(counted.filter((r) => !r.withdrawnAt));
+  const autopilot = new Set(approvedBy.filter((id) => reviews.get(id)?.autopilot));
+  const people = new Set(approvedBy.filter((id) => !autopilot.has(id)));
+  const writers = new Set([cr.authorId, ...(cr.revisedBy ?? [])]);
+  for (const v of latestOf(currentVotes.filter((x) => !x.withdrawnAt)).values()) if (v.choice === 'yes' && !v.autopilot && !writers.has(v.userId)) people.add(v.userId);
+  return { people, autopilot };
+}
+
 async function mergeBlocker(cr: ChangeRequest): Promise<{ status: ChangeRequestStatus; message: string } | undefined> {
   if (!validationPassed(cr.validation))
     return { status: 'needs-work', message: 'needs work: combined with the changes merged since it was approved, it fails validation (see the validation panel)' };
@@ -1284,7 +1317,7 @@ async function reviseNow(cr: ChangeRequest, actor: User, instruction: string) {
     .map(async (r) => `- ${(await getUser(r.userId))?.name ?? 'Reviewer'} (${r.decision}): ${r.comment}`)))
     .join('\n');
   const issues = cr.validation?.lint.filter((i) => i.severity !== 'info').map((i) => `- ${i.severity}: ${i.message}`).join('\n');
-  const { value } = await llm.json<Proposal>({
+  const { value, simulated } = await llm.json<Proposal>({
     task: 'revise',
     system: `${REVISER}\n\n${UNTRUSTED_TEXT}`,
     schema: ProposalSchema,
@@ -1307,6 +1340,7 @@ async function reviseNow(cr: ChangeRequest, actor: User, instruction: string) {
     tests: value.competencyQuestionTests.length ? value.competencyQuestionTests : undefined,
     warnings: compiled.warnings,
     note: `AI revision requested by ${actor.name}: “${instruction}”. ${value.rationale}`,
+    ...(value.terms.length ? { ai: drafted('revise', simulated, REVISER) } : {}),
   });
 }
 

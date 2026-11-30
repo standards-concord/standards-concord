@@ -219,7 +219,7 @@ export async function pageInput(
     view: graph.view({ includeVocabularyDeclarations: true }),
     kind: isDraft ? 'draft' : 'release',
     version,
-    release: release && !isDraft ? { level: release.level, notes: (await releaseForViewer(release, undefined)).notes, publishedAt: release.publishedAt, githubUrl: release.githubUrl } : undefined,
+    release: release && !isDraft ? { level: release.level, notes: (await releaseForViewer(release, undefined)).notes, publishedAt: release.publishedAt, githubUrl: release.githubUrl, aiUse: release.aiUse } : undefined,
     releases: releases.map((r) => ({ version: r.version, level: r.level, publishedAt: r.publishedAt, href: `${root}/${r.version}` })),
     latestVersion: latest,
     downloads,
