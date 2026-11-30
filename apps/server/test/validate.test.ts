@@ -109,7 +109,7 @@ describe('POST to the ontology IRI validates data', () => {
 
   it('asks for what only the publisher can say about a dataset, without changing whether the data is valid', async () => {
     const plain = await post('/def/volunteering', VALID);
-    expect(plain.body.metadata).toEqual({ datasets: [], items: [] });
+    expect(plain.body.metadata).toEqual({ datasets: [], total: 0, items: [] });
     const described = `${VALID}@prefix dcat: <http://www.w3.org/ns/dcat#> . @prefix dcterms: <http://purl.org/dc/terms/> .\nex:listing a dcat:Dataset ; dcterms:publisher ex:org .\n`;
     const res = await post('/def/volunteering', described);
     expect(res.body).toMatchObject({ conforms: true, valid: true });
