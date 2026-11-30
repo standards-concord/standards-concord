@@ -38,6 +38,12 @@ test.describe('Dataset information in Validate data', () => {
     // Advice only: the verdict is unchanged.
     await expect(page.getByTestId('validation-verdict')).toContainText('Conforms to the shapes');
     await expect(section).toContainText('doesn’t affect whether the data conforms');
+    // A dataset without an IRI used to be named by its parser label ("n3-0"); past 20 datasets the page said it
+    // had checked 20 without saying there were more.
+    await setEditor(page, `${P}[] a dcat:Dataset ; dcterms:license <https://creativecommons.org/licenses/by/4.0/> .\n`);
+    await expect(section).toContainText('Checked the dataset description (it has no IRI of its own).');
+    await setEditor(page, `${P}${Array.from({ length: 30 }, (_, i) => `ex:d${i} a dcat:Dataset .`).join('\n')}\n`);
+    await expect(section).toContainText('Checked the first 20 of 30 dataset descriptions; the rest were not checked.');
   });
 
   test('someone signed out cannot open the validator page, but the public check gives the same advice', async ({ page }) => {
