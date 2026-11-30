@@ -32,9 +32,10 @@ export function skillName(slug: string): string {
 
 /**
  * Known HTML elements and comments only, so "<18 or >65", "<max and >min", "x <a and y >b" and <https://…> survive:
- * after the element name comes nothing, a slash, or attributes (which always contain "=").
+ * after the element name comes nothing, a slash, or attributes with at least one "=" (so "<p hidden>" is kept, an
+ * accepted cost). The attribute branch stops at the first "=", so it can't backtrack over long text.
  */
-const HTML_TAG = /<!--[\s\S]*?-->|<\/?(?:a|abbr|b|br|code|del|div|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|q|s|samp|script|small|span|strong|style|sub|sup|table|tbody|td|th|thead|tr|u|ul|var)(?:\s*\/?|\s+[^<>]*=[^<>]*)>/gi;
+const HTML_TAG = /<!--[\s\S]*?-->|<\/?(?:a|abbr|b|br|code|del|div|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|q|s|samp|script|small|span|strong|style|sub|sup|table|tbody|td|th|thead|tr|u|ul|var)(?:\s*\/?|[\s/][^<>=]*=[^<>]*)>/gi;
 
 /**
  * One line of plain text: HTML tags dropped, whitespace collapsed, runs of backticks or tildes broken up (so it
