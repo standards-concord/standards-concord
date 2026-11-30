@@ -581,6 +581,11 @@ describe('re-review fixes', () => {
       expect(skill).toMatch(/^---\nname: volunteering-data\n/);
       expect(skill).toContain('version 1.0.0');
       expect((await getReleaseFile('index.html'))!).toContain('href="SKILL.md"');
+      // Once it's there, a refresh commits nothing.
+      const project = (await findProject('volunteering'))!;
+      const head = await ontologyStore.head(project);
+      expect(await refreshReleasePages()).toBe(true);
+      expect(await ontologyStore.head(project)).toBe(head);
     } finally {
       if (original !== undefined) await setReleaseFile('SKILL.md', original);
     }

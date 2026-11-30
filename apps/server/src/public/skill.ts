@@ -30,8 +30,8 @@ export function skillName(slug: string): string {
   return `${base}-data`;
 }
 
-/** Real HTML tags only, so "<18 or >65" and <https://…> survive. */
-const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g;
+/** Known HTML elements and comments only, so "<18 or >65", "<max and >min" and <https://…> survive. */
+const HTML_TAG = /<!--[\s\S]*?-->|<\/?(?:a|abbr|b|br|code|del|div|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|q|s|samp|script|small|span|strong|style|sub|sup|table|tbody|td|th|thead|tr|u|ul|var)(?=[\s/>])[^<>]*>/gi;
 
 /**
  * One line of plain text: HTML tags dropped, whitespace collapsed, runs of backticks or tildes broken up (so it
@@ -56,7 +56,9 @@ function fenced(lang: string, body: string): string {
 }
 
 /** Inline code that survives backticks in the value: the delimiter is longer than any run inside it. */
-const code = (s: string) => {
+const code = (value: string) => {
+  // One line, whatever the caller passes: a value with a line break could otherwise start a heading or a fence.
+  const s = value.replace(/\s+/g, ' ').trim().slice(0, 300);
   const longest = Math.max(0, ...[...s.matchAll(/`+/g)].map((m) => m[0].length));
   if (!longest) return `\`${s}\``;
   const tick = '`'.repeat(longest + 1);
