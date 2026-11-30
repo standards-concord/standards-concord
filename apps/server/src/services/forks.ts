@@ -632,6 +632,8 @@ export async function editFork(fork: OntologyFork, user: User | undefined, input
     // Keep only the edits that still make a difference (an edit undone later drops out).
     f.ops = outstanding(await ontologyStore.graphAt(p, f.baseCommit), after, [...f.ops, ...ops]).ops;
     // Disclosed on the change request the fork is proposed as, like edits drafted there.
+    // The record is per fork, not per edit: it goes once the fork has no outstanding edits left.
+    if (!f.ops.length) delete f.aiDrafting;
     if (ai) f.aiDrafting = addPass(f.aiDrafting, ai);
     await commitAndSave(p, f, from, stamp(after, p, f), subject, user);
     await logActivity({ ontologyId: p.id, actorId: user.id, type: 'fork.edited', message: `edited the fork “${f.title}”: ${subject}`, link: `/o/${p.slug}/forks/${f.slug}` });
@@ -780,6 +782,7 @@ export async function syncFork(fork: OntologyFork, user: User | undefined): Prom
     f.baseCommit = plan.upstreamHead;
     f.baseVersion = p.currentVersion;
     f.ops = plan.remaining;
+    if (!f.ops.length) delete f.aiDrafting;
     if (plan.landed.length) {
       const before = await ontologyStore.graphAt(p, oldBase);
       const fork = await ontologyStore.graphAt(p, f.head);
@@ -851,6 +854,7 @@ export async function discardForkChanges(fork: OntologyFork, user: User | undefi
     const named = drop ? [...drop, ...related].map(label).join(', ') : 'everything';
     f.revision += 1;
     f.ops = keep;
+    if (!f.ops.length) delete f.aiDrafting;
     await commitAndSave(p, f, from, stamp(graph, p, f), `Discard the fork's changes to ${named}`, user);
     return forkSummary(f);
   });

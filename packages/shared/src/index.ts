@@ -1301,7 +1301,10 @@ export interface OntologyFork {
   provenanceFormat?: 2;
   /** Set while a proposal is being made (until: epoch ms), so no other change starts until it has finished or the lease has run out. */
   proposing?: { until: number };
-  /** Some of the fork's edits were drafted by AI from a plain-language description: carried to its change request. */
+  /**
+   * Some of the fork's outstanding edits were drafted by AI from a plain-language description: carried to its change
+   * request. Kept per fork, not per edit, and cleared once the fork has no outstanding edits (after a sync or a discard).
+   */
   aiDrafting?: AiDrafting;
   createdAt: string;
   updatedAt: string;

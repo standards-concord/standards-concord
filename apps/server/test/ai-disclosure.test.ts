@@ -6,7 +6,7 @@ import { clock } from '../src/clock.js';
 import { newId } from '../src/ids.js';
 import { createApp, baselineRevision, reportAs, revisionOf, startRunAs } from '../src/services/appChecks.js';
 import { addReview, addVote, createChangeRequest, detail, getCR, merge, revise, updateOps } from '../src/services/changeRequests.js';
-import { createFork, editFork, proposeFork } from '../src/services/forks.js';
+import { createFork, discardForkChanges, editFork, proposeFork, syncFork } from '../src/services/forks.js';
 import { reportGap } from '../src/services/agents.js';
 import { createUseCase, crForViewer, synthesise, withdrawUseCase } from '../src/services/useCases.js';
 import { createProject, setRoles, updateProject } from '../src/services/ontologies.js';
@@ -174,6 +174,45 @@ describe('saying what the AI did', () => {
     await editFork(fork, forker, { description: 'Add a class Placement' });
     const { changeRequest } = await proposeFork(fork, forker, { title: 'Placements from the fork' });
     expect(changeRequest.aiDrafting).toMatchObject({ tasks: ['draft-change'], simulated: true });
+  });
+
+  it('updates the open request when a fork is drafted with AI later, and forgets it once the fork\'s edits have landed', async () => {
+    const { owner, reviewer, project } = await setup();
+    const forker = await person('Second forker');
+    const fork = await createFork(project, forker, { name: `ai-${randomUUID().slice(0, 6)}` });
+    await editFork(fork, forker, { ops: [{ op: 'addClass', localName: 'ByHandFirst', label: 'by hand first', definition: 'Written by a person on the fork.' }] });
+    const first = (await proposeFork(fork, forker, { title: 'From the fork' })).changeRequest;
+    expect(first.aiDrafting).toBeUndefined();
+    await editFork(fork, forker, { description: 'Add a class Drafted' });
+    const second = (await proposeFork(fork, forker, { title: 'From the fork' })).changeRequest;
+    expect(second.id).toBe(first.id);
+    expect(second.aiDrafting).toMatchObject({ tasks: ['draft-change'] });
+    await addReview(await getCR(second.id), reviewer, 'approve', undefined, (await getCR(second.id)).round);
+    expect((await merge(await getCR(second.id), owner)).status).toBe('merged');
+    expect((await getCR(second.id)).aiDisclosure).toBe('ai-reviewed');
+    // Hand-written edits after the AI-drafted ones landed used to be disclosed as AI-drafted too.
+    await syncFork(fork, forker);
+    await editFork(fork, forker, { ops: [{ op: 'addClass', localName: 'ByHandLater', label: 'by hand later', definition: 'Written by a person after the merge.' }] });
+    const later = (await proposeFork(fork, forker, { title: 'Later, by hand' })).changeRequest;
+    expect(later.id).not.toBe(first.id);
+    expect(later.aiDrafting).toBeUndefined();
+  });
+
+  it('forgets a fork\'s AI drafting when its edits are discarded', async () => {
+    const { project } = await setup();
+    const forker = await person('Third forker');
+    const fork = await createFork(project, forker, { name: `ai-${randomUUID().slice(0, 6)}` });
+    await editFork(fork, forker, { description: 'Add a class Discarded' });
+    await discardForkChanges(fork, forker, 'all');
+    await editFork(fork, forker, { ops: [{ op: 'addClass', localName: 'Kept', label: 'kept', definition: 'Written by a person after the discard.' }] });
+    expect((await proposeFork(fork, forker, { title: 'By hand' })).changeRequest.aiDrafting).toBeUndefined();
+  });
+
+  it('a revision with AI of edits a person wrote is recorded as AI drafting', async () => {
+    const { owner, project } = await setup();
+    const cr = await createChangeRequest(project, owner, { title: 'By hand', description: '', kind: 'feature', origin: { type: 'direct' }, submit: true, ops: [{ op: 'addClass', localName: 'Handmade', label: 'handmade', definition: 'Written by a person.' }] });
+    expect(cr.aiDrafting).toBeUndefined();
+    expect((await revise(await getCR(cr.id), owner, 'Add a class Machinemade')).aiDrafting).toMatchObject({ tasks: ['revise'] });
   });
 
   it('shows nothing about AI drafting on a change whose use case is no longer shared', async () => {
