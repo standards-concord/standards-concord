@@ -7,6 +7,7 @@ import { PAGE_SCRIPT } from './assets.js';
 import { formatDate, publicPage } from './shell.js';
 import { fragment, ownTerm, ownTermsView, pageIds, termAnchors } from './anchors.js';
 import { memberReportUrl, reportChoices } from './reportForm.js';
+import { SKILL_FILE, skillName } from './skill.js';
 
 export { PAGE_GENERATOR } from './shell.js';
 
@@ -516,6 +517,7 @@ curl -L -H 'Accept-Profile: &lt;http://www.w3.org/ns/shacl#&gt;' ${esc(exampleTa
   ${input.links.app ? `<p>Or <a href="${esc(input.links.app)}/validate?version=${esc(encodeURIComponent(input.kind === 'release' ? input.version : 'draft'))}">upload a file in the validator</a>.</p>` : ''}
 </section>
 ${input.code ? codeSection(input.code) : ''}
+${agentSection(input)}
 <section class="block">
   <h2>Cite this ${input.kind === 'release' ? 'version' : 'draft'}</h2>
   <pre class="code cite"><code>${esc(citation)}</code></pre>
@@ -745,5 +747,20 @@ const data = new ${esc(code.datasetClass)}(store, DataFactory);${esc(loop)}</cod
   <pre class="code"><code>npm install ${esc(code.packageUrl)}</code></pre>
   <pre class="code"><code>import { ${esc(code.datasetClass)}${code.exampleClass ? `, ${esc(code.exampleClass)}` : ''} } from &quot;${esc(code.packageName)}&quot;;</code></pre>
   <p class="muted small">The package name stays the same for every version and fork, so moving an app from a fork to a release only changes the URL in <code>package.json</code>. The TypeScript source and declarations are at <a href="${esc(code.moduleUrl.replace(/\.js$/, '.ts'))}"><code>.ts</code></a> and <a href="${esc(code.moduleUrl.replace(/\.js$/, '.d.ts'))}"><code>.d.ts</code></a>.</p>
+</section>`;
+}
+
+/** How to give a coding agent this version as a skill (skill.ts). */
+function agentSection(input: OntologyPageInput): string {
+  const href = `${input.exampleBase ?? ''}${SKILL_FILE}`;
+  const url = `${input.pageUrl}/${SKILL_FILE}`;
+  const name = skillName(input.project.slug);
+  return `<section class="block" id="agents">
+  <h2>Use with AI agents</h2>
+  <p>An agent skill for this ${input.kind === 'release' ? 'version' : 'draft'}: its terms, an example, how to check data against it, the questions conforming data should answer, and rules such as never inventing terms. It is generated from this page, so it says nothing the standard doesn’t, and data it helps produce is still checked against the standard.</p>
+  <p><a class="btn" href="${esc(href)}" type="text/markdown">View the skill</a> <a class="btn btn-ghost" href="${esc(href)}" type="text/markdown" download="${SKILL_FILE}">Download SKILL.md</a></p>
+  <p>To add it to Claude Code, run this in your project:</p>
+  <pre class="code"><code>mkdir -p .claude/skills/${esc(name)} &amp;&amp; curl -fsSL ${esc(url)} -o .claude/skills/${esc(name)}/${SKILL_FILE}</code></pre>
+  <p class="muted">Other agents that read skills (such as Codex) take the same file in their own skills folder.</p>
 </section>`;
 }

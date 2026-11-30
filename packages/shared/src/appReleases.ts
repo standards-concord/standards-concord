@@ -53,6 +53,20 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.53.0',
+    date: '2026-12-01',
+    title: 'An agent skill for every version',
+    changes: [{
+      id: 'agent-skill-per-version',
+      type: 'feat',
+      title: 'Give a coding agent the standard as a skill',
+      detail: 'Every version\'s public page now has Use with AI agents on its Download and cite tab: a SKILL.md generated from that version, with its terms, an example, how to check data against it, the questions conforming data should answer, and rules such as never inventing terms. Each release also stores it beside its page.',
+      roles: ['agent', 'member'],
+      to: '/def/volunteering#tab-download',
+      ask: 'Did the agent skill help an agent produce data that passed the check, and was anything in it missing or confusing?',
+    }],
+  },
+  {
     version: '0.52.3',
     date: '2026-11-13',
     title: 'Pages load faster',

@@ -971,7 +971,7 @@ describe('versions published before approval existed', () => {
   it('holds every version an ontology had, page and downloads alike, until a steward approves exactly what it publishes', async () => {
     const project = await legacy();
     expect((await holdOf(project))?.versions).toEqual(['draft', ...await ontologyStore.versions(project)]);
-    for (const url of ['/def/volunteering', '/def/volunteering/draft', '/def/volunteering/draft.ttl', '/def/volunteering/1.0.0.jsonld', '/def/volunteering/draft.js', '/def/volunteering/1.0.0.tgz']) {
+    for (const url of ['/def/volunteering', '/def/volunteering/draft', '/def/volunteering/draft.ttl', '/def/volunteering/1.0.0.jsonld', '/def/volunteering/draft.js', '/def/volunteering/1.0.0.tgz', '/def/volunteering/draft/SKILL.md', '/def/volunteering/1.0.0/SKILL.md']) {
       const res = await request(app).get(url);
       expect(res.status, url).toBe(503);
       expect(res.text, url).not.toContain('Legacy Hold Person');
