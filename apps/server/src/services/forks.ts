@@ -626,6 +626,11 @@ export async function editFork(fork: OntologyFork, user: User | undefined, input
       throw new HttpError(400, msg);
     }
     const validation = await requireConsistent(p, after, 'These edits');
+    // Edits that already landed upstream stay in `f.ops` until a sync: if every one has, the AI record goes with them.
+    if (f.aiDrafting && f.ops.length) {
+      const plan = await rebasePlan(p, f, user.name);
+      if (!plan.conflicts.length && !plan.remaining.length) delete f.aiDrafting;
+    }
 
     f.revision += 1;
     const subject = (message || input.description?.split('\n')[0] || 'Edit the fork').slice(0, 120);
@@ -633,8 +638,8 @@ export async function editFork(fork: OntologyFork, user: User | undefined, input
     f.ops = outstanding(await ontologyStore.graphAt(p, f.baseCommit), after, [...f.ops, ...ops]).ops;
     // Disclosed on the change request the fork is proposed as, like edits drafted there.
     // The record is per fork, not per edit: it goes once the fork has no outstanding edits left.
-    if (!f.ops.length) delete f.aiDrafting;
     if (ai) f.aiDrafting = addPass(f.aiDrafting, ai);
+    if (!f.ops.length) delete f.aiDrafting;
     await commitAndSave(p, f, from, stamp(after, p, f), subject, user);
     await logActivity({ ontologyId: p.id, actorId: user.id, type: 'fork.edited', message: `edited the fork “${f.title}”: ${subject}`, link: `/o/${p.slug}/forks/${f.slug}` });
     const summary = await forkSummary(f);

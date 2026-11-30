@@ -198,6 +198,18 @@ describe('saying what the AI did', () => {
     expect(later.aiDrafting).toBeUndefined();
   });
 
+  it('forgets a fork\'s AI drafting once its edits have merged, even before the fork is synced', async () => {
+    const { owner, reviewer, project } = await setup();
+    const forker = await person('Unsynced forker');
+    const fork = await createFork(project, forker, { name: `ai-${randomUUID().slice(0, 6)}` });
+    await editFork(fork, forker, { description: 'Add a class Landed' });
+    const cr = (await proposeFork(fork, forker, { title: 'Landed' })).changeRequest;
+    await addReview(await getCR(cr.id), reviewer, 'approve', undefined, cr.round);
+    expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
+    await editFork(fork, forker, { ops: [{ op: 'addClass', localName: 'Unsynced', label: 'unsynced', definition: 'Written by a person before syncing.' }] });
+    expect((await proposeFork(fork, forker, { title: 'By hand' })).changeRequest.aiDrafting).toBeUndefined();
+  });
+
   it('forgets a fork\'s AI drafting when its edits are discarded', async () => {
     const { project } = await setup();
     const forker = await person('Third forker');
