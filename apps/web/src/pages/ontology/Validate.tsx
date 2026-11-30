@@ -944,8 +944,57 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift }: { r
             {byFocus.length > 200 && <p className="text-xs text-muted">Showing the first 200 nodes. Download the report for the rest.</p>}
           </section>
         )}
+
+        {report.metadata && <DatasetMetadataSection metadata={report.metadata} prefixes={prefixes} />}
       </div>
     </Card>
+  );
+}
+
+/**
+ * What no tool can work out from the data: its licence, publisher, contact point, how current it is and where it
+ * came from. Advice only: it never changes whether the data conforms.
+ */
+function DatasetMetadataSection({ metadata, prefixes }: { metadata: NonNullable<DataValidation['metadata']>; prefixes: Record<string, string> }) {
+  const n = metadata.datasets.length;
+  return (
+    <section aria-labelledby="dataset-metadata-heading" className="space-y-2" data-testid="dataset-metadata">
+      <h3 id="dataset-metadata-heading" className="text-sm font-semibold">
+        What only you can say about this data
+      </h3>
+      {n === 0 ? (
+        <p className="text-sm text-muted">
+          The data doesn’t describe itself as a dataset. If you publish it as one, describe it (for example as a <C>dcat:Dataset</C>) with its licence, publisher, contact point, how often it changes and where it came from. People reusing it, and the AI agents working for them, can’t work these out from the data.
+        </p>
+      ) : (
+        <>
+          <p className="text-sm text-muted">
+            {n === 1 ? <>Checked the dataset description <C>{short(metadata.datasets[0], prefixes)}</C>.</> : <>Checked {n} dataset descriptions.</>} This is advice: it doesn’t affect whether the data conforms.
+          </p>
+          <ul className="space-y-1 text-sm" aria-label="Dataset information">
+            {metadata.items.map((item) => (
+              <li key={item.key} className="flex flex-wrap items-start gap-2 rounded-md border border-line px-3 py-2">
+                {item.found ? (
+                  <Badge tone="ok" icon={CheckCircle2}>
+                    Given
+                  </Badge>
+                ) : (
+                  <Badge tone="neutral">Not given</Badge>
+                )}
+                <span className="min-w-[12rem] flex-1">
+                  <span className="font-medium">{item.label}</span>
+                  {!item.found && (
+                    <>
+                      {n > 1 && ` (missing on ${item.missingOn.length} of ${n})`}. {item.why} Add <C>{item.suggest}</C>.
+                    </>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 

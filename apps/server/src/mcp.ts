@@ -147,7 +147,7 @@ function buildServer(user: User, agentName: string) {
     {
       title: 'Validate instance data',
       description:
-        'Check instance data against the ontology: the SHACL shapes derived from it (missing required properties, wrong value types, too many values), terms it does not define or has deprecated, and logical contradictions. The same check runs for POST <ontology IRI> on the website.',
+        'Check instance data against the ontology: the SHACL shapes derived from it (missing required properties, wrong value types, too many values), terms it does not define or has deprecated, and logical contradictions. The report\'s metadata section also says whether anything described as a dataset gives its licence, publisher, contact point, update schedule and source (advice: it never affects valid); ask the person for any that are missing rather than inventing them. The same check runs for POST <ontology IRI> on the website.',
       inputSchema: {
         ontology: ontologyArg,
         data: z.string().optional().describe('The instance data, in the given format'),

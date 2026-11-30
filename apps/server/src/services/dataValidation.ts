@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { DATA_CHECK_LIMITS, DataError, DEFAULT_DATA_BASE, type DataFormat, type OntologyGraph, type ShaclResult, type TermIssue } from '@concord/core';
+import { DATA_CHECK_LIMITS, DataError, DEFAULT_DATA_BASE, type DataFormat, type OntologyGraph, type ShaclResult, type TermIssue, type DatasetMetadata } from '@concord/core';
 import type { OntologyProject } from '@concord/shared';
 import { ontologyStore } from './ontologyStore.js';
 import { runValidation } from './validationPool.js';
@@ -28,6 +28,11 @@ export interface DataValidation {
   /** The first 1,000 SHACL results and term issues. The summary counts them all. */
   results: ShaclResult[];
   terms: TermIssue[];
+  /**
+   * Advisory: whether the nodes the data describes as datasets say their licence, publisher, contact point,
+   * how current they are and where they came from. Never affects conforms or valid, and not in the SHACL report.
+   */
+  metadata: DatasetMetadata;
   /** Set when there were more results or term issues than are listed. */
   truncated?: true;
 }
@@ -88,6 +93,7 @@ export async function validateDataAgainst(project: OntologyProject, version: str
     summary: outcome.summary,
     results: outcome.results,
     terms: outcome.terms,
+    metadata: outcome.metadata,
     ...(outcome.truncated ? { truncated: true as const } : {}),
   };
   return { body, turtle: outcome.turtle };

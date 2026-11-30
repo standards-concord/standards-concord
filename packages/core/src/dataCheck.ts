@@ -8,6 +8,7 @@
 import type { Quad } from 'n3';
 import { OntologyGraph } from './graph.js';
 import { DataError, ShapesValidator, checkTerms, classHierarchy, parseData, type DataFormat } from './validation.js';
+import { checkDatasetMetadata, type DatasetMetadata } from './datasetMetadata.js';
 
 export { OntologyGraph };
 
@@ -41,6 +42,8 @@ export interface DataCheckOutcome {
   /** The first MAX_LISTED results and term issues. */
   results: Awaited<ReturnType<ShapesValidator['validate']>>['results'];
   terms: ReturnType<typeof checkTerms>;
+  /** Advisory: whether the data's dataset descriptions say their licence, publisher, contact point, currency and source. Never affects conforms or valid. */
+  metadata: DatasetMetadata;
   /** Set when there were more results or term issues than the lists hold. */
   truncated?: true;
   turtle?: string;
@@ -76,6 +79,7 @@ export async function checkData(prepared: PreparedOntology | (() => Promise<Prep
   const { graph, validator, hierarchy } = typeof prepared === 'function' ? await prepared() : prepared;
   const full = await validator.validate(data, hierarchy, { limit: MAX_LISTED });
   const allTerms = checkTerms(graph, data);
+  const metadata = checkDatasetMetadata(data, hierarchy);
   const total = full.counts.Violation + full.counts.Warning + full.counts.Info;
   const summary = {
     violations: full.counts.Violation,
@@ -88,7 +92,7 @@ export async function checkData(prepared: PreparedOntology | (() => Promise<Prep
   const terms = allTerms.slice(0, MAX_LISTED);
   const maxChars = opts.maxChars ?? Infinity;
   const tooBig = () => new DataError(413, 'The validation report is too large to send back. Check the data in smaller parts.');
-  let size = textSize([full.results, terms], maxChars);
+  let size = textSize([full.results, terms, metadata], maxChars);
   if (size > maxChars) throw tooBig();
   let turtle: string | undefined;
   if (opts.turtle) {
@@ -103,6 +107,7 @@ export async function checkData(prepared: PreparedOntology | (() => Promise<Prep
     summary,
     results: full.results,
     terms,
+    metadata,
     ...(truncated ? { truncated: true as const } : {}),
     ...(turtle !== undefined ? { turtle } : {}),
   };

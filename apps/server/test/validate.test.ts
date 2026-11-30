@@ -107,6 +107,21 @@ describe('POST to the ontology IRI validates data', () => {
     }
   });
 
+  it('asks for what only the publisher can say about a dataset, without changing whether the data is valid', async () => {
+    const plain = await post('/def/volunteering', VALID);
+    expect(plain.body.metadata).toEqual({ datasets: [], items: [] });
+    const described = `${VALID}@prefix dcat: <http://www.w3.org/ns/dcat#> . @prefix dcterms: <http://purl.org/dc/terms/> .\nex:listing a dcat:Dataset ; dcterms:publisher ex:org .\n`;
+    const res = await post('/def/volunteering', described);
+    expect(res.body).toMatchObject({ conforms: true, valid: true });
+    expect(res.body.summary).toEqual(plain.body.summary);
+    expect(res.body.metadata.datasets).toEqual(['https://example.org/listing']);
+    const found = Object.fromEntries((res.body.metadata.items as { key: string; found: boolean }[]).map((i) => [i.key, i.found]));
+    expect(found).toEqual({ licence: false, publisher: true, contact: false, updates: false, provenance: false });
+    // Advice only: the SHACL report doesn't carry it.
+    const turtle = await request(app).post('/def/volunteering').set('Content-Type', 'text/turtle').set('Accept', 'text/turtle').send(described);
+    expect(turtle.text).not.toMatch(/licen[cs]e/i);
+  });
+
   it('accepts JSON-LD, N-Triples and RDF/XML, and sniffs unlabelled bodies', async () => {
     const jsonld = JSON.stringify({
       '@context': { vol: 'https://w3id.org/odi/volunteering#', ex: 'https://example.org/' },
