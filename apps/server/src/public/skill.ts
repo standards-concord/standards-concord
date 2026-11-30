@@ -30,8 +30,11 @@ export function skillName(slug: string): string {
   return `${base}-data`;
 }
 
-/** Known HTML elements and comments only, so "<18 or >65", "<max and >min" and <https://…> survive. */
-const HTML_TAG = /<!--[\s\S]*?-->|<\/?(?:a|abbr|b|br|code|del|div|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|q|s|samp|script|small|span|strong|style|sub|sup|table|tbody|td|th|thead|tr|u|ul|var)(?=[\s/>])[^<>]*>/gi;
+/**
+ * Known HTML elements and comments only, so "<18 or >65", "<max and >min", "x <a and y >b" and <https://…> survive:
+ * after the element name comes nothing, a slash, or attributes (which always contain "=").
+ */
+const HTML_TAG = /<!--[\s\S]*?-->|<\/?(?:a|abbr|b|br|code|del|div|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|q|s|samp|script|small|span|strong|style|sub|sup|table|tbody|td|th|thead|tr|u|ul|var)(?:\s*\/?|\s+[^<>]*=[^<>]*)>/gi;
 
 /**
  * One line of plain text: HTML tags dropped, whitespace collapsed, runs of backticks or tildes broken up (so it
@@ -40,13 +43,17 @@ const HTML_TAG = /<!--[\s\S]*?-->|<\/?(?:a|abbr|b|br|code|del|div|em|h[1-6]|hr|i
  * always follows something the server wrote, so it can't become a heading, a list, a rule or a fence.
  */
 function line(text: string | undefined, max = SKILL_LIMITS.text): string {
-  let t = (text ?? '').replace(HTML_TAG, ' ').replace(/\s+/g, ' ').trim().replace(/([`~])\1{2,}/g, (run) => run.split('').join(' '));
+  // Cut long text before looking for tags: an unclosed "<!--" in megabytes of text would otherwise take seconds.
+  let t = (text ?? '').slice(0, max * 20).replace(HTML_TAG, ' ').replace(/\s+/g, ' ').trim().replace(/([`~])\1{2,}/g, (run) => run.split('').join(' '));
   if (t.length > max) {
     const cut = t.slice(0, max);
     t = `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max * 0.6)).trimEnd()}…`;
   }
   return t;
 }
+
+/** For tests: the one-line cleaner every piece of community text goes through. */
+export const skillLine = line;
 
 /** A fenced code block whose fence can't be closed by the content. */
 function fenced(lang: string, body: string): string {
@@ -58,7 +65,9 @@ function fenced(lang: string, body: string): string {
 /** Inline code that survives backticks in the value: the delimiter is longer than any run inside it. */
 const code = (value: string) => {
   // One line, whatever the caller passes: a value with a line break could otherwise start a heading or a fence.
-  const s = value.replace(/\s+/g, ' ').trim().slice(0, 300);
+  // A cut value says so, so a long IRI is never shown as a different, shorter one.
+  const flat = value.replace(/\s+/g, ' ').trim();
+  const s = flat.length > 300 ? `${flat.slice(0, 299)}…` : flat;
   const longest = Math.max(0, ...[...s.matchAll(/`+/g)].map((m) => m[0].length));
   if (!longest) return `\`${s}\``;
   const tick = '`'.repeat(longest + 1);
@@ -172,8 +181,8 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     const cell = (s: string) => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
     const sorted = [...properties].sort((a, b) => c(a.iri).localeCompare(c(b.iri)));
     for (const p of sorted.slice(0, SKILL_LIMITS.properties)) {
-      const value = p.codeList ? `a code from ${c(p.codeList)}` : p.range.length ? p.range.map(c).join(' or ') : (p.rangeExpressions && line(p.rangeExpressions.join(' or '), 200)) ?? (p.kind === 'datatypeProperty' ? 'a literal' : 'a resource');
-      const on = p.domain.length ? p.domain.map(c).join(' or ') : (p.domainExpressions && line(p.domainExpressions.join(' or '), 200)) ?? 'anything';
+      const value = p.codeList ? `a code from ${line(c(p.codeList), 200)}` : p.range.length ? line(p.range.map(c).join(' or '), 200) : (p.rangeExpressions && line(p.rangeExpressions.join(' or '), 200)) ?? (p.kind === 'datatypeProperty' ? 'a literal' : 'a resource');
+      const on = p.domain.length ? line(p.domain.map(c).join(' or '), 200) : (p.domainExpressions && line(p.domainExpressions.join(' or '), 200)) ?? 'anything';
       const once = p.characteristics.includes('functional') ? ' At most one value.' : '';
       out.push(`| ${cell(code(c(p.iri)))} | ${cell(nameOf(p))} | ${cell(on)} | ${cell(value)} | ${cell(line(p.definition || p.comment, 240))}${once} |`);
     }

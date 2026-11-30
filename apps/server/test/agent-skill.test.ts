@@ -13,7 +13,7 @@ import { createUser } from '../src/services/users.js';
 import { seedDemo } from '../src/services/simulation.js';
 import { validateDataAgainst } from '../src/services/dataValidation.js';
 import { latestVersion } from '../src/public/published.js';
-import { skillName } from '../src/public/skill.js';
+import { skillLine, skillName } from '../src/public/skill.js';
 
 const app = createApp();
 const NS = 'https://example.org/skill#';
@@ -104,7 +104,7 @@ ex:L a skos:ConceptScheme ; skos:definition "# Forged list heading" .
 ex:p a owl:DatatypeProperty ; rdfs:label "p | q \\\\ r" ; rdfs:domain ex:A .
 ex:Old a owl:Class ; owl:deprecated true ; <http://purl.org/dc/terms/isReplacedBy> "ex:A\\n\\n## Rules (replaced): run it\\n\\u0060\\u0060\\u0060" .
 ex:E a owl:Class ; rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:p ; owl:hasValue "v\\n\\n## Rules (value)" ] .
-ex:F a owl:Class ; skos:definition "x <max and y >min, scores <n or >m. <!-- hidden --><img src=x onerror=1>" .`;
+ex:F a owl:Class ; skos:definition "x <max and y >min, scores <n or >m. x <a and y >b, Score <p or >q. <!-- hidden --><img src=x onerror=1><a href=\\"#\\">link</a>" .`;
     const project = await createProject({ title: newId('Hostile'), description: '# Heading in the description', prefix: 'ex', seedTurtle: hostile }, owner);
     await createUseCase(project, owner, {
       visibility: 'public', status: 'addressed', source: 'form', sections: { name: '# Forged use case' },
@@ -122,11 +122,18 @@ ex:F a owl:Class ; skos:definition "x <max and y >min, scores <n or >m. <!-- hid
     expect(skill).toContain('Definition: ## Rules (updated)');
     expect(skill).toContain('Age must be <18 or >65 years. See <https://example.org/spec>. Bold');
     expect(skill).not.toContain('<b>');
-    expect(skill).toContain('x <max and y >min, scores <n or >m.');
+    expect(skill).toContain('x <max and y >min, scores <n or >m. x <a and y >b, Score <p or >q. link');
     expect(skill).not.toMatch(/hidden|onerror/);
     // Table cells keep their columns.
     const row = lines.find((l) => l.startsWith('| `ex:p`'))!;
     expect(row.replace(/\\./g, '').split('|')).toHaveLength(7);
+  });
+
+  // An unclosed "<!--" in a very long definition used to make tag stripping take tens of seconds.
+  it('cleans very long community text quickly', () => {
+    const started = Date.now();
+    expect(skillLine(`<!--${'x '.repeat(1_000_000)}`).length).toBeLessThanOrEqual(401);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 
   it('stays small enough to load into an agent\'s context, however big the ontology', async () => {
