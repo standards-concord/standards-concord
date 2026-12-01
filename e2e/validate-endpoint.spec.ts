@@ -84,6 +84,8 @@ test.describe('Validate a SPARQL endpoint', () => {
     // Its suggestion is in the report's Terms list, as for pasted data.
     await expect(report(page)).toContainText('Did you mean vol:summary?');
     await expect(drift).not.toContainText('outside.test');
+    // The sample fetches only instances of the standard's classes, so it used to be told it had no dataset description.
+    await expect(report(page).getByRole('heading', { name: 'What only you can say about this data' })).toHaveCount(0);
   });
 
   test('Cancel stops a slow fetch and preserves the previous report', async ({ page }) => {

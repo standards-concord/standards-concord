@@ -1,7 +1,7 @@
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { canCastVote, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
-import { ArrowLeft, Check, CircleSlash, ClipboardList, GitMerge, Lightbulb, MessageSquare, Send, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X, Minus, History, Scale, PenLine, ScanSearch, FileDiff } from 'lucide-react';
+import { aiDrafter, canCastVote, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
+import { ArrowLeft, Check, CircleSlash, ClipboardList, GitMerge, Lightbulb, MessageSquare, Send, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X, Minus, History, Scale, PenLine, ScanSearch, FileDiff, Sparkles } from 'lucide-react';
 import { api, ApiError, type ReviewDecision, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
@@ -471,6 +471,7 @@ export function ChangeRequestPage() {
             </Link>
           )}
         </div>
+        {!cr.withheld && <AiDraftingNote cr={cr} />}
         {cr.withheld ? (
           <p role="note" className="mt-2 text-sm text-muted">
             This change request was drafted from, or cites, a use case that is no longer shared with you (its author may have withdrawn it), so its details are not shown. It can't be merged; a new request can be opened instead.
@@ -695,5 +696,33 @@ export function ChangeRequestPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Names joined as people say them: "A", "A and B", "A, B and C". */
+const names = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/**
+ * Says when a model drafted the edits, and once the change has merged, whether someone other than its author
+ * approved them themselves (recorded at merge). Nothing is shown for edits a person wrote.
+ */
+function AiDraftingNote({ cr }: { cr: ChangeRequestDetail }) {
+  const d = cr.aiDrafting;
+  if (!d) return null;
+  const approvers = cr.approvedAs?.approvers ?? [];
+  const people = approvers.filter((a) => !a.autopilot).map((a) => a.name ?? 'a former member');
+  const autopilot = approvers.filter((a) => a.autopilot).map((a) => a.name ?? 'a former member');
+  const edited = d.editedBy?.length ? ' A person has changed them since.' : '';
+  const outcome =
+    cr.aiDisclosure === 'ai-reviewed'
+      ? people.length ? ` Approved by ${names(people)}.` : ' Someone other than the author voted for them.'
+      : cr.aiDisclosure === 'ai-unreviewed'
+        ? ` ${autopilot.length ? `Approved by autopilot for ${names(autopilot)}; no` : 'No'} one other than the author approved them themselves.`
+        : '';
+  return (
+    <p role="note" data-testid="ai-drafting" className="mt-2 flex items-start gap-1.5 text-xs text-muted">
+      <Sparkles className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <span>Edits drafted by {aiDrafter(d)}.{edited}{outcome}</span>
+    </p>
   );
 }

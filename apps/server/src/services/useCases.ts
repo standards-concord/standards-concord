@@ -31,6 +31,7 @@ import { ANONYMISER, INTERVIEWER, SYNTHESISER } from '../llm/prompts.js';
 import { llm } from '../llm/provider.js';
 import { AnonymisedDraftSchema, InterviewTurnSchema, ProposalSchema, type InterviewTurn, type Proposal } from '../llm/schemas.js';
 import { createChangeRequest } from './changeRequests.js';
+import { drafted } from './aiDisclosure.js';
 import { getProject, isGroupMember, members, rolesFor, setRoles } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { proposalToOps, toLocalName } from './proposals.js';
@@ -1289,7 +1290,7 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
   const ucs = picked.filter((u) => isPublic(u) && u.status !== 'out-of-scope');
   if (!ucs.length) throw new HttpError(409, 'No public use cases are ready to draft changes from. Make a use case public, or publish an anonymised version of a private one, first.');
   const graph = await ontologyStore.working(project);
-  const { value } = await llm.json<Proposal>({
+  const { value, simulated } = await llm.json<Proposal>({
     task: 'synthesise',
     system: SYNTHESISER,
     schema: ProposalSchema,
@@ -1320,6 +1321,7 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
       ops: proposalToOps(graph, value.terms, sources).ops,
       tests: value.competencyQuestionTests,
       analysis: { summary: value.summary, rationale: value.rationale, risks: value.risks, recommendation: 'change-ontology' },
+      aiDrafting: drafted('synthesise', simulated, SYNTHESISER),
       // Checked once more in the transaction that stores the request: if the consent lease ran out (a stalled
       // instance) and a use case was withdrawn meanwhile, nothing is stored.
       atSave: async () => {

@@ -1,6 +1,6 @@
 import { allTerms, compactIRI, localName, type WorkedExample } from '@concord/core';
 import type { ClassView, ConceptView, IndividualView, OntologyView, PropertyView, Restriction, TermView } from '@concord/core/types';
-import type { ChangeLevel } from '@concord/shared';
+import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
 import type { PublicUseCaseView, PublishedRequirements, RequirementView } from './requirements.js';
 import { PAGE_SCRIPT } from './assets.js';
@@ -54,7 +54,7 @@ export interface OntologyPageInput {
   kind: 'release' | 'draft';
   /** '1.0.0', or 'draft' for the working draft. */
   version: string;
-  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string };
+  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string; aiUse?: ReleaseAiUse };
   /** Every published release, newest first. */
   releases: PageRelease[];
   latestVersion?: string;
@@ -458,6 +458,7 @@ ${reportDialog}`;
       ? `${input.release ? `<p><span class="level level-${input.release.level}">${LEVEL_LABEL[input.release.level]} release</span></p>` : ''}<div class="prose">${renderMarkdown(input.release?.notes) || '<p class="muted">No release notes.</p>'}</div>`
       : `<p>The working draft holds changes that have been approved but not yet released.${input.links.app ? ` See them as change requests <a href="${esc(input.links.app)}">in Concord</a>.` : ''}</p>`
   }
+  ${input.kind === 'release' && aiUseSummary(input.release?.aiUse) ? `<h3 id="${id('sec-ai-use')}">How AI was used in this version</h3><p>${esc(aiUseSummary(input.release?.aiUse)!)}</p>` : ''}
   ${input.release?.githubUrl ? `<p><a href="${esc(input.release.githubUrl)}" rel="noreferrer">This release on GitHub</a></p>` : ''}
 </section>
 <section class="block">

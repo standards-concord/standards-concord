@@ -1,6 +1,6 @@
 import { Link, useParams } from 'react-router';
-import { canCastVote, type ReleaseDetail } from '@concord/shared';
-import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { aiUseSummary, canCastVote, type ReleaseDetail } from '@concord/shared';
+import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
@@ -75,6 +75,12 @@ export function ReleaseDetailPage() {
             </Disclosure>
           </Card>
           <RequirementsCard r={r} canWrite={canWrite} onChange={() => void state.reload()} />
+          {aiUseSummary(r.aiUse) && (
+            <Card>
+              <CardHeader icon={Sparkles} title="How AI was used in this version" subtitle="Recorded when each change merged and when the version was published." />
+              <p className="px-5 pb-5 text-sm" data-testid="release-ai-use">{aiUseSummary(r.aiUse)}</p>
+            </Card>
+          )}
           <Card>
             <CardHeader title={`Included changes (${r.changeRequests.length})`} />
             <ul className="divide-y divide-line">

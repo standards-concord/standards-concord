@@ -60,6 +60,8 @@ export { toShacl } from './shacl.js';
 export { DATA_FORMATS, DATA_MEDIA_TYPES, DataError, MAX_DATA_CHARS, MAX_IRI_LENGTH, ShapesValidator, checkTerms, classHierarchy, dataFormatForFile, dataFormatForMediaType, parseData, sniffDataFormat } from './validation.js';
 export { DATA_CHECK_LIMITS, DEFAULT_DATA_BASE, MAX_LISTED, checkData, prepareOntology } from './dataCheck.js';
 export type { DataCheckOptions, DataCheckOutcome, PreparedOntology } from './dataCheck.js';
+export { DATASET_CLASSES, DATASET_METADATA, MAX_DATASETS, checkDatasetMetadata } from './datasetMetadata.js';
+export type { DatasetMetadata, DatasetMetadataItem, DatasetMetadataKey } from './datasetMetadata.js';
 export type { DataFormat, ParseDataOptions, Severity, ShaclReport, ShaclResult, TermIssue, ValidatedReport } from './validation.js';
 
 // Helpers

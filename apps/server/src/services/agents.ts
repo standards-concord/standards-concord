@@ -8,6 +8,7 @@ import { AGENT_GAP } from '../llm/prompts.js';
 import { llm } from '../llm/provider.js';
 import { GapAnalysisSchema } from '../llm/schemas.js';
 import { createChangeRequest } from './changeRequests.js';
+import { drafted } from './aiDisclosure.js';
 import { rolesFor, setRoles } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { readOntology } from '../public/holds.js';
@@ -33,7 +34,7 @@ export async function reportGap(
   const graph = await ontologyStore.working(project);
   const hits = graph.search(`${input.summary} ${input.details}`, 8);
   const c = (iri: string) => compactIRI(iri, graph.prefixes);
-  const { value } = await llm.json({
+  const { value, simulated } = await llm.json({
     task: 'agent-gap',
     system: AGENT_GAP,
     schema: GapAnalysisSchema,
@@ -88,6 +89,7 @@ export async function reportGap(
       ops,
       warnings,
       analysis: analysis as AiAnalysis,
+      aiDrafting: drafted('agent-gap', simulated, AGENT_GAP),
       // Concrete edits go straight into review; open questions wait as drafts for an editor.
       submit: ops.length > 0,
     });
