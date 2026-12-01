@@ -60,7 +60,7 @@ export const APP_RELEASES: AppRelease[] = [
       id: 'videos-in-jesses-voice',
       type: 'feat',
       title: 'The welcome videos are narrated in Jesse’s own voice',
-      detail: 'The tour, the guide to giving feedback and the short feature clips on the welcome page are now narrated in the voice of Jesse Wright, who builds Concord, instead of a stock narrator. The words are the same.',
+      detail: 'The tour, the guide to giving feedback and the short feature clips on the welcome page are now narrated in the voice of Jesse Wright, who builds Concord, instead of a stock narrator.',
       roles: [],
       to: '/welcome',
       ask: 'Was the narration easy to follow?',
