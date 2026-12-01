@@ -53,6 +53,20 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.55.0',
+    date: '2026-12-01',
+    title: 'The welcome videos are narrated by Jesse',
+    changes: [{
+      id: 'videos-in-jesses-voice',
+      type: 'feat',
+      title: 'The welcome videos are narrated in Jesse’s own voice',
+      detail: 'The tour, the guide to giving feedback and the short feature clips on the welcome page are now narrated in the voice of Jesse Wright, who builds Concord, instead of a stock narrator. The words are the same.',
+      roles: [],
+      to: '/welcome',
+      ask: 'Was the narration easy to follow?',
+    }],
+  },
+  {
     version: '0.54.0',
     date: '2026-12-01',
     title: 'Say where AI drafted the edits, and what only you can say about your data',
