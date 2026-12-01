@@ -13,6 +13,16 @@ In Claude (web, desktop, mobile, and Claude Code when signed in with a Claude ac
 
 This repo is also a plugin marketplace for Claude Code (`/plugin marketplace add standards-concord/standards-concord`) and Codex (`codex plugin marketplace add standards-concord/standards-concord`), and `server.json` is its [MCP Registry](https://registry.modelcontextprotocol.io) entry. **When Concord moves domain**, run `node scripts/public-url.mjs https://<new-origin>` and merge: that updates every listing and republishes the registry entry. The site itself needs no change: every URL it shows and every OAuth endpoint is derived from the address it is served on (set `CONCORD_PROXY_SECRET` in Vercel and on the backend so the backend trusts the forwarded address; see [deploy.md](deploy.md)). Installed plugins follow when they update, and agents sign in again at the new address, so keep the old one working for a while. Listing details and what to submit where: [mcp-listings.md](mcp-listings.md).
 
+## Give an agent a standard as a skill
+
+Each version of a standard publishes an agent skill at `https://<host>/def/<ontology>/<version>/SKILL.md` (`latest` and `draft` work too), linked from the *Use with AI agents* section of its public page. To add it to Claude Code:
+
+```sh
+mkdir -p .claude/skills/<ontology>-data && curl -fsSL https://<host>/def/<ontology>/latest/SKILL.md -o .claude/skills/<ontology>-data/SKILL.md
+```
+
+It is generated from what the version's public page publishes and nothing else, so it never goes beyond the standard, and the data it helps produce is still checked against the standard (the skill tells the agent how).
+
 ## Development forks
 
 Need a term the standard doesn't have yet? Fork it, add the term, and keep building while the change is reviewed. A fork is your own pre-release of the ontology:
