@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BudgetExceeded, Voice } from '../lib/tts.ts';
+import { BudgetExceeded, DEFAULTS, JESSE_WRIGHT_VOICE, Voice } from '../lib/tts.ts';
 
 describe('voice requests', () => {
   afterEach(() => {
@@ -176,5 +176,15 @@ describe('voice cache and budget', () => {
       await expect(elevenlabs(2500).checkQuota(2000)).rejects.toThrow(/Couldn't read ElevenLabs usage.*Nothing was sent/);
     }
     expect(sends).toBe(0);
+  });
+});
+
+describe('narrator', () => {
+  // Every video is narrated in Jesse's own cloned voice (Dec 2026). Changing the default
+  // re-voices every paragraph (the voice is part of the cache key), so it is pinned here.
+  it("uses Jesse Wright's voice for ElevenLabs by default", () => {
+    expect(JESSE_WRIGHT_VOICE).toBe('orSom2yQlL29C53qiz8U');
+    expect(DEFAULTS.elevenlabs.voice).toBe(JESSE_WRIGHT_VOICE);
+    expect(DEFAULTS.elevenlabs.model).toBe('eleven_multilingual_v2');
   });
 });
