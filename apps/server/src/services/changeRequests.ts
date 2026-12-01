@@ -1256,12 +1256,12 @@ async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people
     for (const x of [...xs].sort(decisionOrder)) m.set(x.userId, x);
     return m;
   };
-  const reviews = latestOf(counted.filter((r) => !r.withdrawnAt));
+  const reviews = latestOf(counted);
   const people = new Set(approvedBy.filter((id) => reviews.get(id)?.decision === 'approve'));
   // Counted as approving, but not by their own review: autopilot approved for them.
   const autopilot = new Set(approvedBy.filter((id) => !people.has(id)));
   const writers = new Set([cr.authorId, ...(cr.revisedBy ?? [])]);
-  for (const v of latestOf(currentVotes.filter((x) => !x.withdrawnAt)).values()) if (v.choice === 'yes' && !writers.has(v.userId)) people.add(v.userId);
+  for (const v of latestOf(currentVotes).values()) if (v.choice === 'yes' && !writers.has(v.userId)) people.add(v.userId);
   return { people, autopilot };
 }
 

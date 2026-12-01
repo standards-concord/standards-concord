@@ -50,6 +50,7 @@ describe('dataset metadata advice', () => {
     expect(found(m).licence).toBe(false);
   });
 
+  // `ex:x a "…dcat#Dataset"` (a literal, not a class) used to make ex:x a dataset.
   it('does not take a literal type for a dataset class', async () => {
     expect((await check('ex:x a "http://www.w3.org/ns/dcat#Dataset" .')).datasets).toEqual([]);
   });

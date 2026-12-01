@@ -241,6 +241,7 @@ describe('saying what the AI did', () => {
     expect(merged.approvedAs?.approvers).toEqual([{ userId: reviewer.id, name: reviewer.name }]);
   });
 
+  // A revision by a second model used to replace the first model's name, so a release listed only the last one.
   it('keeps every model that drafted a pass, and names them all', () => {
     const at = clock.iso();
     const both = addPass({ model: 'model-a', models: ['model-a'], tasks: ['draft-change'], at }, { model: 'model-b', models: ['model-b'], tasks: ['revise'], at });
@@ -253,6 +254,7 @@ describe('saying what the AI did', () => {
     expect(releaseAiUse([{ aiDrafting: { model: 'model-c', tasks: ['draft-change'], at }, aiDisclosure: 'ai-unreviewed' }]).models).toEqual(['model-c']);
   });
 
+  // Hand-written fork edits after an AI draft used to reach the change request without the person's name.
   it('records the fork owner\'s own edits after an AI draft on the change request', async () => {
     const { project } = await setup();
     const forker = await person('Editing forker');

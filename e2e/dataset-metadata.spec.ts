@@ -44,6 +44,9 @@ test.describe('Dataset information in Validate data', () => {
     await expect(section).toContainText('Checked the dataset description (it has no IRI of its own).');
     await setEditor(page, `${P}${Array.from({ length: 30 }, (_, i) => `ex:d${i} a dcat:Dataset .`).join('\n')}\n`);
     await expect(section).toContainText('Checked the first 20 of 30 dataset descriptions; the rest were not checked.');
+    // A literal that spells a dataset class used to make its subject a dataset.
+    await setEditor(page, `${P}ex:x a "http://www.w3.org/ns/dcat#Dataset" .\n`);
+    await expect(section).toContainText('doesn’t describe itself as a dataset');
   });
 
   test('someone signed out cannot open the validator page, but the public check gives the same advice', async ({ page }) => {
