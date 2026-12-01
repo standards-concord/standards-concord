@@ -20,7 +20,7 @@ import { get, HttpError, list, mustGet, put, putIf, withFence } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import type { ProposedTerm } from '../llm/schemas.js';
 import { createChangeRequest, draftFromNaturalLanguage, getCR, MAX_EDITS, submit, updateOps } from './changeRequests.js';
-import { addPass, drafted as draftedBy } from './aiDisclosure.js';
+import { addPass, drafted as draftedBy, editedByPerson } from './aiDisclosure.js';
 import { CHANGE_DRAFTER } from '../llm/prompts.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { fairContext } from './fairResolution.js';
@@ -638,8 +638,9 @@ export async function editFork(fork: OntologyFork, user: User | undefined, input
     f.ops = outstanding(await ontologyStore.graphAt(p, f.baseCommit), after, [...f.ops, ...ops]).ops;
     // Disclosed on the change request the fork is proposed as, like edits drafted there.
     // The record is per fork, not per edit: it goes once the fork has no outstanding edits left.
-    if (ai) f.aiDrafting = addPass(f.aiDrafting, ai);
-    if (!f.ops.length) delete f.aiDrafting;
+    // Hand-written edits after an AI draft are recorded beside it, as on a change request.
+    f.aiDrafting = ai ? addPass(f.aiDrafting, ai) : editedByPerson(f.aiDrafting, user.id);
+    if (!f.aiDrafting || !f.ops.length) delete f.aiDrafting;
     await commitAndSave(p, f, from, stamp(after, p, f), subject, user);
     await logActivity({ ontologyId: p.id, actorId: user.id, type: 'fork.edited', message: `edited the fork “${f.title}”: ${subject}`, link: `/o/${p.slug}/forks/${f.slug}` });
     const summary = await forkSummary(f);

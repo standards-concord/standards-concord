@@ -113,7 +113,7 @@ export function checkDatasetMetadata(data: Quad[], hierarchy: Quad[] = []): Data
   for (const q of data) {
     const subject = key(q.subject);
     if (!subject) continue;
-    if (q.predicate.value === RDF_TYPE && datasetClasses.has(q.object.value)) all.add(subject);
+    if (q.predicate.value === RDF_TYPE && q.object.termType === 'NamedNode' && datasetClasses.has(q.object.value)) all.add(subject);
     const props = said.get(subject);
     if (props) props.add(q.predicate.value);
     else said.set(subject, new Set([q.predicate.value]));

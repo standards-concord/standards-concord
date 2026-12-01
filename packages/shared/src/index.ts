@@ -1096,8 +1096,10 @@ export interface AiAnalysis {
  * `promptHashes` identify the instructions it was given, so the work can be traced when the prompts change.
  */
 export interface AiDrafting {
-  /** The model id, or 'simulated' for the offline stand-in. */
+  /** The model id of the latest real model (or 'simulated' when only the offline stand-in drafted). */
   model: string;
+  /** Every drafter across passes, 'simulated' for the stand-in. Absent on records made before it was added. */
+  models?: string[];
   /** The offline stand-in drafted it, not a model. */
   simulated?: true;
   /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-gap', 'revise'. */
@@ -1128,7 +1130,12 @@ export interface ReleaseAiUse {
 }
 
 /** Who drafted the edits, in a few words: "AI (claude-…)" or "the offline stand-in". */
-export const aiDrafter = (d: Pick<AiDrafting, 'model' | 'simulated'>) => (d.simulated ? 'the offline stand-in (no AI model)' : `AI (${d.model})`);
+export function aiDrafter(d: Pick<AiDrafting, 'model' | 'models' | 'simulated'>): string {
+  const all = d.models ?? [d.model];
+  const real = all.filter((m) => m !== 'simulated');
+  if (d.simulated || !real.length) return 'the offline stand-in (no AI model)';
+  return `AI (${real.join(', ')}${real.length < all.length ? ', and the offline stand-in' : ''})`;
+}
 
 /** "with AI (model)", or "by the offline stand-in (no AI model)" when no real model drafted anything. */
 function draftedBy(models: string[]): string {

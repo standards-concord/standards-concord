@@ -50,6 +50,10 @@ describe('dataset metadata advice', () => {
     expect(found(m).licence).toBe(false);
   });
 
+  it('does not take a literal type for a dataset class', async () => {
+    expect((await check('ex:x a "http://www.w3.org/ns/dcat#Dataset" .')).datasets).toEqual([]);
+  });
+
   // A long subclass chain listed deepest-first, or thousands of distributions on one dataset, used to take
   // tens of seconds, past the validator's time limit.
   it('stays fast on large adversarial data', async () => {

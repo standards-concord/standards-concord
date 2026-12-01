@@ -1246,17 +1246,22 @@ async function passedVote(cr: ChangeRequest): Promise<boolean> {
  * people other than its writers who voted yes themselves. Also which approvers autopilot spoke for.
  */
 async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people: Set<string>; autopilot: Set<string> }> {
-  const { counted, currentVotes } = await roundState(cr);
+  // Only people's own reviews and votes, as governance counts them: what a person said themselves wins over
+  // autopilot whichever came later (effectiveSay), so a later autopilot record never hides their approval.
+  const own = <T extends Review | Vote>(xs: T[]) => xs.filter((x) => !x.autopilot);
+  const counted = reviewsInRound(own(await reviewsFor(cr.id)), roundOf(cr), (r) => reviewRound(cr, r)).counted;
+  const currentVotes = votesOnEdits(own(await votesFor(cr.id)), editsVersionOf(cr), (v) => voteVersion(cr, v)).counted;
   const latestOf = <T extends { userId: string; seq?: number; at: string }>(xs: T[]) => {
     const m = new Map<string, T>();
     for (const x of [...xs].sort(decisionOrder)) m.set(x.userId, x);
     return m;
   };
   const reviews = latestOf(counted.filter((r) => !r.withdrawnAt));
-  const autopilot = new Set(approvedBy.filter((id) => reviews.get(id)?.autopilot));
-  const people = new Set(approvedBy.filter((id) => !autopilot.has(id)));
+  const people = new Set(approvedBy.filter((id) => reviews.get(id)?.decision === 'approve'));
+  // Counted as approving, but not by their own review: autopilot approved for them.
+  const autopilot = new Set(approvedBy.filter((id) => !people.has(id)));
   const writers = new Set([cr.authorId, ...(cr.revisedBy ?? [])]);
-  for (const v of latestOf(currentVotes.filter((x) => !x.withdrawnAt)).values()) if (v.choice === 'yes' && !v.autopilot && !writers.has(v.userId)) people.add(v.userId);
+  for (const v of latestOf(currentVotes.filter((x) => !x.withdrawnAt)).values()) if (v.choice === 'yes' && !writers.has(v.userId)) people.add(v.userId);
   return { people, autopilot };
 }
 

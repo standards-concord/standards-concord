@@ -1,18 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { aiUseSummary, type Release } from '@concord/shared';
+import { aiDrafter, aiUseSummary, type Release, type Review } from '@concord/shared';
 import { put } from '../src/db.js';
 import { clock } from '../src/clock.js';
 import { newId } from '../src/ids.js';
 import { createApp, baselineRevision, reportAs, revisionOf, startRunAs } from '../src/services/appChecks.js';
-import { addReview, addVote, createChangeRequest, detail, getCR, merge, revise, updateOps } from '../src/services/changeRequests.js';
+import { addReview, addVote, createChangeRequest, detail, getCR, merge, reviewsFor, revise, updateOps } from '../src/services/changeRequests.js';
 import { createFork, discardForkChanges, editFork, proposeFork, syncFork } from '../src/services/forks.js';
 import { reportGap } from '../src/services/agents.js';
 import { createUseCase, crForViewer, synthesise, withdrawUseCase } from '../src/services/useCases.js';
 import { createProject, setRoles, updateProject } from '../src/services/ontologies.js';
 import { publishRelease } from '../src/services/releases.js';
 import { createUser } from '../src/services/users.js';
-import { releaseAiUse } from '../src/services/aiDisclosure.js';
+import { addPass, releaseAiUse } from '../src/services/aiDisclosure.js';
 import { ontologyStore } from '../src/services/ontologyStore.js';
 
 const person = (name: string) => createUser({ name, provider: 'demo', subject: randomUUID(), simulated: true });
@@ -225,6 +225,41 @@ describe('saying what the AI did', () => {
     const cr = await createChangeRequest(project, owner, { title: 'By hand', description: '', kind: 'feature', origin: { type: 'direct' }, submit: true, ops: [{ op: 'addClass', localName: 'Handmade', label: 'handmade', definition: 'Written by a person.' }] });
     expect(cr.aiDrafting).toBeUndefined();
     expect((await revise(await getCR(cr.id), owner, 'Add a class Machinemade')).aiDrafting).toMatchObject({ tasks: ['revise'] });
+  });
+
+  // A later autopilot record for someone who had approved themselves used to mark them as approved by autopilot.
+  it('a person\'s own approval counts even when autopilot recorded one for them later', async () => {
+    const { owner, reviewer, project } = await setup();
+    const cr = await drafted(project, owner, 'OwnSay');
+    await addReview(await getCR(cr.id), reviewer, 'approve', undefined, cr.round);
+    const mine = (await reviewsFor(cr.id)).find((r) => r.userId === reviewer.id)!;
+    const later: Review = { ...mine, id: newId('rev'), at: clock.iso(), seq: (mine.seq ?? 0) + 100, autopilot: { revision: 'stale', apps: [{ id: 'app', name: 'Reviewer’s app' }] } };
+    await put('reviews', later, cr.id);
+    expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
+    const merged = await getCR(cr.id);
+    expect(merged.aiDisclosure).toBe('ai-reviewed');
+    expect(merged.approvedAs?.approvers).toEqual([{ userId: reviewer.id, name: reviewer.name }]);
+  });
+
+  it('keeps every model that drafted a pass, and names them all', () => {
+    const at = clock.iso();
+    const both = addPass({ model: 'model-a', models: ['model-a'], tasks: ['draft-change'], at }, { model: 'model-b', models: ['model-b'], tasks: ['revise'], at });
+    expect(both.models).toEqual(['model-a', 'model-b']);
+    const mixed = addPass({ model: 'simulated', models: ['simulated'], simulated: true, tasks: ['draft-change'], at }, { model: 'model-b', models: ['model-b'], tasks: ['revise'], at });
+    expect(mixed.simulated).toBeUndefined();
+    expect(aiDrafter(mixed)).toBe('AI (model-b, and the offline stand-in)');
+    expect(releaseAiUse([{ aiDrafting: both, aiDisclosure: 'ai-reviewed' }, { aiDrafting: mixed, aiDisclosure: 'ai-reviewed' }]).models).toEqual(['model-a', 'model-b', 'simulated']);
+    // Records made before the list existed still count their one model.
+    expect(releaseAiUse([{ aiDrafting: { model: 'model-c', tasks: ['draft-change'], at }, aiDisclosure: 'ai-unreviewed' }]).models).toEqual(['model-c']);
+  });
+
+  it('records the fork owner\'s own edits after an AI draft on the change request', async () => {
+    const { project } = await setup();
+    const forker = await person('Editing forker');
+    const fork = await createFork(project, forker, { name: `ai-${randomUUID().slice(0, 6)}` });
+    await editFork(fork, forker, { description: 'Add a class Drafted' });
+    await editFork(fork, forker, { ops: [{ op: 'addClass', localName: 'ByHand', label: 'by hand', definition: 'Added by the fork owner.' }] });
+    expect((await proposeFork(fork, forker, { title: 'Mixed' })).changeRequest.aiDrafting).toMatchObject({ tasks: ['draft-change'], editedBy: [forker.id] });
   });
 
   it('shows nothing about AI drafting on a change whose use case is no longer shared', async () => {

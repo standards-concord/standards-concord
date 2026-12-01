@@ -14,7 +14,8 @@ export const promptHash = (system: string) => createHash('sha256').update(system
 
 /** What to record when a model (or the offline stand-in) drafted edits for `task`. */
 export function drafted(task: string, simulated: boolean, system: string): AiDrafting {
-  return { model: simulated ? 'simulated' : llm.model, ...(simulated ? { simulated: true as const } : {}), tasks: [task], promptHashes: [promptHash(system)], at: clock.iso() };
+  const model = simulated ? 'simulated' : llm.model;
+  return { model, models: [model], ...(simulated ? { simulated: true as const } : {}), tasks: [task], promptHashes: [promptHash(system)], at: clock.iso() };
 }
 
 /** Adds another AI pass (a revision) to what was recorded. A real model after the stand-in is no longer simulated. */
@@ -24,6 +25,8 @@ export function addPass(previous: AiDrafting | undefined, next: AiDrafting): AiD
   return {
     ...previous,
     model: next.simulated ? previous.model : next.model,
+    // Every drafter is kept, so a release lists each model (and the stand-in) that drafted any pass.
+    models: [...new Set([...(previous.models ?? [previous.model]), ...(next.models ?? [next.model])])],
     ...(simulated ? { simulated: true as const } : { simulated: undefined }),
     tasks: [...previous.tasks, ...next.tasks],
     promptHashes: [...(previous.promptHashes ?? []), ...(next.promptHashes ?? [])],
@@ -53,7 +56,7 @@ export function releaseAiUse(crs: Pick<ChangeRequest, 'aiDrafting' | 'aiDisclosu
     else if (cr.aiDisclosure === 'ai-reviewed') use.reviewed++;
     else if (cr.aiDisclosure === 'ai-unreviewed') use.unreviewed++;
     else use.unknown++;
-    if (cr.aiDrafting && !use.models.includes(cr.aiDrafting.model)) use.models.push(cr.aiDrafting.model);
+    for (const m of cr.aiDrafting ? cr.aiDrafting.models ?? [cr.aiDrafting.model] : []) if (!use.models.includes(m)) use.models.push(m);
   }
   use.models.sort();
   return use;
