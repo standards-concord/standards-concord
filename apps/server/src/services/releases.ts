@@ -1,4 +1,5 @@
 import { needsPublicationApproval } from './changeRequests.js';
+import { releaseAiUse } from './aiDisclosure.js';
 import {
   bumpVersion,
   exampleFiles,
@@ -300,7 +301,10 @@ async function publishNow(stale: Release, actor: User | undefined): Promise<Rele
   }
   // Drafted notes are rebuilt now, from what editors approved (a draft made before approval existed
   // never reaches the page); notes a steward wrote are published as they wrote them.
-  if (!r.notesBy) r.notes = draftNotes(project, (await Promise.all(r.changeRequestIds.map(async (id) => await mustGet<ChangeRequest>('changeRequests', id)))), r.level, r.version);
+  const changes = await Promise.all(r.changeRequestIds.map(async (id) => await mustGet<ChangeRequest>('changeRequests', id)));
+  if (!r.notesBy) r.notes = draftNotes(project, changes, r.level, r.version);
+  // How AI was used across its changes, from what each recorded when it merged (merged changes don't change).
+  const aiUse = releaseAiUse(changes);
   // What goes into the public files is what anyone may see: nothing from a use case withdrawn since. The
   // consent lock is held for all of this (publishRelease), so nothing can be withdrawn before the commit.
   // Read together, under the writer lock, so a withdrawal can't land between the notes and the baseline they are
@@ -318,7 +322,7 @@ async function publishNow(stale: Release, actor: User | undefined): Promise<Rele
   // Every use case the snapshot shows or cites, checked again where the release commits.
   const represented = [...new Set([...requirements.useCases.map((u) => u.id), ...examples.map((e) => e.source), ...(requirements.document?.requirements ?? []).flatMap((q) => q.useCaseIds), ...(requirements.document?.sections ?? []).flatMap((x) => x.useCaseIds ?? [])])];
   try {
-    Object.assign(files, await releasePageFiles(project, { ...r, notes: publicNotes, publishedAt: clock.iso() }, stamped, requirements, examples));
+    Object.assign(files, await releasePageFiles(project, { ...r, notes: publicNotes, publishedAt: clock.iso(), aiUse }, stamped, requirements, examples));
   } catch (err) {
     console.warn(`[release] public page: ${(err as Error).message}`);
   }
@@ -347,7 +351,7 @@ async function publishNow(stale: Release, actor: User | undefined): Promise<Rele
     // Made from a working draft still waiting for approval: it waits too. The draft is the one this
     // release was made from (advanceTo checks), so whether it's held now is whether this release is.
     await holdReleaseIfDraftHeld(project, r.version);
-    Object.assign(r, latest, { approval: now.approval, notes: publishedNotes, commit, status: 'published', publishedAt, statusSince: publishedAt });
+    Object.assign(r, latest, { approval: now.approval, aiUse, notes: publishedNotes, commit, status: 'published', publishedAt, statusSince: publishedAt });
     await save(r);
     // Also closes the use cases each change addressed (markReleased syncs them).
     for (const id of r.changeRequestIds) await markReleased(id, r.id, r.version, publishedAt);

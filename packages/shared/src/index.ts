@@ -1089,6 +1089,83 @@ export interface AiAnalysis {
   suggestedLevel?: ChangeLevel;
 }
 
+/**
+ * That a model drafted a change request's edits (from a plain-language request, use cases, an agent's report or a
+ * revision someone asked the AI for). Set when it happens and never cleared, so a later edit by a person adds to
+ * it rather than hiding it. No prompt text is kept: `tasks` names what the model was asked to do, and
+ * `promptHashes` identify the instructions it was given, so the work can be traced when the prompts change.
+ */
+export interface AiDrafting {
+  /** The model id of the latest real model (or 'simulated' when only the offline stand-in drafted). */
+  model: string;
+  /** Every drafter across passes, 'simulated' for the stand-in. Absent on records made before it was added. */
+  models?: string[];
+  /** The offline stand-in drafted it, not a model. */
+  simulated?: true;
+  /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-gap', 'revise'. */
+  tasks: string[];
+  /** Short hashes of the system prompts used, one per task. */
+  promptHashes?: string[];
+  at: string;
+  /** People who changed the edits themselves after the AI drafted them. */
+  editedBy?: string[];
+}
+
+/**
+ * How AI was used for a merged change, frozen at merge (in the spirit of the W3C AI Content Disclosure levels):
+ * `none` a person wrote the edits; `ai-reviewed` AI drafted them and at least one person other than the author
+ * approved or voted for them; `ai-unreviewed` AI drafted them and nobody else gave their own say (only
+ * autopilot, or no sign-off was needed).
+ */
+export type AiDisclosure = 'none' | 'ai-reviewed' | 'ai-unreviewed';
+
+/** How AI was used across a release's changes. `unknown` counts changes merged before Concord recorded it. */
+export interface ReleaseAiUse {
+  none: number;
+  reviewed: number;
+  unreviewed: number;
+  unknown: number;
+  /** Models that drafted any of its changes ('simulated' for the offline stand-in). */
+  models: string[];
+}
+
+/** Who drafted the edits, in a few words: "AI (claude-…)" or "the offline stand-in". */
+export function aiDrafter(d: Pick<AiDrafting, 'model' | 'models' | 'simulated'>): string {
+  const all = d.models ?? [d.model];
+  const real = all.filter((m) => m !== 'simulated');
+  if (d.simulated || !real.length) return 'the offline stand-in (no AI model)';
+  return `AI (${real.join(', ')}${real.length < all.length ? ', and the offline stand-in' : ''})`;
+}
+
+/** "with AI (model)", or "by the offline stand-in (no AI model)" when no real model drafted anything. */
+function draftedBy(models: string[]): string {
+  const real = models.filter((m) => m !== 'simulated');
+  if (!real.length) return models.length ? 'by the offline stand-in (no AI model)' : 'with AI';
+  return `with AI (${real.join(', ')}${real.length < models.length ? ', and the offline stand-in' : ''})`;
+}
+
+/** A sentence or two on how AI was used across a release's changes, or undefined when nothing was recorded. */
+export function aiUseSummary(use: ReleaseAiUse | undefined): string | undefined {
+  if (!use) return undefined;
+  const changes = (k: number) => `${k} ${k === 1 ? 'change' : 'changes'}`;
+  const drafted = use.reviewed + use.unreviewed;
+  const total = drafted + use.none + use.unknown;
+  if (!total) return undefined;
+  // Only what was recorded is claimed: a change merged before Concord recorded this may have been drafted with AI.
+  if (!drafted) {
+    if (!use.unknown) return `People wrote the edits of every change in this version (${changes(use.none)}).`;
+    if (!use.none) return `Concord did not record whether AI drafted the edits of the ${changes(use.unknown)} in this version.`;
+    return `People wrote the edits of ${changes(use.none)}. ${changes(use.unknown)} merged before Concord recorded whether AI drafted ${use.unknown === 1 ? 'it' : 'them'}.`;
+  }
+  return [
+    `${drafted} of ${changes(total)} had edits drafted ${draftedBy(use.models)}.`,
+    use.reviewed ? `Someone other than the author approved ${use.reviewed === drafted ? (drafted === 1 ? 'it' : 'each of them') : use.reviewed}.` : '',
+    use.unreviewed ? `${use.unreviewed === drafted ? (drafted === 1 ? 'It' : 'They') : use.unreviewed} merged without anyone other than the author approving ${use.unreviewed === 1 ? 'it' : 'them'} themselves.` : '',
+    use.none ? `People wrote the edits of ${changes(use.none)}.` : '',
+    use.unknown ? `${changes(use.unknown)} merged before Concord recorded this.` : '',
+  ].filter(Boolean).join(' ');
+}
+
 export interface ChangeRequest {
   id: string;
   number: number; // per-ontology sequence, shown as #12
@@ -1105,6 +1182,10 @@ export interface ChangeRequest {
   declaredLevel?: { level: ChangeLevel; rule: string; message: string; iri?: string };
   /** People other than the author who rewrote the edits; like the author, they can't give the independent approval. */
   revisedBy?: string[];
+  /** Set when a model drafted the edits. Absent on requests from before Concord recorded it, and on edits a person wrote. */
+  aiDrafting?: AiDrafting;
+  /** How AI was used, frozen when the request merged. Absent for requests merged before Concord recorded it. */
+  aiDisclosure?: AiDisclosure;
   /**
    * What the request was approved as. If, re-checked against the draft at merge
    * time, it is a bigger change than this (or now rewords a definition), it goes
@@ -1115,7 +1196,7 @@ export interface ChangeRequest {
     confirmation: boolean;
     voted?: boolean;
     /** Effective sign-offs recorded at merge time, with names kept for people who later leave. Absent on older requests. */
-    approvers?: { userId: string; name?: string }[];
+    approvers?: { userId: string; name?: string; autopilot?: true }[];
   };
   /** Whose action approved it for an automatic merge that is waiting for their triage budget; the merge is charged to them. */
   autoMergeBy?: string;
@@ -1227,6 +1308,11 @@ export interface OntologyFork {
   provenanceFormat?: 2;
   /** Set while a proposal is being made (until: epoch ms), so no other change starts until it has finished or the lease has run out. */
   proposing?: { until: number };
+  /**
+   * Some of the fork's outstanding edits were drafted by AI from a plain-language description: carried to its change
+   * request. Kept per fork, not per edit, and cleared once the fork has no outstanding edits (after a sync or a discard).
+   */
+  aiDrafting?: AiDrafting;
   createdAt: string;
   updatedAt: string;
 }
@@ -1334,6 +1420,8 @@ export interface Release {
   rev?: number;
   /** The approval evaluation recorded when the release was published or rejected, so later policy or membership changes don't rewrite its history. */
   approval?: GovernanceEvaluation;
+  /** How AI was used across its changes, recorded when it was published. Absent on releases from before. */
+  aiUse?: ReleaseAiUse;
 }
 
 /**

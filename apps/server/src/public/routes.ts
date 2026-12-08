@@ -19,6 +19,7 @@ import { examplesFor, examplesSnapshot, liveExamples, visibleExamples } from './
 import { fragment, termAnchors } from './anchors.js';
 import { persistentIdRules, PUBLIC_BASE } from './w3id.js';
 import { catalogueEntries, catalogueJsonLd, catalogueTurtle, renderCatalogue } from './catalogue.js';
+import { renderAgentSkill, SKILL_FILE } from './skill.js';
 
 export { PUBLIC_BASE };
 
@@ -33,6 +34,7 @@ export { PUBLIC_BASE };
  *                               (?deps=bare imports "@rdfjs/wrapper" by name instead of from a CDN); also .ts and .d.ts
  *   /def/<slug>/<version>.tgz   the same classes as an npm package: npm install <this URL>
  *   /def/<slug>/<version>.shaclc  standard SHACL compact syntax (?syntax=extended keeps shape names)
+ *   /def/<slug>/<version>/SKILL.md  an agent skill for producing and checking data that uses this version (skill.ts)
  *
  * Browsers get the HTML page; anything asking for RDF (or JavaScript, or
  * SHACLC) gets that (Vary: Accept). Asking for the SHACL profile
@@ -217,7 +219,7 @@ export async function pageInput(
     view: graph.view({ includeVocabularyDeclarations: true }),
     kind: isDraft ? 'draft' : 'release',
     version,
-    release: release && !isDraft ? { level: release.level, notes: (await releaseForViewer(release, undefined)).notes, publishedAt: release.publishedAt, githubUrl: release.githubUrl } : undefined,
+    release: release && !isDraft ? { level: release.level, notes: (await releaseForViewer(release, undefined)).notes, publishedAt: release.publishedAt, githubUrl: release.githubUrl, aiUse: release.aiUse } : undefined,
     releases: releases.map((r) => ({ version: r.version, level: r.level, publishedAt: r.publishedAt, href: `${root}/${r.version}` })),
     latestVersion: latest,
     downloads,
@@ -255,7 +257,7 @@ async function requirementsSnapshot(project: OntologyProject, version: string): 
 
 /**
  * Files that publish a release's public page: index.html (downloads link to
- * the files beside it) and a snapshot of its public use cases and
+ * the files beside it), the agent skill (SKILL.md) and a snapshot of its public use cases and
  * requirements, so later edits never rewrite the published version.
  */
 export async function releasePageFiles(
@@ -267,8 +269,8 @@ export async function releasePageFiles(
 ): Promise<Record<string, string>> {
   const requirements = given ?? await releaseRequirements(project, release.version);
   const examples = givenExamples ?? await liveExamples(project, graph);
-  const html = renderOntologyPage(await pageInput(project, release.version, config.publicUrl, { relativeDownloads: true, release, graph, requirements, examples }));
-  return { 'index.html': html, [REQUIREMENTS_SNAPSHOT]: snapshotFile(requirements), ...exampleFiles(examples, graph.ontologyIRI) };
+  const input = await pageInput(project, release.version, config.publicUrl, { relativeDownloads: true, release, graph, requirements, examples });
+  return { 'index.html': renderOntologyPage(input), [SKILL_FILE]: renderAgentSkill(input), [REQUIREMENTS_SNAPSHOT]: snapshotFile(requirements), ...exampleFiles(examples, graph.ontologyIRI) };
 }
 
 /** The public use cases and requirements to freeze into a release published now. */
@@ -324,7 +326,7 @@ export async function refreshReleasePages(): Promise<boolean> {
     const releases = (await publishedReleases(project.id)).filter((r) => versions.has(r.version));
     const pending: typeof releases = [];
     for (const r of releases)
-      if (state[project.slug] !== PAGE_GENERATOR || (await readSnapshot(project, r.version)).state === 'absent' || (await ontologyStore.readReleaseFile(project, r.version, 'index.html')) === undefined)
+      if (state[project.slug] !== PAGE_GENERATOR || (await readSnapshot(project, r.version)).state === 'absent' || (await ontologyStore.readReleaseFile(project, r.version, 'index.html')) === undefined || (await ontologyStore.readReleaseFile(project, r.version, SKILL_FILE)) === undefined)
         pending.push(r);
     if (!pending.length) {
       state[project.slug] = PAGE_GENERATOR;
@@ -636,6 +638,27 @@ export function publicRouter(): Router {
       res.set('Access-Control-Allow-Origin', '*').set('Cache-Control', 'no-cache');
       res.set('Content-Disposition', `attachment; filename="${name.split('/').pop()}"`);
       res.type(name.endsWith('.json') ? 'application/json' : name.endsWith('.rq') ? 'application/sparql-query' : 'text/turtle').send(files[name]);
+    } catch (err) {
+      next(err);
+    }
+  });
+  // The agent skill for a version: generated from the same public input as its page, so it says no more than the page does.
+  r.get(`${PUBLIC_BASE}/:slug/:version/${SKILL_FILE}`, async (req, res, next) => {
+    try {
+      const project = await findProject(String(req.params.slug));
+      if (!project) throw new HttpError(404, 'Not found');
+      const requested = String(req.params.version);
+      const version = requested === 'latest' ? await latestVersion(project) ?? 'draft' : requested === 'working' ? 'draft' : requested;
+      if (version !== 'draft' && !(await ontologyStore.versions(project)).includes(version)) throw new HttpError(404, 'Not found');
+      res.set('Access-Control-Allow-Origin', '*');
+      if (await isHeld(project, version)) return held(res, project, version, 'turtle');
+      const graph = await readOntology(project, version, undefined);
+      const input = await pageInput(project, version, origin(req), { graph });
+      // It quotes use cases, like the page: revalidated every time, so a withdrawn one doesn't outlive withdrawal in a cache.
+      res.set('Cache-Control', 'no-cache');
+      res.set('Link', `<${input.pageUrl}>; rel="describedby"`);
+      res.set('Content-Disposition', `inline; filename="${SKILL_FILE}"`);
+      res.type('text/markdown; charset=utf-8').send(renderAgentSkill(input));
     } catch (err) {
       next(err);
     }

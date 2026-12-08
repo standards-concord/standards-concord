@@ -53,8 +53,8 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.52.4',
-    date: '2026-11-13',
+    version: '0.54.1',
+    date: '2026-12-08',
     title: 'Up-to-date descriptions of the demo’s people',
     changes: [{
       id: 'demo-wording-refresh',
@@ -63,6 +63,42 @@ export const APP_RELEASES: AppRelease[] = [
       detail: 'The simulated working group’s profiles and the demo standard’s description now follow the latest wording, also on servers that were set up before it changed.',
       roles: [],
       to: '/welcome',
+    }],
+  },
+  {
+    version: '0.54.0',
+    date: '2026-12-01',
+    title: 'Say where AI drafted the edits, and what only you can say about your data',
+    changes: [{
+      id: 'ai-drafting-disclosure',
+      type: 'feat',
+      title: 'Say where AI drafted the edits',
+      detail: 'A change request whose edits were drafted by AI says so, and once merged says whether someone other than its author approved them themselves (not through autopilot). Each published version says how many of its changes were drafted with AI, in Concord and on its public page.',
+      roles: ['steward', 'contributor', 'member'],
+      to: '{o}/changes',
+      ask: 'Did the note on AI-drafted edits help you decide how closely to check them?',
+    }, {
+      id: 'dataset-metadata-advice',
+      type: 'feat',
+      title: 'Validate data asks for a dataset’s licence, publisher and source',
+      detail: 'When the data describes a dataset, Validate data now says whether it gives its licence, publisher, contact point, how current it is and where it came from, with the property to add. No tool can work these out from the data. It is advice, so it never changes whether the data conforms; the validation API and agents get it too.',
+      roles: ['contributor', 'member', 'agent'],
+      to: '{o}/validate',
+      ask: 'Was the advice about licence, publisher and source useful, or did it get in the way?',
+    }],
+  },
+  {
+    version: '0.53.0',
+    date: '2026-11-30',
+    title: 'An agent skill for every version',
+    changes: [{
+      id: 'agent-skill-per-version',
+      type: 'feat',
+      title: 'Give a coding agent the standard as a skill',
+      detail: 'Every version\'s public page now has Use with AI agents on its Download and cite tab: a SKILL.md generated from that version, with its terms, an example, how to check data against it, the questions conforming data should answer, and rules such as never inventing terms. Each release also stores it beside its page.',
+      roles: ['agent', 'member'],
+      to: '/def/volunteering#tab-download',
+      ask: 'Did the agent skill help an agent produce data that passed the check, and was anything in it missing or confusing?',
     }],
   },
   {

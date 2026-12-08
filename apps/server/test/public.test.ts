@@ -567,6 +567,30 @@ describe('re-review fixes', () => {
     expect((await getDoc<{ state: Record<string, string> }>('kv', 'public-pages'))?.state.volunteering).toBe(PAGE_GENERATOR);
   });
 
+  // Releases published before agent skills existed get one at start-up, and a release missing its skill gets it
+  // back even when the renderer record says the pages are current (so another renderer bump can't skip it).
+  it('writes the agent skill into releases that were published without one', async () => {
+    await refreshReleasePages();
+    const original = await getReleaseFile('SKILL.md');
+    try {
+      await setReleaseFile('SKILL.md', null);
+      expect(await getReleaseFile('SKILL.md')).toBeUndefined();
+      expect((await getDoc<{ state: Record<string, string> }>('kv', 'public-pages'))?.state.volunteering).toBe(PAGE_GENERATOR);
+      expect(await refreshReleasePages()).toBe(true);
+      const skill = (await getReleaseFile('SKILL.md'))!;
+      expect(skill).toMatch(/^---\nname: volunteering-data\n/);
+      expect(skill).toContain('version 1.0.0');
+      expect((await getReleaseFile('index.html'))!).toContain('href="SKILL.md"');
+      // Once it's there, a refresh commits nothing.
+      const project = (await findProject('volunteering'))!;
+      const head = await ontologyStore.head(project);
+      expect(await refreshReleasePages()).toBe(true);
+      expect(await ontologyStore.head(project)).toBe(head);
+    } finally {
+      if (original !== undefined) await setReleaseFile('SKILL.md', original);
+    }
+  });
+
   it('regenerates release pages from trusted state, keeps unreadable snapshots, and backfills missing ones', async () => {
     const project = (await findProject('volunteering'))!;
     // Pages and snapshots as committed (git is where they are read from).
@@ -971,7 +995,7 @@ describe('versions published before approval existed', () => {
   it('holds every version an ontology had, page and downloads alike, until a steward approves exactly what it publishes', async () => {
     const project = await legacy();
     expect((await holdOf(project))?.versions).toEqual(['draft', ...await ontologyStore.versions(project)]);
-    for (const url of ['/def/volunteering', '/def/volunteering/draft', '/def/volunteering/draft.ttl', '/def/volunteering/1.0.0.jsonld', '/def/volunteering/draft.js', '/def/volunteering/1.0.0.tgz']) {
+    for (const url of ['/def/volunteering', '/def/volunteering/draft', '/def/volunteering/draft.ttl', '/def/volunteering/1.0.0.jsonld', '/def/volunteering/draft.js', '/def/volunteering/1.0.0.tgz', '/def/volunteering/draft/SKILL.md', '/def/volunteering/1.0.0/SKILL.md']) {
       const res = await request(app).get(url);
       expect(res.status, url).toBe(503);
       expect(res.text, url).not.toContain('Legacy Hold Person');

@@ -41,7 +41,7 @@ it.each(['human', 'autopilot'] as const)('records %s sign-offs at merge and keep
   expect(approved.status).toBe('approved');
   expect(approved.governance.approvedBy).toEqual([reviewer.id]);
   expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
-  const record = [{ userId: reviewer.id, name: reviewer.name }];
+  const record = [{ userId: reviewer.id, name: reviewer.name, ...(mode === 'autopilot' ? { autopilot: true } : {}) }];
   const merged = await detail(await getCR(cr.id));
   expect(merged.approvedAs?.approvers).toEqual(record);
   if (mode === 'autopilot') {
