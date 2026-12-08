@@ -53,6 +53,19 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.54.1',
+    date: '2026-12-08',
+    title: 'Up-to-date descriptions of the demo’s people',
+    changes: [{
+      id: 'demo-wording-refresh',
+      type: 'fix',
+      title: 'Up-to-date descriptions of the demo’s people',
+      detail: 'The simulated working group’s profiles and the demo standard’s description now follow the latest wording, also on servers that were set up before it changed.',
+      roles: [],
+      to: '/welcome',
+    }],
+  },
+  {
     version: '0.54.0',
     date: '2026-12-01',
     title: 'Say where AI drafted the edits, and what only you can say about your data',
