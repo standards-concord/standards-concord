@@ -123,9 +123,8 @@ export async function createProject(
 }
 
 async function uniqueSlug(base: string) {
-  // "fed" is taken by federation releases (/def/fed/...), and "alpha" by Concord's own tester vocabulary
-  // (https://w3id.org/concord/alpha#), which shares the default IRI base.
-  const taken = new Set(['fed', 'alpha', ...(await list<OntologyProject>('ontologies')).map((o) => o.slug)]);
+  // "fed" is taken by federation releases (/def/fed/...).
+  const taken = new Set(['fed', ...(await list<OntologyProject>('ontologies')).map((o) => o.slug)]);
   let s = base;
   for (let i = 2; taken.has(s); i++) s = `${base}-${i}`;
   return s;
