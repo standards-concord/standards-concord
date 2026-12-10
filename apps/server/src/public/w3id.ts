@@ -10,7 +10,15 @@ export const PUBLIC_BASE = '/def';
  * negotiation still works through them. Only w3id.org is generated for now;
  * it is the service Concord mints IRIs under by default.
  */
-export function persistentIdRules(project: Pick<OntologyProject, 'ontologyIRI' | 'slug'>, base: string) {
+/**
+ * Concord's own w3id.org directory (docs/w3id/concord/): one rule there sends https://w3id.org/concord/<slug> and
+ * its versions to standards-concord.vercel.app/def/<slug>, so those IRIs need no rules of their own.
+ */
+export const SHARED_W3ID_BASE = 'https://w3id.org/concord';
+export const SHARED_W3ID_TARGET = 'https://standards-concord.vercel.app';
+
+export function persistentIdRules(project: Pick<OntologyProject, 'ontologyIRI' | 'slug'>, base: string): { service: string; file: string; rules: string; shared?: boolean } | undefined {
+  if (project.ontologyIRI === `${SHARED_W3ID_BASE}/${project.slug}`) return { service: 'w3id.org/concord', file: 'concord/.htaccess', rules: '', shared: true };
   let url: URL;
   try {
     url = new URL(project.ontologyIRI);

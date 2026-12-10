@@ -32,6 +32,16 @@ function ontologyStoreKind(value: string | undefined, postgres: boolean): 'git' 
   return postgres ? 'db' : 'git';
 }
 
+/** ONTOLOGY_IRI_BASE: an absolute http(s) IRI without a trailing slash; unset or empty means Concord's w3id.org directory. */
+export function ontologyIriBase(value: string | undefined): string {
+  const v = value?.trim().replace(/\/+$/, '');
+  if (!v) return 'https://w3id.org/concord';
+  let url: URL | undefined;
+  try { url = new URL(v); } catch { /* reported below */ }
+  if (!url || !/^https?:$/.test(url.protocol) || /[?#]/.test(v)) throw new Error(`ONTOLOGY_IRI_BASE must be an absolute http(s) IRI with no query or fragment, not ${v}`);
+  return v;
+}
+
 /** All configuration comes from the environment so the same build runs locally and deployed. */
 export const config = {
   port: Number(process.env.PORT ?? 8787),
@@ -56,7 +66,7 @@ export const config = {
    * gives one. The default, https://w3id.org/concord, is a w3id.org directory that redirects every <slug> to its page
    * on standards-concord.vercel.app (docs/w3id/concord/.htaccess); another deployment sets its own.
    */
-  ontologyIriBase: (process.env.ONTOLOGY_IRI_BASE ?? 'https://w3id.org/concord').replace(/\/+$/, ''),
+  ontologyIriBase: ontologyIriBase(process.env.ONTOLOGY_IRI_BASE),
   repoRoot,
   webDist: path.join(repoRoot, 'apps/web/dist'),
   sessionSecret: process.env.SESSION_SECRET ?? 'dev-only-secret-change-me',

@@ -6,6 +6,7 @@ import { openDb } from '../src/db.js';
 import { seedDemo } from '../src/services/simulation.js';
 import { findProject, getProject, setRoles } from '../src/services/ontologies.js';
 import { ontologyStore } from '../src/services/ontologyStore.js';
+import { ontologyIriBase } from '../src/config.js';
 
 const app = createApp();
 beforeAll(async () => { await openDb(); await seedDemo(); });
@@ -96,6 +97,10 @@ it('gives a new ontology an IRI under w3id.org/concord unless its owner chooses 
   expect(page.status).toBe(200);
   expect(page.text).toContain(`<https://w3id.org/concord/${o.slug}>`);
   expect(page.text).not.toContain('w3id.org/odi');
+  // The shared w3id.org/concord directory covers it, so the page offers no per-ontology redirect to add.
+  const html = await request(app).get(`/def/${o.slug}`).set('Accept', 'text/html');
+  expect(html.text).toContain('redirects every ontology made with Concord to its page on standards-concord.vercel.app');
+  expect(html.text).not.toContain('Redirect rules');
 
   const owner = request.agent(app);
   await owner.post('/api/auth/demo').send({ name: `Own namespace ${Math.random()}`, role: 'steward' });
@@ -111,4 +116,14 @@ it('never gives an ontology the slug alpha, which Concord’s tester vocabulary 
   expect(made.status).toBe(201);
   expect(made.body.slug).not.toBe('alpha');
   expect(made.body.ontologyIRI).not.toBe('https://w3id.org/concord/alpha');
+});
+
+it('reads ONTOLOGY_IRI_BASE as an absolute http(s) IRI, with Concord’s w3id.org directory when unset or empty', () => {
+  expect(ontologyIriBase(undefined)).toBe('https://w3id.org/concord');
+  // An empty value used to give relative IRIs such as /my-ontology.
+  expect(ontologyIriBase('')).toBe('https://w3id.org/concord');
+  expect(ontologyIriBase('  ')).toBe('https://w3id.org/concord');
+  expect(ontologyIriBase('https://standards.example.org/def/')).toBe('https://standards.example.org/def');
+  for (const bad of ['standards.example.org/def', '/def', 'urn:x', 'ftp://example.org/def', 'https://example.org/def?x=1', 'https://example.org/def#'])
+    expect(() => ontologyIriBase(bad), bad).toThrow(/ONTOLOGY_IRI_BASE/);
 });

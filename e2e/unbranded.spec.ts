@@ -119,6 +119,10 @@ test.describe('no ODI branding', () => {
     await page.goto(`/def/${slug}`);
     await expect(page.getByText(iri, { exact: true }).first()).toBeVisible();
     expect(await page.locator('body').innerText()).not.toContain('w3id.org/odi');
+    // Concord's shared w3id.org/concord redirect covers it: no per-ontology rules to add.
+    await page.goto(`/def/${slug}#tab-download`);
+    await expect(page.getByText(/redirects every ontology made with Concord to its page on standards-concord\.vercel\.app/)).toBeVisible();
+    await expect(page.getByText('Redirect rules')).toHaveCount(0);
   });
 
   test('a signed-out visitor cannot start an ontology, so mints no IRI', async ({ page, request }) => {
