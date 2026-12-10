@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Invite, InviteInput, InviteLookup, InviteState, Role, User } from '@concord/shared';
+import { roleWord } from '@concord/shared';
 import { addDays, clock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, list, put, transaction } from '../db.js';
@@ -103,7 +104,7 @@ export async function acceptInvite(secret: string, actor: User) {
       doc.usedBy.push({ userId: actor.id, at: clock.iso() });
       await put('invites', doc, doc.ontologyId);
       await logActivity({ ontologyId: doc.ontologyId, actorId: actor.id, type: 'member.joined',
-        message: `joined as ${doc.roles.join(', ')}, invited by ${await creatorName(doc)}`, link: `/o/${doc.ontologyId}/governance#roles` });
+        message: `joined as ${doc.roles.map(roleWord).join(', ')}, invited by ${await creatorName(doc)}`, link: `/o/${doc.ontologyId}/governance#roles` });
     }
     return { ontologyId: doc.ontologyId };
   });

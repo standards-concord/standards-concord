@@ -10,7 +10,7 @@ import type {
   Role,
   Vote,
 } from '@concord/shared';
-import { canCastVote } from '@concord/shared';
+import { canCastVote, roleWord } from '@concord/shared';
 import { addDays } from '../clock.js';
 
 /* ------------------------------------------------------------------------ */
@@ -176,7 +176,7 @@ export interface EvalInput {
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
-const roleList = (roles: Role[]) => roles.join(', ');
+const roleList = (roles: Role[]) => roles.map(roleWord).join(', ');
 
 /** Effective rule after applying the oversight powers setting. */
 export function effectiveRule(policy: GovernancePolicy, level: ChangeLevel, kind: 'change' | 'release'): ApprovalRule {

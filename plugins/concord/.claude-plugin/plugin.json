@@ -1,8 +1,8 @@
 {
   "name": "concord",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read, query and check data against Concord's open data ontologies (OWL, LinkML), and report what's missing. Sign in with your Concord account on first use.",
-  "author": { "name": "Concord (Open Data Institute)" },
+  "author": { "name": "Concord" },
   "homepage": "https://standards-concord.vercel.app/connect",
   "repository": "https://github.com/standards-concord/standards-concord",
   "keywords": ["ontology", "owl", "linkml", "standards", "open-data", "mcp"]

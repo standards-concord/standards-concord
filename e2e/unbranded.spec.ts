@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect, demoOntology, expectNoCrash, settle, signIn, signInAsPersona } from './fixtures';
+import { test, expect, demoOntology, expectNoCrash, settle, signIn, signInAsPersona, uniq } from './fixtures';
 
 /**
  * Concord carries no ODI branding: no ODI logo, no "ODI" look, no "from the Open Data Institute" line,
@@ -33,7 +33,9 @@ test.describe('no ODI branding', () => {
       await expectUnbranded(page, `/login?look=${id}`);
       expect(await look(page)).toBe(id);
     }
-    for (const path of ['/welcome', '/alpha', '/feedback', '/appearance']) await expectUnbranded(page, path);
+    // The rest in the default look (a ?look= is remembered, so go back to it first).
+    for (const path of ['/welcome?look=concord', '/alpha', '/feedback', '/appearance']) await expectUnbranded(page, path);
+    expect(await look(page)).toBe('concord');
   });
 
   test('the oversight member sees no ODI name, and their role is called Oversight', async ({ page, request }) => {
@@ -52,15 +54,42 @@ test.describe('no ODI branding', () => {
   test('a contributor, who cannot change the policy, sees no ODI name either', async ({ page, request }) => {
     const demo = await demoOntology(request);
     await signInAsPersona(page, 'Aisha Rahman');
-    for (const path of ['/', `/o/${demo.id}`, `/o/${demo.id}/governance`, `/o/${demo.id}/use-cases`]) await expectUnbranded(page, path);
+    for (const path of ['/', `/o/${demo.id}`, `/o/${demo.id}/use-cases`, `/o/${demo.id}/governance`]) await expectUnbranded(page, path);
+    // Still on Governance: the policy reads in plain words, and a contributor has no way to edit it.
+    await expect(page.getByRole('button', { name: /Ownership, oversight and automation/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Edit policy' })).toHaveCount(0);
   });
 
-  test('a new ontology can start from the Independent oversight template', async ({ page }) => {
-    await signIn(page, { name: 'Template tester' });
-    const templates = (await (await page.request.get('/api/governance/templates')).json()) as { templateId: string; name: string; description: string }[];
-    expect(templates.map((t) => `${t.name} ${t.description}`).join(' ')).not.toMatch(NAMES_THE_ODI);
-    expect(templates.find((t) => t.templateId === 'odi-stewarded')?.name).toBe('Independent oversight');
+  test('an ontology started from the Independent oversight template names no ODI anywhere in its policy', async ({ page }) => {
+    // A flow that sets governance makes its own ontology rather than edit the shared demo one.
+    await signIn(page, { name: `Oversight owner ${uniq()}` });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'New ontology' }).click();
+    const d = page.getByRole('dialog', { name: 'New ontology' });
+    const id = uniq();
+    const title = `Oversight register ${id}`;
+    await d.getByLabel('Title').fill(title);
+    await d.getByLabel('Prefix').fill(`ov${id}`.replace(/[^a-z0-9]/g, '').slice(0, 12));
+    await d.getByLabel('Description').fill('Who oversees which data standard.');
+    const policy = d.getByLabel('Governance policy');
+    await policy.selectOption({ label: 'Independent oversight' });
+    expect((await policy.locator('option').allTextContents()).join(' | ')).not.toMatch(NAMES_THE_ODI);
+    await expect(d.getByText(/^For standards an independent body oversees\./)).toBeVisible();
+    await d.getByRole('button', { name: 'Create ontology' }).click();
+    await expect(page).toHaveURL(/\/o\/[^/]+$/);
+    const ontologyPath = new URL(page.url()).pathname;
+    await expectUnbranded(page, ontologyPath);
+    await expect(page.getByText(/Decisions follow the Independent oversight policy/)).toBeVisible();
+
+    // As its owner, open every part of the policy, the editor included, and read it all.
+    await page.goto(`${ontologyPath}/governance`);
+    await settle(page);
+    await page.getByRole('button', { name: /Ownership, oversight and automation/ }).click();
+    await expect(page.getByText('Oversight powers', { exact: true })).toBeVisible();
+    expect(await page.locator('main').innerText()).not.toMatch(NAMES_THE_ODI);
+    await page.getByRole('button', { name: 'Edit policy' }).click();
+    await expect(page.getByRole('combobox', { name: 'Oversight powers' })).toHaveValue('final-say');
+    expect(await page.locator('main').innerText()).not.toMatch(NAMES_THE_ODI);
   });
 
   test('someone who saved the old ODI look gets the Concord look, before paint and in the app', async ({ page }) => {
@@ -81,9 +110,50 @@ test.describe('no ODI branding', () => {
     await expect(group.getByRole('radio', { name: /ODI/ })).toHaveCount(0);
   });
 
-  test('an old ?look=odi link opens the Concord look', async ({ page }) => {
+  test('an old ?look=odi link opens the Concord look, even over another saved look', async ({ page }) => {
+    // Seeded with another look, so an unrecognised ?look=odi (which keeps the saved look) can't pass by accident.
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem('seeded')) {
+        localStorage.setItem('concord-look', 'civic');
+        sessionStorage.setItem('seeded', '1');
+      }
+    });
+    await page.goto('/login');
+    expect(await look(page)).toBe('civic');
     await page.goto('/login?look=odi');
     expect(await look(page)).toBe('concord');
+    expect(await page.evaluate(() => localStorage.getItem('concord-look'))).toBe('concord');
+    await page.goto('/login');
+    expect(await look(page)).toBe('concord');
+  });
+
+  test('a saved odi look wins over an interim one, before paint and in the app', async ({ page }) => {
+    // Without the rename, the boot script would skip the unknown "odi" and take the interim key's workbench.
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem('seeded')) {
+        localStorage.setItem('concord-look', 'odi');
+        localStorage.setItem('concord-look-2', 'workbench');
+        sessionStorage.setItem('seeded', '1');
+      }
+      new MutationObserver((_, obs) => {
+        if (document.documentElement.dataset.look) {
+          (window as unknown as { bootLook?: string }).bootLook = document.documentElement.dataset.look;
+          obs.disconnect();
+        }
+      }).observe(document, { attributes: true, subtree: true, attributeFilter: ['data-look'] });
+    });
+    await page.goto('/login');
+    expect(await page.evaluate(() => (window as unknown as { bootLook?: string }).bootLook)).toBe('concord');
+    expect(await look(page)).toBe('concord');
+  });
+
+  test('a saved odi look still opens the Concord look when storage refuses writes', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('concord-look', 'odi');
+      Storage.prototype.setItem = () => {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      };
+    });
     await page.goto('/login');
     expect(await look(page)).toBe('concord');
   });

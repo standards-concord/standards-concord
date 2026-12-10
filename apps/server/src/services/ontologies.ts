@@ -14,6 +14,7 @@ import type {
   UseCase,
   User,
 } from '@concord/shared';
+import { roleWord } from '@concord/shared';
 import { clock } from '../clock.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
@@ -57,7 +58,7 @@ export async function requireRole(ontologyId: string, user: User | undefined, ro
   if (!user) throw new HttpError(401, 'Sign in first');
   if (user.isPlatformAdmin) return;
   const have = await rolesFor(ontologyId, user.id);
-  if (!have.some((r) => roles.includes(r))) throw new HttpError(403, `Only ${roles.join(' / ')} can ${action}`);
+  if (!have.some((r) => roles.includes(r))) throw new HttpError(403, `Only ${roles.map(roleWord).join(' / ')} can ${action}`);
 }
 
 export async function createProject(
@@ -131,6 +132,41 @@ async function uniqueSlug(base: string) {
 export async function updateProject(p: OntologyProject): Promise<OntologyProject> {
   p.updatedAt = clock.iso();
   return await put('ontologies', p);
+}
+
+/**
+ * The independent-oversight template was called "ODI stewarded" (with an ODI-worded description) until 0.55.0, and
+ * each ontology keeps a copy of its policy, so ontologies that picked it earlier still showed the old wording. This
+ * gives them the template's current name and description; a policy someone customised keeps its own rules and gets
+ * "Independent oversight (customised)". Returns how many changed.
+ */
+export const RETIRED_TEMPLATE_WORDING = {
+  name: 'ODI stewarded',
+  description: 'For standards the ODI stewards. The community works as in steward-led, and ODI oversight can veto any change and must approve major changes, releases and ownership transfers.',
+} as const;
+
+export async function retireTemplateWording(): Promise<number> {
+  const current = template('odi-stewarded');
+  const reworded = (g: GovernancePolicy): Pick<GovernancePolicy, 'name' | 'description'> | undefined => {
+    if (g.templateId !== 'odi-stewarded' && g.templateId !== 'custom') return undefined;
+    const name = g.name.startsWith(RETIRED_TEMPLATE_WORDING.name) ? current.name + g.name.slice(RETIRED_TEMPLATE_WORDING.name.length) : g.name;
+    const description = g.description === RETIRED_TEMPLATE_WORDING.description ? current.description : g.description;
+    return name === g.name && description === g.description ? undefined : { name, description };
+  };
+  let changed = 0;
+  for (const o of await list<OntologyProject>('ontologies')) {
+    if (!o.governance || !reworded(o.governance)) continue;
+    // Re-read in the write's own transaction, so a policy edited meanwhile isn't undone. Not a user edit: updatedAt stays.
+    const done = await transaction(async () => {
+      const fresh = await get<OntologyProject>('ontologies', o.id);
+      const next = fresh?.governance && reworded(fresh.governance);
+      if (!fresh || !next) return false;
+      await put('ontologies', { ...fresh, governance: { ...fresh.governance, ...next } });
+      return true;
+    });
+    if (done) changed++;
+  }
+  return changed;
 }
 
 /**

@@ -135,6 +135,12 @@ export const ROLE_INFO: Record<Role, { label: string; description: string }> = {
   odi: { label: 'Oversight', description: 'Independent oversight of the standard; powers depend on the governance policy.' },
 };
 
+/**
+ * A role as server messages name it: its id, except the oversight role, whose id (`odi`) is historical and
+ * never shown. "Approvals: 0/2 from steward, oversight", "Only owner / oversight can ...".
+ */
+export const roleWord = (role: Role): string => (role === 'odi' ? 'oversight' : role);
+
 export interface Membership {
   ontologyId: string;
   userId: string;
