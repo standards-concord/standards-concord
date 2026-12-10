@@ -57,7 +57,10 @@ if (arg === '--check') {
       // A host isn't an owner. (When the org and repo share a name, "github.com/<org>" itself
       // looks like "<owner>/<name>".)
       const isHost = /(^|[^\w])(github\.com|ghcr\.io)$/.test(m[1]);
-      if (m[1].toLowerCase() !== oldOwner.toLowerCase() && !isHost) stale.push(`${f}: ${m[0]}`);
+      // Nor is the w3id.org directory named after the repo (https://w3id.org/<name>/, kept in docs/w3id/<name>/
+      // and registered as ids/<name>/ in perma-id/w3id.org).
+      const isW3id = /(^|[^\w])w3id\.org$/.test(m[1]) || /^(w3id|ids)$/.test(m[1]);
+      if (m[1].toLowerCase() !== oldOwner.toLowerCase() && !isHost && !isW3id) stale.push(`${f}: ${m[0]}`);
     }
     for (const m of text.matchAll(registryName)) if (m[1] !== oldOwner) stale.push(`${f}: ${m[0]}`);
   }
