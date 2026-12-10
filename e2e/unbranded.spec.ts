@@ -9,7 +9,7 @@ import { test, expect, demoOntology, expectNoCrash, settle, signIn, signInAsPers
  * mark in the masthead; the footer, the walkthrough and the feedback page said Concord came from the ODI;
  * and the oversight role, its policy settings and a governance template were all named after the ODI.
  * The privacy page still says who runs this deployment and how to reach them, so it is left out here.
- * New ontologies' IRIs are under w3id.org/standards-concord rather than w3id.org/odi.
+ * New ontologies' IRIs are under w3id.org/concord rather than w3id.org/odi.
  */
 
 const LOOKS = ['concord', 'spec', 'civic', 'workbench', 'classic'] as const;
@@ -95,7 +95,7 @@ test.describe('no ODI branding', () => {
 
   // New ontologies used to be given https://w3id.org/odi/<slug>, a w3id.org directory that belongs to an unrelated
   // project: the ODI's name in every new IRI, and an address that never reached Concord.
-  test('a new ontology gets an IRI under w3id.org/standards-concord, shown on its overview and its public page', async ({ page }) => {
+  test('a new ontology gets an IRI under w3id.org/concord, shown on its overview and its public page', async ({ page }) => {
     await signIn(page, { name: `IRI owner ${uniq()}` });
     await page.goto('/');
     await page.getByRole('button', { name: 'New ontology' }).click();
@@ -108,7 +108,7 @@ test.describe('no ODI branding', () => {
     await expect(page).toHaveURL(/\/o\/[^/]+$/);
     await settle(page);
     await page.getByRole('button', { name: 'Ontology details' }).click();
-    const details = page.getByRole('definition').filter({ hasText: /^https:\/\/w3id\.org\/standards-concord\/allotment-plots-[a-z0-9-]+$/ });
+    const details = page.getByRole('definition').filter({ hasText: /^https:\/\/w3id\.org\/concord\/allotment-plots-[a-z0-9-]+$/ });
     await expect(details).toHaveCount(1);
     const iri = (await details.innerText()).trim();
     const slug = iri.split('/').pop()!;
@@ -119,7 +119,7 @@ test.describe('no ODI branding', () => {
     await page.goto(`/def/${slug}`);
     await expect(page.getByText(iri, { exact: true }).first()).toBeVisible();
     expect(await page.locator('body').innerText()).not.toContain('w3id.org/odi');
-    // Concord's shared w3id.org/standards-concord redirect covers it: no per-ontology rules to add.
+    // Concord's shared w3id.org/concord redirect covers it: no per-ontology rules to add.
     await page.goto(`/def/${slug}#tab-download`);
     await expect(page.getByText(/redirects every ontology made with Concord to its page on standards-concord\.vercel\.app/)).toBeVisible();
     await expect(page.getByText('Redirect rules')).toHaveCount(0);
