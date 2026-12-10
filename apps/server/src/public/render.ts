@@ -739,7 +739,7 @@ function codeSection(code: NonNullable<OntologyPageInput['code']>): string {
   return `
 <section class="block" id="sec-code">
   <h2>Use in JavaScript and TypeScript</h2>
-  <p>Every SHACL shape is also a class, generated with <a href="https://github.com/theodi/shacl-shape-converter-typescript" rel="noreferrer">the ODI SHACL converter</a> over <a href="https://github.com/rdfjs/wrapper" rel="noreferrer">@rdfjs/wrapper</a>. Its accessors read and write RDF in any RDF/JS dataset, such as an N3.js store.</p>
+  <p>Every SHACL shape is also a class, generated with <a href="https://github.com/theodi/shacl-shape-converter-typescript" rel="noreferrer">a SHACL-to-TypeScript converter</a> over <a href="https://github.com/rdfjs/wrapper" rel="noreferrer">@rdfjs/wrapper</a>. Its accessors read and write RDF in any RDF/JS dataset, such as an N3.js store.</p>
   <h3>In a browser, with no build step</h3>
   <pre class="code"><code>import { ${esc(code.datasetClass)} } from &quot;${esc(code.moduleUrl)}&quot;;
 

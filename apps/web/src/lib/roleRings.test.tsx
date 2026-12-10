@@ -4,7 +4,7 @@ import { listRoles, ringRoles } from './format';
 import { RoleRingLegend } from '../components/badges';
 
 describe('ringRoles', () => {
-  it('keeps only owner, steward and ODI oversight, most senior first', () => {
+  it('keeps only owner, steward and oversight, most senior first', () => {
     expect(ringRoles(['odi', 'editor', 'steward', 'member'])).toEqual(['steward', 'odi']);
     expect(ringRoles(['reviewer', 'member', 'contributor', 'agent'])).toEqual([]);
     expect(ringRoles(undefined)).toEqual([]);
@@ -21,7 +21,7 @@ describe('listRoles', () => {
     expect(listRoles([])).toBe('');
     expect(listRoles(['owner'])).toBe('Owner');
     expect(listRoles(['owner', 'steward'])).toBe('Owner and Steward');
-    expect(listRoles(['owner', 'steward', 'odi'])).toBe('Owner, Steward and ODI oversight');
+    expect(listRoles(['owner', 'steward', 'odi'])).toBe('Owner, Steward and Oversight');
   });
 });
 
@@ -32,6 +32,6 @@ describe('RoleRingLegend', () => {
 
   it('lists each ring colour on show once, in seniority order', () => {
     const html = renderToStaticMarkup(<RoleRingLegend roles={['odi', 'owner', 'odi']} />);
-    expect([...html.matchAll(/<\/span>([^<]+)<\/li>/g)].map((m) => m[1])).toEqual(['Owner', 'ODI oversight']);
+    expect([...html.matchAll(/<\/span>([^<]+)<\/li>/g)].map((m) => m[1])).toEqual(['Owner', 'Oversight']);
   });
 });

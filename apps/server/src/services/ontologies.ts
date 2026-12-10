@@ -134,7 +134,7 @@ export async function updateProject(p: OntologyProject): Promise<OntologyProject
 }
 
 /**
- * Hand ownership to another person, or open the vote or ODI approval the policy asks for. The check and every
+ * Hand ownership to another person, or open the vote or oversight approval the policy asks for. The check and every
  * update happen in one transaction, reading the project afresh: two transfers started at once by the same owner
  * could otherwise both pass the check and leave two owners in a single-owner project.
  */

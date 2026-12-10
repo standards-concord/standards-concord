@@ -159,7 +159,7 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
   // Whoever wrote the edits can't send them back or object to them; they edit or withdraw instead.
   const wroteEdits = isAuthor || !!cr.revisedBy?.includes(uid ?? '');
   const approverOk = cr.governance.rule.approverRoles.some((r) => myRoles.includes(r));
-  // Under final say the vote can open before the ODI approves, but cannot pass without it.
+  // Under final say the vote can open before oversight approves, but cannot pass without it.
   const odiNeeded = needsOdiApproval(ontology.governance, cr);
   // Reviews from an earlier round (before a resubmission or new edits) don't count, as on the server.
   const odiDone = odiNeeded && odiApproved(cr.reviews.filter((r) => !r.stale), ontology.members ?? [], '');
@@ -225,13 +225,13 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
           {!canVote && <p className="text-xs text-muted">Only {voterRoles.map(roleLabel).join(', ')} can vote on this.</p>}
           {odiNeeded && !odiDone && myRoles.includes('odi') && (
             <div className="space-y-1.5 border-t border-line pt-3" data-testid="odi-approval">
-              <p className="text-xs text-muted">This major change cannot pass the vote until the ODI approves it.</p>
+              <p className="text-xs text-muted">This major change cannot pass the vote until oversight approves it.</p>
               <Button variant="primary" icon={ShieldCheck} className="w-full" disabled={act.pending} onClick={() => void review('approve')}>
-                Approve for the ODI
+                Approve as oversight
               </Button>
             </div>
           )}
-          {odiNeeded && odiDone && <p className="text-xs text-muted">The ODI has approved this change.</p>}
+          {odiNeeded && odiDone && <p className="text-xs text-muted">Oversight has approved this change.</p>}
           {myVote && !myVoteOnEarlierEdits && <p className="text-xs text-muted">You voted “{myVote.choice}”. You can change your vote while it’s open.</p>}
           {myVote && myVoteOnEarlierEdits && (
             <p role="status" className="text-xs text-warn">You voted “no” on earlier edits. It still counts until you change it, so look at the new edits and vote again if your view has changed.</p>

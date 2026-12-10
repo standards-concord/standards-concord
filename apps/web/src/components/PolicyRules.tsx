@@ -12,8 +12,8 @@ const LEVELS: ChangeLevel[] = ['patch', 'minor', 'major'];
 /**
  * One plain-language line per rule, following how the server actually evaluates it
  * (services/governance.ts): lazy consensus skips sign-offs and the vote for patch and minor
- * levels unless someone objects, any ODI privilege adds an ODI veto, and "final say" means ODI
- * must approve major changes and releases.
+ * levels unless someone objects, any oversight power adds an oversight veto, and "final say" means
+ * oversight must approve major changes and releases.
  */
 export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', policy?: Pick<GovernancePolicy, 'odiPrivilege'>, kind: 'change' | 'release' = 'change'): string {
   // Mirrors the server's evaluate(): lazy consensus only waives sign-offs and the vote below major, and
@@ -27,7 +27,7 @@ export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', polic
   if (lazySkips) parts.push('accepted if nobody objects');
   if (r.vote) parts.push(`${lazySkips ? 'a vote only if someone objects' : 'a vote'} (${pct(r.vote.threshold)} in favour, ${pct(r.vote.quorum)} turnout)`);
   const odi = policy && policy.odiPrivilege !== 'none';
-  if (odi && policy.odiPrivilege === 'final-say' && level === 'major') parts.push('ODI oversight must approve');
+  if (odi && policy.odiPrivilege === 'final-say' && level === 'major') parts.push('Oversight must approve');
   const veto = [...r.vetoRoles, ...(odi && !r.vetoRoles.includes('odi') ? (['odi'] as Role[]) : [])];
   if (veto.length) parts.push(`${veto.map(roleLabel).join(' or ')} can block it`);
   if (r.autoMerge) parts.push(kind === 'release' ? 'published automatically' : 'merged automatically');
@@ -50,8 +50,8 @@ export function RuleList({ rules, policy, label, kind = 'change' }: { rules: Rec
 /** Rules that apply to every change and release, whatever its level. */
 export function alwaysRules(policy: GovernancePolicy): string[] {
   return [
-    policy.odiPrivilege === 'veto' && 'ODI oversight can veto any change or release',
-    policy.odiPrivilege === 'final-say' && 'ODI oversight can veto anything and must approve major changes and releases',
+    policy.odiPrivilege === 'veto' && 'Oversight can veto any change or release',
+    policy.odiPrivilege === 'final-say' && 'Oversight can veto anything and must approve major changes and releases',
     policy.requireValidation && 'changes that fail validation can never be approved',
   ].filter(Boolean) as string[];
 }

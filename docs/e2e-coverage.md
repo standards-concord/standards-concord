@@ -41,7 +41,8 @@ Unit and API tests (`pnpm test`, in `apps/server/test` and `apps/web/src/lib`) c
 | `/privacy` | Read the privacy policy signed out or in; reached from the sign-in card and the footer; deletion contact is a mail link | ✅ | privacy |
 | `/connect` | Pick an app (arrow keys), install links and commands, copy buttons; signed in: connected agents (each with its app's logo, or a generic mark for an unknown app; disconnect) and personal tokens (create, save, revoke); signed out: sign in and come back ; every app shows its own logo, same size, visible in light and dark mode | ✅ | connect, agents, oauth |
 | `/appearance` | Pick a visual style; works signed out | ✅ | looks |
-| App identity | Browser title is Concord, masthead home link is named Concord: home, footer identifies the ODI prototype; ODI logo appears only in the ODI look (default and civic checked) | ✅ | looks |
+| App identity | Browser title is Concord, masthead home link is named Concord: home, footer says Concord is an alpha prototype; Concord's mark is the only logo in every look (default and civic checked) | ✅ | looks |
+| No ODI branding | No page names the ODI or shows its logo (signed out in every look; as the oversight persona and as a contributor), the oversight role and template have plain names, a saved `odi` look or `?look=odi` link opens the Concord look; the privacy page still names who runs the deployment | ✅ | unbranded |
 | `/oauth/authorize` | Consent: sign in, allow, decline; refuses script and plain-http redirects, background approval, stale links | ✅ | oauth |
 | `/` (hub) | List ontologies, open one, activity feed links (system events get an avatar-sized icon), create an ontology with named required fields and missing-field hints; cards omit the bare prefix, which is shown with its namespace in Ontology details; the masthead on a phone | ✅ | account, governance-flow, public-page, alignment |
 | `/settings` (Profile) | Profile, ways to sign in (a demo sign-in reads "Demo account", without its internal id), WebID and pod folded away; Advanced features switch (off by default, saved per browser, shows Query under Explore; signed out has no switch); old `#agents`, `#tokens`, `#appearance` links redirect to /connect and /appearance | ✅ | account, app, connect, advanced |
@@ -117,9 +118,9 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Steward / owner (Priya, or a new creator) | Create ontology, edit and save the policy, add and remove members, change roles, merge, draft and publish releases, transfer ownership | | governance-flow, change-requests |
 | Voting member (Gareth, once given the role) | Vote, change a vote | Contributors can't vote | governance-flow |
 | Steward without ownership | Sees Governance and Manage members | Edit policy hidden; policy PUT is 403 | roles |
-| Invitation steward / owner | Create, list and revoke links; stewardship may be granted; ODI grants require ODI oversight or platform authority | Ownership and agent roles cannot be invited | invites; `apps/server/test/invites.test.ts` |
+| Invitation steward / owner | Create, list and revoke links; stewardship may be granted; oversight grants require oversight or platform authority | Ownership and agent roles cannot be invited | invites; `apps/server/test/invites.test.ts` |
 | Invitation contributor / signed-out visitor | Public invitation lookup; a real signed-in account can accept JSON requests; inactive retries succeed without changes only when every granted role is already held | Contributor cannot create/list/revoke; signed-out JSON acceptance is 401; simulated personas and agents are 403; form acceptance is 415; inactive links cannot restore removed roles | invites; `apps/server/test/invites.test.ts` |
-| ODI (Daniel) | Sees Governance in the nav | | ❌ no flow yet exercises ODI veto or final say through the UI (policy summary only, in ia); nav in roles |
+| Oversight (Daniel) | Sees Governance in the nav | | ❌ no flow yet exercises oversight veto or final say through the UI (policy summary only, in ia); nav in roles |
 | Code list contributor | Propose a list, codes, notation edits and deprecation; validate against the draft | Own approval leaves request in review; cannot merge | code-lists |
 | Code list owner | Approve and manually merge proposals on a fresh ontology | | code-lists |
 | Code list visitor (signed out) | Read public list hierarchy and code anchors | No proposal controls; Browse redirects to login | code-lists |
@@ -150,14 +151,14 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | A policy that asks for a vote: review, then members vote, change a vote, non-voters refused | ✅ | governance-flow |
 | Votes on a release | ❌ | Needs a release level whose rule votes; same pattern as the change vote |
 | An objection from a veto role rejects the change | ✅ | governance-flow |
-| Lazy consensus and ODI final say outcomes | ❌ | Policy text is checked (ia); outcomes are covered by API tests only |
+| Lazy consensus and oversight final say outcomes | ❌ | Policy text is checked (ia); outcomes are covered by API tests only |
 | Resubmit after "request changes" starts a new review round: earlier approvals and requests for changes stop counting (objections stand), reviewers are asked again; reviewers can approve from Needs work | ✅ | change-requests (API: `review-rounds.test.ts`, `governance.test.ts`) |
 | A veto, a request for changes or a lost approval after approval stops the merge; decisions wait while a merge is under way | ✅ | API only: `review-rounds.test.ts` (the race needs a paused merge, which a browser can't arrange) |
 | Decisions name the round they were made on; one made on an older version is refused | ✅ | API: `review-rounds.test.ts` (the page always sends the round on screen) |
 | Authors can't request changes to or object to their own edits | ✅ | API: `review-rounds.test.ts` |
 | A vote against stands when the edits change (the voter is told, and can change it); votes for are asked again | ✅ | governance-flow (API: `review-rounds.test.ts`, `governance.test.ts`) |
 | Ownership transfer (owner decides) | ✅ | governance-flow |
-| Ownership transfer by member vote or ODI approval | ❌ | |
+| Ownership transfer by member vote or oversight approval | ❌ | |
 | Simulated participants and clock | ✅ | alpha, ia, account |
 | Reset the simulation | ❌ | Deliberately untested in the shared run: it wipes every other spec's data |
 
@@ -168,7 +169,7 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Profile pictures: simulated members and demo testers show a bundled picture (members list, account menu, activity feed); initials when a picture fails to load | ✅ | avatars |
 | Sections opened before (change requests, releases, meetings, forks, use cases, apps, agent reports, the overview and the ontology itself) show their last list at once on coming back and refresh it in the background; the main lists (change requests, releases, forks, use cases, requirements documents, meetings) load in the background once the ontology is open, so first visits are instant too; nothing kept is shown to the next account after signing out | ✅ | instant-sections |
 | Offline reading: pages opened while signed in are saved on the device and show again after a reload with no connection, with an offline notice; the production build's service worker opens the app with no connection; signing out wipes the device's copy, and another account never sees it | ✅ | offline |
-| Role rings: owners, the steward and ODI oversight get a coloured ring on their avatar (Overview members, Governance members) with a key under the Overview avatars; role chips use the same colours; others get no ring; a contributor sees them but can't change roles; ring colours meet 3:1 and stay distinct in every look | ✅ | role-rings, looks, roleRings.test.tsx |
+| Role rings: owners, the steward and oversight get a coloured ring on their avatar (Overview members, Governance members) with a key under the Overview avatars; role chips use the same colours; others get no ring; a contributor sees them but can't change roles; ring colours meet 3:1 and stay distinct in every look | ✅ | role-rings, looks, roleRings.test.tsx |
 
 ## Open pull requests that bring their own specs
 
@@ -186,12 +187,12 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | #38 | Chat-to-query beside the SPARQL editor | query.spec.ts |
 | #39 | App versions, tester record in the pod, what's changed | tester-versions.spec.ts |
 | #51 | OWL 2 DL reasoning with sparq (no HermiT), in-browser re-check | reasoner.spec.ts |
-| #52 | Concord's logo (climbing two-halves plane) in every look's masthead, after the ODI logo in the ODI look; the plain plane as the tab icon | looks.spec.ts |
-| icons | Concord's plain plane as the tab icon in every look (ODI included) and as the MCP connector's icon (server info and MCP Registry listing); every icon file served; an agent that isn't signed in is refused | app-icon.spec.ts, looks.spec.ts |
+| #52 | Concord's logo (climbing two-halves plane) in every look's masthead; the plain plane as the tab icon | looks.spec.ts |
+| icons | Concord's plain plane as the tab icon in every look and as the MCP connector's icon (server info and MCP Registry listing); every icon file served; an agent that isn't signed in is refused | app-icon.spec.ts, looks.spec.ts |
 
 ## Known gaps, in priority order
 
-1. ODI veto and final say, and lazy consensus, through the UI.
+1. Oversight veto and final say, and lazy consensus, through the UI.
 2. Release votes, and ownership transfer by member vote.
 3. Admin feedback page with a real admin session (needs a test-only way to sign in as an admin).
 4. Google and GitHub sign-in round trips (need real OAuth apps; covered on the live site by hand).

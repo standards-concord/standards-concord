@@ -8,7 +8,7 @@ import { useSession } from '../lib/session';
 
 function rolesInWords(roles: Role[]) {
   const words = new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(roles.map((role) =>
-    role === 'member' ? 'member' : role === 'odi' ? 'ODI oversight member' : ROLE_INFO[role].label.toLowerCase()));
+    role === 'member' ? 'member' : role === 'odi' ? 'oversight member' : ROLE_INFO[role].label.toLowerCase()));
   return `${roles[0] === 'editor' || roles[0] === 'odi' ? 'an' : 'a'} ${words}`;
 }
 

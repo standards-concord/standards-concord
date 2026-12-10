@@ -8,31 +8,31 @@ import { test, expect, expectNoCrash, settle, signIn, demoOntology } from './fix
  * main pages cleanly, and that each look's colour pairs meet WCAG AA in light and dark.
  */
 
-const LOOKS = ['odi', 'spec', 'civic', 'workbench', 'classic'] as const;
+const LOOKS = ['concord', 'spec', 'civic', 'workbench', 'classic'] as const;
 
 const look = (page: Page) => page.evaluate(() => document.documentElement.dataset.look);
 
 test.describe('looks', () => {
-  test('Concord names the page, home link and footer, with the ODI logo only in its look', async ({ page }) => {
+  test('Concord names the page, home link and footer, with no other logo in any look', async ({ page }) => {
     // The page title, home link and footer used to carry inconsistent product names.
     await signIn(page, { name: 'Concord name tester' });
-    for (const id of ['odi', 'civic']) {
-      await page.goto(id === 'odi' ? '/' : '/?look=civic');
+    for (const id of ['concord', 'civic']) {
+      await page.goto(id === 'concord' ? '/' : '/?look=civic');
       await settle(page);
       expect(await look(page)).toBe(id);
       await expect(page).toHaveTitle('Concord');
       const home = page.getByRole('banner').getByRole('link', { name: 'Concord: home', exact: true });
       await expect(home).toBeVisible();
-      await expect(page.getByRole('contentinfo')).toContainText('Concord is an alpha prototype from the Open Data Institute (ODI).');
-      const logo = home.getByRole('img', { name: 'Open Data Institute', includeHidden: true });
-      if (id === 'odi') await expect(logo).toBeVisible();
-      else await expect(logo).toBeHidden();
+      await expect(page.getByRole('contentinfo')).toContainText('Concord is an alpha prototype.');
+      // Concord's plane is the only mark in the masthead (the default look used to put the ODI logo ahead of it).
+      await expect(home.locator('svg')).toHaveCount(1);
+      await expect(home.locator('svg[data-logo="concord"]')).toBeVisible();
     }
   });
 
-  test('the ODI look is the default, applied before the app renders', async ({ page }) => {
+  test('the Concord look is the default, applied before the app renders', async ({ page }) => {
     await page.goto('/login');
-    expect(await look(page)).toBe('odi');
+    expect(await look(page)).toBe('concord');
     const fonts = await page.evaluate(() => ({
       body: getComputedStyle(document.body).fontFamily,
       heading: getComputedStyle(document.querySelector('h1')!).fontFamily,
@@ -41,13 +41,10 @@ test.describe('looks', () => {
     expect(fonts.heading).toContain('Helvetica Neue');
   });
 
-  test('the ODI look carries the ODI logo; the other looks carry no ODI branding', async ({ page }) => {
+  test('the Concord look has square corners and no drop shadows', async ({ page }) => {
     await signIn(page, { name: 'Brand tester' });
-    await page.goto('/?look=odi');
+    await page.goto('/?look=concord');
     await settle(page);
-    const header = page.locator('.app-header');
-    await expect(header.getByRole('img', { name: 'Open Data Institute' })).toBeVisible();
-    // Square corners and no drop shadows, as the ODI brand asks.
     const card = await page.evaluate(() => {
       const probe = document.createElement('div');
       probe.className = 'rounded-xl shadow-lg';
@@ -59,11 +56,6 @@ test.describe('looks', () => {
     });
     expect(card.radius).toBe('0px');
     expect(card.shadow).not.toMatch(/rgba?\([^)]*\) \d+px \d+px [1-9]/);
-    for (const id of LOOKS.filter((l) => l !== 'odi')) {
-      await page.goto(`/?look=${id}`);
-      await settle(page);
-      await expect(header.getByRole('img', { name: 'Open Data Institute' }), id).toBeHidden();
-    }
   });
 
   test("Concord's own mark, the climbing two-halves plane, shows in every look and in the tab icon", async ({ page }) => {
@@ -98,13 +90,7 @@ test.describe('looks', () => {
         probe.remove();
         return same;
       }, [drawn.tile, drawn.accent] as const), `${id}: the tile takes the look's accent`).toBe(true);
-      if (id === 'odi') {
-        // The ODI look keeps the ODI logo, with Concord's mark after it.
-        const odi = await home.getByRole('img', { name: 'Open Data Institute' }).boundingBox();
-        const ours = await mark.boundingBox();
-        expect(odi!.x + odi!.width, 'ODI logo comes first').toBeLessThan(ours!.x);
-      }
-      // Every look, the ODI one included, has Concord's plain plane (no slipstream, which is
+      // Every look has Concord's plain plane (no slipstream, which is
       // noise at 16px) as its tab icon; app-icon.spec.ts checks the file itself.
       expect(new URL(await icon()).pathname, id).toBe('/favicon.svg');
     }
@@ -130,19 +116,19 @@ test.describe('looks', () => {
     const group = page.getByRole('radiogroup', { name: 'Visual style' });
     await expect(group).toBeVisible();
     await expect(group.getByRole('radio')).toHaveCount(LOOKS.length);
-    await expect(group.getByRole('radio', { name: /^ODI/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(group.getByRole('radio', { name: /^Concord/ })).toHaveAttribute('aria-checked', 'true');
 
     await group.getByRole('radio', { name: /Workbench/ }).click();
     expect(await look(page)).toBe('workbench');
     await expect(group.getByRole('radio', { name: /Workbench/ })).toHaveAttribute('aria-checked', 'true');
-    await expect(group.getByRole('radio', { name: /^ODI/ })).toHaveAttribute('aria-checked', 'false');
+    await expect(group.getByRole('radio', { name: /^Concord/ })).toHaveAttribute('aria-checked', 'false');
 
     // Arrow keys move the selection, as in any radio group.
     await page.keyboard.press('ArrowRight');
     expect(await look(page)).toBe('classic');
     await expect(group.getByRole('radio', { name: /Original/ })).toBeFocused();
     await page.keyboard.press('ArrowRight');
-    expect(await look(page)).toBe('odi');
+    expect(await look(page)).toBe('concord');
 
     await group.getByRole('radio', { name: /Civic grid/ }).click();
     await page.reload();
@@ -181,7 +167,7 @@ test.describe('looks', () => {
     });
   }
 
-  test('a look someone chose before the ODI default arrived is kept', async ({ page }) => {
+  test('a look someone chose before the current default arrived is kept', async ({ page }) => {
     await page.addInitScript(() => {
       if (!sessionStorage.getItem('seeded')) {
         localStorage.setItem('concord-look', 'civic');
@@ -338,14 +324,14 @@ test.describe('looks', () => {
             ['subtle', 'surface-2'],
             ['header-focus', 'header-bg', 3],
             ['focus', 'surface', 3],
-            // Avatar role rings (owner, steward, ODI oversight) against the page and cards.
+            // Avatar role rings (owner, steward, oversight) against the page and cards.
             ['role-owner', 'surface', 3],
             ['role-owner', 'bg', 3],
             ['role-steward', 'surface', 3],
             ['role-steward', 'bg', 3],
             ['role-odi', 'surface', 3],
             ['role-odi', 'bg', 3],
-            // The ODI oversight role chip.
+            // The oversight role chip.
             ['role-odi', 'role-odi-soft'],
           ];
           const probe = document.createElement('span');

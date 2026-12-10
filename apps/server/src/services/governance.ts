@@ -119,9 +119,9 @@ export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy
   },
   'odi-stewarded': {
     templateId: 'odi-stewarded',
-    name: 'ODI stewarded',
+    name: 'Independent oversight',
     description:
-      'For standards the ODI stewards. The community works as in steward-led, and ODI oversight can veto any change and must approve major changes, releases and ownership transfers.',
+      'For standards an independent body oversees. The community works as in steward-led, and oversight can veto any change and must approve major changes, releases and ownership transfers.',
     changes: {
       patch: rule({ approverRoles: ['steward', 'editor'], minApprovals: 1 }),
       minor: rule({ minApprovals: 2, reviewPeriodDays: 3, vetoRoles: ['owner', 'odi'] }),
@@ -178,7 +178,7 @@ export interface EvalInput {
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const roleList = (roles: Role[]) => roles.join(', ');
 
-/** Effective rule after applying the ODI privilege setting. */
+/** Effective rule after applying the oversight powers setting. */
 export function effectiveRule(policy: GovernancePolicy, level: ChangeLevel, kind: 'change' | 'release'): ApprovalRule {
   const base = structuredClone(kind === 'change' ? policy.changes[level] : policy.releases[level]);
   if (policy.odiPrivilege !== 'none' && !base.vetoRoles.includes('odi')) base.vetoRoles.push('odi');
@@ -340,7 +340,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     if (!voteState.thresholdMet) unmet.push(`Threshold: ${pct(r.vote!.threshold)} of yes/no votes must be yes.`);
     if (closed || everyoneVoted) {
       outcome = voteState.quorumMet && voteState.thresholdMet && (!odiFinalSay || odiApproved) ? 'approved' : 'rejected';
-      if (odiFinalSay && !odiApproved) unmet.push('ODI oversight must approve major changes.');
+      if (odiFinalSay && !odiApproved) unmet.push('Oversight must approve major changes.');
       next = outcome === 'approved' ? 'The vote passed.' : 'The vote did not pass.';
     } else {
       outcome = 'voting';
@@ -353,7 +353,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       unmet.push(
         `Approvals: ${approvals}/${requiredApprovals} from ${roleList(approverRoles)} (not the author or anyone who rewrote the edits).${requiredApprovals > policyApprovals && input.independentConfirmation ? ` ${input.independentConfirmation}` : ''}`,
       );
-    if (odiFinalSay && !odiApproved) unmet.push('ODI oversight must approve major changes.');
+    if (odiFinalSay && !odiApproved) unmet.push('Oversight must approve major changes.');
     const reviewDone = reviewPeriodOver && approvals >= requiredApprovals && (!odiFinalSay || odiApproved || voteNeeded);
     if (reviewDone) {
       if (voteNeeded) {

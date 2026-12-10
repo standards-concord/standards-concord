@@ -38,7 +38,7 @@ vi.mock('react-router', () => ({
 vi.mock('./ontologies', () => ({ useOntologies: () => ({}) }));
 vi.mock('./walkthrough', () => ({ useWalkthrough: () => ({}), testerRoleFor: () => ({}), showWalkthroughDock: () => false }));
 vi.mock('./hooks', () => ({ useAction: () => ({}), useTick: () => {} }));
-vi.mock('../components/badges', () => ({ Logo: 'span', OdiLogo: 'span' }));
+vi.mock('../components/badges', () => ({ Logo: 'span' }));
 vi.mock('../components/ui', () => ({ Avatar: 'span', Button: 'button', LinkButton: 'a', buttonClasses: () => '', cx: () => '' }));
 vi.mock('../components/WalkthroughDock', () => ({ WalkthroughDock: () => null }));
 vi.mock('../components/Disclosure', () => ({ Popover: 'span' }));

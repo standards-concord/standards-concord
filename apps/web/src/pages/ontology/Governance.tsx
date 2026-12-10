@@ -232,7 +232,7 @@ function Members() {
       <InlineError error={act.error || personas.error} />
       <Disclosure className="border-t border-line px-5 py-4" title="Transfer ownership">
         <p className="mb-3 text-xs text-muted">
-          Under this policy: {ontology.governance.ownership.transfer === 'owner-decides' ? 'the owner decides' : ontology.governance.ownership.transfer === 'member-vote' ? 'voting members decide by vote' : 'ODI must approve the transfer'}.
+          Under this policy: {ontology.governance.ownership.transfer === 'owner-decides' ? 'the owner decides' : ontology.governance.ownership.transfer === 'member-vote' ? 'voting members decide by vote' : 'oversight must approve the transfer'}.
         </p>
         <div className="flex flex-wrap gap-2">
           <Select aria-label="New owner" value={transferTo} onChange={(e) => setTransferTo(e.target.value)} className="w-auto min-w-56" disabled={!hasRole('owner')}>
@@ -258,7 +258,7 @@ function Members() {
 }
 
 const OWNERSHIP: Record<GovernancePolicy['ownership']['model'], string> = { single: 'Single owner', group: 'Group of owners' };
-const ODI: Record<GovernancePolicy['odiPrivilege'], string> = { none: 'no ODI privilege', veto: 'ODI can veto', 'final-say': 'ODI has the final say' };
+const OVERSIGHT: Record<GovernancePolicy['odiPrivilege'], string> = { none: 'no oversight powers', veto: 'oversight can veto', 'final-say': 'oversight has the final say' };
 
 function PolicySummary({ policy, preview }: { policy: GovernancePolicy; preview?: boolean }) {
   const always = alwaysRules(policy);
@@ -335,7 +335,7 @@ function RulesSection({
   );
 }
 
-const TRANSFER: Record<GovernancePolicy['ownership']['transfer'], string> = { 'owner-decides': 'The owner decides', 'member-vote': 'Voting members vote', 'odi-approval': 'ODI must approve' };
+const TRANSFER: Record<GovernancePolicy['ownership']['transfer'], string> = { 'owner-decides': 'The owner decides', 'member-vote': 'Voting members vote', 'odi-approval': 'Oversight must approve' };
 
 /**
  * Versions published before anyone approved what goes public, held until an
@@ -559,9 +559,9 @@ export function GovernanceTab() {
 
       <CollapsibleCard
         icon={Crown}
-        title="Ownership, ODI and automation"
-        subtitle="Who owns the ontology, what the ODI can do, and which steps run automatically."
-        summary={`${OWNERSHIP[policy.ownership.model]} · ${ODI[policy.odiPrivilege]} · ${automations} of 5 automations on`}
+        title="Ownership, oversight and automation"
+        subtitle="Who owns the ontology, what oversight can do, and which steps run automatically."
+        summary={`${OWNERSHIP[policy.ownership.model]} · ${OVERSIGHT[policy.odiPrivilege]} · ${automations} of 5 automations on`}
       >
         {!editing ? (
           <dl className="grid gap-x-6 gap-y-2 p-5 text-sm sm:grid-cols-[12rem_1fr]">
@@ -569,8 +569,8 @@ export function GovernanceTab() {
             <dd>{OWNERSHIP[policy.ownership.model]}</dd>
             <dt className="text-muted">Ownership transfer</dt>
             <dd>{TRANSFER[policy.ownership.transfer]}</dd>
-            <dt className="text-muted">ODI privilege</dt>
-            <dd>{ODI[policy.odiPrivilege].replace(/^./, (c) => c.toUpperCase())}</dd>
+            <dt className="text-muted">Oversight powers</dt>
+            <dd>{OVERSIGHT[policy.odiPrivilege].replace(/^./, (c) => c.toUpperCase())}</dd>
             <dt className="text-muted">Automation</dt>
             <dd>
               <ul className="space-y-0.5">
@@ -585,7 +585,7 @@ export function GovernanceTab() {
         ) : (
           <div className="grid md:grid-cols-2 md:divide-x divide-line">
             <div>
-              <h4 className="px-5 pt-4 text-sm font-semibold">Ownership and ODI</h4>
+              <h4 className="px-5 pt-4 text-sm font-semibold">Ownership and oversight</h4>
               <div className="space-y-4 p-5 text-sm">
                 <label className="block">
                   <span className="mb-1 block font-medium">Ownership model</span>
@@ -599,15 +599,15 @@ export function GovernanceTab() {
                   <Select value={policy.ownership.transfer} onChange={(e) => edit({ ownership: { ...policy.ownership, transfer: e.target.value as GovernancePolicy['ownership']['transfer'] } })}>
                     <option value="owner-decides">The owner decides</option>
                     <option value="member-vote">Voting members vote</option>
-                    <option value="odi-approval">ODI must approve</option>
+                    <option value="odi-approval">Oversight must approve</option>
                   </Select>
                 </label>
                 <label className="block">
-                  <span className="mb-1 block font-medium">ODI privilege</span>
+                  <span className="mb-1 block font-medium">Oversight powers</span>
                   <Select value={policy.odiPrivilege} onChange={(e) => edit({ odiPrivilege: e.target.value as GovernancePolicy['odiPrivilege'] })}>
-                    <option value="none">None — ODI participates like anyone else</option>
-                    <option value="veto">Veto — ODI oversight can block any change</option>
-                    <option value="final-say">Final say — ODI oversight decides</option>
+                    <option value="none">None — oversight takes part like anyone else</option>
+                    <option value="veto">Veto — oversight can block any change</option>
+                    <option value="final-say">Final say — oversight decides</option>
                   </Select>
                 </label>
               </div>

@@ -32,9 +32,9 @@ export async function createInvite(ontologyId: string, creator: User, input: Inv
     await requireRole(ontologyId, creator, ['owner', 'steward'], 'invite people');
     if (!Array.isArray(input.roles) || !input.roles.length || input.roles.some((r) => !GRANTABLE.includes(r)))
       throw new HttpError(400, 'Choose at least one role. Invitations cannot grant ownership or agent access.');
-    // Existing membership management lets stewards grant stewardship. ODI invitations need ODI authority.
+    // Existing membership management lets stewards grant stewardship. Oversight invitations need oversight authority.
     if (input.roles.includes('odi') && !creator.isPlatformAdmin && !(await rolesFor(ontologyId, creator.id)).includes('odi'))
-      throw new HttpError(403, 'Only someone with ODI oversight can invite someone with ODI oversight.');
+      throw new HttpError(403, 'Only someone with oversight can invite someone with oversight.');
     const expiresInDays = integer(input.expiresInDays, 7, 30, 'Link duration');
     const maxUses = integer(input.maxUses, 1, 50, 'Maximum uses');
     if (input.note !== undefined && (typeof input.note !== 'string' || input.note.length > 120))

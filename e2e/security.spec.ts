@@ -18,7 +18,7 @@ test.describe('Sign-in and feedback access', () => {
     await expect(page.getByRole('navigation', { name: 'Account' }).getByText('Feedback admin')).toHaveCount(0);
   });
 
-  test('a playable persona with owner or ODI roles cannot read feedback either', async ({ page, request }) => {
+  test('a playable persona with owner or oversight roles cannot read feedback either', async ({ page, request }) => {
     const ps = (await (await request.get('/api/personas')).json()) as { id: string; roles: string[]; playable?: boolean }[];
     const privileged = ps.filter((p) => p.playable !== false && (p.roles.includes('owner') || p.roles.includes('odi')));
     expect(privileged.length).toBeGreaterThan(0);

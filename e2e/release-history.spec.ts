@@ -172,13 +172,13 @@ test.describe('release approval history', () => {
         reviewPeriodEndsAt: past(2),
         vote: { open: false, eligible: 2, cast: 2, yes: 2, no: 0, abstain: 0, quorumMet: true, thresholdMet: true },
         vetoedBy: [],
-        unmet: ['ODI oversight must approve major changes.'],
-        next: 'Waiting for ODI oversight.',
+        unmet: ['Oversight must approve major changes.'],
+        next: 'Waiting for oversight.',
         outcome: 'rejected',
       },
     });
     const reasons = page.getByRole('list', { name: 'Why it was rejected' });
-    await expect(reasons.getByRole('listitem')).toHaveText(['ODI oversight had to approve major changes.']);
+    await expect(reasons.getByRole('listitem')).toHaveText(['Oversight had to approve major changes.']);
     const record = page.getByTestId('approval-record');
     await expect(record).toContainText('quorum met');
     await expect(record).toContainText('3 days, ended');
