@@ -15,15 +15,17 @@
     <script>
       // Apply the chosen look before first paint (see src/lib/look.ts).
       (function () {
-        var looks = ['odi', 'spec', 'civic', 'workbench', 'classic'];
-        var look = 'odi';
+        var looks = ['concord', 'spec', 'civic', 'workbench', 'classic'];
+        var look = 'concord';
+        // The default look used to be called odi: a saved choice or ?look=odi still gets it.
+        var renamed = function (v) { return v === 'odi' ? 'concord' : v; };
         try {
-          var stored = localStorage.getItem('concord-look');
+          var stored = renamed(localStorage.getItem('concord-look'));
           // A preview build briefly saved choices under concord-look-2 (see src/lib/look.ts).
-          if (looks.indexOf(stored) < 0) stored = localStorage.getItem('concord-look-2');
+          if (looks.indexOf(stored) < 0) stored = renamed(localStorage.getItem('concord-look-2'));
           if (looks.indexOf(stored) >= 0) look = stored;
         } catch (e) {}
-        var param = new URLSearchParams(location.search).get('look');
+        var param = renamed(new URLSearchParams(location.search).get('look'));
         if (looks.indexOf(param) >= 0) look = param;
         document.documentElement.dataset.look = look;
       })();

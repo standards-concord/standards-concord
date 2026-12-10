@@ -15,7 +15,7 @@ import { expect, settle, signIn, test } from './fixtures';
  * look swapped the tab icon for the ODI mark.
  */
 
-const LOOKS = ['odi', 'spec', 'civic', 'workbench', 'classic'] as const;
+const LOOKS = ['concord', 'spec', 'civic', 'workbench', 'classic'] as const;
 const root = path.resolve(import.meta.dirname, '..');
 
 /** Reads a PNG's width and height from its IHDR chunk. */
@@ -54,7 +54,7 @@ test.describe('Concord app icon', () => {
     await expectIcon(page.request, '/icon-512.png', 'image/png', ['512x512']);
   });
 
-  test('the tab icon stays Concord’s in every look, the ODI look included', async ({ page }) => {
+  test('the tab icon stays Concord’s in every look', async ({ page }) => {
     await signIn(page, { name: 'Tab icon tester' });
     for (const id of LOOKS) {
       await page.goto(`/?look=${id}`);
@@ -65,7 +65,7 @@ test.describe('Concord app icon', () => {
     await page.goto('/appearance');
     await settle(page);
     const group = page.getByRole('radiogroup', { name: 'Visual style' });
-    for (const name of [/Workbench/, /^ODI/]) {
+    for (const name of [/Workbench/, /^Concord/]) {
       const choice = group.getByRole('radio', { name });
       await choice.click();
       await expect(choice).toHaveAttribute('aria-checked', 'true');

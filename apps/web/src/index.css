@@ -13,7 +13,7 @@
  * so components pick up the active look without knowing which it is.
  *
  * Looks are chosen with <html data-look="..."> (see lib/look.ts):
- *   odi        The ODI brand (default): Helvetica, black on white, ODI blue, the ODI logo
+ *   concord    Concord (default): Helvetica, black on white, one blue accent, square corners
  *   spec       Specification: standards-document typography
  *   civic      Civic grid: Swiss/civic grotesque, black rules, square corners
  *   workbench  Workbench: IBM Plex engineering tool with a dark masthead
@@ -138,12 +138,11 @@
   }
 }
 
-/* ------------------------------------------------------------ ODI
- * From the ODI brand guidelines: Helvetica Neue, functional and bold, black on white,
- * ODI blue #2254F4 as the one accent, left-aligned text, no drop shadows or effects, and
- * the ODI palette for status and code. "We never use four colours when three will work."
+/* ------------------------------------------------------------ Concord
+ * Plain and functional: Helvetica Neue, bold headings, black on white, one blue accent
+ * (Concord's own, as in its mark), left-aligned text, no drop shadows or effects.
  */
-[data-look='odi'] {
+[data-look='concord'] {
   --danger-fg: #ffffff;
   --control-line: #767676;
   --bg: #ffffff;
@@ -409,7 +408,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  [data-look='odi'] {
+  [data-look='concord'] {
     --danger-fg: #000000;
     --control-line: #8c8c8c;
     --bg: #000000;
@@ -581,18 +580,18 @@
 
 /*
  * Avatar role rings (Avatar's `roles`, RoleRingLegend): owners in the amber of the owner's crown,
- * the steward (who chairs) in the accent, ODI oversight in purple; RoleChips use the same colours.
+ * the steward (who chairs) in the accent, oversight in purple; RoleChips use the same colours.
  * They reuse each look's own tokens, so they follow its palette and contrast (e2e/looks.spec.ts
- * checks the rings at 3:1 and the ODI chip at 4.5:1).
+ * checks the rings at 3:1 and the oversight chip at 4.5:1).
  */
 :root {
   --role-owner: var(--warn);
   --role-steward: var(--accent);
   --role-odi: var(--syn-keyword);
-  /* The ODI oversight role chip's background (owner and steward chips use warn-soft and accent-soft). */
+  /* The oversight role chip's background (owner and steward chips use warn-soft and accent-soft). */
   --role-odi-soft: color-mix(in srgb, var(--role-odi) 12%, var(--surface));
 }
-/* Civic's purple slot is a red-orange, too close to its amber, so ODI oversight is blue there. */
+/* Civic's purple slot is a red-orange, too close to its amber, so oversight is blue there. */
 [data-look='civic'] {
   --role-odi: #1f4fe0;
 }
@@ -702,43 +701,30 @@
   font-weight: var(--heading-weight);
 }
 
-/* ODI: the ODI logo in the masthead (ahead of Concord's own mark), plain bold headings,
-   underlined links, square badges. */
-.brand-odi {
-  display: none;
-}
-[data-look='odi'] .brand-odi {
-  display: block;
-}
-/* On a phone the two logos leave no room for the word, which was cut to "C…"; the Concord mark stands alone. */
-@media (max-width: 439px) {
-  [data-look='odi'] .app-brand-name {
-    display: none;
-  }
-}
-[data-look='odi'] .app-header {
+/* Concord: plain bold headings, underlined links, square badges. */
+[data-look='concord'] .app-header {
   backdrop-filter: none;
 }
-[data-look='odi'] .ui-card-title {
+[data-look='concord'] .ui-card-title {
   font-size: 1rem;
   font-weight: 700;
 }
-[data-look='odi'] .ui-badge {
+[data-look='concord'] .ui-badge {
   font-weight: 600;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
 }
-[data-look='odi'] .prose-chat a,
-[data-look='odi'] main a.text-accent:not(nav *) {
+[data-look='concord'] .prose-chat a,
+[data-look='concord'] main a.text-accent:not(nav *) {
   text-decoration: underline;
   text-underline-offset: 0.18em;
   text-decoration-thickness: 1px;
 }
-[data-look='odi'] :focus-visible {
+[data-look='concord'] :focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 /* No glass effects: dialog backdrops are a plain tint. */
-[data-look='odi'] [class*='backdrop-blur'] {
+[data-look='concord'] [class*='backdrop-blur'] {
   backdrop-filter: none;
 }
 

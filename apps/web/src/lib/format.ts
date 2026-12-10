@@ -128,7 +128,7 @@ export function roleLabel(r: Role | string): string {
 
 /**
  * The roles that put a coloured ring round someone's avatar, most senior first: the people
- * who run an ontology (its owners and its steward, who chairs) and ODI oversight. Everyone
+ * who run an ontology (its owners and its steward, who chairs) and oversight. Everyone
  * else gets no ring, so the few rings stand out. Colours are the --role-* tokens in index.css.
  */
 export const RING_ROLES = ['owner', 'steward', 'odi'] as const;
@@ -139,7 +139,7 @@ export function ringRoles(roles: readonly Role[] | undefined, isOwner = false): 
   return RING_ROLES.filter((r) => (r === 'owner' && isOwner) || roles?.includes(r));
 }
 
-/** "Owner", "Owner and Steward", "Owner, Steward and ODI oversight". */
+/** "Owner", "Owner and Steward", "Owner, Steward and Oversight". */
 export function listRoles(roles: readonly (Role | string)[]): string {
   const labels = roles.map(roleLabel);
   return labels.length < 2 ? (labels[0] ?? '') : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;

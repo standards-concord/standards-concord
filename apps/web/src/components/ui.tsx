@@ -186,7 +186,7 @@ const TONES: Record<Tone, string> = {
   warn: 'bg-warn-soft text-warn',
   danger: 'bg-danger-soft text-danger',
   outline: 'border border-line-strong text-muted',
-  // ODI oversight's role colour, matching its avatar ring (index.css).
+  // Oversight's role colour, matching its avatar ring (index.css).
   odi: 'bg-[var(--role-odi-soft)] text-[var(--role-odi)]',
 };
 export function Badge({ tone = 'neutral', children, className, icon: Icon, title }: { tone?: Tone; children: ReactNode; className?: string; icon?: LucideIcon; title?: string }) {
@@ -201,7 +201,7 @@ export function Badge({ tone = 'neutral', children, className, icon: Icon, title
 export function Avatar({ name, src, size = 28, simulated, roles }: { name?: string; src?: string; size?: number; simulated?: boolean; roles?: readonly RingRole[] }) {
   const [broken, setBroken] = useState(false);
   const hue = [...(name ?? '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % 360;
-  // Owners, stewards and ODI oversight get a ring in their most senior role's colour (see ringRoles);
+  // Owners, stewards and oversight get a ring in their most senior role's colour (see ringRoles);
   // the name says which roles, for the tooltip and for screen readers.
   const ring = roles?.[0];
   const label = (name ?? 'Unknown') + (simulated ? ' (simulated)' : '') + (roles?.length ? `, ${listRoles(roles)}` : '');

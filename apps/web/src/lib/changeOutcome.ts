@@ -22,7 +22,7 @@ export function changeOutcome(cr: ChangeRequestDetail, name: (id?: string) => st
     const veto = held.find((r) => cr.governance.vetoedBy.includes(r.userId)) ?? held.at(-1) ?? objections.find((r) => cr.governance.vetoedBy.includes(r.userId));
     if (veto) {
       const role = veto.roles?.find((r) => cr.governance.rule.vetoRoles.includes(r));
-      const label = role === 'odi' ? 'ODI' : role ? roleLabel(role).toLowerCase() : undefined;
+      const label = role ? roleLabel(role).toLowerCase() : undefined;
       return `Rejected by ${who(veto.userId)} (${label ? `${label} ` : ''}veto) on ${date}.`;
     }
     return `Rejected on ${date} after a veto.`;

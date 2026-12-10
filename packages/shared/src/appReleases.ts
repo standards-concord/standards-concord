@@ -53,8 +53,8 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.55.0',
-    date: '2026-12-08',
+    version: '0.56.0',
+    date: '2026-12-10',
     title: 'The welcome videos are narrated by Jesse',
     changes: [{
       id: 'videos-in-jesses-voice',
@@ -64,6 +64,19 @@ export const APP_RELEASES: AppRelease[] = [
       roles: [],
       to: '/welcome',
       ask: 'Was the narration easy to follow?',
+    }],
+  },
+  {
+    version: '0.55.0',
+    date: '2026-12-10',
+    title: 'A plain, unbranded Concord',
+    changes: [{
+      id: 'unbranded',
+      type: 'feat',
+      title: 'A plain, unbranded Concord',
+      detail: 'The default look is now simply called Concord and shows only Concord’s own mark, and the app no longer names an organisation behind it. The governance role for an outside body is now called Oversight, and its policy template Independent oversight; they work as before.',
+      roles: [],
+      to: '/appearance',
     }],
   },
   {

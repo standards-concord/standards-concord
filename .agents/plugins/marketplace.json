@@ -1,6 +1,6 @@
 {
   "name": "concord",
-  "interface": { "displayName": "Concord (Open Data Institute)" },
+  "interface": { "displayName": "Concord" },
   "plugins": [
     {
       "name": "concord",

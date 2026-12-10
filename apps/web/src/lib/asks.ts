@@ -1,7 +1,7 @@
 import { canCastVote, type ApprovalRule, type ChangeRequest, type GovernancePolicy, type Membership, type Review, type Role } from '@concord/shared';
 
 /**
- * The rule that governs a change at this level, with the ODI's privilege applied. This mirrors
+ * The rule that governs a change at this level, with oversight's powers applied. This mirrors
  * effectiveRule() in apps/server/src/services/governance.ts: keep the two in step.
  */
 function effectiveRule(policy: GovernancePolicy, cr: ChangeRequest): ApprovalRule {
@@ -10,7 +10,7 @@ function effectiveRule(policy: GovernancePolicy, cr: ChangeRequest): ApprovalRul
   return { ...base, vetoRoles: [...base.vetoRoles, 'odi'] };
 }
 
-/** Whether the ODI must approve this change before it can pass (governance.ts evaluate()). */
+/** Whether oversight must approve this change before it can pass (governance.ts evaluate()). */
 export function needsOdiApproval(policy: GovernancePolicy, cr: ChangeRequest): boolean {
   return policy.odiPrivilege === 'final-say' && (cr.classification?.level ?? 'minor') === 'major';
 }
@@ -18,7 +18,7 @@ export function needsOdiApproval(policy: GovernancePolicy, cr: ChangeRequest): b
 const roleOf = (members: Membership[], userId: string) => members.find((m) => m.userId === userId)?.roles ?? [];
 
 /**
- * Whether someone who holds the ODI role has approved the current edits. As on the server, only each
+ * Whether someone who holds the oversight role has approved the current edits. As on the server, only each
  * person's latest decision since the edits last changed counts, and roles are read from today's members.
  */
 export function odiApproved(reviews: Pick<Review, 'userId' | 'decision' | 'at'>[], members: Membership[], since: string): boolean {
@@ -48,7 +48,7 @@ export interface AskContext {
   me?: string;
   /** Platform administrators can merge and revise anything, as the server allows. */
   isAdmin?: boolean;
-  /** Whether the ODI has already approved the current edits (see odiApproved). */
+  /** Whether oversight has already approved the current edits (see odiApproved). */
   odiApproved?: boolean;
 }
 
@@ -64,7 +64,7 @@ export function askOf(cr: ChangeRequest, policy: GovernancePolicy, { roles, me, 
   const has = (allowed: Role[]) => allowed.some((r) => roles.includes(r));
   const canEdit = isAdmin || has(['editor', 'steward', 'owner']);
   if (cr.status === 'voting') {
-    // The vote can open before the ODI approves, but it cannot pass without that approval.
+    // The vote can open before oversight approves, but it cannot pass without that approval.
     if (needsOdiApproval(policy, cr) && !odiApproved && has(['odi'])) return 'Approve';
     return rule.vote && canCastVote(roles, rule.vote.voterRoles) ? 'Vote on' : undefined;
   }

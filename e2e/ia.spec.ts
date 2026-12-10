@@ -158,7 +158,7 @@ test.describe('progressive disclosure', () => {
     await expect(page).toHaveURL(new RegExp(`/o/${demo.id}/changes/`));
   });
 
-  for (const look of ['odi', 'spec', 'civic', 'workbench', 'classic'])
+  for (const look of ['concord', 'spec', 'civic', 'workbench', 'classic'])
     for (const scheme of ['light', 'dark'] as const)
       test(`overview links are underlined and the action banner keeps a visible focus ring (${look}, ${scheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
@@ -237,11 +237,11 @@ test.describe('progressive disclosure', () => {
     for (const text of await links.allTextContents()) expect(text).toMatch(/^Review #\d+: /);
   });
 
-  test('the ODI is still asked to approve a major change under final say once its vote opens', async ({ page }) => {
-    const me = await signIn(page, { name: 'ODI reviewer', role: 'odi' });
+  test('oversight is still asked to approve a major change under final say once its vote opens', async ({ page }) => {
+    const me = await signIn(page, { name: 'Oversight reviewer', role: 'odi' });
     const crs = (await (await page.request.get(`/api/ontologies/${demo.id}/change-requests`)).json()) as { id: string; number: number; title: string; authorId: string }[];
     const target = crs.find((c) => c.authorId !== me.user.id)!;
-    // Stage the case the server allows: an ODI-stewarded policy whose vote opened before the ODI approved.
+    // Stage the case the server allows: an independent-oversight policy whose vote opened before oversight approved.
     const asVoting = <T extends object>(cr: T) => ({ ...cr, status: 'voting', classification: { ...(cr as { classification?: object }).classification, level: 'major' }, timeline: [] });
     await page.route(new RegExp(`/api/ontologies/${demo.id}$`), async (route) => {
       const o = await (await route.fetch()).json();
@@ -269,10 +269,10 @@ test.describe('progressive disclosure', () => {
     await ask.click();
     await settle(page);
     const approval = page.getByTestId('odi-approval');
-    await expect(approval).toContainText('cannot pass the vote until the ODI approves it');
-    await approval.getByRole('button', { name: 'Approve for the ODI' }).click();
+    await expect(approval).toContainText('cannot pass the vote until oversight approves it');
+    await approval.getByRole('button', { name: 'Approve as oversight' }).click();
     await expect.poll(() => reviewed).toMatchObject({ decision: 'approve' });
-    await expect(page.getByText('The ODI has approved this change.')).toBeVisible();
+    await expect(page.getByText('Oversight has approved this change.')).toBeVisible();
     await expect(approval).toHaveCount(0);
   });
 
@@ -318,7 +318,7 @@ test.describe('progressive disclosure', () => {
     const sections: [RegExp, RegExp][] = [
       [/Change request rules/, /Compare all levels/],
       [/Release rules/, /Compare all levels/],
-      [/Ownership, ODI and automation/, /Ownership transfer/],
+      [/Ownership, oversight and automation/, /Ownership transfer/],
       [/Members and roles/, /Transfer ownership/],
     ];
     for (const [title, inside] of sections) {
@@ -373,7 +373,7 @@ test.describe('progressive disclosure', () => {
     await expect(page.getByRole('list', { name: 'What each kind of change needs' })).not.toContainText('21 days open for comment');
   });
 
-  test('the policy summary follows lazy consensus and ODI rules', async ({ page }) => {
+  test('the policy summary follows lazy consensus and oversight rules', async ({ page }) => {
     await page.goto(`/o/${demo.id}/governance`);
     await settle(page);
     await page.getByRole('button', { name: 'Edit policy' }).click();
@@ -385,9 +385,9 @@ test.describe('progressive disclosure', () => {
     // Silence only decides patch and minor changes; a major change still needs its sign-offs and vote.
     await expect(changes.getByRole('listitem').nth(0)).toContainText('accepted if nobody objects');
     await expect(changes.getByRole('listitem').nth(2)).not.toContainText('accepted if nobody objects');
-    await page.getByRole('button', { name: /ODI stewarded/ }).click();
-    await expect(changes.getByRole('listitem').nth(2)).toContainText('ODI oversight must approve');
-    await expect(changes.getByRole('listitem').nth(0)).toContainText(/ODI oversight can block it/);
+    await page.getByRole('button', { name: /Independent oversight/ }).click();
+    await expect(changes.getByRole('listitem').nth(2)).toContainText('Oversight must approve');
+    await expect(changes.getByRole('listitem').nth(0)).toContainText(/Oversight can block it/);
     await expect(page.locator('p', { hasText: 'Always:' })).toContainText('must approve major changes and releases');
     await page.getByRole('button', { name: 'Discard' }).first().click();
   });

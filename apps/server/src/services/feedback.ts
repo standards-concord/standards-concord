@@ -24,7 +24,7 @@ const scale = (id: string, section: string, text: string, minLabel: string, maxL
   optional,
 });
 
-/** The structured questionnaire. The governance block is the part the ODI most needs answered. */
+/** The structured questionnaire. The governance block is the part the team most needs answered. */
 export const FEEDBACK_QUESTIONS: FeedbackQuestion[] = [
   { id: 'role', section: 'About you', text: 'Which best describes your work with data standards?', type: 'choice', options: ['Standards lead or programme manager', 'Ontologist / data modeller', 'Developer or implementer', 'Domain expert (e.g. local government, charity)', 'Policy or research', 'Other'] },
   scale('familiarity', 'About you', 'How familiar are you with ontologies and OWL?', 'Not at all', 'Expert'),
@@ -34,9 +34,9 @@ export const FEEDBACK_QUESTIONS: FeedbackQuestion[] = [
   scale('agents', 'Gathering requirements', 'How useful would it be for coding agents to read the ontology and report gaps directly?', 'Not useful', 'Very useful', true),
   { id: 'gov_models', section: 'Governance', text: 'Which governance models should Concord offer?', type: 'multi', options: Object.values(GOVERNANCE_TEMPLATES).map((t) => t.name) },
   { id: 'gov_signoff', section: 'Governance', text: 'For a minor change (new terms, nothing breaks), how many sign-offs feel right?', type: 'choice', options: ['None: lazy consensus after a review period', '1 editor', '2 reviewers', 'A member vote'] },
-  { id: 'gov_major', section: 'Governance', text: 'Who should approve a major (breaking) version?', type: 'multi', options: ['The steward/chair', 'Editors', 'A vote of members', 'The ODI', 'Implementers who would be affected'] },
-  { id: 'gov_odi', section: 'Governance', text: 'What privilege should the ODI hold over standards on Concord?', type: 'choice', options: ['None: the community decides', 'Veto on breaking changes', 'Final say on major releases', 'Depends on the standard'] },
-  { id: 'gov_ownership', section: 'Governance', text: 'How should ownership of a standard be transferred?', type: 'choice', options: ['The current owner decides', 'A vote of members', 'Needs ODI approval', 'Not sure'] },
+  { id: 'gov_major', section: 'Governance', text: 'Who should approve a major (breaking) version?', type: 'multi', options: ['The steward/chair', 'Editors', 'A vote of members', 'An independent oversight body', 'Implementers who would be affected'] },
+  { id: 'gov_odi', section: 'Governance', text: 'What powers should an independent oversight body hold over standards on Concord?', type: 'choice', options: ['None: the community decides', 'Veto on breaking changes', 'Final say on major releases', 'Depends on the standard'] },
+  { id: 'gov_ownership', section: 'Governance', text: 'How should ownership of a standard be transferred?', type: 'choice', options: ['The current owner decides', 'A vote of members', 'Needs oversight approval', 'Not sure'] },
   scale('gov_automation', 'Governance', 'How much of the lifecycle are you comfortable automating (classifying, merging, drafting releases)?', 'As little as possible', 'As much as possible'),
   scale('gov_ai_trust', 'Governance', 'How much do you trust the automatic patch/minor/major classification?', 'Not at all', 'Completely'),
   { id: 'gov_other', section: 'Governance', text: 'Is there a governance rule or role we have not thought of?', type: 'text', optional: true },
@@ -415,7 +415,7 @@ export async function summariseFeedback() {
       const themes = [...words.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([theme, count]) => ({ theme, count }));
       const top = (id: string) => Object.entries(tallies[id] ?? {}).sort((a, b) => b[1] - a[1])[0]?.[0];
       return {
-        summary: `${subs.length} submission(s). Most chosen governance model: ${top('gov_models') ?? '—'}. Preferred ODI privilege: ${top('gov_odi') ?? '—'}. Minor-change sign-off: ${top('gov_signoff') ?? '—'}.`,
+        summary: `${subs.length} submission(s). Most chosen governance model: ${top('gov_models') ?? '—'}. Preferred oversight powers: ${top('gov_odi') ?? '—'}. Minor-change sign-off: ${top('gov_signoff') ?? '—'}.`,
         themes,
       };
     },

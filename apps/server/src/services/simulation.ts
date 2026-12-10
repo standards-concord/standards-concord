@@ -505,7 +505,7 @@ function scriptedReaction(p: PersonaSpec, cr: ChangeRequest): { decision: 'appro
     case 'priya':
       return { decision: 'approve', comment: 'Thanks all. Approving from the chair.', vote: 'yes' };
     case 'daniel':
-      return { decision: 'comment', comment: 'Checked against the ODI quality bar: FAIR metadata and licence are fine.', vote: 'abstain' };
+      return { decision: 'comment', comment: 'Checked against our quality bar: FAIR metadata and licence are fine.', vote: 'abstain' };
     default:
       return { decision: 'comment', comment: 'Looks reasonable.', vote: 'abstain' };
   }

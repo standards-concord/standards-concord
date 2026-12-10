@@ -147,3 +147,17 @@ it('a draft release explains publishing while a draft change still explains subm
   expect(evaluate({ ...input, kind: 'release' }).next).toBe('Publish it when it includes everything this version should.');
   expect(evaluate({ ...input, kind: 'change' }).next).toBe('The author needs to submit this for review.');
 });
+
+/**
+ * The oversight role's id is `odi`, a leftover from when it was named after the ODI. Messages used to print the id,
+ * so a change under the Independent oversight template read "Approvals: 0/2 from steward, odi".
+ */
+it('names the oversight role in words, not by its id, in what a change still needs', () => {
+  const result = evaluate({
+    policy: structuredClone(GOVERNANCE_TEMPLATES['odi-stewarded']), kind: 'change', level: 'major', status: 'review', statusSince: '2026-03-01T00:00:00Z',
+    reviewStartedAt: '2026-03-01T00:00:00Z', authorId: 'author', reviews: [], votes: [], members: [], validationOk: true, now: new Date('2026-03-02T00:00:00Z'),
+  });
+  const text = [...result.unmet, result.next].join(' ');
+  expect(text).toContain('from steward, oversight');
+  expect(text).not.toMatch(/\bodi\b|\bODI\b/);
+});

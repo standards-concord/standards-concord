@@ -16,7 +16,7 @@ test.describe('role-based views', () => {
     ['steward', 'Ontology steward'],
     ['member', 'Voting member'],
     ['contributor', 'Domain expert / contributor'],
-    ['odi', 'ODI oversight'],
+    ['odi', 'Oversight'],
     ['agent', 'Agent developer'],
   ] as const)
     test(`the account menu shows the role in brackets: ${title}`, async ({ page }) => {
@@ -38,7 +38,7 @@ test.describe('role-based views', () => {
     await expect(page.getByRole('button', { name: /Phone tester.*\(Voting member\)/ })).toBeVisible();
   });
 
-  // Governance used to be hidden from every role but owner, steward and ODI, behind a
+  // Governance used to be hidden from every role but owner, steward and oversight, behind a
   // "Show all sections (Governance)" toggle that testers found confusing. Every role now sees it.
   for (const role of ['steward', 'member', 'contributor', 'odi', 'agent'] as const)
     test(`Governance is always in the nav, with no "Show all sections" toggle: ${role}`, async ({ page }) => {
