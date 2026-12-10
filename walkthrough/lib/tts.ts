@@ -57,9 +57,14 @@ const ELEVENLABS_SEED = 4242;
 /** Voice settings sent with every ElevenLabs request (speed is added from the rate). */
 const ELEVENLABS_SETTINGS = { stability: 0.5, similarity_boost: 0.75, style: 0.15, use_speaker_boost: true };
 
+/** ElevenLabs voice id of Jesse Wright's professional voice clone, the narrator of every video. */
+export const JESSE_WRIGHT_VOICE = 'orSom2yQlL29C53qiz8U';
+
 export const DEFAULTS: Record<ProviderName, { voice?: string; model?: string; key?: string }> = {
-  // "George": a warm, mid-paced British narrator from ElevenLabs' default voice library.
-  elevenlabs: { voice: 'JBFqnCBsd6RMkjVDRZzb', model: 'eleven_multilingual_v2', key: 'ELEVENLABS_API_KEY' },
+  // "Jesse Wright": Jesse's own professional voice clone, which every recording uses.
+  // A cloned voice can only be used by its own ElevenLabs account, so ELEVENLABS_API_KEY
+  // must be a key from that account (another account's key gets "voice not found").
+  elevenlabs: { voice: JESSE_WRIGHT_VOICE, model: 'eleven_multilingual_v2', key: 'ELEVENLABS_API_KEY' },
   openai: { voice: 'sage', model: 'gpt-4o-mini-tts', key: 'OPENAI_API_KEY' },
   google: { voice: 'en-GB-Chirp3-HD-Charon', key: 'GOOGLE_TTS_API_KEY' },
   say: { voice: 'Daniel' },
