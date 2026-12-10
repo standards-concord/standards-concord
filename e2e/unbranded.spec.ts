@@ -147,7 +147,8 @@ test.describe('no ODI branding', () => {
     expect(await look(page)).toBe('concord');
   });
 
-  test('a saved odi look still opens the Concord look when storage refuses writes', async ({ page }) => {
+  // Only a no-crash check: the renamed look is also the default, so the result is the same on every path.
+  test('a saved odi look does not break the page when storage refuses writes', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem('concord-look', 'odi');
       Storage.prototype.setItem = () => {
