@@ -12,7 +12,7 @@ import { Page } from '../components/Shell';
 /** Where people write to about their data. */
 export const PRIVACY_CONTACT = 'solid-eng@theodi.org';
 /** When the wording last changed (shown on the page). */
-export const PRIVACY_UPDATED = '5 November 2026';
+export const PRIVACY_UPDATED = '10 December 2026';
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
@@ -35,7 +35,7 @@ export function PrivacyPage() {
           <div className="page-eyebrow mb-1 text-xs font-medium tracking-wide text-muted uppercase">Last updated {PRIVACY_UPDATED}</div>
           <h1 className="page-title text-2xl font-semibold tracking-tight">Privacy policy</h1>
           <p className="mt-3 text-sm leading-relaxed text-muted">
-            Concord is an alpha prototype from the Open Data Institute (ODI) for working groups that design open data standards together. This page
+            Concord is an alpha research prototype run by the University of Oxford for working groups that design open data standards together. This page
             explains what Concord collects about you, where it is kept, who it is shared with, and how to have it deleted. If anything here is unclear, write to {mail}.
           </p>
         </header>
@@ -83,8 +83,8 @@ export function PrivacyPage() {
           <ul>
             <li>
               <strong>Concord’s servers.</strong> Your account, your interviews, your feedback and testing history, and everything shared with a working group are kept in
-              Concord’s backend database; ontologies and their releases are kept as Git repositories. Both are on the cloud servers that host Concord (Microsoft Azure
-              today, moving to Vercel and Neon).
+              Concord’s backend database; ontologies and their releases are kept as Git repositories. Both are on the cloud services that host Concord (Vercel and
+              Neon).
             </li>
             <li>
               <strong>Your Solid pod.</strong> When you’re signed in, Concord also writes a copy of your interview transcripts, feedback and testing history to a{' '}
@@ -121,7 +121,7 @@ export function PrivacyPage() {
               <strong>GitHub</strong> hosts the public feedback summaries you choose to post (below).
             </li>
             <li>
-              <strong>Microsoft Azure, Vercel and Neon</strong> host Concord’s website, servers and database.
+              <strong>Vercel and Neon</strong> host Concord’s website, servers and database.
             </li>
           </ul>
         </Section>
