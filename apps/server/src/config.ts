@@ -51,6 +51,12 @@ export const config = {
    * when the store is Postgres (DATABASE_URL), otherwise `git`.
    */
   ontologyStore: ontologyStoreKind(process.env.ONTOLOGY_STORE, !!(process.env.DATABASE_URL ?? process.env.POSTGRES_URL)),
+  /**
+   * ONTOLOGY_IRI_BASE: new ontologies get the IRI <base>/<slug> and the namespace <base>/<slug># unless their owner
+   * gives one. The default, https://w3id.org/concord, is a w3id.org directory that redirects every <slug> to its page
+   * on standards-concord.vercel.app (docs/w3id/concord/.htaccess); another deployment sets its own.
+   */
+  ontologyIriBase: (process.env.ONTOLOGY_IRI_BASE ?? 'https://w3id.org/concord').replace(/\/+$/, ''),
   repoRoot,
   webDist: path.join(repoRoot, 'apps/web/dist'),
   sessionSecret: process.env.SESSION_SECRET ?? 'dev-only-secret-change-me',

@@ -5,7 +5,7 @@ export const PUBLIC_BASE = '/def';
 
 /**
  * Redirect rules for a persistent IRI service, so that the ontology IRI and
- * every version IRI (https://w3id.org/odi/<slug>/<version>) land on the public
+ * every version IRI (https://w3id.org/concord/<slug>/<version>) land on the public
  * page here. Redirects are 303s and keep the Accept header, so content
  * negotiation still works through them. Only w3id.org is generated for now;
  * it is the service Concord mints IRIs under by default.

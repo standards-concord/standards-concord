@@ -9,6 +9,7 @@ import { test, expect, demoOntology, expectNoCrash, settle, signIn, signInAsPers
  * mark in the masthead; the footer, the walkthrough and the feedback page said Concord came from the ODI;
  * and the oversight role, its policy settings and a governance template were all named after the ODI.
  * The privacy page still says who runs this deployment and how to reach them, so it is left out here.
+ * New ontologies' IRIs are under w3id.org/concord rather than w3id.org/odi.
  */
 
 const LOOKS = ['concord', 'spec', 'civic', 'workbench', 'classic'] as const;
@@ -90,6 +91,41 @@ test.describe('no ODI branding', () => {
     await page.getByRole('button', { name: 'Edit policy' }).click();
     await expect(page.getByRole('combobox', { name: 'Oversight powers' })).toHaveValue('final-say');
     expect(await page.locator('main').innerText()).not.toMatch(NAMES_THE_ODI);
+  });
+
+  // New ontologies used to be given https://w3id.org/odi/<slug>, a w3id.org directory that belongs to an unrelated
+  // project: the ODI's name in every new IRI, and an address that never reached Concord.
+  test('a new ontology gets an IRI under w3id.org/concord, shown on its overview and its public page', async ({ page }) => {
+    await signIn(page, { name: `IRI owner ${uniq()}` });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'New ontology' }).click();
+    const d = page.getByRole('dialog', { name: 'New ontology' });
+    const id = uniq();
+    await d.getByLabel('Title').fill(`Allotment plots ${id}`);
+    await d.getByLabel('Prefix').fill(`ap${id}`.replace(/[^a-z0-9]/g, '').slice(0, 12));
+    await d.getByLabel('Description').fill('Who rents which allotment plot.');
+    await d.getByRole('button', { name: 'Create ontology' }).click();
+    await expect(page).toHaveURL(/\/o\/[^/]+$/);
+    await settle(page);
+    await page.getByRole('button', { name: 'Ontology details' }).click();
+    const details = page.getByRole('definition').filter({ hasText: /^https:\/\/w3id\.org\/concord\/allotment-plots-[a-z0-9-]+$/ });
+    await expect(details).toHaveCount(1);
+    const iri = (await details.innerText()).trim();
+    const slug = iri.split('/').pop()!;
+    expect(await page.locator('main').innerText()).not.toContain('w3id.org/odi');
+
+    // Signed out, the ontology's public page names the same IRI.
+    await page.context().clearCookies();
+    await page.goto(`/def/${slug}`);
+    await expect(page.getByText(iri, { exact: true }).first()).toBeVisible();
+    expect(await page.locator('body').innerText()).not.toContain('w3id.org/odi');
+  });
+
+  test('a signed-out visitor cannot start an ontology, so mints no IRI', async ({ page, request }) => {
+    await page.goto('/');
+    await settle(page);
+    await expect(page.getByRole('button', { name: 'New ontology' })).toHaveCount(0);
+    expect((await request.post('/api/ontologies', { data: { title: `No session ${uniq()}`, description: 'Refused.', prefix: 'ns' } })).status()).toBe(401);
   });
 
   test('someone who saved the old ODI look gets the Concord look, before paint and in the app', async ({ page }) => {

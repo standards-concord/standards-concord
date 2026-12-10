@@ -814,7 +814,7 @@ export function setMetadata(g: OntologyGraph, set: Record<string, unknown>): voi
     if (vs.length !== 1) fail(`${field} takes exactly one value`);
     for (const v of vs) {
       if (field === 'preferredPrefix' && !isSafePrefix(v)) fail(`preferredPrefix must be a prefix name such as vol (starting with a letter; letters, digits, _, - and inner dots), not "${v.slice(0, 40)}"`);
-      if (field === 'preferredNamespace' && !isSafeNamespace(v)) fail(`preferredNamespace must be an absolute IRI such as https://w3id.org/odi/vol#, not "${v.slice(0, 60)}"`);
+      if (field === 'preferredNamespace' && !isSafeNamespace(v)) fail(`preferredNamespace must be an absolute IRI such as https://w3id.org/concord/vol#, not "${v.slice(0, 60)}"`);
     }
   }
   for (const [field, value] of Object.entries(set)) {

@@ -53,6 +53,19 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.55.1',
+    date: '2026-12-10',
+    title: 'New ontologies get a Concord address',
+    changes: [{
+      id: 'concord-iris',
+      type: 'fix',
+      title: 'New ontologies get an address under w3id.org/concord',
+      detail: 'A new ontology’s IRI is now https://w3id.org/concord/ followed by its short name, which leads to its public page here. The old default pointed at an address that never reached Concord. Ontologies you already have keep their IRIs.',
+      roles: ['steward'],
+      to: '/',
+    }],
+  },
+  {
     version: '0.55.0',
     date: '2026-12-10',
     title: 'A plain, unbranded Concord',

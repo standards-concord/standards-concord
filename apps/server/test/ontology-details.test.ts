@@ -85,3 +85,30 @@ it('refuses to create an ontology without a description', async () => {
   const long = await owner.post('/api/ontologies').send({ title: `Long ${Math.random()}`, prefix: 'lg', description: 'd'.repeat(20_001) });
   expect(long.status).toBe(201);
 });
+
+// New ontologies used to get https://w3id.org/odi/<slug>, a w3id.org directory that belongs to an unrelated
+// project, so their IRIs never reached Concord. They now default to Concord's own w3id.org/concord directory.
+it('gives a new ontology an IRI under w3id.org/concord unless its owner chooses a namespace', async () => {
+  const { o } = await setup();
+  expect(o.ontologyIRI).toBe(`https://w3id.org/concord/${o.slug}`);
+  expect(o.namespace).toBe(`https://w3id.org/concord/${o.slug}#`);
+  const page = await request(app).get(`/def/${o.slug}`).set('Accept', 'text/turtle');
+  expect(page.status).toBe(200);
+  expect(page.text).toContain(`<https://w3id.org/concord/${o.slug}>`);
+  expect(page.text).not.toContain('w3id.org/odi');
+
+  const owner = request.agent(app);
+  await owner.post('/api/auth/demo').send({ name: `Own namespace ${Math.random()}`, role: 'steward' });
+  const own = await owner.post('/api/ontologies').send({ title: `Own namespace ${Math.random()}`, description: 'Chooses its own.', prefix: 'on', namespace: 'https://example.org/own/' });
+  expect(own.status).toBe(201);
+  expect(own.body).toMatchObject({ ontologyIRI: 'https://example.org/own', namespace: 'https://example.org/own/' });
+});
+
+it('never gives an ontology the slug alpha, which Concord’s tester vocabulary uses under the same base', async () => {
+  const owner = request.agent(app);
+  await owner.post('/api/auth/demo').send({ name: `Alpha ${Math.random()}`, role: 'steward' });
+  const made = await owner.post('/api/ontologies').send({ title: 'Alpha', description: 'Named like the tester vocabulary.', prefix: 'al' });
+  expect(made.status).toBe(201);
+  expect(made.body.slug).not.toBe('alpha');
+  expect(made.body.ontologyIRI).not.toBe('https://w3id.org/concord/alpha');
+});
