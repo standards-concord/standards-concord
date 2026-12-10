@@ -53,6 +53,19 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.55.0',
+    date: '2026-12-10',
+    title: 'A plain, unbranded Concord',
+    changes: [{
+      id: 'unbranded',
+      type: 'feat',
+      title: 'A plain, unbranded Concord',
+      detail: 'The default look is now simply called Concord and shows only Concord’s own mark, and the app no longer names an organisation behind it. The governance role for an outside body is now called Oversight, and its policy template Independent oversight; they work as before.',
+      roles: [],
+      to: '/appearance',
+    }],
+  },
+  {
     version: '0.54.1',
     date: '2026-12-08',
     title: 'Up-to-date descriptions of the demo’s people',

@@ -7,7 +7,7 @@ import { test, expect, signIn, demoOntology, settle } from './fixtures';
  * values start in one column. Checked in every look, since each look restyles the chips.
  */
 
-const LOOKS = ['odi', 'spec', 'civic', 'workbench', 'classic'] as const;
+const LOOKS = ['concord', 'spec', 'civic', 'workbench', 'classic'] as const;
 /** Sub-pixel rounding only. The reported misalignment was 3-4px. */
 const TOLERANCE = 1;
 
@@ -188,9 +188,9 @@ test.describe('lists that line up', () => {
   });
 
   test('the masthead never cuts "Concord" short on a phone', async ({ page }) => {
-    // With the ODI logo as well as Concord's, the word was truncated to "C…" at phone width.
+    // When the default look put the ODI logo ahead of Concord's, the word was truncated to "C…" at phone width.
     await page.setViewportSize({ width: 390, height: 800 });
-    await page.goto('/?look=odi');
+    await page.goto('/?look=concord');
     await settle(page);
     const home = page.getByRole('link', { name: 'Concord: home' });
     // Hiding the word is fine (Concord's mark is still there); showing part of it isn't.

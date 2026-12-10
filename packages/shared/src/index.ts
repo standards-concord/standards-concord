@@ -72,7 +72,7 @@ export interface User {
  * - member: voting member of the community/working group.
  * - contributor: anyone who can propose use cases and changes.
  * - agent: an AI/coding agent acting for someone, via MCP.
- * - odi: ODI oversight role (privilege configured by policy).
+ * - odi: oversight role, for an independent body (powers configured by policy). The id is historical.
  */
 export type Role =
   | 'owner'
@@ -132,8 +132,14 @@ export const ROLE_INFO: Record<Role, { label: string; description: string }> = {
   member: { label: 'Voting member', description: 'Votes on changes and releases that the policy puts to a vote.' },
   contributor: { label: 'Contributor', description: 'Describes use cases, reports bugs and proposes changes.' },
   agent: { label: 'Agent', description: 'An AI or coding agent acting for someone through the MCP connector.' },
-  odi: { label: 'ODI oversight', description: 'ODI oversight of the standard; powers depend on the governance policy.' },
+  odi: { label: 'Oversight', description: 'Independent oversight of the standard; powers depend on the governance policy.' },
 };
+
+/**
+ * A role as server messages name it: its id, except the oversight role, whose id (`odi`) is historical and
+ * never shown. "Approvals: 0/2 from steward, oversight", "Only owner / oversight can ...".
+ */
+export const roleWord = (role: Role): string => (role === 'odi' ? 'oversight' : role);
 
 export interface Membership {
   ontologyId: string;

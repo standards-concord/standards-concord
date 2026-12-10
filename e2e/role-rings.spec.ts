@@ -2,7 +2,7 @@ import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { test, expect, expectNoCrash, personas, settle, signIn, uniq } from './fixtures';
 
 /**
- * Role rings: in an ontology's member avatars, owners, the steward (who chairs) and ODI
+ * Role rings: in an ontology's member avatars, owners, the steward (who chairs) and
  * oversight get a coloured ring in their most senior role's colour, with a one-line key
  * under the avatars. Everyone else has no ring. The ring colours are each look's own tokens
  * (--role-owner, --role-steward, --role-odi in index.css); looks.spec.ts checks their contrast.
@@ -47,7 +47,7 @@ async function ringColour(avatar: Locator) {
 test.describe('rings on an ontology', () => {
   test.describe.configure({ mode: 'serial' });
 
-  test('setup: an owner makes an ontology with an editor and someone from ODI oversight', async ({ page }) => {
+  test('setup: an owner makes an ontology with an editor and someone from oversight', async ({ page }) => {
     await asOwner(page);
     const created = await page.request.post('/api/ontologies', { data: { title: `Ring test ${uniq()}`, prefix: `rg${uniq()}`, description: 'Role rings on member avatars' } });
     expect(created.ok(), await created.text()).toBeTruthy();
@@ -67,7 +67,7 @@ test.describe('rings on an ontology', () => {
     }
   });
 
-  test('owners and ODI oversight get a coloured ring with a key; other members get none', async ({ page }) => {
+  test('owners and oversight get a coloured ring with a key; other members get none', async ({ page }) => {
     await asOwner(page);
     await page.goto(`/o/${ontologyId}`);
     await settle(page);
@@ -83,7 +83,7 @@ test.describe('rings on an ontology', () => {
     expect(mine.width).toBe('2px');
     expect(mine.outline).toBe(mine.token);
 
-    const daniel = list.getByRole('img', { name: 'Daniel Brooks (simulated), ODI oversight' });
+    const daniel = list.getByRole('img', { name: 'Daniel Brooks (simulated), Oversight' });
     await expect(daniel).toHaveAttribute('data-role-ring', 'odi');
     const odi = await ringColour(daniel);
     expect(odi.outline).toBe(odi.token);
@@ -91,7 +91,7 @@ test.describe('rings on an ontology', () => {
 
     // Editors, reviewers and voting members have no ring of any kind and no roles in their name. (Simulated
     // members used to keep a thin grey box-shadow ring, which in the Civic look is the steward's colour.)
-    for (const look of ['odi', 'civic']) {
+    for (const look of ['concord', 'civic']) {
       await page.goto(`/o/${ontologyId}?look=${look}`);
       await settle(page);
       for (const name of ['Tom Okafor (simulated)', 'Gareth Lewis (simulated)']) {
@@ -102,11 +102,11 @@ test.describe('rings on an ontology', () => {
         expect(cs, `${name} in ${look}`).toEqual({ outline: 'none', shadow: 'none' });
       }
     }
-    await page.goto(`/o/${ontologyId}?look=odi`);
+    await page.goto(`/o/${ontologyId}?look=concord`);
     await settle(page);
 
     // The key lists only the ring colours on show: no steward ring is shown, since the owner's ring wins.
-    await expect(legend(page).getByRole('listitem')).toHaveText(['Owner', 'ODI oversight']);
+    await expect(legend(page).getByRole('listitem')).toHaveText(['Owner', 'Oversight']);
     await expect(legend(page).getByRole('listitem').first()).toHaveAttribute('title', /Accountable for the ontology/);
   });
 
@@ -129,7 +129,7 @@ test.describe('rings on an ontology', () => {
     expect(steward.outline).toBe(steward.token);
     const ownerRing = await ringColour(membersList(page).getByRole('img', { name: `${owner.name}, Owner and Steward` }));
     expect(steward.outline).not.toBe(ownerRing.outline);
-    await expect(legend(page).getByRole('listitem')).toHaveText(['Owner', 'Steward', 'ODI oversight']);
+    await expect(legend(page).getByRole('listitem')).toHaveText(['Owner', 'Steward', 'Oversight']);
   });
 
   test('a contributor sees the same rings but cannot change anyone’s role', async ({ page }) => {
@@ -138,14 +138,14 @@ test.describe('rings on an ontology', () => {
     await settle(page);
     await expect(membersList(page).getByRole('img', { name: /^Ring owner .*, Owner and Steward$/ })).toHaveAttribute('data-role-ring', 'owner');
     await expect(membersList(page).getByRole('img', { name: 'Gareth Lewis (simulated), Steward' })).toHaveAttribute('data-role-ring', 'steward');
-    await expect(legend(page).getByRole('listitem')).toHaveText(['Owner', 'Steward', 'ODI oversight']);
+    await expect(legend(page).getByRole('listitem')).toHaveText(['Owner', 'Steward', 'Oversight']);
     await expect(page.getByRole('link', { name: 'View members' })).toBeVisible();
 
     await page.goto(`/o/${ontologyId}/governance#roles`);
     await settle(page);
-    await expect(memberRow(page, 'Daniel Brooks').getByRole('img', { name: 'Daniel Brooks (simulated), ODI oversight' })).toHaveAttribute('data-role-ring', 'odi');
+    await expect(memberRow(page, 'Daniel Brooks').getByRole('img', { name: 'Daniel Brooks (simulated), Oversight' })).toHaveAttribute('data-role-ring', 'odi');
     await expect(page.getByRole('button', { name: 'Edit roles' })).toHaveCount(0);
-    // The role chips use the ring colours, so a ring and its chip read the same. (ODI oversight's chip
+    // The role chips use the ring colours, so a ring and its chip read the same. (Oversight's chip
     // used to be amber, the owner ring's colour.)
     const chipAndToken = (row: Locator, text: string, token: string) =>
       row.getByText(text, { exact: true }).evaluate((el, t) => {
@@ -159,7 +159,7 @@ test.describe('rings on an ontology', () => {
     for (const [row, chip, token] of [
       [memberRow(page, owner.name), 'Owner', 'role-owner'],
       [memberRow(page, owner.name), 'Steward', 'role-steward'],
-      [memberRow(page, 'Daniel Brooks'), 'ODI oversight', 'role-odi'],
+      [memberRow(page, 'Daniel Brooks'), 'Oversight', 'role-odi'],
     ] as const) {
       const [colour, ring] = await chipAndToken(row, chip, token);
       expect(colour, chip).toBe(ring);
@@ -181,7 +181,7 @@ test.describe('rings on an ontology', () => {
     await page.getByRole('link', { name: 'Overview' }).first().click();
     await settle(page);
     await expect(membersList(page).getByRole('img', { name: 'Gareth Lewis (simulated)', exact: true })).not.toHaveAttribute('data-role-ring');
-    await expect(legend(page).getByRole('listitem')).toHaveText(['Owner', 'ODI oversight']);
+    await expect(legend(page).getByRole('listitem')).toHaveText(['Owner', 'Oversight']);
   });
 });
 
@@ -189,7 +189,7 @@ test('the three ring colours are told apart in every look, light and dark', asyn
   await page.goto('/login');
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    for (const look of ['odi', 'spec', 'civic', 'workbench', 'classic']) {
+    for (const look of ['concord', 'spec', 'civic', 'workbench', 'classic']) {
       await page.evaluate((l) => (document.documentElement.dataset.look = l), look);
       const colours = await page.evaluate(() =>
         ['owner', 'steward', 'odi'].map((role) => {

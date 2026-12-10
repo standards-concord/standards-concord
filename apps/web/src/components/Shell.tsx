@@ -7,7 +7,7 @@ import { useOntologies } from '../lib/ontologies';
 import { testerRoleFor, useWalkthrough, showWalkthroughDock } from '../lib/walkthrough';
 import { useAction, useTick } from '../lib/hooks';
 import { formatDate, roleLabel } from '../lib/format';
-import { Logo, OdiLogo } from './badges';
+import { Logo } from './badges';
 import { Avatar, Button, buttonClasses, cx, LinkButton } from './ui';
 import { WalkthroughDock } from './WalkthroughDock';
 import { useOffline } from '../lib/offline';
@@ -256,9 +256,6 @@ export function Shell({ children }: { children: ReactNode }) {
       <header className="app-header sticky top-0 z-30 border-b border-line backdrop-blur">
         <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
           <Link to="/" className="flex min-w-0 items-center gap-2.5" aria-label="Concord: home">
-            {/* The ODI look puts the ODI logo ahead of Concord's own mark; the unbranded looks show only Concord's (index.css). */}
-            <OdiLogo className="brand-odi h-6 shrink-0" />
-            <span className="brand-odi h-6 w-px shrink-0 bg-line-strong" aria-hidden />
             <Logo className="shrink-0" />
             <span className="app-brand-name truncate text-sm font-semibold tracking-tight">
               Concord
@@ -281,7 +278,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {children}
       </main>
       <footer className="border-t border-line py-6 text-center text-xs text-subtle">
-        Concord is an alpha prototype from the Open Data Institute (ODI). Private data is saved to your own Solid pod, or to Concord’s private storage when no pod can be used. ·{' '}
+        Concord is an alpha prototype. Private data is saved to your own Solid pod, or to Concord’s private storage when no pod can be used. ·{' '}
         <Link to="/privacy" className="underline-offset-2 hover:text-fg hover:underline">
           Privacy policy
         </Link>

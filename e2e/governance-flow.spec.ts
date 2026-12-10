@@ -104,7 +104,7 @@ test('the steward changes a rule, saves the policy, and it sticks', async ({ pag
   await expect(autoMerge).toHaveAttribute('aria-checked', 'false');
   await expect(page.getByText('Unsaved changes').first()).toBeVisible();
   // Releases are drafted by hand here, so the release test below is deterministic.
-  await page.getByRole('button', { name: /Ownership, ODI and automation/ }).click();
+  await page.getByRole('button', { name: /Ownership, oversight and automation/ }).click();
   const autoDraft = page.getByRole('switch', { name: 'Draft a release automatically when approved changes accumulate' });
   await expect(autoDraft).toHaveAttribute('aria-checked', 'true');
   await autoDraft.click();
@@ -119,7 +119,7 @@ test('the steward changes a rule, saves the policy, and it sticks', async ({ pag
   await expect(minor).toContainText('1 sign-off');
   await expect(minor).not.toContainText('merged automatically');
   await expect(page.getByRole('main').getByText(/^Steward-led \(customised\)\.$/)).toBeVisible();
-  await expect(page.getByRole('button', { name: /Ownership, ODI and automation/ })).toHaveAccessibleDescription(/4 of 5 automations on/);
+  await expect(page.getByRole('button', { name: /Ownership, oversight and automation/ })).toHaveAccessibleDescription(/4 of 5 automations on/);
 });
 
 test('the steward adds people, gives them roles and removes one', async ({ page }) => {

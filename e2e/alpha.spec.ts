@@ -6,7 +6,7 @@ import { test, expect, expectNoCrash, settle, demoOntology } from './fixtures';
  * participants, then open the feedback chat.
  */
 
-const ROLE_GROUPS = ['Ontology steward', 'Domain expert / contributor', 'Voting member', 'ODI oversight', 'Agent developer'];
+const ROLE_GROUPS = ['Ontology steward', 'Domain expert / contributor', 'Voting member', 'Oversight', 'Agent developer'];
 
 test.beforeEach(async ({ page }) => {
   // The walkthrough keeps its progress in localStorage; start each test from the beginning.
@@ -37,7 +37,7 @@ test('a tester can go through the whole walkthrough', async ({ page, request }) 
   const steward = page.getByRole('region', { name: 'Ontology steward' });
   await steward.getByRole('button').first().click();
   await expect(steward.getByRole('button').first()).toHaveAttribute('aria-expanded', 'true');
-  // Priya Shah (the steward) also has the ODI role, so the steward group offers to join as a new steward.
+  // Priya Shah (the steward) also has the oversight role, so the steward group offers to join as a new steward.
   await steward.getByRole('button', { name: 'Join as a new ontology steward' }).click();
 
   // 3. Explore the demo: signed in, with tasks tailored to the role.

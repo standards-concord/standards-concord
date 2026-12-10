@@ -75,7 +75,7 @@ const FORMATS: {
     id: 'typescript',
     label: 'Classes',
     ext: 'ts',
-    note: 'A class for every SHACL shape, generated with the ODI SHACL converter over @rdfjs/wrapper, so apps can work with the data as objects.',
+    note: 'A class for every SHACL shape, generated with a SHACL-to-TypeScript converter over @rdfjs/wrapper, so apps can work with the data as objects.',
     more: true,
   },
 ];

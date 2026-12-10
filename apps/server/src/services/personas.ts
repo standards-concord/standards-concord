@@ -18,8 +18,8 @@ export const PERSONAS: PersonaSpec[] = [
   {
     key: 'priya',
     name: 'Priya Shah',
-    organisation: 'Open Data Institute',
-    persona: 'Data standards lead at the ODI. Chairs the volunteering data standard working group. Pragmatic, cares about adoption and about not breaking existing implementers.',
+    organisation: 'Northbridge Standards Trust',
+    persona: 'Data standards lead at an independent standards trust. Chairs the volunteering data standard working group. Pragmatic, cares about adoption and about not breaking existing implementers.',
     roles: ['owner', 'steward', 'editor', 'member', 'odi'],
     playable: { title: 'Steward', blurb: 'Run the working group: triage proposals, set governance, cut releases.' },
   },
@@ -58,8 +58,8 @@ export const PERSONAS: PersonaSpec[] = [
   {
     key: 'daniel',
     name: 'Daniel Brooks',
-    organisation: 'Open Data Institute',
-    persona: 'ODI technical oversight. Checks that standards meet the ODI’s quality bar (FAIR, licensing, logical consistency). Rarely intervenes.',
+    organisation: 'Northbridge Standards Trust',
+    persona: 'Technical oversight for the standards trust. Checks that standards meet its quality bar (FAIR, licensing, logical consistency). Rarely intervenes.',
     roles: ['odi', 'reviewer'],
   },
 ];

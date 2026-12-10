@@ -48,7 +48,7 @@ export const SECTIONS: { label: string; tabs: [path: string, label: string][]; a
   // What agents report is requirements input, next to use cases and meetings.
   { label: 'Requirements', tabs: [['use-cases', 'Use cases'], ['meetings', 'Meetings'], ['agents', 'Agent reports']], also: ['interview'] },
   { label: 'Changes', tabs: [['changes', 'Change requests'], ['forks', 'Forks'], ['releases', 'Releases'], ['apps', 'App checks']] },
-  // Policy and membership are run by owners and stewards, with ODI oversight; everyone can read them here.
+  // Policy and membership are run by owners and stewards, with oversight; everyone can read them here.
   { label: 'Governance', tabs: [['governance', 'Governance']] },
 ];
 

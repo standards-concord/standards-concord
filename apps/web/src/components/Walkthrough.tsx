@@ -47,7 +47,7 @@ function WelcomeStep() {
   return (
     <div className="space-y-3 text-sm">
       <p>
-        <strong>Concord</strong> is a prototype from the Open Data Institute for designing strict OWL ontologies together, with AI help, and governing them without needing meetings.
+        <strong>Concord</strong> is a prototype for designing strict OWL ontologies together, with AI help, and governing them without needing meetings.
       </p>
       <p className="text-muted">It takes about 5 minutes. Everything here is a sandbox: other participants are simulated, and you can fast-forward time.</p>
       <Button variant="primary" icon={ArrowRight} onClick={w.next}>

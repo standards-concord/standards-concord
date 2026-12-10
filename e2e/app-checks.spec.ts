@@ -213,7 +213,7 @@ test.describe('app checks', () => {
     await page.goto(`/o/${demo.id}/governance`);
     await settle(page);
     await expect(page.getByText(/of 5 automations on/)).toBeVisible();
-    await page.getByRole('button', { name: /Ownership, ODI and automation/ }).click();
+    await page.getByRole('button', { name: /Ownership, oversight and automation/ }).click();
     await expect(page.getByText(/On: autopilot/)).toBeVisible();
     await page.getByRole('button', { name: 'Edit policy' }).click();
     const sw = page.getByRole('switch', { name: /Autopilot: members can have Concord approve or vote yes/ });

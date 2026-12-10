@@ -68,12 +68,13 @@ export async function unfinishedTasks(tasks: StartupTask[], appVersion = APP_VER
 
 /** The server's start-up tasks. */
 export async function defaultStartupTasks(): Promise<StartupTask[]> {
-  const [{ migrateClientSecrets }, { backfillDemoAvatars }, { seedDemo, refreshPersonaProfiles, retireDemoDescriptions }, { refreshReleasePages }, { syncFeedbackSharing }] = await Promise.all([
+  const [{ migrateClientSecrets }, { backfillDemoAvatars }, { seedDemo, refreshPersonaProfiles, retireDemoDescriptions }, { refreshReleasePages }, { syncFeedbackSharing }, { retireTemplateWording }] = await Promise.all([
     import('./oauth.js'),
     import('./services/users.js'),
     import('./services/simulation.js'),
     import('./public/routes.js'),
     import('./services/feedback.js'),
+    import('./services/ontologies.js'),
   ]);
   return [
     {
@@ -106,6 +107,14 @@ export async function defaultStartupTasks(): Promise<StartupTask[]> {
           },
         ]
       : []),
+    // Policies copied from a governance template before it was renamed get its current name and description.
+    {
+      name: 'template-wording',
+      run: async () => {
+        const n = await retireTemplateWording();
+        if (n) console.log(`[governance] updated ${n} ontology polic${n === 1 ? 'y' : 'ies'} to the current template wording`);
+      },
+    },
     // Release pages written by an older renderer (or without a use case snapshot) are regenerated.
     { name: 'release-pages', run: () => refreshReleasePages() },
     // ADMIN_WEBIDS may have changed: share testers' pod feedback folders with exactly that list.

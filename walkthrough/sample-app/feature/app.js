@@ -1,6 +1,6 @@
 // Helping Hands: volunteering opportunities near you.
 //
-// The data uses the ODI volunteering standard. The classes come straight from the
+// The data uses the volunteering standard. The classes come straight from the
 // standard's URI on the Concord hub, generated from its SHACL shapes, so there is no
 // mapping code to write or keep up to date.
 import { Parser, Store, DataFactory } from "https://cdn.jsdelivr.net/npm/n3@2.13.12/+esm";

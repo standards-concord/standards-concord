@@ -5,14 +5,13 @@
  * so components never name a look. `?look=<id>` in any URL switches and remembers it,
  * which is how reviewers compare them on the live site.
  *
- * `odi` is the Open Data Institute's own brand and the default look. The
- * others carry no ODI branding, so a deployment outside the ODI can pick one of them instead.
+ * `concord` is the default: plain and functional, with Concord's own mark and no other branding.
  */
 export const LOOKS = [
   {
-    id: 'odi',
-    name: 'ODI',
-    blurb: 'The Open Data Institute brand: Helvetica, black on white, ODI blue and the ODI logo.',
+    id: 'concord',
+    name: 'Concord',
+    blurb: 'Plain and functional: Helvetica, black on white, one blue accent, square corners and no shadows.',
   },
   {
     id: 'spec',
@@ -37,7 +36,7 @@ export const LOOKS = [
 ] as const;
 
 export type LookId = (typeof LOOKS)[number]['id'];
-export const DEFAULT_LOOK: LookId = 'odi';
+export const DEFAULT_LOOK: LookId = 'concord';
 // Only an explicit choice is saved, so people who picked a look keep it; everyone else gets the default.
 const KEY = 'concord-look';
 
@@ -45,14 +44,31 @@ export function isLook(v: unknown): v is LookId {
   return LOOKS.some((l) => l.id === v);
 }
 
+/**
+ * Looks that were renamed: the default used to be called `odi`, so a saved choice or a `?look=odi` link
+ * still gets it, under its new name (index.html does the same).
+ */
+const RENAMED: Record<string, LookId> = { odi: 'concord' };
+const upgrade = (v: string | null): string | null => (v !== null && Object.hasOwn(RENAMED, v) ? RENAMED[v] : v);
+
 // A preview build briefly saved choices under this key; carry them over (index.html does the same).
 const INTERIM_KEY = 'concord-look-2';
 
 export function storedLook(): LookId {
   try {
-    const v = localStorage.getItem(KEY);
-    if (isLook(v)) return v;
-    const interim = localStorage.getItem(INTERIM_KEY);
+    const saved = localStorage.getItem(KEY);
+    const v = upgrade(saved);
+    if (isLook(v)) {
+      if (v !== saved) {
+        try {
+          localStorage.setItem(KEY, v);
+        } catch {
+          /* storage is read-only here: still use the choice we read */
+        }
+      }
+      return v;
+    }
+    const interim = upgrade(localStorage.getItem(INTERIM_KEY));
     if (!isLook(interim)) return DEFAULT_LOOK;
     try {
       localStorage.setItem(KEY, interim);
@@ -84,7 +100,7 @@ export function applyLook(id: LookId, persist = true) {
  * rules before first paint; e2e/looks.spec.ts checks they agree.
  */
 export function initLook() {
-  const param = new URLSearchParams(window.location.search).get('look');
+  const param = upgrade(new URLSearchParams(window.location.search).get('look'));
   applyLook(isLook(param) ? param : storedLook(), isLook(param));
 }
 

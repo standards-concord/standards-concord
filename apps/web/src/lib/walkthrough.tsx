@@ -90,7 +90,7 @@ export const TESTER_ROLES: { key: TesterRoleKey; title: string; roles: Role[]; b
   { key: 'steward', title: 'Ontology steward', roles: ['steward', 'owner', 'editor'], blurb: 'Run the process: triage requests, merge approved changes, cut releases, tune governance.' },
   { key: 'contributor', title: 'Domain expert / contributor', roles: ['contributor', 'reviewer'], blurb: 'Describe how you use the data, answer the interviewer, report problems.' },
   { key: 'member', title: 'Voting member', roles: ['member'], blurb: 'Review proposed changes and vote on the ones the policy puts to a vote.' },
-  { key: 'odi', title: 'ODI oversight', roles: ['odi'], blurb: 'Keep an eye on quality and process; your powers depend on the governance policy.' },
+  { key: 'odi', title: 'Oversight', roles: ['odi'], blurb: 'Keep an eye on quality and process; your powers depend on the governance policy.' },
   { key: 'agent', title: 'Agent developer', roles: ['agent', 'contributor'], blurb: 'Connect Claude Code or Codex over MCP and have your agent report gaps.' },
 ];
 
@@ -128,7 +128,7 @@ export function tasksFor(roles: Role[], ontologyId?: string): TourTask[] {
     vote: { id: 'vote', label: 'Vote on a change', detail: 'Find a request in “Voting” and cast your vote; watch quorum and threshold.', to: `${o}/changes?status=voting` },
     synthesise: { id: 'synthesise', label: 'Draft changes from use cases', detail: 'Press Draft changes, pick the ready use cases and let the platform draft ontology changes.', to: `${o}/use-cases` },
     merge: { id: 'merge', label: 'Merge an approved change and draft a release', detail: 'Approved changes go into the working draft; releases get a semver number.', to: `${o}/releases` },
-    governance: { id: 'governance', label: 'Change the governance policy', detail: 'Choose Edit policy, then pick a template or tune approvals, votes, lazy consensus and ODI privilege.', to: `${o}/governance` },
+    governance: { id: 'governance', label: 'Change the governance policy', detail: 'Choose Edit policy, then pick a template or tune approvals, votes, lazy consensus and oversight powers.', to: `${o}/governance` },
     agent: { id: 'agent', label: 'Connect a coding agent', detail: 'Add the MCP connector to Claude, Claude Code or Codex and sign in when it asks.', to: `${o}/connect` },
     linkml: { id: 'linkml', label: 'View the ontology in LinkML', detail: 'Switch formats — LinkML, SHACL, Turtle and more.', to: `${o}/source?format=linkml` },
     bug: { id: 'bug', label: 'Report a problem with a term', detail: 'From any term page, report a bug; it becomes a change request.', to: `${o}/browse` },
