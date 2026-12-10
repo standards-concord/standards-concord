@@ -16,6 +16,7 @@ import type {
 } from '@concord/shared';
 import { roleWord } from '@concord/shared';
 import { clock } from '../clock.js';
+import { config } from '../config.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import { template } from './governance.js';
@@ -82,7 +83,7 @@ export async function createProject(
   let graph: Graph;
   if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
   else {
-    const iri = input.namespace ? input.namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
+    const iri = input.namespace ? input.namespace.replace(/[#/]$/, '') : `${config.ontologyIriBase}/${slug}`;
     graph = OntologyGraph.empty({
       iri,
       namespace: input.namespace ?? `${iri}#`,
@@ -122,8 +123,9 @@ export async function createProject(
 }
 
 async function uniqueSlug(base: string) {
-  // "fed" is taken by federation releases (/def/fed/...).
-  const taken = new Set(['fed', ...(await list<OntologyProject>('ontologies')).map((o) => o.slug)]);
+  // "fed" is taken by federation releases (/def/fed/...), and "alpha" by Concord's own tester vocabulary
+  // (https://w3id.org/concord/alpha#), which shares the default IRI base.
+  const taken = new Set(['fed', 'alpha', ...(await list<OntologyProject>('ontologies')).map((o) => o.slug)]);
   let s = base;
   for (let i = 2; taken.has(s); i++) s = `${base}-${i}`;
   return s;
