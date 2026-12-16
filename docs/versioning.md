@@ -1,0 +1,198 @@
+# Semantic versioning of Concord ontology changes and releases
+
+## Definitions
+
+Source locations refer to revision `9c6eac72fa48d31038a68ecf3ce846108d78b144`.
+
+**Ontology draft.** At a working revision, `G = (T, π)` comprises a set `T` of asserted RDF triples `(subject, predicate, object)` and a prefix map `π`. The header subject is the first named instance of `owl:Ontology` in IRI order, if any. [graph.ts, `OntologyGraph`, `ontologyIRI`](../packages/core/src/graph.ts#L115-L200) · [changeRequests.ts, `readDraft`](../apps/server/src/services/changeRequests.ts#L430-L436)
+
+**Change request.** A request is a stored proposal by one author for one ontology. Write `Q = (id, ontologyId, authorId, E, d, status)` for its relevant fields. Its `ops` array is an ordered sequence `E = ⟨e₀, …, eₙ₋₁⟩` of 0–500 edits. Optional `declaredLevel` (`d`) records a minimum level, rule, message and optional IRI. Status starts as `draft`. Other values are `triage`, `review`, `voting`, `approved`, `needs-work`, `merged`, `released`, `rejected` and `withdrawn`. [shared/src/index.ts, `ChangeRequest`](../packages/shared/src/index.ts#L1175-L1231), [`ChangeRequestStatus`](../packages/shared/src/index.ts#L973-L983) · [changeRequests.ts, `checkEditCount`, `createNow`](../apps/server/src/services/changeRequests.ts#L208-L269)
+
+**Edit operation.** Each `eᵢ` is a record whose `op` selects a graph transformation. Its other fields supply the operands. [types.ts, `ChangeOp`](../packages/core/src/types.ts#L177-L248), [`CodeListOp`](../packages/core/src/types.ts#L128-L135)
+
+**Application.** Set `G₀ ← clone(G)`. For `i = 0, …, n−1` in order, check and execute `eᵢ` on `Gᵢ` with `applyOne`, then check provenance. Call the resulting state of the copy `Gᵢ₊₁`. Each edit thus sees all earlier edits. On the first failed precondition, unknown operation or other exception, stop and throw `ChangeOpError` with zero-based `opIndex = i` and the cause in the message. No partial graph is returned. Success returns `ApplyResult` containing `Gₙ`, warnings and sorted distinct touched IRIs. Warnings permit continuation. Either way, `G` is unchanged. [changes.ts, `ChangeOpError`, `ApplyResult`, `applyChangeOps`](../packages/core/src/changes.ts#L19-L69), [`applyOne`](../packages/core/src/changes.ts#L131-L575)
+
+**Structural difference.** `D(G,H)` records net changes to projected terms and header metadata, plus canonical triple additions, removals and counts. [diff.ts, `diffOntologies`](../packages/core/src/diff.ts#L183-L213)
+
+**Change level, rule and reason.** Levels have total order `patch < minor < major`. A classification rule pairs an identifier and default level with a condition implemented in the classifier or supplied by declaration. A reason records the rule identifier, effective level, message and optional affected IRI. A classification contains a level and a list of reasons. [classify.ts, `ClassificationRule`, `CLASSIFICATION_RULES`, `RANK`](../packages/core/src/classify.ts#L19-L81) · [types.ts, `ClassificationReason`, `ChangeClassification`](../packages/core/src/types.ts#L309-L319)
+
+**Release.** A release record groups request IDs for one ontology and carries a level, version number, version IRI and status (`draft`, `voting`, `published` or `rejected`). The project's `currentVersion` is its last released version, initially `0.0.0`. [shared/src/index.ts, `Release`](../packages/shared/src/index.ts#L1408-L1431), [`OntologyProject`](../packages/shared/src/index.ts#L221-L230)
+
+## Edit operations and preconditions
+
+### Shared checks
+
+| Check | Meaning on the current copy | Source |
+|---|---|---|
+| Declared | After prefix expansion, the IRI has some `rdf:type`. An explicit class has type `owl:Class` or `rdfs:Class`. | [ns.ts, `expandIRI`](../packages/core/src/ns.ts#L219-L231), [graph.ts, `kindsOf`, `isDeclared`, `isClassIri`](../packages/core/src/graph.ts#L213-L236) |
+| Known | Declared, in a well-known namespace, a built-in datatype or beginning with an import IRI. A datatype is built-in or typed `rdfs:Datatype`. | [changes.ts, `requireKnown`](../packages/core/src/changes.ts#L139-L143), [`inImports`, `isDatatype`](../packages/core/src/changes.ts#L581-L587), [ns.ts, `isWellKnown`, `isBuiltinDatatype`](../packages/core/src/ns.ts#L166-L180) |
+| Class reference | An explicit class, a well-known IRI other than a built-in datatype, or an IRI beginning with an import IRI. | [changes.ts, `requireClass`](../packages/core/src/changes.ts#L148-L151) |
+| New term | A namespace exists. The concatenated namespace and local name occur in no triple as subject. Require a non-blank label and, except for `addIndividual`, a non-blank definition. A label clash produces a warning. | [changes.ts, `newTerm`](../packages/core/src/changes.ts#L186-L211) |
+| Local name | Classes match `^[A-Z][A-Za-z0-9]*$`, properties `^[a-z][A-Za-z0-9]*$`, individuals `^[A-Za-z0-9][A-Za-z0-9-]*$`. | [termRules.ts, `isValidLocalName`, `termNamespace`](../packages/core/src/termRules.ts#L2-L17) |
+| Provenance | The properties `dcterms:provenance`, `dcterms:created`, `dcterms:contributor` and `dcterms:modified` cannot be edit targets, mapping predicates or fact predicates. Statements naming them as subject or object cannot change except to add annotation-property declarations. Header metadata has separate setters. | [changes.ts, `applyChangeOps`, `aboutRecorded`, `notRecorded`](../packages/core/src/changes.ts#L47-L101), [`applyOne`](../packages/core/src/changes.ts#L131-L185) |
+| Restriction | Property and IRI fillers must be known. `some` and `only` require an IRI filler, `value` a filler or literal, and `min`, `max`, `exactly` a non-negative integer cardinality. Object properties exclude datatype fillers. Datatype properties require any IRI filler to be a datatype except for `value`. Matching treats `owl:Thing` as absent. | [changes.ts, `normaliseRestriction`, `findRestriction`](../packages/core/src/changes.ts#L605-L667) |
+| Annotation update | Supplied labels must be non-blank. Each `expect` value must match the current value after trimming, equating missing and empty values and comparing lists as sets without blanks. | [changes.ts, `sameAnnotationValue`](../packages/core/src/changes.ts#L113-L129), [`applyOne`](../packages/core/src/changes.ts#L383-L402) |
+| Code hierarchy | Codes and schemes must resolve to SKOS concepts and concept schemes respectively. Trimmed non-blank notations must be unique per scheme. A parent must be a code with identical non-empty scheme membership and introduce no broader cycle. | [changes.ts, `requireScheme`, `requireCode`, `checkNotation`, `checkBroader`](../packages/core/src/changes.ts#L213-L239) |
+
+### Operation-specific checks
+
+Line numbers refer to [changes.ts, `applyOne`](../packages/core/src/changes.ts#L131-L575) for typed inputs.
+
+| Operation | Effect and preconditions | Lines |
+|---|---|---|
+| `addClass` | New class. Superclasses, equivalents and disjoint partners must pass the class reference check. Validate each restriction. | [335–346](../packages/core/src/changes.ts#L335-L346) |
+| `addObjectProperty` | New property. Domains are class references, ranges known non-datatypes, super-properties and inverse known, characteristics recognised. A code list requires an existing scheme and no explicit range values. | [347–373](../packages/core/src/changes.ts#L347-L373) |
+| `addDatatypeProperty` | New property. Domains are class references, ranges known datatypes, super-properties known. May be functional. Both property additions warn for an absent domain and for an absent range without a code list. | [347–373](../packages/core/src/changes.ts#L347-L373) |
+| `addIndividual` | New individual with at least one type, all class references. Fact predicates must be known. Object-property values must be known after creation. | [374–382](../packages/core/src/changes.ts#L374-L382), [`factValue`](../packages/core/src/changes.ts#L669-L678) |
+| `updateAnnotations` | Replace supplied annotations on a declared term, preserving other-language translations. Reject `expect` keys outside the recognised non-mapping fields. A label clash produces a warning. | [383–402](../packages/core/src/changes.ts#L383-L402), [`annotate`](../packages/core/src/changes.ts#L162-L185) |
+| `setSuperClasses` | Replace named parents of an explicitly declared class. Exclude itself. Only newly asserted parents need the class reference check. | [403–414](../packages/core/src/changes.ts#L403-L414) |
+| `setDomainRange` | Replace supplied sides of a declared object or datatype property, applying the corresponding domain and range checks above. Empty arrays clear values. | [415–436](../packages/core/src/changes.ts#L415-L436) |
+| `addRestriction` | Add a valid restriction to an explicitly declared class with no matching restriction. | [437–445](../packages/core/src/changes.ts#L437-L445) |
+| `removeRestriction` | Remove a matching restriction from a declared term. Skip the class and known-IRI checks, retaining other restriction checks. | [446–455](../packages/core/src/changes.ts#L446-L455) |
+| `addDisjointness` | Assert disjointness for at least two distinct class references. | [456–467](../packages/core/src/changes.ts#L456-L467) |
+| `removeDisjointness` | Supply at least two distinct IRIs and remove at least one asserted pair or overlap of two or more members of an all-disjoint axiom. Preserve other pairs. | [468–506](../packages/core/src/changes.ts#L468-L506) |
+| `setCharacteristics` | Replace characteristics of a declared object or datatype property. Object properties allow `functional`, `inverseFunctional`, `transitive`, `symmetric`, `asymmetric`, `reflexive` and `irreflexive`. Datatype properties allow only `functional`. | [507–519](../packages/core/src/changes.ts#L507-L519), [`characteristicType`](../packages/core/src/changes.ts#L589-L593), [types.ts, `PropertyCharacteristic`](../packages/core/src/types.ts#L26-L33) |
+| `deprecateTerm` | Mark a declared term deprecated. Require a non-blank reason and, if supplied, a distinct known replacement. | [520–530](../packages/core/src/changes.ts#L520-L530), [`deprecate`](../packages/core/src/changes.ts#L680-L689) |
+| `removeTerm` | Delete a declared term and referencing axioms, with warnings. Refuse schemes with members and codes with narrower codes. | [531–540](../packages/core/src/changes.ts#L531-L540), [`removeTerm`](../packages/core/src/changes.ts#L695-L728) |
+| `renameTerm` | Move axioms, rewrite references and deprecate the declared original. Require a distinct destination without subject triples. Apply class naming to classes and schemes, individual naming to codes and sole-kind individuals, otherwise property naming. | [541–553](../packages/core/src/changes.ts#L541-L553), [`renameTerm`](../packages/core/src/changes.ts#L731-L761) |
+| `setMetadata` | Require a header. Replace recognised fields excluding ontology IRI and imports. Each supplied preferred prefix or namespace needs exactly one safe value. Non-empty dates must pass the date or date-time check. | [554–560](../packages/core/src/changes.ts#L554-L560), [`setMetadata`, `isXsdDateOrDateTime`](../packages/core/src/changes.ts#L763-L848) |
+| `addImport` | Require a header and an unlisted, whitespace-free target with HTTP, HTTPS, URN or FTP scheme. | [561–570](../packages/core/src/changes.ts#L561-L570), [graph.ts, `looksLikeIRI`](../packages/core/src/graph.ts#L111-L113) |
+| `addConceptScheme` | New SKOS scheme using class naming. | [255–259](../packages/core/src/changes.ts#L255-L259) |
+| `addConcept` | New SKOS code using individual naming, with definition and existing scheme. Check notation and optional parent, otherwise place at the top. | [260–272](../packages/core/src/changes.ts#L260-L272) |
+| `updateConcept` | Update a code or scheme. Check expectations and restrict fields to label, definition, notation, alternative labels, examples and editorial note. Schemes cannot set notation or examples. Check changed notation. | [273–296](../packages/core/src/changes.ts#L273-L296) |
+| `moveConcept` | Code must belong to a scheme. If supplied, expected parent must match the first broader code or null. Check new parent or move to the top on null. | [297–313](../packages/core/src/changes.ts#L297-L313) |
+| `deprecateConcept` | Deprecate a code with a non-blank reason. Any replacement must be another code with identical non-empty scheme membership. | [314–330](../packages/core/src/changes.ts#L314-L330) |
+| `setCodeList` | Replace an object property's range with a restriction to an existing scheme, or clear the range on null. | [331–334](../packages/core/src/changes.ts#L331-L334), [`setCodeList`](../packages/core/src/changes.ts#L240-L252) |
+
+## Algorithm 1. Classify a request
+
+1. Read the current draft `G` for `Q`. Set `H ← applyChangeOps(G, E, ctx).graph`, where `ctx` supplies the author's name if available and the date. On `ChangeOpError` at index `i`, record failed validation with code `change-not-applicable`, report edit number `i+1` and the cause, and stop without computing a new level. [changeRequests.ts, `preview`](../apps/server/src/services/changeRequests.ts#L366-L370), [`checkAndWrite`](../apps/server/src/services/changeRequests.ts#L449-L486)
+2. Compute `D ← diffOntologies(G,H)` as follows. [diff.ts, `diffOntologies`](../packages/core/src/diff.ts#L183-L213)
+   1. Record any header changes as one modified ontology entry. Index each graph's projected terms by (kind, IRI). For each key and field, compare old and new value sets `A,B`, recording `added = B ∖ A` and `removed = A ∖ B`. Encode restrictions with `restrictionString`. For retained properties with a code list afterwards, omit both ranges. If only the old side has a list, omit its range. [graph.ts, `view`](../packages/core/src/graph.ts#L242-L276) · [diff.ts, `metadataChange`](../packages/core/src/diff.ts#L115-L138), [`fieldValues`, `allTerms`, `compareFields`](../packages/core/src/diff.ts#L15-L101)
+   2. In sorted key order, report addition or removal for one-sided keys, otherwise deprecation or restoration on a flag transition, otherwise modification for non-empty field differences. Skip unchanged keys. [diff.ts, `diffOntologies`](../packages/core/src/diff.ts#L191-L206)
+   3. Let `C(G)` contain lines for named-subject triples and unreferenced blank-node roots, expanding blank nodes by sorted structure and lists in order. Store sorted additions `C(H) ∖ C(G)`, removals `C(G) ∖ C(H)` and their sizes. [diff.ts, `canonicalTriples`](../packages/core/src/diff.ts#L140-L153) · [rdf.ts, `canonical`](../packages/core/src/rdf.ts#L95-L106)
+3. In `classifyChange(D,G,H)`, index term additions and removals by IRI. Call an IRI **new** if indexed as added. For each newly deprecated IRI `x`, let `y` be its first added `replacedBy` value. If `y` is new, record rename `x ↦ y`. [classify.ts, `classifyChange`](../packages/core/src/classify.ts#L157-L190)
+4. For each entry in `D.terms`, emit all applicable computed reasons from the table below. [classify.ts, `classifyChange`](../packages/core/src/classify.ts#L192-L358)
+   1. For the header, apply metadata and import rules. For additions and removals, skip well-known annotation properties and apply only whole-term rules to the rest.
+   2. For retained terms, first process deprecation transitions. In each field rewrite renamed references on both sides (whole IRIs, angle-bracketed IRIs and compact names immediately after `{`), cancel common values and skip empty differences.
+   3. Apply annotation and mapping rules. If newly deprecated, check only notation, code hierarchy and scheme membership thereafter. Otherwise apply all remaining field rules.
+5. Deduplicate by (rule, IRI, message). If no reason fired anywhere, emit exactly one `no-op`. Set `L ← max {r.level ∣ r ∈ reasons}`. Sort by descending level, then ascending rule and IRI. [classify.ts, `emit`](../packages/core/src/classify.ts#L161-L168), [`classifyChange`](../packages/core/src/classify.ts#L362-L369)
+6. Validate `H` separately. If `d` exists, append its reason without sorting or deduplicating again and set `L ← max(L, d.level)`. Otherwise keep the computed result. [changeRequests.ts, `preview`](../apps/server/src/services/changeRequests.ts#L366-L379), [`checkAndWrite`](../apps/server/src/services/changeRequests.ts#L464-L469) · [classify.ts, `withDeclaredLevel`](../packages/core/src/classify.ts#L392-L396)
+7. Discard results for changed edits and retry stale drafts when needed. Store `(L, reasons)`, validation and difference, truncating only the two triple lists to 400 lines each. [changeRequests.ts, `triage`](../apps/server/src/services/changeRequests.ts#L392-L402), [`checkAndWrite`, `trimDiff`](../apps/server/src/services/changeRequests.ts#L487-L514)
+
+### Scope of reasoning
+
+The classifier uses limited subsumption reasoning for domains and for ranges except those of datatype properties. [classify.ts, `subsumptionOracle`](../packages/core/src/classify.ts#L92-L139) builds `⊑` by reflexive transitive closure over **both** graphs' named subclass and subproperty edges, bidirectional named class equivalences, edges from named union members to the named class declared equivalent to that union, and `XSD_PARENT`. Every input is below `owl:Thing`, every built-in datatype below `rdfs:Literal`.
+
+Take old and new conjunct sets `O,N` from the property views, retaining unchanged values, applying renames to named IRIs and enclosing expression strings in braces. Without a graph, use that side's removed or added values. Define `B(O,N) ⇔ ∀n ∈ N, ∃o ∈ O : o ⊑ n`. [classify.ts, `constraintSet`](../packages/core/src/classify.ts#L375-L385), [`compareConstraint`](../packages/core/src/classify.ts#L141-L151)
+
+| `B(O,N)` | `B(N,O)` | Verdict |
+|---|---|---|
+| true | true | Same, emit no reason |
+| true | false | Broadened |
+| false | true | Narrowed |
+| false | false | Replaced |
+
+Application, differencing, other computed rules and numbering are syntactic. [changeRequests.ts, `preview`](../apps/server/src/services/changeRequests.ts#L366-L379) separately requests OWL reasoning. An unavailable verdict, inconsistency or unsatisfiable class fails [cq.ts, `validate`](../packages/core/src/cq.ts#L86-L95). None independently raises the level.
+
+### Classification rules
+
+Levels follow [classify.ts, `CLASSIFICATION_RULES`](../packages/core/src/classify.ts#L25-L78). Locations identify `classifyChange` branches except for the declared reason. “Ordinary addition” excludes kind changes and rename targets. Term, code and scheme removal rules require the removed IRI to be absent from the additions index.
+
+| Rule ID | Condition | Level | Location |
+|---|---|---|---|
+| `import-added` | Import added | minor | [205](../packages/core/src/classify.ts#L205) |
+| `import-removed` | Import removed, including replacement | major | [206](../packages/core/src/classify.ts#L206) |
+| `namespace-changed` | Old ontology IRI, preferred namespace or preferred prefix removed or replaced | major | [207–208](../packages/core/src/classify.ts#L207-L208) |
+| `metadata-changed` | Other metadata change, including first assignment of a namespace field | patch | [209–210](../packages/core/src/classify.ts#L209-L210), [272–273](../packages/core/src/classify.ts#L272-L273) |
+| `term-kind-changed` | Addition and removal at the same IRI under different kinds | major | [221](../packages/core/src/classify.ts#L221) |
+| `code-list-added` | Ordinary addition of a scheme | minor | [222](../packages/core/src/classify.ts#L222) |
+| `code-added` | Ordinary addition of a code | minor | [222](../packages/core/src/classify.ts#L222) |
+| `term-added` | Other ordinary addition, including its own axioms | minor | [222](../packages/core/src/classify.ts#L222) |
+| `code-list-removed` | Scheme removed | major | [225–230](../packages/core/src/classify.ts#L225-L230) |
+| `code-removed` | Code removed | major | [225–230](../packages/core/src/classify.ts#L225-L230) |
+| `term-removed` | Other term removed, even if previously deprecated | major | [225–230](../packages/core/src/classify.ts#L225-L230) |
+| `term-renamed` | Deprecation with a rename as defined in step 3 | minor | [236](../packages/core/src/classify.ts#L236) |
+| `term-deprecated` | Other new deprecation | minor | [238](../packages/core/src/classify.ts#L238) |
+| `deprecation-without-replacement` | New deprecation without an added `replacedBy` value, alongside `term-deprecated` | patch | [239](../packages/core/src/classify.ts#L239) |
+| `term-undeprecated` | Deprecation flag cleared | minor | [242](../packages/core/src/classify.ts#L242) |
+| `label-or-definition-removed` | Label or definition removed without addition in that field | major | [258–259](../packages/core/src/classify.ts#L258-L259) |
+| `annotation-changed` | Other label or definition change, comment, alternative labels, examples, editorial note or source change, or `replacedBy` or `deprecated` change outside a deprecation transition | patch | [257–267](../packages/core/src/classify.ts#L257-L267) |
+| `definition-reworded` | Definition both removed and added, alongside `annotation-changed` | patch | [262](../packages/core/src/classify.ts#L262) |
+| `meaning-changed` | Explicit `new-meaning` declaration for a changed existing definition, supplied via `withDeclaredLevel` | major | [termEdits.ts, `proposeTermEdit`](../apps/server/src/services/termEdits.ts#L97-L124), [codeListEdits.ts, `proposeCodeListEdit`](../apps/server/src/services/codeListEdits.ts#L63-L118) |
+| `mapping-added` | Mapping added | minor | [269](../packages/core/src/classify.ts#L269) |
+| `mapping-removed` | Mapping removed | major | [270](../packages/core/src/classify.ts#L270) |
+| `code-notation-added` | Notation added without removal | minor | [282](../packages/core/src/classify.ts#L282) |
+| `code-notation-changed` | Notation removed or replaced | major | [282](../packages/core/src/classify.ts#L282) |
+| `code-moved` | `broader`, `inScheme` or `topConceptOf` changed, once per code | major | [284–286](../packages/core/src/classify.ts#L284-L286) |
+| `code-list-set` | Property gains or switches scheme, even to a new one | major | [288–291](../packages/core/src/classify.ts#L288-L291) |
+| `code-list-cleared` | Property loses its scheme without gaining another | minor | [291](../packages/core/src/classify.ts#L291) |
+| `axiom-relates-new-term` | Added named superclass, equivalent class, disjoint partner or super-property is new, or inverse additions are all new with no removal | minor | [296](../packages/core/src/classify.ts#L296), [302](../packages/core/src/classify.ts#L302), [312](../packages/core/src/classify.ts#L312), [341](../packages/core/src/classify.ts#L341), [347](../packages/core/src/classify.ts#L347) |
+| `superclass-removed` | Named superclass removed | major | [294](../packages/core/src/classify.ts#L294) |
+| `superclass-added-existing` | Added named superclass outside the additions index | major (minor with `lenientSubsumption`, unset in `preview`) | [295–298](../packages/core/src/classify.ts#L295-L298) |
+| `equivalence-changed` | Equivalence removed, anonymous equivalence added or named equivalent added outside the additions index | major | [300–305](../packages/core/src/classify.ts#L300-L305) |
+| `class-expression-changed` | Anonymous superclass expression outside the restrictions field changed | major | [307–308](../packages/core/src/classify.ts#L307-L308) |
+| `disjointness-added` | Disjoint partner added outside the additions index | major | [310–313](../packages/core/src/classify.ts#L310-L313) |
+| `disjointness-removed` | Disjoint partner lost and absent from the removals index | major | [315](../packages/core/src/classify.ts#L315) |
+| `restriction-universal-added` | Added `only` restriction | major | [318–321](../packages/core/src/classify.ts#L318-L321) |
+| `restriction-existential-added` | Added `some` or `value` restriction | major | [318–321](../packages/core/src/classify.ts#L318-L321) |
+| `cardinality-added` | Other restriction added (`min`, `max`, `exactly`) | major | [318–321](../packages/core/src/classify.ts#L318-L321) |
+| `restriction-removed` | Restriction removed, including the old side of a replacement | major | [323](../packages/core/src/classify.ts#L323) |
+| `datatype-range-changed` | Any datatype-property range change | major | [328–331](../packages/core/src/classify.ts#L328-L331) |
+| `domain-range-broadened` | Domain or eligible range broadened | minor | [334](../packages/core/src/classify.ts#L334) |
+| `domain-narrowed` | Domain narrowed | major | [335](../packages/core/src/classify.ts#L335) |
+| `range-narrowed` | Eligible range narrowed | major | [335](../packages/core/src/classify.ts#L335) |
+| `domain-range-replaced` | Domain or eligible range judged replaced | major | [336](../packages/core/src/classify.ts#L336) |
+| `superproperty-changed` | Super-property removed or one outside the additions index added | major | [339–344](../packages/core/src/classify.ts#L339-L344) |
+| `inverse-changed` | Inverse changed except for additions exclusively relating new terms without removals | major | [346–348](../packages/core/src/classify.ts#L346-L348) |
+| `property-characteristic-added` | Property characteristic added | major | [351](../packages/core/src/classify.ts#L351) |
+| `property-characteristic-removed` | Property characteristic removed | major | [352](../packages/core/src/classify.ts#L352) |
+| `individual-assertion-added` | Individual type or fact added | minor | [354–355](../packages/core/src/classify.ts#L354-L355) |
+| `individual-assertion-removed` | Individual type or fact removed | major | [354–356](../packages/core/src/classify.ts#L354-L356) |
+| `no-op` | No computed reason. Message is `no changes` for zero changed lines, otherwise `N triple-level change(s) with no term-level effect` where `N = addedTriples + removedTriples` | patch | [362–365](../packages/core/src/classify.ts#L362-L365) |
+
+## Merge-time re-check
+
+1. At approval save `approvedAs = (level, confirmation, voted)`. A missing classification defaults to `minor`. The `definition-reworded` reason requires independent confirmation. [changeRequests.ts, `advanceNow`](../apps/server/src/services/changeRequests.ts#L938-L948), [`needsConfirmation`](../apps/server/src/services/changeRequests.ts#L155-L156), [`governanceFor`](../apps/server/src/services/changeRequests.ts#L644-L662)
+2. Under the ontology locks, require `approved` and rerun Algorithm 1 on the latest draft. Abort on changed status, edits or draft revision. An inapplicable edit clears approval, starts another review round and sets `needs-work`. If approval no longer holds, return to the approving stage. [changeRequests.ts, `merge`, `mergeNow`](../apps/server/src/services/changeRequests.ts#L1076-L1118), [`draftMovedOn`](../apps/server/src/services/changeRequests.ts#L1211-L1218), [`approvalHolds`, `revokeApproval`](../apps/server/src/services/changeRequests.ts#L669-L687)
+3. In [changeRequests.ts, `mergeBlocker`](../apps/server/src/services/changeRequests.ts#L1268-L1299), take the first applicable branch.
+   1. If validation failed, block with `needs-work`.
+   2. If `approvedAs` exists and [`approvalLost`](../apps/server/src/services/changeRequests.ts#L1227-L1231) holds, block with the governance outcome.
+   3. If `approvedAs` is absent, require a passed vote or fresh approval under review rules, else return to `review`.
+   4. If **`L > approvedAs.level`** or confirmation is newly required, return to `review`. Otherwise allow progression.
+4. On a blocker, clear `approvedAs`, save the status and immediately reassess any return to review. Otherwise reapply with date and request provenance. Subject to publication, revision and approval checks, commit the graph and mark `merged`. [changeRequests.ts, `publicationOf`](../apps/server/src/services/changeRequests.ts#L1002-L1016), [`mergeNow`](../apps/server/src/services/changeRequests.ts#L1118-L1181)
+
+## Algorithm 2. Number and stamp a release
+
+1. Let `P` be this project's merged requests without a release ID, ordered by request number. Find the newest draft or voting release `R`. If `P` is empty and `R` absent, refuse drafting. [releases.ts, `listReleases`](../apps/server/src/services/releases.ts#L38-L39), [`pendingChanges`](../apps/server/src/services/releases.ts#L62-L66), [`draftRelease`](../apps/server/src/services/releases.ts#L155-L175)
+2. If `R` is voting and any pending ID is new to it, refuse the update. Otherwise load requests `S` for the union of pending IDs and any IDs already in `R`. Compute `L ← max({patch} ∪ {q.classification.level ∣ q ∈ S})`, substituting `minor` for each missing classification. This supersedes the provisional calculation on `P` alone. [releases.ts, `maxLevel`](../apps/server/src/services/releases.ts#L34-L35), [`draftRelease`](../apps/server/src/services/releases.ts#L158-L189)
+3. Set `v ← bumpVersion(project.currentVersion, L)`. Trim and match the prefix `^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?`. Fail if unmatched. Read components `(a,b,c)`, defaulting missing components to zero and ignoring trailing text. Render the selected tuple with dots. [version.ts, `bumpVersion`](../packages/core/src/version.ts#L11-L19)
+
+   | Level | Result |
+   |---|---|
+   | patch | `(a,b,c+1)` |
+   | minor | `(a,b+1,0)` |
+   | major | `(a+1,0,0)` |
+
+4. Save the release with its IDs, `L`, `v` and version IRI (project ontology IRI stripped of one trailing `/` or `#`, followed by `/` and `v`). [releases.ts, `versionIRI`](../apps/server/src/services/releases.ts#L60), [`draftRelease`](../apps/server/src/services/releases.ts#L179-L195)
+5. At publication, clone the working graph and require a header. For `owl:versionIRI`, append `v` to the base (default ontology IRI), inserting `/` unless it ends in `/` or `#`. Set `owl:versionInfo` to `v` and both `dcterms:modified` and `dcterms:issued` to the publication date. Update a matching version in `dcterms:bibliographicCitation`. [releases.ts, `publishNow`](../apps/server/src/services/releases.ts#L268-L283) · [version.ts, `stampRelease`](../packages/core/src/version.ts#L36-L69)
+6. Construct the prior IRI as in step 4 with `currentVersion`. For `0.0.0`, use the graph's previous version IRI only if distinct from the new one. Given a prior IRI, set `owl:priorVersion` and exactly one compatibility link, otherwise leave those fields untouched. The server requests `owl:backwardCompatibleWith` for patch and minor. Major or disabled compatibility selects `owl:incompatibleWith`. [version.ts, `stampRelease`](../packages/core/src/version.ts#L42-L58) · [releases.ts, `publishNow`](../apps/server/src/services/releases.ts#L276-L283)
+7. On publication, mark included merged requests released and set `currentVersion ← v`. [releases.ts, `publishNow`](../apps/server/src/services/releases.ts#L339-L361) · [changeRequests.ts, `markReleased`](../apps/server/src/services/changeRequests.ts#L94-L104)
+
+## Worked examples
+
+Assume [the volunteering fixture](../packages/core/fixtures/volunteering.ttl#L128-L133), project version `0.1.0` and no declared levels.
+
+1. **Optional property.** Run [`addDatatypeProperty`](../packages/core/src/changes.ts#L347-L373) with local name `preferredShift`, label “preferred shift”, definition “A shift preferred by a volunteer.” and range `[xsd:string]`. The missing domain produces a warning. Then [`setDomainRange`](../packages/core/src/changes.ts#L415-L436) sets its domain to `[vol:Volunteer]`. Reversing the order fails at index 0 because the property is undeclared. In the stated order, only [`term-added`](../packages/core/src/classify.ts#L217-L224) fires. Alone, this minor request gives `0.2.0`.
+2. **Removal.** After that merge, [`removeTerm(vol:preferredShift)`](../packages/core/src/changes.ts#L531-L540) triggers [`term-removed`](../packages/core/src/classify.ts#L225-L230). Releasing both requests together gives `max(minor, major) = major`, hence `1.0.0`. Combining the edits within one request instead leaves only a well-known annotation-property declaration, yielding [`no-op`](../packages/core/src/classify.ts#L362-L365) at patch.
+
+## Summary
+
+Concord classifies the net effect of ordered edits, taking the maximum of all reason levels and any declared minimum. Merge repeats this calculation. OWL validation can independently block merging. The highest included request level determines the release increment.
+
+## Implementation discrepancies
+
+- [changeRequests.ts, `checkAndWrite`](../apps/server/src/services/changeRequests.ts#L481-L506) can retain an earlier diff and classification alongside a new application failure because it writes only defined results.
+- [releases.ts, `draftRelease`](../apps/server/src/services/releases.ts#L176-L185) fixes membership when drafting, but [`publishNow`](../apps/server/src/services/releases.ts#L268-L283) stamps the then-current draft. Intervening merges can appear in the graph without contributing to the version.
+- [releases.ts, `versionIRI`](../apps/server/src/services/releases.ts#L60) replaces a trailing `#` with `/`. [version.ts, `stampRelease`](../packages/core/src/version.ts#L40-L45) preserves it, so record and graph IRIs can differ.
+- [ontologies.ts, `createProject`](../apps/server/src/services/ontologies.ts#L82-L108) starts at `0.0.0`, while [graph.ts, `OntologyGraph.empty`](../packages/core/src/graph.ts#L162-L163) stamps `0.1.0`. The [`stampRelease` fallback](../packages/core/src/version.ts#L42-L57) can therefore give a first patch release `0.0.1` a prior version of `0.1.0`.
