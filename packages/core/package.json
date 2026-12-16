@@ -27,7 +27,6 @@
     "esbuild": "0.28.2",
     "jsonld": "^9.0.0",
     "n3": "^2.13.12",
-    "oxigraph": "^0.5.11",
     "rdfxml-streaming-parser": "^3.3.0",
     "shaclc-parse": "2.0.0",
     "shaclc-write": "1.6.3",
