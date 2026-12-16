@@ -48,7 +48,7 @@ import { competencyTests, getProject, members, requireRole, rolesFor, updateProj
 import { OWN_TEST, SOURCE_GONE, sourcesPublic, withConsentLock } from './useCases.js';
 import { ontologyStore } from './ontologyStore.js';
 import { describeOp, proposalToOps, toLocalName } from './proposals.js';
-import { getUser, logActivity, publicUser } from './users.js';
+import { CONCORD_DRAFTER_ID, getUser, logActivity, publicUser } from './users.js';
 import { syncUseCasesForCR } from './traceability.js';
 import { createHash } from 'node:crypto';
 import { findSecrets, secretsOf } from './redact.js';
@@ -197,7 +197,7 @@ export interface CreateInput {
    * it: throwing saves nothing. For steps that must happen exactly once with
    * the save, such as taking a public report off the queue.
    */
-  atSave?: () => Promise<void> | void;
+  atSave?: (cr: ChangeRequest) => Promise<void> | void;
 }
 
 /**
@@ -271,7 +271,7 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   const store = async () => {
     await transaction(async () => {
       cr.number = (await list<ChangeRequest>('changeRequests', project.id)).reduce((m, c) => Math.max(m, c.number), 0) + 1;
-      await input.atSave?.();
+      await input.atSave?.(cr);
       await putFenced('changeRequests', cr, cr.ontologyId); // new, so nobody else can be changing it yet (fenced, as in stamp)
       await logActivity({ ontologyId: project.id, actorId: author.id, type: 'cr.created', message: `opened #${cr.number} ${cr.title}`, link: `/o/${project.id}/changes/${cr.id}` });
     });
@@ -725,6 +725,9 @@ export async function submit(cr: ChangeRequest, actor: User) {
         );
         await setStatus(c, 'review', 'resubmitted for review', actor.id);
       } else await setStatus(c, 'review', 'submitted for review', actor.id);
+      // Concord drafted it without being asked, so whoever puts it forward takes it on as a writer: like the person who
+      // clicks "Draft changes", their own approval doesn't count as someone else's.
+      if (c.authorId === CONCORD_DRAFTER_ID && !(c.revisedBy ?? []).includes(actor.id)) c.revisedBy = [...(c.revisedBy ?? []), actor.id];
       await save(c);
       return advanceNow(c, actor);
     });

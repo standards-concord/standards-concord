@@ -34,7 +34,7 @@ const vote = (threshold: number, quorum: number, durationDays: number, voterRole
   durationDays,
 });
 
-const automation = { autoTriage: true, autoDraftRelease: true, reminders: true, appAutopilot: true };
+const automation = { autoTriage: true, autoDraftRelease: true, reminders: true, appAutopilot: true, autoDraftChanges: false };
 
 const cfcVote = { voterRoles: ['member', 'editor', 'steward'] as Role[], threshold: 0.51, quorum: 0, durationDays: 7, onlyIfOpposed: true };
 const acReview = { voterRoles: ['reviewer'] as Role[], threshold: 0.51, quorum: 0, durationDays: 28 };
