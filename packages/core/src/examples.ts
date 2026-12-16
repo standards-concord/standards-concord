@@ -24,20 +24,9 @@ export async function workedExamples(graph: OntologyGraph, questions: Competency
   return Promise.all(questions.map(async (q, i) => {
     const r = results[i];
     const sparql = withPrefixes(q.sparql, graph.prefixes);
-    let variables = [...new Set(r.rows.flatMap((row) => Object.keys(row)))];
-    let ask = false;
-    try {
-      const parsed = new SparqlParser().parse(sparql);
-      if (parsed.type === 'query') {
-        ask = parsed.queryType === 'ASK';
-        if (parsed.queryType === 'SELECT') {
-          const projected = parsed.variables.flatMap((v) => 'termType' in v && v.termType === 'Variable' ? [v.value] : 'variable' in v ? [v.variable.value] : []);
-          if (projected.length) variables = projected;
-        }
-      }
-    } catch {
-      // The runner records unreadable queries below.
-    }
+    const shape = queryShape(sparql);
+    const ask = shape?.ask ?? false;
+    const variables = shape?.variables.length ? shape.variables : [...new Set(r.rows.flatMap((row) => Object.keys(row)))];
     const key = `${q.source ?? ''}:${q.id ?? q.question + ':' + q.sparql}`;
     const id = `example-${(await sha256Hex(key)).slice(0, 16)}`;
     const slug = `${q.question.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70) || 'question'}-${id.slice(8)}`;
@@ -46,11 +35,29 @@ export async function workedExamples(graph: OntologyGraph, questions: Competency
       exampleData: q.exampleData ?? '', exampleAnswer: q.exampleAnswer ?? '', answered: r.satisfied,
       result: {
         variables: ask ? [] : variables, rows: ask ? [] : r.rows.slice(0, 20), totalCount: ask ? 0 : r.rows.length,
-        ...(ask && r.ok ? { boolean: r.satisfied } : {}), ...(r.error ? { error: r.error } : {}),
+        ...(ask && r.ok ? { boolean: r.boolean === true } : {}), ...(r.error ? { error: r.error } : {}),
       },
       queryFile: `examples/${i + 1}-${slug}.rq`,
     };
   }));
+}
+
+/**
+ * Whether a query (with its prefixes declared) is an ASK query, and the variables a SELECT query projects
+ * (none for SELECT *, CONSTRUCT and DESCRIBE). Undefined when the query can't be read.
+ */
+export function queryShape(sparql: string): { ask: boolean; variables: string[] } | undefined {
+  try {
+    const parsed = new SparqlParser().parse(sparql);
+    if (parsed.type !== 'query') return undefined;
+    const variables = parsed.queryType === 'SELECT'
+      ? parsed.variables.flatMap((v) => 'termType' in v && v.termType === 'Variable' ? [v.value] : 'variable' in v ? [v.variable.value] : [])
+      : [];
+    return { ask: parsed.queryType === 'ASK', variables };
+  } catch {
+    // The runner records unreadable queries.
+    return undefined;
+  }
 }
 
 /** Parses each document separately so its prefixes, base and blank nodes stay local. */

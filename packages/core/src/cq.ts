@@ -2,13 +2,14 @@
  * Competency questions (Grüninger & Fox): SPARQL queries run against the ontology
  * plus example data in an in-memory Oxigraph store, and whole-ontology validation.
  */
-import type { CompetencyQuestionResult, FairContext, ReasonerResult, ValidationReport } from './types.js';
+import type { CompetencyQuestionResult, CqExpected, FairContext, ReasonerResult, ValidationReport } from './types.js';
 import type { OntologyGraph } from './graph.js';
 import { writeNTriples } from './turtle.js';
 import { lint } from './lint.js';
 import { fairCheck } from './fair.js';
 import { owlReasoner, structuralReasoner } from './reasoner.js';
 import { checkImports, type ImportClosure } from './imports.js';
+import { compareExpected } from './cqExpected.js';
 
 export interface CompetencyQuestion {
   id?: string;
@@ -18,6 +19,8 @@ export interface CompetencyQuestion {
   exampleData?: string;
   /** Where the question came from (a use case id), carried onto its result so readers can check who may see it. */
   source?: string;
+  /** The answer it should give. Without one, any answer (a row, or yes) passes. */
+  expected?: CqExpected;
 }
 
 /** Adds PREFIX declarations for the graph's prefixes that the query uses but does not declare. */
@@ -29,13 +32,18 @@ export function withPrefixes(sparql: string, prefixes: Record<string, string>): 
   return lines.length ? lines.join('\n') + '\n' + sparql : sparql;
 }
 
+/** A term as a result row records it: an IRI or a literal's lexical form, or `_:` and a blank node's (per-run) label. */
+function termValue(t: { termType: string; value: string }): string {
+  return t.termType === 'BlankNode' ? `_:${t.value}` : t.value;
+}
+
 export async function runCompetencyQuestions(graph: OntologyGraph, cqs: CompetencyQuestion[]): Promise<CompetencyQuestionResult[]> {
   const ox = await import('oxigraph');
   const Store = (ox as any).Store ?? (ox as any).default?.Store;
   const ontology = writeNTriples(graph.store);
   const results: CompetencyQuestionResult[] = [];
   for (const cq of cqs) {
-    const base: CompetencyQuestionResult = { question: cq.question, sparql: cq.sparql, ok: false, rows: [], satisfied: false, ...(cq.source ? { source: cq.source } : {}) };
+    const base: CompetencyQuestionResult = { ...(cq.id ? { id: cq.id } : {}), question: cq.question, sparql: cq.sparql, ok: false, rows: [], satisfied: false, ...(cq.source ? { source: cq.source } : {}) };
     try {
       const store = new Store();
       store.load(ontology, { format: 'application/n-triples' });
@@ -49,14 +57,16 @@ export async function runCompetencyQuestions(graph: OntologyGraph, cqs: Competen
       } else if (Array.isArray(res)) {
         rows = res.map((r: any) => {
           // SELECT solutions are Maps; CONSTRUCT/DESCRIBE results are quads.
-          if (r instanceof Map) return Object.fromEntries([...r.entries()].map(([k, v]: [string, any]) => [k, v.value]));
-          return { subject: r.subject.value, predicate: r.predicate.value, object: r.object.value };
+          if (r instanceof Map) return Object.fromEntries([...r.entries()].map(([k, v]: [string, any]) => [k, termValue(v)]));
+          return { subject: termValue(r.subject), predicate: termValue(r.predicate), object: termValue(r.object) };
         });
         satisfied = rows.length > 0;
       } else {
         satisfied = false;
       }
-      results.push({ ...base, ok: true, rows, satisfied });
+      // With an expected answer, the question passes only when the answer matches it.
+      const check = cq.expected ? compareExpected(cq.expected, typeof res === 'boolean' ? { boolean: res, rows: [] } : { rows }, graph.prefixes) : undefined;
+      results.push({ ...base, ok: true, rows, ...(typeof res === 'boolean' ? { boolean: res } : {}), satisfied: check ? check.matched : satisfied, ...(check ? { check } : {}) });
     } catch (e) {
       results.push({ ...base, error: (e as Error).message ?? String(e) });
     }
