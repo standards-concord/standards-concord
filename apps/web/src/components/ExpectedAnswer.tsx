@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CompetencyQuestion, CqCheck, CqExpected, UseCaseDetail } from '@concord/shared';
 import type { CompetencyQuestionResult } from '@concord/core/types';
-import { describeExpected, isBlankNode } from '@concord/core/cq-expected';
+import { describeExpected, expectedFromAnswer } from '@concord/core/cq-expected';
 import { CircleCheck, CircleX, Play, Plus, Target, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { useAction } from '../lib/hooks';
@@ -151,17 +151,17 @@ function ExpectedAnswerForm({ useCaseId, q, onCancel, onSaved }: { useCaseId: st
   const setCell = (ri: number, v: string, value: string) => setRows((rs) => rs.map((r, i) => (i === ri ? { ...r, [v]: value } : r)));
   const expected: CqExpected | undefined = isAsk ? (ask === undefined ? undefined : { kind: 'ask', value: ask }) : { kind: 'rows', match, rows };
   const label = `Expected answer for “${q.question}”`;
-  // Blank nodes get new labels on every run, so rows naming one can't be expected.
-  const fillable = (current?.rows ?? []).filter((r) => !Object.values(r).some(isBlankNode));
+  // What the query returns now, as an answer that passes on it (blank nodes can't be expected).
+  const fillable = expectedFromAnswer(current?.rows ?? []);
   const [note, setNote] = useState<string>();
   const fill = () => {
-    const left = current!.rows.length - fillable.length;
-    setRows(fillable.slice(0, 200));
-    if (fillable.length > 200) setMatch('at-least');
+    setRows(fillable.rows);
+    if (fillable.atLeast) setMatch('at-least');
     setNote(
       [
-        left > 0 && `${plural(left, 'row')} naming a blank node ${left === 1 ? 'was' : 'were'} left out: blank nodes have no lasting name to expect.`,
-        fillable.length > 200 && `Only the first 200 rows fit, so this now expects at least these rows.`,
+        fillable.blank > 0 && `${plural(fillable.blank, 'row')} naming a blank node ${fillable.blank === 1 ? 'was' : 'were'} left out: blank nodes have no lasting name to expect.`,
+        fillable.truncated && `Only the first ${fillable.rows.length} rows fit.`,
+        fillable.atLeast && 'So this expects at least these rows.',
       ].filter(Boolean).join(' ') || undefined,
     );
   };
@@ -242,9 +242,9 @@ function ExpectedAnswerForm({ useCaseId, q, onCancel, onSaved }: { useCaseId: st
                 Add row
               </Button>
             )}
-            {fillable.length > 0 && (
+            {fillable.rows.length > 0 && (
               <Button type="button" size="sm" variant="ghost" onClick={fill}>
-                Fill in the current answer ({plural(fillable.length, 'row')})
+                Fill in the current answer ({plural(fillable.rows.length, 'row')})
               </Button>
             )}
           </div>

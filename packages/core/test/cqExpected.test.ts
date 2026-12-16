@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compareExpected, describeExpected, parseExpected, runCompetencyQuestions } from '../src/index.js';
+import { expectedFromAnswer } from '../src/cqExpected.js';
 import { loadFixture } from './helpers.js';
 
 const VOL = 'https://w3id.org/odi/volunteering#';
@@ -81,6 +82,26 @@ describe('expected answers for competency questions', () => {
     // A row without the blank node, as typed, round-trips and matches.
     const [again] = await runCompetencyQuestions(g, [{ question: 'literal', sparql: 'SELECT ?o WHERE { ?s <https://example.org/x#p> ?o }', exampleData: data, expected: parseExpected({ kind: 'rows', rows: [{ o: ' padded ' }] }) }]);
     expect(again.satisfied).toBe(true);
+  });
+
+  // Filling in an answer with a blank-node row kept "exactly", so the blank row came back unexpected on every run;
+  // and an empty literal never matched, because only the expected side read it as unbound.
+  it('an answer filled in from the current one passes when run again', async () => {
+    const g = await loadFixture();
+    for (const [sparql, data] of [
+      ['SELECT ?s ?o WHERE { ?s <https://example.org/x#p> ?o }', '@prefix ex: <https://example.org/x#> . ex:a ex:p "" . [] ex:p "x" . ex:c ex:p "y" .'],
+      ['CONSTRUCT { ?s ?p ?o } WHERE { ?s <https://example.org/x#p> ?o . BIND(<https://example.org/x#p> AS ?p) }', '@prefix ex: <https://example.org/x#> . ex:a ex:p [] . ex:c ex:p "y" .'],
+      ['SELECT ?s WHERE { ?s <https://example.org/x#p> ?o }', '@prefix ex: <https://example.org/x#> . ex:a ex:p "1" . ex:c ex:p "2" .'],
+    ]) {
+      const [now] = await runCompetencyQuestions(g, [{ question: 'q', sparql, exampleData: data }]);
+      const filled = expectedFromAnswer(now.rows);
+      const expected = parseExpected({ kind: 'rows', match: filled.atLeast ? 'at-least' : 'exactly', rows: filled.rows });
+      const [again] = await runCompetencyQuestions(g, [{ question: 'q', sparql, exampleData: data, expected }]);
+      expect(again.check, sparql).toMatchObject({ matched: true });
+    }
+    expect(expectedFromAnswer([{ s: '_:b1' }, { s: 'a' }])).toMatchObject({ rows: [{ s: 'a' }], atLeast: true, blank: 1 });
+    expect(expectedFromAnswer([{ s: 'a' }, { s: 'b' }])).toMatchObject({ atLeast: false });
+    expect(expectedFromAnswer([{ s: 'a' }, { s: 'b' }, { s: 'c' }], 2)).toMatchObject({ rows: [{ s: 'a' }, { s: 'b' }], atLeast: true, truncated: true });
   });
 
   it('describes an expected answer in plain words', () => {

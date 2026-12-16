@@ -50,8 +50,23 @@ export function parseExpected(input: unknown): CqExpected | undefined {
   return { kind: 'rows', match, rows: dedupe(rows) };
 }
 
-/** Whether a value, as the runner records it, is a blank node (`_:label`). */
+/** Whether a value, as the runner records it, is a blank node (`_:label`). A literal that starts with `_:` reads as one too. */
 export const isBlankNode = (v: string) => v.startsWith('_:');
+
+/** An empty literal reads as an unbound variable, in expected rows and returned rows alike. */
+const bound = (r: Row): Row => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== ''));
+
+/**
+ * An expected answer made from what a query returns now, that passes on the same answer: rows naming a
+ * blank node are left out (their labels change every run), and so are rows past the limit; either way
+ * the rest can only be expected as "at least" these rows.
+ */
+export function expectedFromAnswer(rows: Row[], limit = CQ_EXPECTED_LIMITS.rows): { rows: Row[]; atLeast: boolean; blank: number; truncated: boolean } {
+  const kept = dedupe(rows.filter((r) => !Object.values(r).some(isBlankNode)).map(bound)).filter((r) => Object.keys(r).length > 0);
+  const blank = rows.filter((r) => Object.values(r).some(isBlankNode)).length;
+  const truncated = kept.length > limit;
+  return { rows: kept.slice(0, limit), atLeast: blank > 0 || truncated || kept.length < dedupe(rows.map(bound)).length, blank, truncated };
+}
 
 /** What a query returned, as the competency question runner records it. */
 export interface CqAnswer {
@@ -76,7 +91,7 @@ export function compareExpected(expected: CqExpected, answer: CqAnswer, prefixes
     return { expected, matched, ...none, ...(matched ? {} : { message: `Expected ${yesNo(expected.value)}, got ${yesNo(answer.boolean)}` }) };
   }
   if (answer.boolean !== undefined) return { expected, matched: false, ...none, message: `Expected rows, but the query is an ASK query (it answered ${yesNo(answer.boolean)})` };
-  const actual = dedupe(answer.rows);
+  const actual = dedupe(answer.rows.map(bound));
   const want = expected.rows;
   const same = (e: Row, a: Row) => {
     const ek = Object.keys(e);
