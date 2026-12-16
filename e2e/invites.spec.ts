@@ -1,10 +1,11 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { test as base, expect, expectNoCrash, signIn, uniq } from './fixtures';
+import { test as base, expect, expectNoCrash, signIn, uniq, returningVisitor } from './fixtures';
 
 const test = base.extend<{ guest: Page }>({
   guest: async ({ browser, baseURL }, use) => {
     const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+    await returningVisitor(context);
     const page = await context.newPage();
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));

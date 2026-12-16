@@ -1,4 +1,4 @@
-import { expect, expectNoCrash, signIn, test, type Page } from './fixtures';
+import { expect, expectNoCrash, signIn, test, type Page, returningVisitor } from './fixtures';
 
 /**
  * Offline reading: what you have opened is saved on this device, so Concord shows it again after a
@@ -150,6 +150,7 @@ test.describe('Offline reading', () => {
     test.skip(process.env.E2E_MODE !== 'preview', 'only the production build has the service worker that keeps the app');
     // Its own browser window, with service workers on (the rest of the suite turns them off).
     const context = await browser.newContext({ baseURL, serviceWorkers: 'allow', viewport: { width: 1400, height: 950 } });
+    await returningVisitor(context);
     const page = await context.newPage();
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

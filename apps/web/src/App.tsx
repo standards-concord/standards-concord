@@ -10,6 +10,7 @@ import { HubPage } from './pages/Hub';
 import { NotFound } from './pages/NotFound';
 import { RouteBoundary } from './components/RouteBoundary';
 import { PagePending } from './components/PagePending';
+import { NewcomerPrompt } from './components/NewcomerPrompt';
 import { lazyPage } from './lib/routeChunks';
 
 const JoinPage = lazyPage('join', () => import('./pages/Join').then((m) => ({ default: m.JoinPage })));
@@ -179,6 +180,7 @@ export function App() {
       <OntologiesProvider>
         <WalkthroughProvider>
           <PagePending />
+          <NewcomerPrompt />
           <Shell>
             <Routed />
           </Shell>

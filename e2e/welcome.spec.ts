@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { test, expect, signIn, uniq } from './fixtures';
+import { test, expect, signIn, uniq, NEWCOMER_KEY } from './fixtures';
 
 /**
  * The alpha landing page at /welcome: the link we send testers. It has to make sense on
@@ -11,12 +11,13 @@ import { test, expect, signIn, uniq } from './fixtures';
  */
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
+  // Keep the note that this browser has seen the "New to Concord?" pop-up (newcomer.spec.ts tests it), or it covers the page.
+  await page.addInitScript((keep) => {
     if (!sessionStorage.getItem('e2e-init')) {
-      localStorage.clear();
+      for (const key of Object.keys(localStorage)) if (key !== keep) localStorage.removeItem(key);
       sessionStorage.setItem('e2e-init', '1');
     }
-  });
+  }, NEWCOMER_KEY);
 });
 
 test('says what Concord is for in a few lines, and leads into the walkthrough', async ({ page }) => {

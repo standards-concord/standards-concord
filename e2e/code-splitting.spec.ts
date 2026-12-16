@@ -1,4 +1,4 @@
-import { expect, expectNoCrash, networkQuiet, signIn, test, uniq } from './fixtures';
+import { expect, expectNoCrash, networkQuiet, signIn, test, uniq, returningVisitor } from './fixtures';
 
 test.describe('Route chunks', () => {
   test.skip(process.env.E2E_MODE !== 'preview', 'Vite serves source modules in dev; hashed route chunks only exist in the production build');
@@ -200,6 +200,7 @@ test.describe('Route chunks', () => {
 
   test('an unopened tab opens offline after the worker has kept the app', async ({ browser, baseURL }) => {
     const context = await browser.newContext({ baseURL, serviceWorkers: 'allow' });
+    await returningVisitor(context);
     const page = await context.newPage();
     const errors: string[] = [];
     const scripts: string[] = [];

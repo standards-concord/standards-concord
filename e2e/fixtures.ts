@@ -1,4 +1,4 @@
-import { test as base, expect, type APIRequestContext, type Page, type Request } from '@playwright/test';
+import { test as base, expect, type APIRequestContext, type BrowserContext, type Page, type Request } from '@playwright/test';
 
 /**
  * Shared test fixture. Every test fails if the page throws an uncaught error, logs a
@@ -50,9 +50,34 @@ function trackNetwork(page: Page) {
   });
 }
 
-export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
+/** Where the app remembers that this browser has seen the "New to Concord?" pop-up (components/NewcomerPrompt.tsx). */
+export const NEWCOMER_KEY = 'concord.newcomer.v1';
+
+/**
+ * Marks a browser context as a returning visitor's, so the "New to Concord?" pop-up stays away. The `page` every
+ * test gets already is (see the `newcomer` option); call this on a context a test makes itself with
+ * `browser.newContext()`. The note is set again on every page load, as a test that clears storage expects.
+ */
+export async function returningVisitor(context: BrowserContext) {
+  await context.addInitScript((key) => {
+    try {
+      if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify({ how: 'e2e' }));
+    } catch {
+      /* about:blank and the like have no storage */
+    }
+  }, NEWCOMER_KEY);
+}
+
+export const test = base.extend<{ consoleGuard: ConsoleGuard; newcomer: boolean }>({
+  /**
+   * Whether the browser is a first-time visitor's. Tests are returning visitors unless they say otherwise
+   * (`test.use({ newcomer: true })`, as newcomer.spec.ts does), so the "New to Concord?" pop-up doesn't cover the
+   * page they came to test (see returningVisitor).
+   */
+  newcomer: [false, { option: true }],
   consoleGuard: [
-    async ({ page, context }, use) => {
+    async ({ page, context, newcomer }, use) => {
+      if (!newcomer) await returningVisitor(context);
       trackNetwork(page);
       context.on('page', trackNetwork);
       const allowed = [...ALWAYS_ALLOWED];
