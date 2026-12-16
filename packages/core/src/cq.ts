@@ -2,13 +2,14 @@
  * Competency questions (Grüninger & Fox): SPARQL queries run against the ontology
  * plus example data in an in-memory Oxigraph store, and whole-ontology validation.
  */
-import type { CompetencyQuestionResult, FairContext, ReasonerResult, ValidationReport } from './types.js';
+import type { CompetencyQuestionResult, CqExpected, FairContext, ReasonerResult, ValidationReport } from './types.js';
 import type { OntologyGraph } from './graph.js';
 import { writeNTriples } from './turtle.js';
 import { lint } from './lint.js';
 import { fairCheck } from './fair.js';
 import { owlReasoner, structuralReasoner } from './reasoner.js';
 import { checkImports, type ImportClosure } from './imports.js';
+import { compareExpected } from './cqExpected.js';
 
 export interface CompetencyQuestion {
   id?: string;
@@ -18,6 +19,8 @@ export interface CompetencyQuestion {
   exampleData?: string;
   /** Where the question came from (a use case id), carried onto its result so readers can check who may see it. */
   source?: string;
+  /** The answer it should give. Without one, any answer (a row, or yes) passes. */
+  expected?: CqExpected;
 }
 
 /** Adds PREFIX declarations for the graph's prefixes that the query uses but does not declare. */
@@ -35,7 +38,7 @@ export async function runCompetencyQuestions(graph: OntologyGraph, cqs: Competen
   const ontology = writeNTriples(graph.store);
   const results: CompetencyQuestionResult[] = [];
   for (const cq of cqs) {
-    const base: CompetencyQuestionResult = { question: cq.question, sparql: cq.sparql, ok: false, rows: [], satisfied: false, ...(cq.source ? { source: cq.source } : {}) };
+    const base: CompetencyQuestionResult = { ...(cq.id ? { id: cq.id } : {}), question: cq.question, sparql: cq.sparql, ok: false, rows: [], satisfied: false, ...(cq.source ? { source: cq.source } : {}) };
     try {
       const store = new Store();
       store.load(ontology, { format: 'application/n-triples' });
@@ -56,7 +59,9 @@ export async function runCompetencyQuestions(graph: OntologyGraph, cqs: Competen
       } else {
         satisfied = false;
       }
-      results.push({ ...base, ok: true, rows, satisfied });
+      // With an expected answer, the question passes only when the answer matches it.
+      const check = cq.expected ? compareExpected(cq.expected, typeof res === 'boolean' ? { boolean: res, rows: [] } : { rows }, graph.prefixes) : undefined;
+      results.push({ ...base, ok: true, rows, ...(typeof res === 'boolean' ? { boolean: res } : {}), satisfied: check ? check.matched : satisfied, ...(check ? { check } : {}) });
     } catch (e) {
       results.push({ ...base, error: (e as Error).message ?? String(e) });
     }

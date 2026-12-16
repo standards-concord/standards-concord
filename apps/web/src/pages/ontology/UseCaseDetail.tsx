@@ -8,6 +8,7 @@ import { useAction, useAsync } from '../../lib/hooks';
 import { formatDate } from '../../lib/format';
 import { SourceBadge, StatusPill } from '../../components/badges';
 import { CompletenessMeter, UseCaseDocument } from '../../components/UseCaseDocument';
+import { ExpectedAnswer } from '../../components/ExpectedAnswer';
 import { AnonymisedVersion, UseCaseRefLink, UseCaseStatusBadge, VisibilityBadge, VisibilityPicker } from '../../components/UseCaseSharing';
 import { Badge, Button, Card, CardHeader, ErrorCard, InlineError, Input, Loading, Select } from '../../components/ui';
 import { useOntology } from './Layout';
@@ -67,7 +68,13 @@ export function UseCaseDetailPage() {
                 <AnonymisedVersion uc={u} onChange={set} ontologyId={id} />
               </div>
             )}
-            <UseCaseDocument uc={u} collapsible showQueries={hasRole('editor', 'steward', 'owner')} />
+            <UseCaseDocument
+              uc={u}
+              collapsible
+              showQueries={hasRole('editor', 'steward', 'owner')}
+              // The author and the working group get each question's test, and can check it against an expected answer.
+              questionExtra={(q) => <ExpectedAnswer useCaseId={u.id} q={q} canEdit={u.can.edit && !u.withdrawnAt} onSaved={set} />}
+            />
           </Card>
           <TraceCard uc={u} onChange={set} />
         </div>

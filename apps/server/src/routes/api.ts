@@ -496,6 +496,11 @@ export function apiRouter(): Router {
     });
   };
   r.patch('/use-cases/:id', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.updateUseCase(u, user, req.body ?? {}))));
+  // The answer a question's SPARQL test should give ({expected: null} removes it), and running a test now.
+  r.put('/use-cases/:id/competency-questions/:cqId/expected', async (req, res) =>
+    res.json(await consentChange(req, (u, user) => useCases.setExpectedAnswer(u, user, String(req.params.cqId), req.body?.expected ?? null))));
+  r.post('/use-cases/:id/competency-questions/:cqId/run', async (req, res) =>
+    res.json(await useCases.runQuestion(String(req.params.id), requireUser(req), String(req.params.cqId), req.body?.expected)));
   r.post('/use-cases/:id/visibility', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.setVisibility(u, user, req.body?.visibility))));
   r.post('/use-cases/:id/withdraw', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.withdrawUseCase(u, user))));
   r.post('/use-cases/:id/submit', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.submitUseCase(u, user))));

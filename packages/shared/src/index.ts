@@ -8,6 +8,8 @@ import type {
   ChangeOp,
   CodeListOp,
   ConceptAnnotations,
+  CqCheck,
+  CqExpected,
   FederationCheck,
   FederationImpact,
   FederationPin,
@@ -26,6 +28,8 @@ export type {
   ChangeOp,
   CodeListOp,
   ConceptAnnotations,
+  CqCheck,
+  CqExpected,
   FederationCheck,
   FederationImpact,
   FederationPin,
@@ -484,6 +488,11 @@ export interface CompetencyQuestion {
   sparql?: string;
   /** Example instance data (Turtle) used to test the CQ. */
   exampleData?: string;
+  /**
+   * The answer the SPARQL test should give. With one, the question passes only when the answer matches;
+   * without one, any answer (a row, or yes) passes. Working material, like the SPARQL: group members see it.
+   */
+  expected?: CqExpected;
   status: 'draft' | 'answerable' | 'unanswerable' | 'untested';
   /** Terms the question needs. */
   terms?: string[];
@@ -1982,6 +1991,8 @@ export interface SessionInfo {
  *  GET  /api/ontologies/:id/public-use-cases         -> PublicUseCase[]  (no sign-in needed)
  *  GET  /api/use-cases/:id                           -> UseCaseDetail  (404 for private use cases of others)
  *  PATCH /api/use-cases/:id {sections?, competencyQuestions?, status?} -> UseCaseDetail
+ *  PUT  /api/use-cases/:id/competency-questions/:cqId/expected {expected: CqExpected | null} -> UseCaseDetail  (author or editor)
+ *  POST /api/use-cases/:id/competency-questions/:cqId/run {expected?} -> CompetencyQuestionResult  (author or group member; runs the test on the working draft)
  *  POST /api/use-cases/:id/visibility {visibility}   -> UseCaseDetail  (author only)
  *  POST /api/use-cases/:id/withdraw                  -> UseCaseDetail  (author only; hides it from everyone else, including an anonymised version)
  *  POST /api/use-cases/:id/submit                    -> UseCaseDetail  (draft -> triage)
