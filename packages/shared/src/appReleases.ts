@@ -53,6 +53,19 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.57.1',
+    date: '2026-12-16',
+    title: 'Release numbers match the changes published',
+    changes: [{
+      id: 'release-version-accuracy',
+      type: 'fix',
+      title: 'Release numbers match the changes published',
+      detail: 'Releases count changes merged after drafting, and new merges wait while members vote. Downloads use the same version address as the release page, first releases no longer point to an unpublished draft, and failed checks clear the old change level.',
+      roles: ['steward', 'contributor', 'member'],
+      to: '{o}/releases',
+    }],
+  },
+  {
     version: '0.57.0',
     date: '2026-12-16',
     title: 'A W3C Working Group governance template',

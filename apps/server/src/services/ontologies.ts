@@ -107,6 +107,7 @@ export async function createProject(
     // Made under the approval rules: nothing it publishes predates them.
     publishedWithApproval: true,
     currentVersion: '0.0.0',
+    seedVersionIRI: input.seedTurtle ? graph.metadata().versionIRI : undefined,
     ownerIds: [owner.id],
     governance: template(input.governanceTemplate),
     createdAt: now,

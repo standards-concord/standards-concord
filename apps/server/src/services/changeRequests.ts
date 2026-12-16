@@ -24,6 +24,7 @@ import type {
   AutopilotMark,
   Publication,
   PublicationStatement,
+  Release,
   Review,
   TimelineEvent,
   UseCase,
@@ -455,7 +456,7 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
   const project = await getProject(cr.ontologyId);
   const author = await getUser(cr.authorId);
   const opsKey = JSON.stringify(cr.ops);
-  const result: Pick<ChangeRequest, 'diff' | 'classification' | 'validation' | 'warnings' | 'kgcl' | 'analysis'> = {};
+  let result: Pick<ChangeRequest, 'diff' | 'classification' | 'validation' | 'warnings' | 'kgcl' | 'analysis'> = {};
   let event: TimelineEvent;
   // The draft this check ran against, read together with it, so a check that then fails still says which draft it
   // failed on. Unknown only if the draft couldn't be read at all.
@@ -480,13 +481,17 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
     if (opts.analyse !== false && project.governance.automation.autoTriage) result.analysis = await analyse(project, { ...cr, ...result }, p.after);
   } catch (err) {
     const message = err instanceof ChangeOpError ? `Edit ${err.opIndex + 1} cannot be applied: ${err.message}` : (err as Error).message;
-    // An edit that no longer applies, or (anything else) a check that couldn't run: either way, not validated.
-    result.validation = uncheckedValidation(err instanceof ChangeOpError ? 'change-not-applicable' : 'triage-failed', message);
+    // Replace both the previous check and any partial results from this attempt.
+    result = {
+      validation: uncheckedValidation(err instanceof ChangeOpError ? 'change-not-applicable' : 'triage-failed', message),
+      diff: undefined, classification: undefined, kgcl: undefined, analysis: undefined,
+    };
     event = ev('validated', message);
   }
   let again = false;
   const out = await locked(cr, async (latest) => {
-    if (JSON.stringify(latest.ops) !== opsKey) return latest;
+    // Once merged, the classification describes the committed edit. Reapplying it would check it against itself.
+    if (latest.status === 'merged' || latest.status === 'released' || JSON.stringify(latest.ops) !== opsKey) return latest;
     const now = await ontologyStore.head(project);
     if (checkedHead !== now) {
       // Results a newer check stored for the draft as it is now stand, over a check that couldn't read the draft too.
@@ -499,7 +504,7 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
         return latest;
       }
     }
-    for (const [k, v] of Object.entries(result)) if (v !== undefined) (latest as unknown as Record<string, unknown>)[k] = v;
+    Object.assign(latest, result);
     latest.triagedHead = checkedHead;
     latest.triageSeq = (latest.triageSeq ?? 0) + 1;
     latest.timeline.push(event);
@@ -959,18 +964,19 @@ async function advanceNow(cr: ChangeRequest, by?: User): Promise<ChangeRequest> 
     await refresh(cr);
   }
   if (cr.status === 'approved' && (await governanceFor(cr)).rule.autoMerge) {
-    // Merging re-validates the change, so it comes out of the budget of whoever
-    // prompted it. If they have none left, it waits until they do, and the
-    // governance clock merges it then, still on their budget.
+    // The governance clock retries deferred merges on the original person's budget.
     const payer = by ?? (cr.autoMergeBy ? await getUser(cr.autoMergeBy) : undefined);
-    if (payer && !triageBudgetAvailable(payer)) {
-      if (cr.autoMergeBy !== payer.id) {
-        cr.autoMergeBy = payer.id;
-        await save(cr);
+    if ((!payer || triageBudgetAvailable(payer)) && !await votingRelease(cr.ontologyId)) {
+      try {
+        return await merge(cr, undefined, payer);
+      } catch (err) {
+        if (!(err instanceof ReleaseVoteOpen)) throw err;
       }
-      return cr;
     }
-    return merge(cr, undefined, payer);
+    if (payer && cr.autoMergeBy !== payer.id) {
+      cr.autoMergeBy = payer.id;
+      await save(cr);
+    }
   }
   return cr;
 }
@@ -1071,6 +1077,10 @@ export async function approvePublication(cr: ChangeRequest, actor: User, fingerp
   return mergeNext ? merge(cr, actor) : cr;
 }
 
+// A passed ballot awaiting publication still covers a fixed set of changes.
+const votingRelease = async (ontologyId: string) => (await list<Release>('releases', ontologyId)).find((r) => r.status === 'voting');
+class ReleaseVoteOpen extends HttpError {}
+
 /**
  * Merge into the working draft. Re-applies the edits on the current head (a
  * rebase). Merges into one ontology run one at a time (across processes too),
@@ -1153,6 +1163,9 @@ async function mergeNow(cr: ChangeRequest, actor: User | undefined): Promise<Cha
   let sourceGone = false;
   try {
     await ontologyStore.commitWorking(project, p.after, `#${cr.number} ${p.title}\n\n${p.kgcl.join('\n')}`, { name: 'Concord' }, base, async (commit) => {
+      // Drafting can open a ballot while we validate. Check in the transaction that moves the draft.
+      const vote = await votingRelease(project.id);
+      if (vote) throw new ReleaseVoteOpen(409, `Release ${vote.version} has a vote pending. Wait for publication or rejection before merging.`);
       const latest = await refresh(cr);
       if (latest.rev !== checkedRev || latest.status !== 'approved')
         throw new HttpError(409, 'This request changed while it was being merged (it was edited, reviewed or withdrawn), so it was not merged.');

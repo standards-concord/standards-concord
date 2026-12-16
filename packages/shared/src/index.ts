@@ -243,6 +243,8 @@ export interface OntologyProject {
   ontologyIRI: string;
   stage: LifecycleStage;
   currentVersion: string; // latest released version, '0.0.0' if never released
+  /** Upstream version declared by the original Turtle seed, if supplied. */
+  seedVersionIRI?: string;
   ownerIds: string[];
   governance: GovernancePolicy;
   github?: { repo: string; branch: string; path: string };
