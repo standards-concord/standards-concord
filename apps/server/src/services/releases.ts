@@ -253,6 +253,9 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
     // A passed ballot can stay in 'voting' until someone publishes it.
     const at = clock.iso();
     if (g.vote?.closesAt && at >= g.vote.closesAt) throw new HttpError(409, 'The ballot on this release has closed');
+    // A ballot that has passed (its result settled, or everyone voted) is closed too, though the release waits in
+    // 'voting' to be published: nobody can change a vote that decided it.
+    if (g.outcome === 'approved') throw new HttpError(409, 'The ballot on this release has closed: it passed');
     if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles)) {
       const { governance } = await getProject(now.ontologyId);
       const voters = g.rule.vote?.voterRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
