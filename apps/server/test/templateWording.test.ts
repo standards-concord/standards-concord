@@ -1,8 +1,8 @@
-import type { OntologyProject } from '@concord/shared';
+import type { GovernanceTemplateId, OntologyProject } from '@concord/shared';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { get, openDb, put } from '../src/db.js';
 import { GOVERNANCE_TEMPLATES } from '../src/services/governance.js';
-import { createProject, RETIRED_TEMPLATE_WORDING, retireTemplateWording } from '../src/services/ontologies.js';
+import { createProject, RETIRED_TEMPLATE_WORDING, retireTemplateWording, setGovernance } from '../src/services/ontologies.js';
 import { defaultStartupTasks } from '../src/startup.js';
 import { createUser } from '../src/services/users.js';
 
@@ -14,7 +14,7 @@ import { createUser } from '../src/services/users.js';
  */
 const current = GOVERNANCE_TEMPLATES['odi-stewarded'];
 let n = 0;
-async function ontologyWith(governance: Partial<OntologyProject['governance']>, template: 'odi-stewarded' | 'steward-led' = 'odi-stewarded') {
+async function ontologyWith(governance: Partial<OntologyProject['governance']>, template: GovernanceTemplateId = 'odi-stewarded') {
   const owner = await createUser({ name: 'Template Wording Owner', provider: 'demo', subject: `template-wording-${Date.now()}-${n++}` });
   const o = await createProject({ title: `Template wording ${n}`, description: 'Test.', prefix: `tw${Date.now() % 100000}${n}`, domain: 'tests', governanceTemplate: template } as never, owner);
   const stored = { ...o, governance: { ...o.governance, ...governance } };
@@ -27,6 +27,21 @@ beforeAll(async () => {
 });
 
 describe('bringing copied governance template wording up to date', () => {
+  it('renames saved working group policies, keeping custom suffixes, descriptions and rules', async () => {
+    const name = 'Working group (W3C style)';
+    const plain = await ontologyWith({ name }, 'working-group');
+    const custom = await ontologyWith({ templateId: 'custom', name: `${name} (customised)`, description: 'Our rules.' }, 'working-group');
+    const other = await ontologyWith({ name }, 'steward-led');
+    await retireTemplateWording();
+    for (const o of [plain, custom, other]) {
+      const after = await get<OntologyProject>('ontologies', o.id);
+      const expected = o === other ? name : 'Working group (formal vote)' + (o === custom ? ' (customised)' : '');
+      expect(after?.governance).toEqual({ ...o.governance, name: expected });
+      expect(after?.updatedAt).toBe(o.updatedAt);
+    }
+    expect(await retireTemplateWording()).toBe(0);
+  });
+
   it('gives an ontology on the old template the current name and description, keeping its rules', async () => {
     const o = await ontologyWith({ name: RETIRED_TEMPLATE_WORDING.name, description: RETIRED_TEMPLATE_WORDING.description });
     expect(await retireTemplateWording()).toBeGreaterThanOrEqual(1);
@@ -55,4 +70,20 @@ describe('bringing copied governance template wording up to date', () => {
   it('runs at start-up, on every server', async () => {
     expect((await defaultStartupTasks()).map((t) => t.name)).toContain('template-wording');
   });
+});
+
+it('saves only valid role labels and complete built-in source lists on customised policies', async () => {
+  const owner = await createUser({ name: 'Policy Owner', provider: 'demo', subject: 'policy-labels' });
+  const o = await createProject({ title: 'Policy labels', description: 'Test.', prefix: 'labels', domain: 'tests', governanceTemplate: 'w3c-process' }, owner);
+  const basedOn = o.governance.basedOn;
+  const roleLabels = { steward: ' Chair ', unknown: 'Other', editor: 'x'.repeat(41), member: '   ', owner: 'x'.repeat(40) };
+  await setGovernance(o, { ...o.governance, templateId: 'custom', roleLabels }, owner);
+  const saved = await get<OntologyProject>('ontologies', o.id);
+  expect(saved?.governance.roleLabels).toEqual({ steward: 'Chair', owner: 'x'.repeat(40) });
+  expect(saved?.governance.basedOn).toHaveLength(2);
+  expect(saved?.governance.basedOn).toEqual(basedOn);
+  await setGovernance(o, { ...o.governance, roleLabels: { member: ' ' }, basedOn: [{ label: 'Other', url: 'https://example.org/' }] }, owner);
+  const cleaned = await get<OntologyProject>('ontologies', o.id);
+  expect(cleaned?.governance).not.toHaveProperty('roleLabels');
+  expect(cleaned?.governance).not.toHaveProperty('basedOn');
 });

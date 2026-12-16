@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import type { GovernanceEvaluation, User } from '@concord/shared';
+import { policyRoleLabel, type GovernanceEvaluation, type GovernancePolicy, type User } from '@concord/shared';
 import { ArrowRight, CircleCheck, CircleX, Clock, Hourglass, ShieldAlert, Vote as VoteIcon } from 'lucide-react';
-import { duration, formatDate, pct, roleLabel } from '../lib/format';
+import { duration, formatDate, pct } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useTick } from '../lib/hooks';
 import { LevelBadge } from './badges';
@@ -26,6 +26,7 @@ function MaybeDisclosure({ flat, title, children }: { flat?: boolean; title: str
 
 export function GovernancePanel({
   g,
+  roleLabels,
   userById,
   actions,
   detailsOpen,
@@ -33,6 +34,7 @@ export function GovernancePanel({
   outcome,
 }: {
   g: GovernanceEvaluation;
+  roleLabels?: GovernancePolicy['roleLabels'];
   userById?: (id: string) => User | undefined;
   /** The viewer's available actions, shown with the blockers and next step rather than in a separate card. */
   actions?: ReactNode;
@@ -48,6 +50,7 @@ export function GovernancePanel({
   const reviewEnds = Date.parse(g.reviewPeriodEndsAt);
   const rule = g.rule;
   const v = g.vote;
+  const ballotPassed = subject === 'release' && g.outcome === 'approved';
   const decided = v ? v.yes + v.no : 0;
   const yesShare = decided ? v!.yes / decided : 0;
   const turnout = v && v.eligible ? v.cast / v.eligible : 0;
@@ -81,9 +84,9 @@ export function GovernancePanel({
       <div className="rounded-lg border border-line p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 font-medium">
-            <VoteIcon className="size-4 text-muted" /> Vote {v.open ? <Badge tone="accent">Open</Badge> : v.closesAt && Date.parse(v.closesAt) < t ? <Badge>Closed</Badge> : <Badge tone="outline">Not open yet</Badge>}
+            <VoteIcon className="size-4 text-muted" /> Vote {ballotPassed ? <Badge tone="ok">Passed</Badge> : v.open ? <Badge tone="accent">Open</Badge> : v.closesAt && Date.parse(v.closesAt) < t ? <Badge>Closed</Badge> : <Badge tone="outline">Not open yet</Badge>}
           </span>
-          {v.open && v.closesAt && (
+          {v.open && !ballotPassed && v.closesAt && (
             <span className="flex items-center gap-1 text-xs text-muted">
               <Clock className="size-3.5" /> closes in {duration(Date.parse(v.closesAt) - t)}
             </span>
@@ -101,7 +104,7 @@ export function GovernancePanel({
         ) : (
           voteArithmetic
         )}
-        <p className="mt-2 text-xs text-muted">Voters: {rule.vote.voterRoles.map(roleLabel).join(', ')}</p>
+        <p className="mt-2 text-xs text-muted">Voters: {rule.vote.voterRoles.map((r) => policyRoleLabel({ roleLabels }, r)).join(', ')}</p>
       </div>
     ) : null;
 
@@ -175,7 +178,7 @@ export function GovernancePanel({
                 </span>
               </div>
               <ProgressBar value={g.approvals / g.requiredApprovals} tone={g.approvals >= g.requiredApprovals ? 'ok' : 'accent'} />
-              <p className="mt-1 text-xs text-muted">From: {rule.approverRoles.map(roleLabel).join(', ') || 'no role (the policy names no approvers)'}</p>
+              <p className="mt-1 text-xs text-muted">From: {rule.approverRoles.map((r) => policyRoleLabel({ roleLabels }, r)).join(', ') || 'no role (the policy names no approvers)'}</p>
             </div>
           )}
 

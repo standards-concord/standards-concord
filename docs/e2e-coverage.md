@@ -80,6 +80,7 @@ Unit and API tests (`pnpm test`, in `apps/server/test` and `apps/web/src/lib`) c
 | `/o/:id/forks/:fork` | Terms, history (who and when, no commit hashes), what to do next (worded without MCP tool names), use it in your application (URL, version, Turtle and JSON-LD up front, More formats), propose upstream, close | ✅ | forks, fewer-details |
 | `/o/:id/apps` | Connect an app (name, repo), copy its token and its highlighted workflow, turn on autopilot, refresh results, disconnect (owners and stewards); empty state; phone layout. Connect with GitHub (install and back, the installer check's error for several repositories), open the workflow pull request, start a run (and the refusal before the workflow exists), the merge webhook starting a run, a run signing in with GitHub's proof, other members seeing it's connected but unable to change it, the uninstall webhook disconnecting it | ✅ | app-checks, app-checks-github |
 | `/o/:id/governance` | Summary (rules start in one column; "In short" names the policy), edit and save the policy (owners only); an edit made while the page refreshes from its kept copy is not dropped, templates (only while editing), members and roles, transfer ownership, the autopilot switch | ✅ | governance-flow, ia, roles, app-checks, alignment |
+| W3C Working Group template | Chosen at creation; "In short" shows W3C role names and links to the W3C Process and the DXWG charter; a customised copy keeps them; template picker and New ontology dialog say templates are examples | ✅ | w3c-process |
 | `/o/:id/governance#roles` invitation controls | Create and copy a complete web URL with reviewer and member roles; uses, revoke confirmation and inactive state; contributor form hidden and POST refused; simulated member picker retained in demo mode; 390 px and axe | ✅ | invites, governance-flow, ia; API permissions and concurrency in `apps/server/test/invites.test.ts` |
 | `/join/:secret` | Public invitation, roles and inviter; sign-in returns to invitation, accepting joins and shows Overview notice; used-up, revoked, invalid and expired messages with next steps; cross-site and sibling-origin forms refused, JSON acceptance succeeds; secret absent from localStorage, sessionStorage and IndexedDB kept keys and values; invitation responses absent from IndexedDB; 390 px and axe; strict referrer policy | ✅ | invites; real clock expiry, role union, inactive retries without changes, Solid return cookie without database persistence, and case-insensitive log redaction in `apps/server/test/invites.test.ts` |
 | `/o/:id/agents` | Agent reports, analysis collapsed | ✅ | agents, connect |
@@ -118,6 +119,10 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Reviewer (Mei, Gareth) | Approve, report bugs, report problems with terms | | change-requests, browse-basics |
 | Steward / owner (Priya, or a new creator) | Create ontology, edit and save the policy, add and remove members, change roles, merge, draft and publish releases, transfer ownership | | governance-flow, change-requests |
 | Voting member (Gareth, once given the role) | Vote, change a vote | Contributors can't vote | governance-flow |
+| Chair / Team Contact (creator, W3C template) | Give W3C-named roles, approve to call a vote after an objection, publish after the ballot | Publish before the ballot passes (409) | w3c-process |
+| Commenter (Aisha, W3C template) | Object to a change | Vote; move a change on | w3c-process |
+| AC representative (Mei, W3C template) | Vote on a minor release | | w3c-process |
+| Participant (Gareth, W3C template) | Vote when the Chair calls one | Vote in the release ballot | w3c-process |
 | Steward without ownership | Sees Governance and Manage members | Edit policy hidden; policy PUT is 403 | roles |
 | Invitation steward / owner | Create, list and revoke links; stewardship may be granted; oversight grants require oversight or platform authority | Ownership and agent roles cannot be invited | invites; `apps/server/test/invites.test.ts` |
 | Invitation contributor / signed-out visitor | Public invitation lookup; a real signed-in account can accept JSON requests; inactive retries succeed without changes only when every granted role is already held | Contributor cannot create/list/revoke; signed-out JSON acceptance is 401; simulated personas and agents are 403; form acceptance is 415; inactive links cannot restore removed roles | invites; `apps/server/test/invites.test.ts` |
@@ -150,9 +155,10 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Changes from use cases and meetings | ✅ | requirements, meeting-transcripts |
 | Draft release → publish → current version, change requests released | ✅ | governance-flow |
 | A policy that asks for a vote: review, then members vote, change a vote, non-voters refused | ✅ | governance-flow |
-| Votes on a release | ❌ | Needs a release level whose rule votes; same pattern as the change vote |
+| Votes on a release | ✅ | w3c-process |
+| W3C template: Call for Consensus accepted on silence; objection, Chair approval, vote; release ballot of AC representatives, then manual publish | ✅ | w3c-process (API: w3cProcess.test.ts) |
 | An objection from a veto role rejects the change | ✅ | governance-flow |
-| Lazy consensus and oversight final say outcomes | ❌ | Policy text is checked (ia); outcomes are covered by API tests only |
+| Oversight final say outcomes | ❌ | Policy text is checked (ia); outcomes are covered by API tests only |
 | Resubmit after "request changes" starts a new review round: earlier approvals and requests for changes stop counting (objections stand), reviewers are asked again; reviewers can approve from Needs work | ✅ | change-requests (API: `review-rounds.test.ts`, `governance.test.ts`) |
 | A veto, a request for changes or a lost approval after approval stops the merge; decisions wait while a merge is under way | ✅ | API only: `review-rounds.test.ts` (the race needs a paused merge, which a browser can't arrange) |
 | Decisions name the round they were made on; one made on an older version is refused | ✅ | API: `review-rounds.test.ts` (the page always sends the round on screen) |
@@ -193,8 +199,8 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 
 ## Known gaps, in priority order
 
-1. Oversight veto and final say, and lazy consensus, through the UI.
-2. Release votes, and ownership transfer by member vote.
+1. Oversight veto and final say through the UI.
+2. Ownership transfer by member vote.
 3. Admin feedback page with a real admin session (needs a test-only way to sign in as an admin).
 4. Google and GitHub sign-in round trips (need real OAuth apps; covered on the live site by hand).
 5. Resetting the simulation (wipes the shared data, so it needs its own server).
@@ -209,6 +215,7 @@ Each fix has a test that fails without it.
 | The hourly feedback triage sent `"possibleDuplicateOf": null` for "no duplicate" and the server refused it with a 400; the routine never retries with different content, so the summary would never be triaged (found checking the live site) | null means no duplicate; other non-numbers are still refused | API test (the triage routine has no UI): `feedbackIssues.test.ts` "takes a null possibleDuplicateOf to mean no duplicate" |
 | Feedback's choice buttons enabled for a moment while a signed-in tester's data was still loading, then disabled again; a click in that moment did nothing, so the tester stayed on the choice of pathway (and feedback, feedback-issues and alignment failed now and then) | A loader whose inputs just changed reports itself as loading until the new load starts (`useAsync`) | feedback: "the ways to give feedback enable once, and stay enabled" |
 | A release drafted by the policy's automation said "Drafted by someone" | It says "Drafted automatically" | release-history: "a release drafted by the policy’s automation says it was drafted automatically" |
+| A passed release ballot still showed Voting, a countdown and vote buttons | The release page shows Approved and leaves publication to the Chair or Team Contact | w3c-process |
 | FAIR check messages said "4 keyword(s)" and "1 creator(s), 0 contributor(s)" | Counted in plain English | unit test (server-side wording, shown under "Show all"): `packages/core/test/quality.test.ts` "counts keywords, imports, creators and contributors in plain English" |
 | A reviewer's comment showed twice in the Discussion tab | Timeline copies of comments are skipped | change-requests: "a contributor can comment…" |
 | Policy switches (auto-merge, vote, lazy consensus) and the new-owner picker had no names | Named per level, e.g. "Auto-merge (minor)" | governance-flow |

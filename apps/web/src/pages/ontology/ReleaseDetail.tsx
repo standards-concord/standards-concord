@@ -1,17 +1,17 @@
 import { Link, useParams } from 'react-router';
-import { aiUseSummary, canCastVote, type ReleaseDetail } from '@concord/shared';
+import { aiUseSummary, canCastVote, policyRoleLabel, type ReleaseDetail } from '@concord/shared';
 import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
-import { formatDate, publicPageUrl, roleLabel } from '../../lib/format';
+import { formatDate, publicPageUrl } from '../../lib/format';
 import { GitHubIcon, LevelBadge } from '../../components/badges';
 import { GovernancePanel } from '../../components/GovernancePanel';
 import { ApprovalRecord } from '../../components/ApprovalRecord';
 import { PolicyGlance } from '../../components/PolicyRules';
 import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
-import { Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
+import { Badge, Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { ReleaseStatus } from './Releases';
@@ -30,6 +30,8 @@ export function ReleaseDetailPage() {
   if (!state.data) return <Loading />;
   const r = state.data;
   const g = r.governance;
+  // A passed ballot stays in the voting state until someone publishes the release.
+  const ballotPassed = r.status === 'voting' && g.outcome === 'approved';
   const voterRoles = g.rule.vote?.voterRoles ?? [];
   // The same check the server uses to accept and count a vote.
   const canVote = canCastVote(myRoles, voterRoles);
@@ -46,7 +48,7 @@ export function ReleaseDetailPage() {
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <h2 className="font-mono text-2xl font-semibold">v{r.version}</h2>
         <LevelBadge level={r.level} />
-        <ReleaseStatus r={r} />
+        {ballotPassed ? <Badge tone="ok">Approved</Badge> : <ReleaseStatus r={r} />}
       </div>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-6">
@@ -127,11 +129,12 @@ export function ReleaseDetailPage() {
               <div className="space-y-4 p-5">
                 <GovernancePanel
                   g={g}
+                  roleLabels={ontology.governance.roleLabels}
                   userById={userById}
                   subject="release"
                   actions={
                     <div className="space-y-3">
-                      {r.status === 'voting' && (
+                      {r.status === 'voting' && !ballotPassed && (
                         <>
                           <div className="grid grid-cols-3 gap-2">
                             <Button variant={myVote?.choice === 'yes' ? 'primary' : 'secondary'} icon={ThumbsUp} disabled={!canVote || act.pending} onClick={() => void vote('yes')}>
@@ -144,7 +147,7 @@ export function ReleaseDetailPage() {
                               Abstain
                             </Button>
                           </div>
-                          {!canVote && <p className="text-xs text-muted">Only {voterRoles.map(roleLabel).join(', ')} can vote on releases at this level.</p>}
+                          {!canVote && <p className="text-xs text-muted">Only {voterRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} can vote on releases at this level.</p>}
                         </>
                       )}
                       <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish} onClick={() => void act.run(() => api.publishRelease(r.id))}>

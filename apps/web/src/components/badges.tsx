@@ -1,6 +1,6 @@
 import { useId } from 'react';
-import type { ChangeLevel, ChangeRequestOrigin, ChangeRequestStatus, OntologySummary, Role, UseCaseSource, CompetencyQuestion } from '@concord/shared';
-import { ROLE_INFO } from '@concord/shared';
+import type { ChangeLevel, ChangeRequestOrigin, ChangeRequestStatus, GovernancePolicy, OntologySummary, Role, UseCaseSource, CompetencyQuestion } from '@concord/shared';
+import { policyRoleLabel, ROLE_INFO } from '@concord/shared';
 import { Bot, Bug, CircleCheck, CircleAlert, Combine, FileText, GitFork, GitMerge, Globe, IdCard, MessageSquareText, Pencil, Users, type LucideIcon } from 'lucide-react';
 import { Badge, cx } from './ui';
 import { pct, RING_ROLES, roleLabel, type RingRole } from '../lib/format';
@@ -91,12 +91,12 @@ export function OriginIcon({ origin, withLabel }: { origin?: ChangeRequestOrigin
 /** Role chips in the same colours as the avatar rings: owner amber, steward accent, oversight purple. */
 const ROLE_TONE: Partial<Record<Role, 'warn' | 'accent' | 'odi'>> = { owner: 'warn', steward: 'accent', odi: 'odi' };
 
-export function RoleChips({ roles, className }: { roles: Role[]; className?: string }) {
+export function RoleChips({ roles, labels, className }: { roles: Role[]; labels?: GovernancePolicy['roleLabels']; className?: string }) {
   return (
     <span className={cx('inline-flex flex-wrap gap-1', className)}>
       {roles.map((r) => (
         <Badge key={r} tone={ROLE_TONE[r] ?? 'neutral'}>
-          {roleLabel(r)}
+          {policyRoleLabel({ roleLabels: labels }, r)}
         </Badge>
       ))}
     </span>

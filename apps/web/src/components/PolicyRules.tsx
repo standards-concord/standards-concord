@@ -1,9 +1,10 @@
 import { Link } from 'react-router';
 import type { ApprovalRule, ChangeLevel, GovernancePolicy, Role } from '@concord/shared';
-import { pct, plural, roleLabel } from '../lib/format';
+import { policyRoleLabel } from '@concord/shared';
+import { pct, plural } from '../lib/format';
 import { LevelBadge } from './badges';
 import { Disclosure } from './Disclosure';
-import { acceptedOnSilence } from '../lib/governanceRules';
+import { acceptedOnSilence, voteOnlyIfOpposed } from '../lib/governanceRules';
 
 /** Read-only descriptions of a governance policy, shared by the Governance page and the decision cards. */
 
@@ -15,9 +16,8 @@ const LEVELS: ChangeLevel[] = ['patch', 'minor', 'major'];
  * levels unless someone objects, any oversight power adds an oversight veto, and "final say" means
  * oversight must approve major changes and releases.
  */
-export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', policy?: Pick<GovernancePolicy, 'odiPrivilege'>, kind: 'change' | 'release' = 'change'): string {
-  // Mirrors the server's evaluate(): lazy consensus only waives sign-offs and the vote below major, and
-  // only approvals from the listed roles count, so an empty list means nobody can sign off.
+export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', policy?: Pick<GovernancePolicy, 'odiPrivilege' | 'roleLabels'>, kind: 'change' | 'release' = 'change'): string {
+  const roleLabel = (role: Role) => policyRoleLabel(policy, role);
   const lazySkips = acceptedOnSilence(r, level);
   const signOffs = r.approverRoles.length ? `${plural(r.minApprovals, 'sign-off')} from ${r.approverRoles.map(roleLabel).join(' or ')}` : `${plural(r.minApprovals, 'sign-off')}, but no role is allowed to give them`;
   const parts: string[] = [];
@@ -25,7 +25,11 @@ export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', polic
   else parts.push('no sign-off needed');
   if (r.reviewPeriodDays > 0) parts.push(`${plural(r.reviewPeriodDays, 'day')} open for comment`);
   if (lazySkips) parts.push('accepted if nobody objects');
-  if (r.vote) parts.push(`${lazySkips ? 'a vote only if someone objects' : 'a vote'} (${pct(r.vote.threshold)} in favour, ${pct(r.vote.quorum)} turnout)`);
+  if (r.vote) {
+    const vote = voteOnlyIfOpposed(r, level) ? 'a vote only if someone objects' : 'a vote';
+    const turnout = r.vote.quorum ? `, ${pct(r.vote.quorum)} turnout` : '';
+    parts.push(`${vote} (${pct(r.vote.threshold)} in favour${turnout})`);
+  }
   const odi = policy && policy.odiPrivilege !== 'none';
   if (odi && policy.odiPrivilege === 'final-say' && level === 'major') parts.push('Oversight must approve');
   const veto = [...r.vetoRoles, ...(odi && !r.vetoRoles.includes('odi') ? (['odi'] as Role[]) : [])];
