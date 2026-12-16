@@ -54,6 +54,15 @@ beforeAll(async () => {
   demoId = (await seedDemo())!.id;
 });
 
+// A merged request keeps its historical checks. Use the open demo proposal so each
+// privacy test actually validates today's public questions, without citing a use case.
+async function openProposal() {
+  const cr = (await list<ChangeRequest>(demoId)).find((c) =>
+    c.origin.type === 'direct' && !c.useCaseIds?.length && ['review', 'voting'].includes(c.status));
+  if (!cr) throw new Error('Expected an open demo proposal');
+  return cr;
+}
+
 describe('meetings are for the working group', () => {
   it('signed-out visitors and contributors get no meetings, transcripts or live updates (finding 2)', async () => {
     const id = await meetingId();
@@ -135,7 +144,7 @@ describe('change requests and validation are public, so they only use public use
     expect(JSON.stringify(v.body)).not.toMatch(/Hidden question case/);
     // Once public its question runs, and its results name it as their source.
     await put('useCases', { ...raw, visibility: 'public', status: 'triage' }, raw.ontologyId);
-    const cr = (await list<ChangeRequest>(demoId)).find((c) => !c.useCaseIds?.length && c.origin.type !== 'synthesis' && c.origin.type !== 'chat')!;
+    const cr = await openProposal();
     await triage((await get<ChangeRequest>('changeRequests', cr.id))!);
     const result = (await get<ChangeRequest>('changeRequests', cr.id))!.validation!.competencyQuestions.find((r) => r.question.includes('Hidden question case'));
     expect(result?.source).toBe(id);
@@ -583,7 +592,7 @@ describe('third review: open reads, published passages, commits and caching', ()
     const id = await useCaseVia(author, 'Retriage race', 'public');
     const u = await getUseCase(id);
     await put('useCases', { ...u, competencyQuestions: [{ ...u.competencyQuestions[0], sparql: 'SELECT ?x WHERE { ?x a <urn:RetriageKind> }', exampleData: '<urn:RETRIAGE-SECRET> a <urn:RetriageKind> .' }] }, demoId);
-    const cr = (await list<ChangeRequest>(demoId)).find((c) => !c.useCaseIds?.length && c.origin.type === 'direct') ?? (await list<ChangeRequest>(demoId))[0];
+    const cr = await openProposal();
     // A retriage that captured the questions before the withdrawal saves results that include them...
     await triage((await get<ChangeRequest>('changeRequests', cr.id))!);
     expect(JSON.stringify((await get<ChangeRequest>('changeRequests', cr.id))!.validation)).toContain('RETRIAGE-SECRET');
@@ -821,7 +830,7 @@ describe('fourth review: one process, retriage, change request copies, simulatio
     };
     await withQ(ida, '<urn:OLD_SECRET> a <urn:SecretKind> .');
     await withQ(idb);
-    const cr = (await list<ChangeRequest>(demoId))[0];
+    const cr = await openProposal();
     const saved = structuredClone(cr);
     // Without a withdrawal the result does carry A's example data, so the check below means something.
     expect(JSON.stringify((await triage((await get<ChangeRequest>('changeRequests', cr.id))!)).validation)).toContain('OLD_SECRET');
@@ -1461,7 +1470,7 @@ describe('eighth review: requests made from calls, interview saves, untagged res
     const { id } = await publicCase('Untagged Author', 'Untagged results case');
     const u = await getUseCase(id);
     await put('useCases', { ...u, competencyQuestions: [{ id: 'cq_untagged', question: 'Which resources?', status: 'answerable', sparql: 'SELECT ?x WHERE { ?x a <urn:UntaggedKind> }', exampleData: '<urn:UNTAGGED-SECRET> a <urn:UntaggedKind> .' }] }, demoId);
-    const base = (await list<ChangeRequest>(demoId))[0];
+    const base = await openProposal();
     const cr = { ...structuredClone(base), id: 'cr_untagged', number: 4999, origin: { type: 'direct' as const }, useCaseIds: [], tests: [{ question: 'Which resources?', sparql: 'SELECT ?x WHERE { ?x a <urn:OwnKind> }', exampleData: '<urn:own-harmless> a <urn:OwnKind> .' }] };
     await put('changeRequests', cr, demoId);
     await triage((await get<ChangeRequest>('changeRequests', cr.id))!);

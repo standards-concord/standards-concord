@@ -495,7 +495,8 @@ export function GovernanceTab() {
   }, []);
 
   const edit = (p: Partial<GovernancePolicy>) => setPolicy((x) => ({ ...x, ...p, templateId: p.templateId ?? 'custom', name: p.name ?? (p.templateId ? x.name : x.templateId === 'custom' ? x.name : `${x.name} (customised)`) }));
-  const automations = [policy.automation.autoTriage, policy.automation.autoDraftRelease, policy.automation.reminders, policy.automation.appAutopilot !== false, policy.automation.autoDraftChanges === true, policy.requireValidation].filter(Boolean).length;
+  const holdMerges = policy.automation.holdMergesDuringReleaseVote !== false;
+  const automations = [policy.automation.autoTriage, policy.automation.autoDraftRelease, holdMerges, policy.automation.reminders, policy.automation.appAutopilot !== false, policy.automation.autoDraftChanges === true, policy.requireValidation];
 
   const saveBar = editing && (
     <div className="flex flex-wrap items-center gap-2">
@@ -536,7 +537,7 @@ export function GovernanceTab() {
 
       {/* Only while editing: to read the policy, "In short" above already names it and says what it means. */}
       {editing && (
-        <CollapsibleCard icon={Scale} title="Policy template" subtitle="Templates are examples. Start from the closest one, then change any rule below to match how your group works." summary={<>Using <strong className="font-medium">{policy.name}</strong></>} defaultOpen>
+        <CollapsibleCard icon={Scale} title="Policy template" subtitle="W3C Working Group is one of several example templates. Pick one and change any rule below." summary={<>Using <strong className="font-medium">{policy.name}</strong></>} defaultOpen>
           <div className="p-5">
             {templates.error && !templates.data ? (
               <ErrorCard error={templates.error} onRetry={templates.reload} />
@@ -582,7 +583,7 @@ export function GovernanceTab() {
         icon={Crown}
         title="Ownership, oversight and automation"
         subtitle="Who owns the ontology, what oversight can do, and which steps run automatically."
-        summary={`${OWNERSHIP[policy.ownership.model]} · ${OVERSIGHT[policy.odiPrivilege]} · ${automations} of 6 automations on`}
+        summary={`${OWNERSHIP[policy.ownership.model]} · ${OVERSIGHT[policy.odiPrivilege]} · ${automations.filter(Boolean).length} of ${automations.length} automations on`}
       >
         {!editing ? (
           <dl className="grid gap-x-6 gap-y-2 p-5 text-sm sm:grid-cols-[12rem_1fr]">
@@ -597,6 +598,7 @@ export function GovernanceTab() {
               <ul className="space-y-0.5">
                 <li>{policy.automation.autoTriage ? 'On' : 'Off'}: AI triage of every request on arrival</li>
                 <li>{policy.automation.autoDraftRelease ? 'On' : 'Off'}: draft a release when approved changes accumulate</li>
+                <li>{holdMerges ? 'On' : 'Off'}: hold merges during a release vote</li>
                 <li>{policy.automation.reminders ? 'On' : 'Off'}: nudge reviewers and voters</li>
                 <li>{policy.automation.appAutopilot !== false ? 'On' : 'Off'}: autopilot, so members can have Concord approve or vote yes for them when their apps pass a change</li>
                 <li>{policy.automation.autoDraftChanges ? 'On' : 'Off'}: draft change requests from new public use cases</li>
@@ -639,6 +641,10 @@ export function GovernanceTab() {
               <div className="space-y-4 p-5">
                 <Toggle checked={policy.automation.autoTriage} onChange={(v) => edit({ automation: { ...policy.automation, autoTriage: v } })} label="AI triage: classify and validate every request on arrival" />
                 <Toggle checked={policy.automation.autoDraftRelease} onChange={(v) => edit({ automation: { ...policy.automation, autoDraftRelease: v } })} label="Draft a release automatically when approved changes accumulate" />
+                <div>
+                  <Toggle checked={holdMerges} onChange={(v) => edit({ automation: { ...policy.automation, holdMergesDuringReleaseVote: v } })} label="Hold merges during a release vote" />
+                  <p className="mt-1 text-xs text-muted">Turn this off to keep merging, but each new merge means you must redraft the release for a fresh decision.</p>
+                </div>
                 <Toggle checked={policy.automation.reminders} onChange={(v) => edit({ automation: { ...policy.automation, reminders: v } })} label="Nudge reviewers and voters when actions are pending" />
                 <Toggle
                   checked={policy.automation.appAutopilot !== false}

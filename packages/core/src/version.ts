@@ -20,8 +20,11 @@ export function bumpVersion(version: string, level: ChangeLevel): string {
 
 export interface StampOptions {
   version: string;
+  /** Exact IRI from a release record, when already assigned. */
+  versionIRI?: string;
   versionIRIBase?: string;
-  priorVersionIRI?: string;
+  /** Omit to infer the prior version from the graph, or pass null for no predecessor. */
+  priorVersionIRI?: string | null;
   level: ChangeLevel;
   date: string;
   backwardCompatible: boolean;
@@ -38,23 +41,19 @@ export function stampRelease(graph: OntologyGraph, opts: StampOptions): Ontology
   const iri = g.ontologyIRI;
   if (!iri) throw new Error('ontology has no owl:Ontology header');
   const base = opts.versionIRIBase ?? iri;
-  const versionIRI = /[#/]$/.test(base) ? `${base}${opts.version}` : `${base}/${opts.version}`;
-  const current = g.metadata().versionIRI;
+  const versionIRI = opts.versionIRI ?? (/[#/]$/.test(base) ? `${base}${opts.version}` : `${base}/${opts.version}`);
+  const previous = opts.priorVersionIRI === undefined ? g.metadata().versionIRI : opts.priorVersionIRI;
+  const prior = previous !== versionIRI ? previous : null;
   // A major release is never backward compatible, whatever the caller says.
   const compatible = opts.backwardCompatible && opts.level !== 'major';
-  const prior = opts.priorVersionIRI ?? (current && current !== versionIRI ? current : undefined);
   setMetadata(g, {
     versionIRI,
     versionInfo: opts.version,
     modified: opts.date,
     issued: opts.date,
-    ...(prior
-      ? {
-          priorVersion: prior,
-          backwardCompatibleWith: compatible ? [prior] : [],
-          incompatibleWith: compatible ? [] : [prior],
-        }
-      : {}),
+    priorVersion: prior ?? [],
+    backwardCompatibleWith: prior && compatible ? [prior] : [],
+    incompatibleWith: prior && !compatible ? [prior] : [],
   });
   // Keep the citation's version in step, if it mentions one.
   const cite = g.literalOf(iri, NS.dcterms + 'bibliographicCitation');

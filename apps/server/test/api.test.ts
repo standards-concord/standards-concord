@@ -1507,8 +1507,13 @@ describe('inline term edits', () => {
       await editor.post('/api/simulation/clock').send({ advanceDays: 0.01 });
       expect((await crsMod.getCR(two.body.id)).status).toBe('merged');
       expect((await crsMod.getCR(two.body.id)).autoMergeBy).toBeUndefined();
-      // That merge used the editor's second allowance (the first was the re-triage).
-      expect((await editor.post(`/api/change-requests/${one.body.id}/retriage`)).status).toBe(429);
+      // A merged request is now refused before charging. Use an open request to prove
+      // that the merge used the editor's second allowance (the first was the re-triage).
+      const open = (await crsMod.listCRs(demoId)).find((c) => ['review', 'voting', 'needs-work'].includes(c.status))!;
+      expect((await editor.post(`/api/change-requests/${open.id}/retriage`)).status).toBe(429);
+      const refused = await editor.post(`/api/change-requests/${one.body.id}/retriage`);
+      expect(refused.status).toBe(409);
+      expect(refused.body.error).toMatch(/already merged/i);
       // Re-checking the other open requests after each merge used no LLM triage.
       expect(spy.mock.calls.filter(([c]) => c.task === 'triage')).toHaveLength(0);
     } finally {
@@ -1676,38 +1681,62 @@ describe('inline term edits', () => {
     }
   });
 
-  it('publishes a release from the draft as it is once nothing else is changing it, so a merge just before is kept', async () => {
+  it('publishes a draft without a vote only after an in-flight merge, keeping the change', async () => {
     const crsMod = await import('../src/services/changeRequests.js');
     const releases = await import('../src/services/releases.js');
-    const { put, list } = await import('../src/db.js');
     const steward = await login('steward', 'Steward Release');
     const stewardUser = await userOf(steward);
     const contributor = await login('contributor', 'Contributor Release');
     const created = await edit(contributor, { termIri: `${VOL}Agent`, set: { comment: 'Merged while the release waited.' } });
     await approveForReal(created.body.id);
-    await steward.post(`/api/ontologies/${demoId}/releases`).send({});
-    const pending = (await list<{ id: string; status: string; ontologyId: string }>('releases', demoId)).find((r) => r.status === 'draft' || r.status === 'voting')!;
-    // Treated as ready to publish (its vote, if it needs one, is beside the point here).
-    const draft = (await put('releases', { ...pending, status: 'draft' }, demoId));
+    // A late merge that needs a ballot must now be redrafted (versioning.test.ts).
+    // Give the lock-ordering test an explicit no-vote policy regardless of earlier demo merges.
+    const project = await getProject(demoId);
+    const saved = structuredClone(project.governance);
+    for (const rule of Object.values(project.governance.releases)) delete rule.vote;
+    await updateProject(project);
+    try {
+      const draft = await releases.draftRelease(project, stewardUser);
+      expect(draft.status).toBe('draft');
 
-    // A merge is under way (holding the ontology's locks, consent then working draft, as a merge does) when the release is asked for.
-    let finish!: () => void;
-    const finishing = new Promise<void>((resolve) => (finish = resolve));
-    let started!: () => void;
-    const inside = new Promise<void>((resolve) => (started = resolve));
-    const merging = crsMod.withOntologyLocks(demoId, async () => {
-      started();
-      await finishing;
-      return crsMod.merge(await crsMod.getCR(created.body.id), stewardUser);
-    });
-    await inside;
-    const publishing = releases.publishRelease(draft as never, stewardUser);
-    await sleep(50);
-    finish();
-    expect((await merging).status).toBe('merged');
-    const published = await publishing;
-    expect(published.status).toBe('published');
-    expect((await contributor.get(termPath(`${VOL}Agent`))).body.comment).toBe('Merged while the release waited.');
+      // A merge is under way (holding the ontology's locks, consent then working draft, as a merge does) when the release is asked for.
+      let finish!: () => void;
+      const finishing = new Promise<void>((resolve) => (finish = resolve));
+      let started!: () => void;
+      const inside = new Promise<void>((resolve) => (started = resolve));
+      const merging = crsMod.withOntologyLocks(demoId, async () => {
+        started();
+        await finishing;
+        return crsMod.merge(await crsMod.getCR(created.body.id), stewardUser);
+      });
+      await inside;
+      const publishing = releases.publishRelease(draft, stewardUser);
+      let settled = false;
+      void publishing.then(() => { settled = true; }, () => { settled = true; });
+      await sleep(50);
+      finish();
+      expect(settled).toBe(false);
+      expect((await merging).status).toBe('merged');
+      const published = await publishing;
+      expect(published.status).toBe('published');
+      expect(published.changeRequestIds).toContain(created.body.id);
+      expect((await getCR(created.body.id)).releaseId).toBe(published.id);
+      // Publication also freezes triage. Refusing a re-check must leave the reader's budget untouched.
+      const { triageBudget, triageBudgetAvailable } = await import('../src/services/budget.js');
+      const max = triageBudget.max;
+      try {
+        triageBudget.max = 1;
+        const reader = await login('contributor', 'Release reader');
+        const result = await reader.post(`/api/change-requests/${created.body.id}/retriage`);
+        expect(result.status).toBe(409);
+        expect(triageBudgetAvailable(await userOf(reader))).toBe(true);
+      } finally {
+        triageBudget.max = max;
+      }
+      expect((await contributor.get(termPath(`${VOL}Agent`))).body.comment).toBe('Merged while the release waited.');
+    } finally {
+      await updateProject({ ...await getProject(demoId), governance: saved });
+    }
   });
 
   /* Git is a projection of the database: kill points between the two, and repair through ordinary reads. */

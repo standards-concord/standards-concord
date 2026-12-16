@@ -33,7 +33,8 @@ export const CLASSIFICATION_RULES: { id: string; level: ChangeLevel; description
 
 // Versioning
 export function bumpVersion(version: string, level: ChangeLevel): string;  // semver
-export function stampRelease(graph: OntologyGraph, opts: { version: string; versionIRIBase?: string; priorVersionIRI?: string; level: ChangeLevel; date: string; backwardCompatible: boolean }): OntologyGraph;
+export function stampRelease(graph: OntologyGraph, opts: { version: string; versionIRI?: string; versionIRIBase?: string; priorVersionIRI?: string | null; level: ChangeLevel; date: string; backwardCompatible: boolean }): OntologyGraph;
+   // versionIRI takes precedence over the base. Pass null for no prior version, omit to infer from the graph.
    // sets owl:versionIRI (`${ontologyIRI}/${version}` by default unless base given), owl:versionInfo, owl:priorVersion, owl:backwardCompatibleWith or owl:incompatibleWith, dcterms:modified/issued
 
 // Quality
