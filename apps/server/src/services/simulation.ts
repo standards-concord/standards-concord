@@ -25,6 +25,7 @@ import { releasePageFiles } from '../public/routes.js';
 import { PERSONAS, type PersonaSpec } from './personas.js';
 import { describeOp } from './proposals.js';
 import { releaseGovernance, releaseTick, voteOnRelease } from './releases.js';
+import { autoDraftTick } from './autoDraft.js';
 import { sourceLinesFor } from './meetings.js';
 import { generateRequirements, markPublished } from './requirements.js';
 import { addLink, createUseCase, getUseCase, proposeAnonymised, publishAnonymised } from './useCases.js';
@@ -618,7 +619,8 @@ export async function runTick() {
   const changed = (await crTick()) + (await releaseTick());
   // Finish what any app result that failed part way still had to do (its note, autopilot).
   await finishFollowUps();
-  return changed;
+  // Drafting from new use cases comes last (one ontology per tick), so nothing above is ever held up by a model.
+  return changed + (await autoDraftTick());
 }
 
 /**
