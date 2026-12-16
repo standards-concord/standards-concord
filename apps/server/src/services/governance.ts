@@ -10,7 +10,7 @@ import type {
   Role,
   Vote,
 } from '@concord/shared';
-import { canCastVote, roleWord } from '@concord/shared';
+import { canCastVote, policyRoleWord } from '@concord/shared';
 import { addDays } from '../clock.js';
 
 /* ------------------------------------------------------------------------ */
@@ -104,7 +104,7 @@ export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy
     templateId: 'w3c-process',
     name: 'W3C Working Group',
     description:
-      'Follows the W3C Process. Editors make editorial fixes. New terms and breaking changes go to a Call for Consensus: they are accepted if nobody objects in time, and if someone objects the Chair can call a vote. Versions with new or changed terms go to a 28-day Advisory Committee ballot before they are published.',
+      "Follows the W3C Process. Editors make editorial fixes. New terms are accepted if nobody objects during a Call for Consensus. Breaking changes also need the Chair's sign-off. If someone objects, the Chair can call a vote. Versions with new or changed terms go to a 28-day Advisory Committee ballot before they are published.",
     changes: {
       patch: rule({ approverRoles: ['editor', 'steward'], minApprovals: 1, reviewPeriodDays: 0, vetoRoles: [] }),
       minor: rule({ approverRoles: ['steward'], minApprovals: 1, reviewPeriodDays: 7, lazyConsensus: true, vetoRoles: [], vote: { ...cfcVote } }),
@@ -117,7 +117,7 @@ export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy
     },
     ownership: { model: 'group', transfer: 'owner-decides' },
     odiPrivilege: 'none',
-    automation,
+    automation: { ...automation, autoDraftRelease: false },
     requireValidation: true,
     roleLabels: { owner: 'Team Contact', steward: 'Chair', editor: 'Editor', member: 'Participant', reviewer: 'AC representative', contributor: 'Commenter' },
     basedOn: [
@@ -269,7 +269,7 @@ function rolesOf(members: Membership[], userId: string): Role[] {
 export function evaluate(input: EvalInput): GovernanceEvaluation {
   const { policy, level, kind, members, now } = input;
   const r = effectiveRule(policy, level, kind);
-  const roleList = (roles: Role[]) => roles.map((x) => policy.roleLabels?.[x]?.toLowerCase() ?? roleWord(x)).join(', ');
+  const roleList = (roles: Role[]) => roles.map((role) => policyRoleWord(policy, role)).join(', ');
   const unmet: string[] = [];
 
   const latest = latestReviews(input.reviews);

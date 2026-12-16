@@ -60,7 +60,7 @@ export const APP_RELEASES: AppRelease[] = [
       id: 'w3c-process-template',
       type: 'feat',
       title: 'A W3C Working Group governance template',
-      detail: 'A new template follows the W3C Process, using the Dataset Exchange Working Group as its example. Roles are named Chair, Editor, Participant, AC representative and Team Contact. Changes are accepted if nobody objects during a Call for Consensus, an objection leads to a vote called by the Chair, and new versions go to a 28-day ballot. Templates are examples: start from one and change any rule.',
+      detail: "A new template follows the W3C Process, using the Dataset Exchange Working Group as its example. Roles are named Chair, Editor, Participant, AC representative and Team Contact. New terms are accepted if nobody objects during a Call for Consensus, breaking changes also need the Chair's sign-off, an objection leads to a vote called by the Chair, and versions with new or changed terms go to a 28-day ballot of AC representatives. Templates are examples. Start from one and change any rule.",
       roles: ['steward'],
       to: '{o}/governance',
     }],

@@ -30,7 +30,7 @@ import type {
   User,
   Vote,
 } from '@concord/shared';
-import { canCastVote, roleWord } from '@concord/shared';
+import { canCastVote, policyRoleWord } from '@concord/shared';
 import { clock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, putFenced, transaction } from '../db.js';
 import { newId } from '../ids.js';
@@ -866,9 +866,14 @@ export async function addVote(
     checkRound(c, expectedRound);
     const g = await governanceFor(c);
     const roles = await rolesFor(c.ontologyId, actor.id);
-    if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles))
-      throw new HttpError(403, `Only ${g.rule.vote?.voterRoles.map(roleWord).join(' / ') ?? 'voters'} can vote on this`);
-    const vote: Vote = { id: newId('vote'), subjectType: 'change-request', subjectId: c.id, userId: actor.id, roles, choice, comment, at: clock.iso(), round: roundOf(c), editsVersion: editsVersionOf(c), seq: nextSeq(c), ...(autopilot && { autopilot }) };
+    const at = clock.iso();
+    if (g.vote?.closesAt && at >= g.vote.closesAt) throw new HttpError(409, 'The vote on this request has closed');
+    if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles)) {
+      const { governance } = await getProject(c.ontologyId);
+      const voters = g.rule.vote?.voterRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
+      throw new HttpError(403, `Only ${voters || 'voters'} can vote on this`);
+    }
+    const vote: Vote = { id: newId('vote'), subjectType: 'change-request', subjectId: c.id, userId: actor.id, roles, choice, comment, at, round: roundOf(c), editsVersion: editsVersionOf(c), seq: nextSeq(c), ...(autopilot && { autopilot }) };
     c.timeline.push(ev('vote', `voted ${choice}${comment ? `: “${comment}”` : ''}`, actor.id));
     await transaction(async () => {
       await put('votes', vote, c.id);

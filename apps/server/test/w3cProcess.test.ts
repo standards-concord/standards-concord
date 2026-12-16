@@ -32,6 +32,8 @@ it('offers W3C Working Group without vetoes alongside the existing formal vote r
   expect(policy.odiPrivilege).toBe('none');
   expect(policy.roleLabels?.steward).toBe('Chair');
   expect(policy.basedOn).toHaveLength(2);
+  expect(policy.automation.autoDraftRelease).toBe(false);
+  expect(listTemplates().filter((t) => !t.automation.autoDraftRelease)).toEqual([policy]);
   const formal = template('working-group');
   expect(formal.name).toBe('Working group (formal vote)');
   const ballot = { voterRoles: ['member', 'editor', 'reviewer', 'steward'], threshold: 2 / 3, quorum: 0.5, durationDays: 7 };
@@ -58,7 +60,7 @@ it('accepts an unopposed minor change after seven days without sign-off', () => 
 it('waits for a Chair to call a vote on an objection, including one from the Team Contact', () => {
   const waiting = evaluate(input({ reviews: [objection] }));
   expect(waiting.outcome).toBe('review');
-  expect(waiting.unmet).toContainEqual(expect.stringContaining('from chair'));
+  expect(waiting.unmet).toContainEqual(expect.stringContaining('from Chair'));
   expect(evaluate(input({ reviews: [objection, approval] }))).toMatchObject({
     outcome: 'voting', next: 'An objection was raised, so this goes to a vote.',
   });

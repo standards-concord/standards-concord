@@ -81,7 +81,7 @@ export function GovernancePanel({
 
   const voteBox =
     v && rule.vote ? (
-      <div className="rounded-lg border border-line p-3">
+      <div role="group" aria-label="Vote" className="rounded-lg border border-line p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 font-medium">
             <VoteIcon className="size-4 text-muted" /> Vote {ballotPassed ? <Badge tone="ok">Passed</Badge> : v.open ? <Badge tone="accent">Open</Badge> : v.closesAt && Date.parse(v.closesAt) < t ? <Badge>Closed</Badge> : <Badge tone="outline">Not open yet</Badge>}

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { acceptedOnSilence, voteOnlyIfOpposed } from './governanceRules';
+import { acceptedOnSilence, releaseBallotPassed, voteOnlyIfOpposed } from './governanceRules';
+
+it('shows Approved only while a passed release ballot awaits publication', () => {
+  const governance = { outcome: 'approved' as const };
+  expect(releaseBallotPassed({ status: 'voting', governance })).toBe(true);
+  expect(releaseBallotPassed({ status: 'voting', governance: { outcome: 'voting' } })).toBe(false);
+  expect(releaseBallotPassed({ status: 'voting' })).toBe(false);
+  expect(releaseBallotPassed({ status: 'published', governance })).toBe(false);
+});
 
 describe('acceptedOnSilence', () => {
   it('lets silence decide patch and minor levels under lazy consensus', () => {

@@ -1,4 +1,8 @@
-import type { ApprovalRule, ChangeLevel, Role } from '@concord/shared';
+import type { ApprovalRule, ChangeLevel, ReleaseListItem, Role } from '@concord/shared';
+
+/** A passed ballot stays in the voting state until someone publishes the release. */
+export const releaseBallotPassed = (r: Pick<ReleaseListItem, 'status' | 'governance'>) =>
+  r.status === 'voting' && r.governance?.outcome === 'approved';
 
 /** The release page and Overview use the same permission to offer publication. */
 export function canPublishRelease(roles: readonly Role[], isAdmin = false): boolean {

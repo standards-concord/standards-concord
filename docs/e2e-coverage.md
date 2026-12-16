@@ -120,7 +120,7 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Steward / owner (Priya, or a new creator) | Create ontology, edit and save the policy, add and remove members, change roles, merge, draft and publish releases, transfer ownership | | governance-flow, change-requests |
 | Voting member (Gareth, once given the role) | Vote, change a vote | Contributors can't vote | governance-flow |
 | Chair / Team Contact (creator, W3C template) | Give W3C-named roles, approve to call a vote after an objection, publish after the ballot | Publish before the ballot passes (409) | w3c-process |
-| Commenter (Aisha, W3C template) | Object to a change | Vote; move a change on | w3c-process |
+| Commenter (Aisha, W3C template) | Object to a change and record an approval | Vote or satisfy the Chair sign-off requirement | w3c-process |
 | AC representative (Mei, W3C template) | Vote on a minor release | | w3c-process |
 | Participant (Gareth, W3C template) | Vote when the Chair calls one | Vote in the release ballot | w3c-process |
 | Steward without ownership | Sees Governance and Manage members | Edit policy hidden; policy PUT is 403 | roles |
@@ -215,7 +215,8 @@ Each fix has a test that fails without it.
 | The hourly feedback triage sent `"possibleDuplicateOf": null` for "no duplicate" and the server refused it with a 400; the routine never retries with different content, so the summary would never be triaged (found checking the live site) | null means no duplicate; other non-numbers are still refused | API test (the triage routine has no UI): `feedbackIssues.test.ts` "takes a null possibleDuplicateOf to mean no duplicate" |
 | Feedback's choice buttons enabled for a moment while a signed-in tester's data was still loading, then disabled again; a click in that moment did nothing, so the tester stayed on the choice of pathway (and feedback, feedback-issues and alignment failed now and then) | A loader whose inputs just changed reports itself as loading until the new load starts (`useAsync`) | feedback: "the ways to give feedback enable once, and stay enabled" |
 | A release drafted by the policy's automation said "Drafted by someone" | It says "Drafted automatically" | release-history: "a release drafted by the policy’s automation says it was drafted automatically" |
-| A passed release ballot still showed Voting, a countdown and vote buttons | The release page shows Approved and leaves publication to the Chair or Team Contact | w3c-process |
+| A passed release ballot still showed Voting, a countdown and vote buttons | The list and release page show Approved until a Chair or Team Contact publishes. The release page hides the countdown and vote buttons. | w3c-process |
+| Late votes could overturn a passed ballot while the stored status was still Voting | The API refuses votes at or after the deadline on releases and change requests. A passed release stays publishable. | API: review-rounds.test.ts |
 | FAIR check messages said "4 keyword(s)" and "1 creator(s), 0 contributor(s)" | Counted in plain English | unit test (server-side wording, shown under "Show all"): `packages/core/test/quality.test.ts` "counts keywords, imports, creators and contributors in plain English" |
 | A reviewer's comment showed twice in the Discussion tab | Timeline copies of comments are skipped | change-requests: "a contributor can comment…" |
 | Policy switches (auto-merge, vote, lazy consensus) and the new-owner picker had no names | Named per level, e.g. "Auto-merge (minor)" | governance-flow |

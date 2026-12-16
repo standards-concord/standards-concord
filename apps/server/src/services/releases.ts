@@ -10,8 +10,8 @@ import {
   stampRelease,
 } from '@concord/core';
 import type { ChangeLevel, OutputFormat } from '@concord/core/types';
-import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleaseDetail, User, Vote } from '@concord/shared';
-import { canCastVote, roleWord } from '@concord/shared';
+import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleaseDetail, ReleaseListItem, User, Vote } from '@concord/shared';
+import { canCastVote, policyRoleWord } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, list, mustGet, put, transaction } from '../db.js';
@@ -118,6 +118,13 @@ export async function releaseForViewer(r: Release, viewer?: User): Promise<Relea
   return { ...r, notes: draftNotes(await getProject(r.ontologyId), await Promise.all(crs.map((c) => crForViewer(c, viewer))), r.level, r.version, 'the previous release') };
 }
 
+export async function releaseListItem(r: Release, viewer?: User): Promise<ReleaseListItem> {
+  const visible = await releaseForViewer(r, viewer);
+  if (r.status !== 'voting') return visible;
+  const { outcome } = await releaseGovernance(r);
+  return { ...visible, governance: { outcome } };
+}
+
 export async function releaseDetail(r: Release, viewer?: User): Promise<ReleaseDetail> {
   const crs = (await Promise.all(r.changeRequestIds.map(async (id) => await crForViewer(await mustGet<ChangeRequest>('changeRequests', id), viewer))));
   return {
@@ -208,15 +215,22 @@ async function openVoteIfNeeded(r: Release): Promise<Release> { return transacti
 }); }
 
 export async function voteOnRelease(stale: Release, actor: User, choice: Vote['choice'], comment?: string) {
-  const roles = await rolesFor(stale.ontologyId, actor.id);
   // The vote only counts on the release as it is stored now, checked in the same transaction it is written in:
   // a vote begun before the release was published (or closed) is refused, not recorded against it.
   const r = await transaction(async () => {
     const now = await mustGet<Release>('releases', stale.id);
     if (now.status !== 'voting') throw new HttpError(409, 'There is no open vote on this release');
     const g = await releaseGovernance(now);
-    if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles)) throw new HttpError(403, `Only ${g.rule.vote?.voterRoles.map(roleWord).join(' / ')} can vote on releases`);
-    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at: clock.iso() } satisfies Vote, now.id);
+    const roles = await rolesFor(now.ontologyId, actor.id);
+    // A passed ballot can stay in 'voting' until someone publishes it.
+    const at = clock.iso();
+    if (g.vote?.closesAt && at >= g.vote.closesAt) throw new HttpError(409, 'The ballot on this release has closed');
+    if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles)) {
+      const { governance } = await getProject(now.ontologyId);
+      const voters = g.rule.vote?.voterRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
+      throw new HttpError(403, `Only ${voters || 'voters'} can vote on releases`);
+    }
+    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at } satisfies Vote, now.id);
     return now;
   });
   await logActivity({ ontologyId: r.ontologyId, actorId: actor.id, type: 'release.voted', message: `voted ${choice} on release ${r.version}`, link: `/o/${r.ontologyId}/releases/${r.id}` });
