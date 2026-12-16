@@ -2,6 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { config } from '../config.js';
 import { HttpError, reserveCounters } from '../db.js';
 
+/** Concord's own author of automatic drafts (users.ts concordDrafter), written out so this module loads nothing else. */
+const CONCORD_DRAFTER_ID = 'usr_concord';
+
 /**
  * A per-person budget for expensive work: validating a change (reasoner, lint,
  * FAIR checks) and triaging it with the LLM. Every path that does this for a
@@ -19,7 +22,8 @@ const inFlight = new Set<string>();
 const current = new AsyncLocalStorage<string>();
 
 export async function withTriageBudget<T>(user: { id: string; simulated?: boolean }, fn: () => Promise<T>): Promise<T> {
-  if (user.simulated || current.getStore() === user.id) return fn();
+  // Concord's own drafts (services/autoDraft.ts) have a per-ontology daily cap of their own, checked before the model runs.
+  if (user.simulated || user.id === CONCORD_DRAFTER_ID || current.getStore() === user.id) return fn();
   const now = Date.now();
   const { windowMs, max } = triageBudget;
   const times = (recent.get(user.id) ?? []).filter((t) => now - t < windowMs);
@@ -40,7 +44,7 @@ export async function withTriageBudget<T>(user: { id: string; simulated?: boolea
 
 /** Whether `withTriageBudget` would run for this person right now (without using any of their budget). */
 export function triageBudgetAvailable(user: { id: string; simulated?: boolean }): boolean {
-  if (user.simulated || current.getStore() === user.id) return true;
+  if (user.simulated || user.id === CONCORD_DRAFTER_ID || current.getStore() === user.id) return true;
   const now = Date.now();
   return !inFlight.has(user.id) && (recent.get(user.id) ?? []).filter((t) => now - t < triageBudget.windowMs).length < triageBudget.max;
 }

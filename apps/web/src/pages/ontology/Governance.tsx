@@ -652,7 +652,7 @@ export function GovernanceTab() {
                     label="Draft change requests from new public use cases without being asked"
                   />
                   <p className="mt-1 pl-11 text-xs text-muted">
-                    When use cases from interviews, calls, agents or forms become public and ready, Concord drafts one change request from them, at most three a day. Nothing
+                    When use cases from interviews, calls, agents or forms become public and ready, Concord drafts one change request from them, trying at most three times a day. Nothing
                     is published until an editor, steward or owner approves it.
                   </p>
                 </div>

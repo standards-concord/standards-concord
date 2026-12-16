@@ -91,6 +91,17 @@ test('an owner turns on drafting from new use cases, and a new public use case g
   await expect(page.getByTestId('publication-approved')).toHaveCount(0);
   await expectNoCrash(page);
 
+  // Whoever puts Concord's draft forward takes it on as a writer, as they would had they drafted it by hand: their own
+  // approval isn't someone else's. (It used to count, so one editor could see a request through alone.)
+  const crId = page.url().split('/').pop()!;
+  await page.getByRole('button', { name: 'Submit for review' }).click();
+  await expect(page.getByRole('button', { name: 'Submit for review' })).toHaveCount(0);
+  const { round } = await json(await page.request.get(`/api/change-requests/${crId}`));
+  const reviewed = await json(await page.request.post(`/api/change-requests/${crId}/reviews`, { data: { decision: 'approve', round } }));
+  expect(reviewed.revisedBy).toContain(owner);
+  expect(reviewed.governance.outcome).not.toBe('approved');
+  expect(reviewed.status).not.toBe('approved');
+
   // The use case is still waiting for a person to triage it, and points at the draft.
   await page.goto(`/o/${id}/use-cases/${s.useCaseId}`);
   await settle(page);

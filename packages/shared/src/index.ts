@@ -220,6 +220,8 @@ export interface GovernancePolicy {
      * steward or owner to approve what it publishes, like any change drafted from use cases. Missing means off.
      */
     autoDraftChanges?: boolean;
+    /** When autoDraftChanges was last turned on (set by the server): use cases queued before then are not drafted from. */
+    autoDraftChangesSince?: string;
   };
   /** Changes failing validation (inconsistent ontology, lint errors) can never be approved. */
   requireValidation: boolean;

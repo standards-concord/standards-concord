@@ -616,11 +616,11 @@ export async function advanceClock(days: number) {
 }
 
 export async function runTick() {
-  // Drafting from new use cases comes last, so the review periods and votes above are never held up by a model.
-  const changed = (await crTick()) + (await releaseTick()) + (await autoDraftTick());
+  const changed = (await crTick()) + (await releaseTick());
   // Finish what any app result that failed part way still had to do (its note, autopilot).
   await finishFollowUps();
-  return changed;
+  // Drafting from new use cases comes last (one ontology per tick), so nothing above is ever held up by a model.
+  return changed + (await autoDraftTick());
 }
 
 /**

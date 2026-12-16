@@ -1,17 +1,29 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import type { UseCase } from '@concord/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { OntologyProject, UseCase } from '@concord/shared';
 import { get } from '../src/db.js';
 import { clock } from '../src/clock.js';
 // changeRequests first: loading useCases.ts first trips over an import cycle (requirements.ts).
-import { getCR, listCRs, needsPublicationApproval } from '../src/services/changeRequests.js';
-import { AUTO_DRAFT, autoDraftTick } from '../src/services/autoDraft.js';
-import { createProject, updateProject } from '../src/services/ontologies.js';
-import { AUTO_DRAFT_NOTE, createUseCase } from '../src/services/useCases.js';
+import { getCR, listCRs, needsPublicationApproval, submit } from '../src/services/changeRequests.js';
+import { AUTO_DRAFT, autoDraftDeps, autoDraftTick } from '../src/services/autoDraft.js';
+import { createProject, setGovernance, updateProject } from '../src/services/ontologies.js';
+import { AUTO_DRAFT_NOTE, createUseCase, ModelUnavailableError, setVisibility, synthesise, withdrawUseCase } from '../src/services/useCases.js';
 import { createUser } from '../src/services/users.js';
 
 const person = (name: string) => createUser({ name, provider: 'demo', subject: randomUUID(), simulated: true });
 const MIN = 60_000;
+
+// One ontology is drafted for per tick, so each test switches its ontologies off afterwards, and puts drafting back.
+const made: OntologyProject[] = [];
+const realSynthesise = autoDraftDeps.synthesise;
+afterEach(async () => {
+  autoDraftDeps.synthesise = realSynthesise;
+  for (const p of made.splice(0)) {
+    const fresh = (await get<OntologyProject>('ontologies', p.id))!;
+    fresh.governance.automation.autoDraftChanges = false;
+    await updateProject(fresh);
+  }
+});
 
 async function setup(on = true) {
   const owner = await person('Auto-draft owner');
@@ -19,6 +31,7 @@ async function setup(on = true) {
   project.governance.automation.autoDraftRelease = false;
   project.governance.automation.autoDraftChanges = on;
   await updateProject(project);
+  made.push(project);
   return { owner, project };
 }
 
@@ -33,6 +46,7 @@ const useCase = (project: Awaited<ReturnType<typeof setup>>['project'], owner: A
   } as Parameters<typeof createUseCase>[2]);
 
 const stored = async (id: string) => (await get<UseCase>('useCases', id))!;
+const attemptsToday = async (ontologyId: string) => (await get<{ at: string[] }>('kv', `auto-draft:${ontologyId}`))?.at.length ?? 0;
 
 describe('drafting change requests from new use cases without being asked', () => {
   it('is off unless the policy turns it on: nothing waits and nothing is drafted', async () => {
@@ -125,5 +139,133 @@ describe('drafting change requests from new use cases without being asked', () =
     clock.advance(AUTO_DRAFT.quietMs + MIN);
     await autoDraftTick();
     expect(await listCRs(project.id)).toHaveLength(2);
+  });
+
+  it('counts a failed attempt against the day and the use case, and gives up after the last one', async () => {
+    const { owner, project } = await setup();
+    const u = await useCase(project, owner);
+    autoDraftDeps.synthesise = async () => {
+      throw new Error('drafting failed');
+    };
+    clock.advance(AUTO_DRAFT.quietMs + MIN);
+    expect(await autoDraftTick()).toBe(0);
+    expect((await stored(u.id)).autoDraft?.attempts).toBe(1);
+    expect(await attemptsToday(project.id)).toBe(1);
+    // Claimed: not tried again straight away.
+    await autoDraftTick();
+    expect(await attemptsToday(project.id)).toBe(1);
+    for (let i = 0; i < 3; i++) {
+      clock.advance(AUTO_DRAFT.claimMs + MIN);
+      await autoDraftTick();
+    }
+    expect((await stored(u.id)).autoDraft?.attempts).toBe(AUTO_DRAFT.maxAttempts);
+    expect(await attemptsToday(project.id)).toBe(AUTO_DRAFT.maxAttempts);
+    expect(await listCRs(project.id)).toHaveLength(0);
+  });
+
+  it('stores nothing and keeps the use cases waiting while the model is unavailable', async () => {
+    const { owner, project } = await setup();
+    const u = await useCase(project, owner);
+    autoDraftDeps.synthesise = async () => {
+      throw new ModelUnavailableError();
+    };
+    clock.advance(AUTO_DRAFT.quietMs + MIN);
+    await autoDraftTick();
+    expect(await listCRs(project.id)).toHaveLength(0);
+    // The day's attempt is used, the use case's is given back.
+    expect(await attemptsToday(project.id)).toBe(1);
+    expect((await stored(u.id)).autoDraft?.attempts).toBe(0);
+    autoDraftDeps.synthesise = realSynthesise;
+    clock.advance(AUTO_DRAFT.claimMs + MIN);
+    await autoDraftTick();
+    expect(await listCRs(project.id)).toHaveLength(1);
+  });
+
+  it('drafts once when two runs overlap', async () => {
+    const { owner, project } = await setup();
+    await useCase(project, owner);
+    clock.advance(AUTO_DRAFT.quietMs + MIN);
+    await Promise.all([autoDraftTick(), autoDraftTick()]);
+    expect(await listCRs(project.id)).toHaveLength(1);
+    expect(await attemptsToday(project.id)).toBe(1);
+  });
+
+  it('leaves out a use case withdrawn while waiting, and one withdrawn while drafting, and drafts from the rest', async () => {
+    const { owner, project } = await setup();
+    const gone = await useCase(project, owner);
+    const kept = await useCase(project, owner);
+    await withdrawUseCase(await stored(gone.id), owner);
+    expect((await stored(gone.id)).autoDraft).toBeUndefined();
+    const late = await useCase(project, owner);
+    // Withdrawn while the model drafts: nothing is stored from that batch.
+    autoDraftDeps.synthesise = async (...args) => {
+      await withdrawUseCase(await stored(late.id), owner);
+      return realSynthesise(...args);
+    };
+    clock.advance(AUTO_DRAFT.quietMs + MIN);
+    await autoDraftTick();
+    expect(await listCRs(project.id)).toHaveLength(0);
+    autoDraftDeps.synthesise = realSynthesise;
+    clock.advance(AUTO_DRAFT.claimMs + MIN);
+    await autoDraftTick();
+    const crs = await listCRs(project.id);
+    expect(crs).toHaveLength(1);
+    expect(crs[0].origin).toEqual({ type: 'synthesis', useCaseIds: [kept.id] });
+  });
+
+  it('skips a use case someone drafted from by hand while it waited', async () => {
+    const { owner, project } = await setup();
+    const u = await useCase(project, owner);
+    await synthesise(project, owner, [u.id]);
+    clock.advance(AUTO_DRAFT.maxWaitMs + MIN);
+    await autoDraftTick();
+    const crs = await listCRs(project.id);
+    expect(crs).toHaveLength(1);
+    expect(crs[0].authorId).toBe(owner.id);
+  });
+
+  it('makes whoever submits Concord’s draft one of its writers, so their own approval is not independent', async () => {
+    const { owner, project } = await setup();
+    await useCase(project, owner);
+    clock.advance(AUTO_DRAFT.quietMs + MIN);
+    await autoDraftTick();
+    const [drafted] = await listCRs(project.id);
+    const submitted = await submit(await getCR(drafted.id), owner);
+    expect(submitted.authorId).toBe('usr_concord');
+    expect((await getCR(drafted.id)).revisedBy).toContain(owner.id);
+  });
+
+  it('does not draft from use cases that waited while it was off, once it is turned on again', async () => {
+    const { owner, project } = await setup();
+    const old = await useCase(project, owner);
+    const off = (await get<OntologyProject>('ontologies', project.id))!;
+    await setGovernance(off, { ...off.governance, automation: { ...off.governance.automation, autoDraftChanges: false } }, owner);
+    clock.advance(10 * 24 * 60 * MIN);
+    const on = (await get<OntologyProject>('ontologies', project.id))!;
+    await setGovernance(on, { ...on.governance, automation: { ...on.governance.automation, autoDraftChanges: true } }, owner);
+    expect((await get<OntologyProject>('ontologies', project.id))!.governance.automation.autoDraftChangesSince).toBeTruthy();
+    await autoDraftTick();
+    expect(await listCRs(project.id)).toHaveLength(0);
+    const fresh = await useCase(project, owner);
+    clock.advance(AUTO_DRAFT.quietMs + MIN);
+    await autoDraftTick();
+    const crs = await listCRs(project.id);
+    expect(crs).toHaveLength(1);
+    expect(crs[0].origin).toEqual({ type: 'synthesis', useCaseIds: [fresh.id] });
+    expect((await stored(old.id)).changeRequestIds ?? []).toHaveLength(0);
+  });
+
+  it('queues a use case afresh when it stops being public and becomes public again', async () => {
+    const { owner, project } = await setup();
+    const u = await useCase(project, owner);
+    const first = (await stored(u.id)).autoDraft!.queuedAt;
+    await setVisibility(await stored(u.id), owner, 'group');
+    expect((await stored(u.id)).autoDraft).toBeUndefined();
+    clock.advance(AUTO_DRAFT.maxWaitMs + MIN);
+    await setVisibility(await stored(u.id), owner, 'public');
+    expect((await stored(u.id)).autoDraft!.queuedAt > first).toBe(true);
+    // A new arrival waits for the quiet period again.
+    await autoDraftTick();
+    expect(await listCRs(project.id)).toHaveLength(0);
   });
 });
