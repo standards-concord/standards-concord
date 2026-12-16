@@ -34,7 +34,7 @@ const vote = (threshold: number, quorum: number, durationDays: number, voterRole
   durationDays,
 });
 
-const automation = { autoTriage: true, autoDraftRelease: true, reminders: true, appAutopilot: true };
+const automation = { autoTriage: true, autoDraftRelease: true, holdMergesDuringReleaseVote: true, reminders: true, appAutopilot: true };
 
 const cfcVote = { voterRoles: ['member', 'editor', 'steward'] as Role[], threshold: 0.51, quorum: 0, durationDays: 7, onlyIfOpposed: true };
 const acReview = { voterRoles: ['reviewer'] as Role[], threshold: 0.51, quorum: 0, durationDays: 28 };
@@ -104,7 +104,7 @@ export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy
     templateId: 'w3c-process',
     name: 'W3C Working Group',
     description:
-      "Follows the W3C Process. Editors make editorial fixes. New terms are accepted if nobody objects during a Call for Consensus. Breaking changes also need the Chair's sign-off. If someone objects, the Chair can call a vote. Versions with new or changed terms go to a 28-day Advisory Committee ballot before they are published.",
+      'One of several ways to agree changes. This example uses W3C voting rules. Editors handle fixes. New terms pass if nobody objects. Breaking changes also need the Chair’s approval. The Chair can call a vote on objections. Minor and major releases go to a 28-day Advisory Committee vote.',
     changes: {
       patch: rule({ approverRoles: ['editor', 'steward'], minApprovals: 1, reviewPeriodDays: 0, vetoRoles: [] }),
       minor: rule({ approverRoles: ['steward'], minApprovals: 1, reviewPeriodDays: 7, lazyConsensus: true, vetoRoles: [], vote: { ...cfcVote } }),

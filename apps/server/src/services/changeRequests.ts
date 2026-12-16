@@ -31,7 +31,7 @@ import type {
   User,
   Vote,
 } from '@concord/shared';
-import { canCastVote, policyRoleWord } from '@concord/shared';
+import { canCastVote, policyRoleWord, releaseVoteHoldMessage } from '@concord/shared';
 import { clock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, putFenced, transaction } from '../db.js';
 import { newId } from '../ids.js';
@@ -451,6 +451,7 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
   // Triage works on stored requests only: one never stored (or since discarded) is never written back.
   const stored = await get<ChangeRequest>('changeRequests', cr.id);
   if (!stored) return { cr };
+  if (stored.status === 'merged' || stored.status === 'released') return { cr: stored };
   // Which results were stored when this check began: any written after are newer than this check's.
   const seqAtStart = stored.triageSeq ?? 0;
   const project = await getProject(cr.ontologyId);
@@ -700,6 +701,7 @@ export async function detail(cr: ChangeRequest): Promise<ChangeRequestDetail> {
     reviews: reviews.map((r) => ({ ...r, round: reviewRound(cr, r), stale: stale.has(r.id) })),
     votes: votes.map((v) => ({ ...v, editsVersion: voteVersion(cr, v), stale: staleVotes.has(v.id) })),
     governance: await governanceFor(cr),
+    mergeHold: cr.status === 'approved' ? await mergeHold(cr.ontologyId) : undefined,
     author: publicUser(await getUser(cr.authorId)),
     appChecks: await checksFor(cr),
     revision: await revisionOf(cr),
@@ -966,7 +968,7 @@ async function advanceNow(cr: ChangeRequest, by?: User): Promise<ChangeRequest> 
   if (cr.status === 'approved' && (await governanceFor(cr)).rule.autoMerge) {
     // The governance clock retries deferred merges on the original person's budget.
     const payer = by ?? (cr.autoMergeBy ? await getUser(cr.autoMergeBy) : undefined);
-    if ((!payer || triageBudgetAvailable(payer)) && !await votingRelease(cr.ontologyId)) {
+    if (!payer || triageBudgetAvailable(payer)) {
       try {
         return await merge(cr, undefined, payer);
       } catch (err) {
@@ -1071,15 +1073,34 @@ export async function approvePublication(cr: ChangeRequest, actor: User, fingerp
     c.heldForPublication = undefined;
     c.privacyFindings = undefined;
     if (held && c.status === 'needs-work') await setStatus(c, 'approved', 'approved again once its publication was approved', actor.id);
+    const resume = !!held && c.status === 'approved';
+    if (resume && (await governanceFor(c)).rule.autoMerge) c.autoMergeBy = actor.id;
     await save(c);
-    return !!held && c.status === 'approved';
+    return resume;
   });
-  return mergeNext ? merge(cr, actor) : cr;
+  if (!mergeNext) return cr;
+  try {
+    return await merge(cr, actor);
+  } catch (err) {
+    // Approval was saved. The response shows the hold even if voting began during validation.
+    if (!(err instanceof ReleaseVoteOpen)) throw err;
+    return refresh(cr);
+  }
 }
 
 // A passed ballot awaiting publication still covers a fixed set of changes.
-const votingRelease = async (ontologyId: string) => (await list<Release>('releases', ontologyId)).find((r) => r.status === 'voting');
+async function mergeHold(ontologyId: string) {
+  if ((await getProject(ontologyId)).governance.automation.holdMergesDuringReleaseVote === false) return;
+  const vote = (await list<Release>('releases', ontologyId)).find((r) => r.status === 'voting');
+  if (vote) return releaseVoteHoldMessage(vote.version);
+}
+
 class ReleaseVoteOpen extends HttpError {}
+
+async function checkMergeHold(ontologyId: string) {
+  const reason = await mergeHold(ontologyId);
+  if (reason) throw new ReleaseVoteOpen(409, reason);
+}
 
 /**
  * Merge into the working draft. Re-applies the edits on the current head (a
@@ -1090,6 +1111,7 @@ class ReleaseVoteOpen extends HttpError {}
  */
 export async function merge(cr: ChangeRequest, actor: User | undefined, chargeTo: User | undefined = actor): Promise<ChangeRequest> {
   if (actor) await requireRole(cr.ontologyId, actor, ['editor', 'steward', 'owner'], 'merge changes');
+  await checkMergeHold(cr.ontologyId); // Before reserving validation budget.
   const run = async () => {
     await withOntologyLocks(cr.ontologyId, async () => mergeNow(await refresh(cr), actor));
     if (cr.status === 'merged') {
@@ -1164,8 +1186,7 @@ async function mergeNow(cr: ChangeRequest, actor: User | undefined): Promise<Cha
   try {
     await ontologyStore.commitWorking(project, p.after, `#${cr.number} ${p.title}\n\n${p.kgcl.join('\n')}`, { name: 'Concord' }, base, async (commit) => {
       // Drafting can open a ballot while we validate. Check in the transaction that moves the draft.
-      const vote = await votingRelease(project.id);
-      if (vote) throw new ReleaseVoteOpen(409, `Release ${vote.version} has a vote pending. Wait for publication or rejection before merging.`);
+      await checkMergeHold(project.id);
       const latest = await refresh(cr);
       if (latest.rev !== checkedRev || latest.status !== 'approved')
         throw new HttpError(409, 'This request changed while it was being merged (it was edited, reviewed or withdrawn), so it was not merged.');

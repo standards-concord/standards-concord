@@ -459,7 +459,7 @@ export const api = {
   draftRelease: (id: string, notes?: string) => post<ReleaseDetail>(`/api/ontologies/${e(id)}/releases`, { notes }),
   release: (id: string) => get<ReleaseDetail>(`/api/releases/${e(id)}`),
   voteRelease: (id: string, choice: VoteChoice, comment?: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/votes`, { choice, comment }),
-  publishRelease: (id: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/publish`),
+  publishRelease: (id: string, expectedVersion: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/publish`, { expectedVersion }),
 
   // Agents
   agentTokens: () => get<AgentToken[]>('/api/agent-tokens'),

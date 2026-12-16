@@ -24,6 +24,7 @@ import { Disclosure, Popover } from '../../components/Disclosure';
 import { Avatar, Badge, Button, Card, CardHeader, Dialog, ErrorCard, InlineError, Loading, Textarea, cx } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
+import { MergePolicyNotice } from './MergePolicyNotice';
 import { needsOdiApproval, odiApproved } from '../../lib/asks';
 import { changeOutcome } from '../../lib/changeOutcome';
 
@@ -241,8 +242,9 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
           )}
         </>
       )}
+      {cr.mergeHold && <MergePolicyNotice message={cr.mergeHold} />}
       {cr.status === 'approved' && (
-        <Button variant="primary" icon={GitMerge} className="w-full" loading={act.pending} disabled={!hasRole('editor', 'steward', 'owner')} onClick={() => void act.run(() => api.merge(cr.id))}>
+        <Button variant="primary" icon={GitMerge} className="w-full" loading={act.pending} disabled={!!cr.mergeHold || !hasRole('editor', 'steward', 'owner')} onClick={() => void act.run(() => api.merge(cr.id))}>
           Merge into working draft
         </Button>
       )}

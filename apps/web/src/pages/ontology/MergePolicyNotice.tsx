@@ -1,0 +1,14 @@
+import { Link } from 'react-router';
+import { useOntology } from './Layout';
+
+export function MergePolicyNotice({ message }: { message: string }) {
+  const { id, hasRole } = useOntology();
+  return (
+    <p className="rounded-lg bg-surface-2 p-3 text-sm">
+      {message}{' '}
+      {hasRole('owner') ? (
+        <>You can change this on the <Link className="text-accent hover:underline" to={`/o/${id}/governance`}>Governance</Link> page.</>
+      ) : 'Owners can change this on the Governance page.'}
+    </p>
+  );
+}

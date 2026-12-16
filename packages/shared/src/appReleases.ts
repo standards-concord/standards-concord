@@ -60,7 +60,7 @@ export const APP_RELEASES: AppRelease[] = [
       id: 'release-version-accuracy',
       type: 'fix',
       title: 'Release numbers match the changes published',
-      detail: 'Releases count changes merged after drafting, and new merges wait while members vote. Downloads use the same version address as the release page, first releases no longer point to an unpublished draft, and failed checks clear the old change level.',
+      detail: 'Releases count changes merged after drafting. By default, merges wait during a release vote. Owners can turn this off on the Governance page. If another change merges, the release needs a fresh decision. Downloads use the same version address as the release page, first releases no longer point to an unpublished draft, and failed checks clear the old change level.',
       roles: ['steward', 'contributor', 'member'],
       to: '{o}/releases',
     }],
