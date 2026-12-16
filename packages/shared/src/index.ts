@@ -141,6 +141,14 @@ export const ROLE_INFO: Record<Role, { label: string; description: string }> = {
  */
 export const roleWord = (role: Role): string => (role === 'odi' ? 'oversight' : role);
 
+/** Keep a policy's spelling in sentences that normally use the role's short name. */
+export const policyRoleWord = (policy: Pick<GovernancePolicy, 'roleLabels'>, role: Role): string =>
+  policy.roleLabels?.[role] ?? roleWord(role);
+
+/** A role's display name under a policy: the policy's own label if it has one, else ROLE_INFO's. */
+export const policyRoleLabel = (policy: Pick<GovernancePolicy, 'roleLabels'> | undefined, role: Role): string =>
+  policy?.roleLabels?.[role] ?? ROLE_INFO[role]?.label ?? role;
+
 export interface Membership {
   ontologyId: string;
   userId: string;
@@ -165,6 +173,8 @@ export interface ApprovalRule {
     threshold: number;
     /** voting window in days */
     durationDays: number;
+    /** With lazy consensus: hold the vote only if someone objects or votes no, at major level too. */
+    onlyIfOpposed?: boolean;
   };
   /** Minimum days a request stays open for comment before it can be approved. */
   reviewPeriodDays: number;
@@ -178,6 +188,10 @@ export interface ApprovalRule {
 
 export interface GovernancePolicy {
   templateId: GovernanceTemplateId | 'custom';
+  /** Names this policy gives to roles (e.g. steward shown as "Chair"). Missing roles keep their usual name. */
+  roleLabels?: Partial<Record<Role, string>>;
+  /** Where the policy comes from: links shown under its description. Only built-in templates set this. */
+  basedOn?: { label: string; url: string }[];
   name: string;
   description: string;
   changes: Record<ChangeLevel, ApprovalRule>;
@@ -209,6 +223,7 @@ export type GovernanceTemplateId =
   | 'steward-led'
   | 'lazy-consensus'
   | 'working-group'
+  | 'w3c-process'
   | 'membership-vote'
   | 'odi-stewarded';
 
@@ -1428,6 +1443,11 @@ export interface Release {
   approval?: GovernanceEvaluation;
   /** How AI was used across its changes, recorded when it was published. Absent on releases from before. */
   aiUse?: ReleaseAiUse;
+}
+
+export interface ReleaseListItem extends Release {
+  /** Live outcome while voting, including a passed ballot awaiting publication. */
+  governance?: Pick<GovernanceEvaluation, 'outcome'>;
 }
 
 /**

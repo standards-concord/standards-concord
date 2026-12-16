@@ -70,7 +70,7 @@ function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => vo
         <OntologyDetailsFields creating value={form} onChange={(field, value) => setForm((f) => ({ ...f, [field]: value, ...(field === 'title' && { prefix: f.prefix && f.prefix !== autoPrefix(f.title) ? f.prefix : autoPrefix(value) }) }))} afterTitle={<Field label={<>Prefix <span className="text-muted">(required)</span></>} hint="Short namespace prefix used in CURIEs, e.g. vol:Shift">
           <Input required aria-required="true" value={form.prefix} onChange={set('prefix')} placeholder="vol" pattern="[a-z][a-z0-9-]*" />
         </Field>} />
-        <Field label="Governance policy" hint="You can change this later from the Governance tab.">
+        <Field label="Governance policy" hint="Templates are examples. Pick the closest one, then change any rule on the Governance page.">
           <Select value={form.governanceTemplate} onChange={set('governanceTemplate')} disabled={!templates.data}>
             <option value="">Default</option>
             {templates.data?.map((t) => (

@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.57.0',
+    version: '0.58.0',
     date: '2026-12-16',
     title: 'The welcome videos are narrated by Jesse',
     changes: [{
@@ -64,6 +64,19 @@ export const APP_RELEASES: AppRelease[] = [
       roles: [],
       to: '/welcome',
       ask: 'Was the narration easy to follow?',
+    }],
+  },
+  {
+    version: '0.57.0',
+    date: '2026-12-16',
+    title: 'A W3C Working Group governance template',
+    changes: [{
+      id: 'w3c-process-template',
+      type: 'feat',
+      title: 'A W3C Working Group governance template',
+      detail: "A new template follows the W3C Process, using the Dataset Exchange Working Group as its example. Roles are named Chair, Editor, Participant, AC representative and Team Contact. New terms are accepted if nobody objects during a Call for Consensus, breaking changes also need the Chair's sign-off, an objection leads to a vote called by the Chair, and versions with new or changed terms go to a 28-day ballot of AC representatives. Templates are examples. Start from one and change any rule.",
+      roles: ['steward'],
+      to: '{o}/governance',
     }],
   },
   {
