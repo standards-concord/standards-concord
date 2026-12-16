@@ -53,8 +53,8 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.55.1',
-    date: '2026-12-10',
+    version: '0.56.1',
+    date: '2026-12-16',
     title: 'New ontologies get a Concord address',
     changes: [{
       id: 'concord-iris',
@@ -63,6 +63,26 @@ export const APP_RELEASES: AppRelease[] = [
       detail: 'A new ontology’s IRI is now https://w3id.org/concord/ followed by its short name, which leads to its public page here. The old default pointed at an address that never reached Concord. Ontologies you already have keep their IRIs.',
       roles: ['steward'],
       to: '/',
+    }, {
+      id: 'privacy-operator',
+      type: 'fix',
+      title: 'The privacy policy says who runs Concord',
+      detail: 'The privacy policy now says Concord is run by the University of Oxford, and where it is hosted today.',
+      roles: [],
+      to: '/privacy',
+    }],
+  },
+  {
+    version: '0.56.0',
+    date: '2026-12-16',
+    title: 'New to Concord? Start with the walkthrough',
+    changes: [{
+      id: 'newcomer-walkthrough-prompt',
+      type: 'feat',
+      title: 'New to Concord? Start with the walkthrough',
+      detail: 'The first time you open Concord’s home page in a browser, a pop-up offers the walkthrough videos. If you’ve used Concord before, close it and it won’t ask again.',
+      roles: [],
+      to: '/welcome',
     }],
   },
   {
