@@ -207,6 +207,8 @@ export interface GovernancePolicy {
     autoTriage: boolean;
     /** Automatically draft a release when approved changes accumulate. */
     autoDraftRelease: boolean;
+    /** Hold merges until a voting release is published or rejected. Missing means on. */
+    holdMergesDuringReleaseVote?: boolean;
     /** Nudge reviewers/voters when actions are pending. */
     reminders: boolean;
     /**
@@ -251,6 +253,8 @@ export interface OntologyProject {
   ontologyIRI: string;
   stage: LifecycleStage;
   currentVersion: string; // latest released version, '0.0.0' if never released
+  /** Upstream version declared by the original Turtle seed, if supplied. */
+  seedVersionIRI?: string;
   ownerIds: string[];
   governance: GovernancePolicy;
   github?: { repo: string; branch: string; path: string };
@@ -1232,7 +1236,7 @@ export interface ChangeRequest {
     /** Effective sign-offs recorded at merge time, with names kept for people who later leave. Absent on older requests. */
     approvers?: { userId: string; name?: string; autopilot?: true }[];
   };
-  /** Whose action approved it for an automatic merge that is waiting for their triage budget; the merge is charged to them. */
+  /** Who pays for a deferred automatic merge after a release vote or when their triage budget resets. */
   autoMergeBy?: string;
   /** Bumped on every write; a merge only lands if the revision it checked is still current. */
   rev?: number;
@@ -1421,6 +1425,8 @@ export interface ForkSyncResult {
 }
 
 export interface ChangeRequestDetail extends ChangeRequest {
+  /** Why a release vote is holding an approved request, evaluated when read. */
+  mergeHold?: string;
   /** The use cases it addresses that the viewer can see. */
   useCases?: UseCaseRef[];
   reviews: Review[];
@@ -1459,6 +1465,8 @@ export interface Release {
 }
 
 export interface ReleaseListItem extends Release {
+  /** An open release that can no longer be published as shown. */
+  redraftReason?: string;
   /** Live outcome while voting, including a passed ballot awaiting publication. */
   governance?: Pick<GovernanceEvaluation, 'outcome'>;
 }
@@ -1472,7 +1480,7 @@ export interface ReleaseListItem extends Release {
  */
 export type ReleaseApprovalSource = 'live' | 'recorded' | 'bootstrap' | 'current-policy';
 
-export interface ReleaseDetail extends Release {
+export interface ReleaseDetail extends ReleaseListItem {
   /** Use cases this release closes (visible to the viewer). */
   useCases?: UseCaseRef[];
   /** The release's use cases and requirements document, if one was generated. */
@@ -1482,6 +1490,9 @@ export interface ReleaseDetail extends Release {
   approvalSource: ReleaseApprovalSource;
   changeRequests: Pick<ChangeRequest, 'id' | 'number' | 'title' | 'classification'>[];
 }
+
+export const releaseVoteHoldMessage = (version: string) =>
+  `This ontology’s policy holds merges during a release vote. Merges resume when release ${version} is published or rejected.`;
 
 /* ------------------------------------------------------------------------ */
 /* Use cases and requirements documents (published with each release)       */
@@ -2024,7 +2035,7 @@ export interface SessionInfo {
  *  POST /api/ontologies/:id/releases {notes?}        -> ReleaseDetail (draft from merged CRs; level = max of CRs)
  *  GET  /api/releases/:id                            -> ReleaseDetail
  *  POST /api/releases/:id/votes {choice, comment?}   -> ReleaseDetail
- *  POST /api/releases/:id/publish                    -> ReleaseDetail (commits, tags, pushes to GitHub if configured)
+ *  POST /api/releases/:id/publish {expectedVersion?}  -> ReleaseDetail (commits, tags, pushes to GitHub if configured)
  *
  * Agents
  *  GET  /api/agent-tokens                            -> AgentToken[]
