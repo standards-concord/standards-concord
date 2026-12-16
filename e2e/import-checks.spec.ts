@@ -69,6 +69,7 @@ async function readOnlySummary(page: Page, id: string) {
 
 let id = '';
 let owner = '';
+let steward = '';
 let unresolvedCr = '';
 let impossibleCr = '';
 const nowhere = `https://example.org/not-hosted-${uniq()}`;
@@ -160,7 +161,7 @@ test('an owner makes a class an imported ontology makes impossible fail validati
 });
 
 test('a member who is not an owner can see the import settings but not change them', async ({ page }) => {
-  const member = (await signInAs(page, { name: `Import rules steward ${uniq()}`, role: 'contributor' })).user.id;
+  const member = (steward = (await signInAs(page, { name: `Import rules steward ${uniq()}`, role: 'contributor' })).user.id);
   // A steward and editor of this ontology (sign-in roles apply to the demo ontology only).
   await become(page, owner);
   await json(await page.request.put(`/api/ontologies/${id}/members/${member}`, { data: { roles: ['steward', 'editor'] } }));
@@ -176,5 +177,38 @@ test('a member who is not an owner can see the import settings but not change th
   expect((await page.request.put(`/api/ontologies/${id}/governance`, { data: { policy } })).status()).toBe(403);
   await become(page, owner);
   expect((await json(await page.request.get(`/api/ontologies/${id}`))).governance.importChecks).toEqual({ failOnUnresolved: true, failOnImportedUnsatisfiable: false });
+  await expectNoCrash(page);
+});
+
+// Used to go wrong: a working draft failing an import rule showed a tick and "Healthy, with notes" in its header, while
+// every change on the ontology was blocked.
+test('a working draft that fails an import rule says it needs fixing, and which rule', async ({ page }) => {
+  await become(page, owner);
+  // Take the import that can't be loaded into the working draft while the rule is off: one approval, no waiting.
+  await setSwitch(page, id, UNRESOLVED, false);
+  const policy = (await json(await page.request.get(`/api/ontologies/${id}`))).governance;
+  for (const level of ['patch', 'minor', 'major']) Object.assign(policy.changes[level], { approverRoles: ['steward'], minApprovals: 1, reviewPeriodDays: 0, lazyConsensus: false, vote: undefined });
+  await json(await page.request.put(`/api/ontologies/${id}/governance`, { data: { policy } }));
+  await become(page, steward);
+  const { round } = await json(await page.request.get(`/api/change-requests/${unresolvedCr}`));
+  const reviewed = await json(await page.request.post(`/api/change-requests/${unresolvedCr}/reviews`, { data: { decision: 'approve', round } }));
+  await become(page, owner);
+  if (reviewed.status !== 'merged') expect((await json(await page.request.post(`/api/change-requests/${unresolvedCr}/merge`))).status).toBe('merged');
+
+  await page.goto(`/o/${id}`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: /^Health: / })).not.toHaveAccessibleName(/Needs fixing/);
+
+  await setSwitch(page, id, UNRESOLVED, true);
+  await page.goto(`/o/${id}`);
+  await settle(page);
+  const chip = page.getByRole('button', { name: 'Health: Needs fixing. Show details' });
+  await expect(chip).toBeVisible();
+  await chip.click();
+  const panel = page.getByRole('dialog', { name: /^Health: / });
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Import rules' })).toContainText(`imports that can't be loaded as failures: ${nowhere}`);
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Overall validation' })).toContainText('Failing');
+  // A merged change keeps the verdict it was decided on.
+  expect((await json(await page.request.get(`/api/change-requests/${unresolvedCr}`))).validation.passed).toBe(true);
   await expectNoCrash(page);
 });

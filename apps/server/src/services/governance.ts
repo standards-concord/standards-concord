@@ -193,6 +193,8 @@ export interface EvalInput {
   validationOk: boolean;
   /** What the process's own rules (its import checks) fail, in words, said when validation must pass. */
   validationProblems?: string[];
+  /** Whether the change's own checks pass, before the process's import rules. */
+  checksPassed?: boolean;
   now: Date;
   /** Treat an open vote as closed (re-checking an approval that came from a vote). */
   voteClosed?: boolean;
@@ -357,8 +359,9 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     next = 'This change was vetoed. The author can revise it and submit a new request.';
   } else if (!validationOk) {
     outcome = 'needs-work';
-    // When the process's own rules are what fails, say which: "consistent with no lint errors" would point the wrong way.
-    unmet.push(input.validationProblems?.length ? `Validation must pass. ${input.validationProblems.join(' ')}` : 'Validation must pass: the ontology must stay consistent with no lint errors.');
+    // When the process's import rules fail, say which, after the usual sentence if the change's own checks fail too.
+    const own = 'Validation must pass: the ontology must stay consistent with no lint errors.';
+    unmet.push(!input.validationProblems?.length ? own : `${input.checksPassed ? 'Validation must pass.' : own} ${input.validationProblems.join(' ')}`);
     next = 'Fix the validation errors (or ask the AI to revise the change).';
   } else if (changesRequested.length) {
     outcome = 'needs-work';

@@ -382,7 +382,7 @@ export async function preview(project: OntologyProject, ops: ChangeOp[], tests: 
   return { before, after, diff, classification, validation, warnings };
 }
 
-/** Decided requests: their checks stand as they were when they were decided. */
+/** Decided requests: their checks stand as stored (for merged and released ones, as checked at the merge). */
 const DECIDED: ChangeRequestStatus[] = ['merged', 'released', 'rejected', 'withdrawn'];
 
 /**
@@ -670,6 +670,7 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
     members: await members(cr.ontologyId),
     validationOk: validationPassed(cr, project.governance),
     validationProblems: validationUnderPolicy(cr, project.governance)?.processFailures,
+    checksPassed: validationUnderPolicy(cr, project.governance)?.checksPassed,
     now: clock.now(),
     voteClosed: opts.voteClosed,
     coAuthorIds: cr.revisedBy,
