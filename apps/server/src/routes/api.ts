@@ -122,7 +122,12 @@ const project = async (req: Request) => await mustFindProject(String(req.params.
 /** Change request detail plus the use cases it addresses that the viewer may see. */
 const crOut = async (c: import('@concord/shared').ChangeRequest, req: Request) => ({ ...await useCases.crForViewer(await crs.detail(c), req.user), useCases: await useCasesForCR(c, req.user) });
 /** Release detail plus the use cases it closes and its requirements document. */
-const relOut = async (req: Request, r: import('@concord/shared').Release) => ({ ...await releases.releaseDetail(r, req.user), ...await releaseTrace(r, req.user) });
+const relOut = async (req: Request, r: import('@concord/shared').Release) => {
+  const detail = await releases.releaseDetail(r, req.user);
+  // The preview can include later merges. The existing requirements document
+  // still belongs to the stored version until the draft is rewritten or published.
+  return { ...detail, ...await releaseTrace({ ...r, changeRequestIds: detail.changeRequestIds }, req.user) };
+};
 /** GET routes anyone may call without signing in. */
 const PUBLIC_READS = [
   /^\/ontologies$/,
@@ -863,7 +868,10 @@ export function apiRouter(): Router {
   r.post('/change-requests/:id/revise', async (req, res) => res.json(await crOut(await crs.revise(await cr(req), requireUser(req), str(req.body?.instruction, 'instruction', 4000)), req)));
   r.post('/change-requests/:id/retriage', async (req, res) => {
     const user = requireUser(req);
-    res.json(await crOut(await withTriageBudget(user, async () => crs.advance(await crs.triage(await cr(req)))), req));
+    const request = await cr(req);
+    if (request.status === 'merged' || request.status === 'released')
+      throw new HttpError(409, 'This request was already merged. Its original checks are kept with the change.');
+    res.json(await crOut(await withTriageBudget(user, async () => crs.advance(await crs.triage(request))), req));
   });
 
   /* ------------------------------ releases --------------------------- */
@@ -881,7 +889,7 @@ export function apiRouter(): Router {
     res.json(await relOut(req, await releases.voteOnRelease(await releases.getRelease(String(req.params.id)), requireUser(req), choice, optStr(req.body?.comment))));
   });
   r.post('/releases/:id/publish', async (req, res) => {
-    res.json(await relOut(req, await releases.publishRelease(await releases.getRelease(String(req.params.id)), requireUser(req))));
+    res.json(await relOut(req, await releases.publishRelease(await releases.getRelease(String(req.params.id)), requireUser(req), optStr(req.body?.expectedVersion))));
   });
 
   /* -------------------------- federations (Advanced) ------------------- */
