@@ -8,6 +8,7 @@ import { useAction, useAsync } from '../../lib/hooks';
 import { formatDate } from '../../lib/format';
 import { SourceBadge, StatusPill } from '../../components/badges';
 import { CompletenessMeter, UseCaseDocument } from '../../components/UseCaseDocument';
+import { ExpectedAnswer } from '../../components/ExpectedAnswer';
 import { AnonymisedVersion, UseCaseRefLink, UseCaseStatusBadge, VisibilityBadge, VisibilityPicker } from '../../components/UseCaseSharing';
 import { Badge, Button, Card, CardHeader, ErrorCard, InlineError, Input, Loading, Select } from '../../components/ui';
 import { useOntology } from './Layout';
@@ -67,7 +68,13 @@ export function UseCaseDetailPage() {
                 <AnonymisedVersion uc={u} onChange={set} ontologyId={id} />
               </div>
             )}
-            <UseCaseDocument uc={u} collapsible showQueries={hasRole('editor', 'steward', 'owner')} />
+            <UseCaseDocument
+              uc={u}
+              collapsible
+              showQueries={hasRole('editor', 'steward', 'owner')}
+              // Those who may set a question's expected answer (its author and editors) see it, set it and run the test here.
+              questionExtra={u.can.edit && !u.withdrawnAt ? (q) => <ExpectedAnswer useCaseId={u.id} q={q} onSaved={set} /> : undefined}
+            />
           </Card>
           <TraceCard uc={u} onChange={set} />
         </div>
