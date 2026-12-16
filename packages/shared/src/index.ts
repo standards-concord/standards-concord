@@ -612,7 +612,7 @@ export interface UseCase {
    * Set when it became public and ready while its ontology drafts changes automatically
    * (governance.automation.autoDraftChanges): it waits here to be drafted from (services/autoDraft.ts).
    */
-  autoDraft?: { queuedAt: string; attempts?: number; claimedAt?: string };
+  autoDraft?: { queuedAt: string; attempts?: number; claimedAt?: string; givenBack?: number; alone?: boolean };
   createdAt: string;
   updatedAt: string;
 }

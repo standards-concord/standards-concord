@@ -4,7 +4,7 @@ import type { OntologyProject, UseCase } from '@concord/shared';
 import { get } from '../src/db.js';
 import { clock } from '../src/clock.js';
 // changeRequests first: loading useCases.ts first trips over an import cycle (requirements.ts).
-import { getCR, listCRs, needsPublicationApproval, submit } from '../src/services/changeRequests.js';
+import { addReview, detail, getCR, listCRs, needsPublicationApproval, submit } from '../src/services/changeRequests.js';
 import { AUTO_DRAFT, autoDraftDeps, autoDraftTick } from '../src/services/autoDraft.js';
 import { createProject, setGovernance, updateProject } from '../src/services/ontologies.js';
 import { AUTO_DRAFT_NOTE, createUseCase, ModelUnavailableError, setVisibility, synthesise, withdrawUseCase } from '../src/services/useCases.js';
@@ -233,6 +233,10 @@ describe('drafting change requests from new use cases without being asked', () =
     const submitted = await submit(await getCR(drafted.id), owner);
     expect(submitted.authorId).toBe('usr_concord');
     expect((await getCR(drafted.id)).revisedBy).toContain(owner.id);
+    // Their approval is not counted.
+    const round = (await detail(await getCR(drafted.id))).round;
+    await addReview(await getCR(drafted.id), owner, 'approve', undefined, round);
+    expect((await detail(await getCR(drafted.id))).governance.approvals).toBe(0);
   });
 
   it('does not draft from use cases that waited while it was off, once it is turned on again', async () => {
@@ -267,5 +271,26 @@ describe('drafting change requests from new use cases without being asked', () =
     // A new arrival waits for the quiet period again.
     await autoDraftTick();
     expect(await listCRs(project.id)).toHaveLength(0);
+  });
+
+  it('gives up on a use case the model never drafts from, and then drafts the ones batched with it', async () => {
+    const { owner, project } = await setup();
+    const refused = await useCase(project, owner);
+    clock.advance(MIN);
+    const fine = await useCase(project, owner);
+    autoDraftDeps.synthesise = async (p, actor, ids, opts) => {
+      if (ids?.includes(refused.id)) throw new ModelUnavailableError();
+      return realSynthesise(p, actor, ids, opts);
+    };
+    // Ten days of ticks, every half hour.
+    for (let i = 0; i < 10 * 48; i++) {
+      clock.advance(AUTO_DRAFT.claimMs + MIN);
+      await autoDraftTick();
+      if ((await listCRs(project.id)).length) break;
+    }
+    expect((await stored(refused.id)).autoDraft).toMatchObject({ attempts: AUTO_DRAFT.maxAttempts, givenBack: AUTO_DRAFT.maxGiveBacks });
+    const crs = await listCRs(project.id);
+    expect(crs).toHaveLength(1);
+    expect(crs[0].origin).toEqual({ type: 'synthesis', useCaseIds: [fine.id] });
   });
 });

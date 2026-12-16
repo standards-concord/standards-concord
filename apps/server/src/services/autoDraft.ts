@@ -16,13 +16,16 @@ import { ModelUnavailableError, readyToDraft, synthesise } from './useCases.js';
  *   adds several gives one request, not one each (unless the oldest has waited `maxWaitMs`);
  * - at most `batch` use cases per request, and at most `perDay` attempts per ontology in any 24 hours, failed ones
  *   included, counted before the model runs, so a model that keeps failing costs no more than one that works;
- * - a use case is tried at most `maxAttempts` times (a model that is down or out of budget doesn't count: nothing is
- *   stored then, and they wait for it), and never once something has been drafted from it, by hand or by this;
+ * - a use case is tried at most `maxAttempts` times, and never once something has been drafted from it, by hand or by
+ *   this. When the model gave nothing usable (down, out of budget, or it refused or returned bad output: llm.json doesn't
+ *   say which) nothing is stored and the attempt is given back, but only `maxGiveBacks` times per use case, so one the
+ *   model always refuses is given up on. A batch of several that fails costs its use cases nothing, and each is then
+ *   drafted on its own, so one the model can't draft from never holds back the others;
  * - one ontology per tick, so a model call never holds up the rest of the scheduled work for long;
  * - only use cases that became ready since the setting was last turned on (automation.autoDraftChangesSince).
  * All times are on the governance clock, so the demo's fast-forward moves them too.
  */
-export const AUTO_DRAFT = { quietMs: 10 * 60_000, maxWaitMs: 60 * 60_000, perDay: 3, batch: 5, maxAttempts: 2, claimMs: 30 * 60_000 };
+export const AUTO_DRAFT = { quietMs: 10 * 60_000, maxWaitMs: 60 * 60_000, perDay: 3, batch: 5, maxAttempts: 2, claimMs: 30 * 60_000, maxGiveBacks: 3 };
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -65,8 +68,11 @@ export async function autoDraftTick(): Promise<number> {
   }
   const next = due.sort((a, b) => a.queue[0].autoDraft.queuedAt.localeCompare(b.queue[0].autoDraft.queuedAt))[0];
   if (!next) return 0;
+  // After a batch failed, its use cases go one at a time (see afterFailure).
+  const [oldest] = next.queue;
+  const batch = oldest.autoDraft.alone ? [oldest] : next.queue.filter((u) => !u.autoDraft.alone).slice(0, AUTO_DRAFT.batch);
   try {
-    return (await draftFor(next.p.id, next.queue.slice(0, AUTO_DRAFT.batch), now)) ? 1 : 0;
+    return (await draftFor(next.p.id, batch, now)) ? 1 : 0;
   } catch (err) {
     // Logged and left: the attempt already counts against the daily cap (and, unless the model was unavailable, the use cases).
     console.warn(`[auto-draft] ${next.p.slug}: ${(err as Error).message}`);
@@ -97,22 +103,34 @@ async function draftFor(ontologyId: string, batch: Queued[], now: number): Promi
     await autoDraftDeps.synthesise(claim.project, await concordDrafter(), claim.ids, { automatic: true });
     return true;
   } catch (err) {
-    await afterFailure(claim.ids, at, err instanceof ModelUnavailableError);
+    try {
+      await afterFailure(claim.ids, at, err instanceof ModelUnavailableError);
+    } catch (bookkeeping) {
+      console.warn(`[auto-draft] couldn't record a failed attempt: ${(bookkeeping as Error).message}`);
+    }
     throw err;
   }
 }
 
 /**
- * A failed attempt. When the model was unavailable nothing was tried on the use cases themselves, so the attempt is
- * given back to them (the daily cap still bounds how often that happens). A use case that has now used its last attempt
- * is logged, so the loss can be seen.
+ * A failed attempt. A batch of several is not charged to its use cases; they are drafted one at a time from then on.
+ * For one on its own: when the model gave nothing usable, the attempt is given back to the use cases, at most
+ * `maxGiveBacks` times each (the daily cap still bounds how often that happens): an outage passes, but a refusal or bad
+ * output for these use cases would come back every time. A use case that has now used its last attempt is logged.
  */
 async function afterFailure(ids: string[], claimedAt: string, modelUnavailable: boolean) {
   await transaction(async () => {
     for (const id of ids) {
       const u = await get<UseCase>('useCases', id);
       if (!u?.autoDraft || u.autoDraft.claimedAt !== claimedAt) continue;
-      if (modelUnavailable) await put('useCases', { ...u, autoDraft: { ...u.autoDraft, attempts: Math.max(0, (u.autoDraft.attempts ?? 1) - 1) } }, u.ontologyId);
+      // Which of several failed isn't known: none is charged, and each is tried on its own next.
+      if (ids.length > 1) {
+        await put('useCases', { ...u, autoDraft: { ...u.autoDraft, attempts: Math.max(0, (u.autoDraft.attempts ?? 1) - 1), alone: true } }, u.ontologyId);
+        continue;
+      }
+      const givenBack = u.autoDraft.givenBack ?? 0;
+      if (modelUnavailable && givenBack < AUTO_DRAFT.maxGiveBacks)
+        await put('useCases', { ...u, autoDraft: { ...u.autoDraft, attempts: Math.max(0, (u.autoDraft.attempts ?? 1) - 1), givenBack: givenBack + 1 } }, u.ontologyId);
       else if ((u.autoDraft.attempts ?? 0) >= AUTO_DRAFT.maxAttempts) console.warn(`[auto-draft] gave up on use case ${u.id} after ${AUTO_DRAFT.maxAttempts} failed attempts`);
     }
   });

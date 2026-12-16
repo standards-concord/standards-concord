@@ -99,8 +99,7 @@ test('an owner turns on drafting from new use cases, and a new public use case g
   const { round } = await json(await page.request.get(`/api/change-requests/${crId}`));
   const reviewed = await json(await page.request.post(`/api/change-requests/${crId}/reviews`, { data: { decision: 'approve', round } }));
   expect(reviewed.revisedBy).toContain(owner);
-  expect(reviewed.governance.outcome).not.toBe('approved');
-  expect(reviewed.status).not.toBe('approved');
+  expect(reviewed.governance.approvals).toBe(0);
 
   // The use case is still waiting for a person to triage it, and points at the draft.
   await page.goto(`/o/${id}/use-cases/${s.useCaseId}`);
