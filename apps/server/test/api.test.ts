@@ -1814,8 +1814,10 @@ describe('inline term edits', () => {
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
     let done = false;
+    // 'close', not 'exit': 'exit' can fire before the last of its output is read, and a check of that output then
+    // saw '' (it failed CI on PR #35 that way).
     const exited = new Promise<{ code: number | null; signal: string | null }>((resolve) =>
-      child.on('exit', (code, signal) => {
+      child.on('close', (code, signal) => {
         done = true;
         resolve({ code, signal });
       }),
