@@ -2,7 +2,9 @@ import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { GovernancePolicy } from '@concord/shared';
 import { createApp } from '../src/app.js';
+import { clock } from '../src/clock.js';
 import { openDb } from '../src/db.js';
+import { template } from '../src/services/governance.js';
 import { ontologyStore } from '../src/services/ontologyStore.js';
 import { addVote, getCR, votesFor as getCRVotes } from '../src/services/changeRequests.js';
 import { seedDemo, step } from '../src/services/simulation.js';
@@ -78,6 +80,45 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe('ballot deadlines', () => {
+  // The UI hides the vote buttons after approval, but the API used to let a late "no"
+  // reject a passed ballot while it waited for someone to publish the release.
+  it('refuses a late change of vote and keeps a passed release publishable', async () => {
+    const { owner, a, crId } = await setUp();
+    const merged = (await review(a, crId, 'approve')).body;
+    expect(merged.status).toBe('merged');
+    const ontology = `/api/ontologies/${merged.ontologyId}`;
+    await owner.agent.put(`${ontology}/governance`).send({ policy: template('w3c-process') }).expect(200);
+    const draft = await owner.agent.post(`${ontology}/releases`).expect(201);
+    const release = `/api/releases/${draft.body.id}`;
+    const yes = await a.agent.post(`${release}/votes`).send({ choice: 'yes' }).expect(200);
+    expect(yes.body.governance).toMatchObject({ outcome: 'voting', vote: { eligible: 2, yes: 1 } });
+
+    vi.spyOn(clock, 'now').mockReturnValue(new Date(Date.parse(yes.body.governance.vote.closesAt) + 1));
+    expect((await owner.agent.get(release)).body.governance.outcome).toBe('approved');
+    const late = await a.agent.post(`${release}/votes`).send({ choice: 'no' }).expect(409);
+    expect(late.body.error).toMatch(/ballot on this release has closed/i);
+    const after = (await owner.agent.get(release)).body;
+    expect(after.votes).toHaveLength(1);
+    expect(after.governance).toMatchObject({ outcome: 'approved', vote: { yes: 1, no: 0 } });
+    expect((await owner.agent.post(`${release}/publish`)).body.status).toBe('published');
+  });
+
+  // The stored status can still be "voting" between the deadline and the next tick.
+  it('refuses a change request vote at the closing instant, before the next tick', async () => {
+    const { a, b, crId } = await setUp({ minApprovals: 0, vote: { voterRoles: ['member'], threshold: 0.51, quorum: 0, durationDays: 7 } });
+    const yes = await vote(a, crId, 'yes');
+    expect(yes.body.governance.outcome).toBe('voting');
+    vi.spyOn(clock, 'now').mockReturnValue(new Date(yes.body.governance.vote.closesAt));
+    const late = await vote(b, crId, 'no');
+    expect(late.status).toBe(409);
+    expect(late.body.error).toMatch(/vote on this request has closed/i);
+    const after = await get(a, crId);
+    expect(after.votes).toHaveLength(1);
+    expect(after.governance).toMatchObject({ outcome: 'approved', vote: { yes: 1, no: 0 } });
+  });
 });
 
 describe('review rounds', () => {

@@ -2,7 +2,7 @@
 
 Send testers the `/alpha` link. The walkthrough runs inside the app; this page is the script behind it, for whoever is running the alpha.
 
-The demo ontology is the **volunteering opportunities** standard. It is already at version 1.0.0 and has a simulated working group of six people (all fictional): Priya (ODI, steward), Tom (ontologist), Aisha (council volunteer coordinator), Gareth (CRM developer), Mei (charity research officer) and Daniel (ODI oversight). The governance policy is the W3C-style working group template.
+The demo ontology is the **volunteering opportunities** standard. It is already at version 1.0.0 and has a simulated working group of six people (all fictional): Priya (steward), Tom (ontologist), Aisha (council volunteer coordinator), Gareth (CRM developer), Mei (charity research officer) and Daniel (oversight). The governance policy is **Working group (formal vote)**.
 
 ## Versions and returning testers
 

@@ -49,8 +49,8 @@ import type {
   PublicHoldReview,
   QueryChatRequest,
   QueryChatResponse,
-  Release,
   ReleaseDetail,
+  ReleaseListItem,
   Role,
   Invite,
   InviteInput,
@@ -455,7 +455,7 @@ export const api = {
     request<DataValidation>('POST', `/def/${e(slug)}/${e(version)}`, data, { headers: mediaType ? { 'Content-Type': mediaType } : { 'Content-Type': 'text/plain' } }),
   validationReportTurtle: (slug: string, version: string, data: string, mediaType?: string) =>
     request<string>('POST', `/def/${e(slug)}/${e(version)}`, data, { raw: true, headers: { Accept: 'text/turtle', 'Content-Type': mediaType ?? 'text/plain' } }),
-  releases: (id: string) => get<Release[]>(`/api/ontologies/${e(id)}/releases`),
+  releases: (id: string) => get<ReleaseListItem[]>(`/api/ontologies/${e(id)}/releases`),
   draftRelease: (id: string, notes?: string) => post<ReleaseDetail>(`/api/ontologies/${e(id)}/releases`, { notes }),
   release: (id: string) => get<ReleaseDetail>(`/api/releases/${e(id)}`),
   voteRelease: (id: string, choice: VoteChoice, comment?: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/votes`, { choice, comment }),

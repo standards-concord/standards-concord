@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ApprovalRule, ChangeLevel, GovernancePolicy, Role } from '@concord/shared';
-import { ROLE_INFO } from '@concord/shared';
+import { policyRoleLabel, ROLE_INFO } from '@concord/shared';
 import { Crown, EyeOff, GitPullRequest, Package, Pencil, Save, UserPlus, Users, Scale, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
-import { pct, plural, ringRoles, roleLabel } from '../../lib/format';
+import { plural, ringRoles } from '../../lib/format';
 import { LevelBadge, RoleChips } from '../../components/badges';
 import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { Avatar, Badge, Button, Card, CardHeader, Chip, ErrorCard, InlineError, Input, Loading, Select, Toggle, cx } from '../../components/ui';
@@ -17,12 +17,12 @@ import { InvitationLinks } from './InvitationLinks';
 const LEVELS: ChangeLevel[] = ['patch', 'minor', 'major'];
 const ALL_ROLES = Object.keys(ROLE_INFO) as Role[];
 
-function RolePicker({ value, onChange, disabled }: { value: Role[]; onChange: (r: Role[]) => void; disabled?: boolean }) {
+function RolePicker({ policy, value, onChange, disabled }: { policy: GovernancePolicy; value: Role[]; onChange: (r: Role[]) => void; disabled?: boolean }) {
   return (
     <div className="flex flex-wrap gap-1">
       {ALL_ROLES.filter((r) => r !== 'agent').map((r) => (
         <Chip key={r} active={value.includes(r)} disabled={disabled} onClick={() => onChange(value.includes(r) ? value.filter((x) => x !== r) : [...value, r])}>
-          {roleLabel(r)}
+          {policyRoleLabel(policy, r)}
         </Chip>
       ))}
     </div>
@@ -39,11 +39,13 @@ function NumberInput({ value, onChange, min = 0, max, step = 1, suffix, disabled
 }
 
 function RulesTable({
+  policy,
   rules,
   onChange,
   disabled,
   levels = LEVELS,
 }: {
+  policy: GovernancePolicy;
   rules: Record<ChangeLevel, ApprovalRule>;
   onChange: (r: Record<ChangeLevel, ApprovalRule>) => void;
   disabled?: boolean;
@@ -82,7 +84,7 @@ function RulesTable({
           </tr>
         </thead>
         <tbody>
-          {row('Approver roles', 'Whose approvals count', (l, r) => <RolePicker value={r.approverRoles} onChange={(v) => set(l, { approverRoles: v })} disabled={disabled} />)}
+          {row('Approver roles', 'Whose approvals count', (l, r) => <RolePicker policy={policy} value={r.approverRoles} onChange={(v) => set(l, { approverRoles: v })} disabled={disabled} />)}
           {row('Minimum approvals', '0 = none needed', (l, r) => <NumberInput value={r.minApprovals} onChange={(n) => set(l, { minApprovals: n })} disabled={disabled} />)}
           {row('Review period', 'Open for comment before approval', (l, r) => <NumberInput value={r.reviewPeriodDays} onChange={(n) => set(l, { reviewPeriodDays: n })} suffix="days" disabled={disabled} />)}
           {row('Lazy consensus', 'Approved automatically if no objections by the end of the review period', (l, r) => <Toggle checked={r.lazyConsensus} onChange={(v) => set(l, { lazyConsensus: v })} disabled={disabled} ariaLabel={`Lazy consensus (${l})`} />)}
@@ -91,8 +93,11 @@ function RulesTable({
               <Toggle checked={!!r.vote} onChange={(v) => (v ? setVote(l, {}) : set(l, { vote: undefined }))} label={r.vote ? 'On' : 'Off'} disabled={disabled} ariaLabel={`Vote (${l})`} />
               {r.vote && (
                 <div className="space-y-2 rounded-lg bg-surface-2 p-2.5">
+                  {l === 'major' && r.lazyConsensus && (
+                    <Toggle ariaLabel="Vote only if someone objects (major)" label="Only if someone objects" checked={!!r.vote.onlyIfOpposed} onChange={(v) => setVote(l, { onlyIfOpposed: v })} disabled={disabled} />
+                  )}
                   <div className="text-xs text-muted">Voters</div>
-                  <RolePicker value={r.vote.voterRoles} onChange={(v) => setVote(l, { voterRoles: v })} disabled={disabled} />
+                  <RolePicker policy={policy} value={r.vote.voterRoles} onChange={(v) => setVote(l, { voterRoles: v })} disabled={disabled} />
                   <div className="grid grid-cols-1 gap-2 text-xs">
                     <label className="flex items-center justify-between gap-2">
                       Quorum <NumberInput value={Math.round(r.vote.quorum * 100)} onChange={(n) => setVote(l, { quorum: n / 100 })} max={100} suffix="%" disabled={disabled} />
@@ -108,7 +113,7 @@ function RulesTable({
               )}
             </div>
           ))}
-          {row('Veto roles', 'A single objection from these blocks it', (l, r) => <RolePicker value={r.vetoRoles} onChange={(v) => set(l, { vetoRoles: v })} disabled={disabled} />)}
+          {row('Veto roles', 'A single objection from these blocks it', (l, r) => <RolePicker policy={policy} value={r.vetoRoles} onChange={(v) => set(l, { vetoRoles: v })} disabled={disabled} />)}
           {row('Auto-merge', 'Merge as soon as approved', (l, r) => <Toggle checked={r.autoMerge} onChange={(v) => set(l, { autoMerge: v })} disabled={disabled} ariaLabel={`Auto-merge (${l})`} />)}
         </tbody>
       </table>
@@ -160,7 +165,7 @@ function Members() {
       {!shown.length && <p className="px-5 pb-3 text-sm text-muted">No members match.</p>}
       <div className="divide-y divide-line">
         {shown.map((m) => (
-          <div key={m.userId} className="flex flex-wrap items-start gap-3 px-5 py-3">
+          <div key={m.userId} role="group" aria-label={m.user?.name ?? m.userId} className="flex flex-wrap items-start gap-3 px-5 py-3">
             <Avatar name={m.user?.name} src={m.user?.avatarUrl} simulated={m.user?.simulated} size={32} roles={ringRoles(m.roles, ontology.ownerIds.includes(m.userId))} />
             <div className="min-w-44 flex-1">
               <div className="text-sm font-medium">
@@ -177,11 +182,11 @@ function Members() {
                     disabled={!canManage || act.pending}
                     onClick={() => void act.run(() => api.setMemberRoles(id, m.userId, m.roles.includes(r) ? m.roles.filter((x) => x !== r) : [...m.roles, r]))}
                   >
-                    {roleLabel(r)}
+                    {policyRoleLabel(ontology.governance, r)}
                   </Chip>
                 ))
               ) : (
-                <RoleChips roles={m.roles} />
+                <RoleChips roles={m.roles} labels={ontology.governance.roleLabels} />
               )}
               {canManage && (
                 <button className="ml-1 text-xs font-medium text-accent hover:underline" onClick={() => setEditing(editing === m.userId ? undefined : m.userId)}>
@@ -262,6 +267,8 @@ const OVERSIGHT: Record<GovernancePolicy['odiPrivilege'], string> = { none: 'no 
 
 function PolicySummary({ policy, preview }: { policy: GovernancePolicy; preview?: boolean }) {
   const always = alwaysRules(policy);
+  const roleNames = ALL_ROLES.filter((r) => policyRoleLabel(policy, r) !== ROLE_INFO[r].label)
+    .map((r) => `${policyRoleLabel(policy, r)} (${ROLE_INFO[r].label})`);
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -271,6 +278,20 @@ function PolicySummary({ policy, preview }: { policy: GovernancePolicy; preview?
       <p className="mt-1 text-sm">
         <strong className="font-medium">{policy.name}.</strong> <span className="text-muted">{policy.description}</span>
       </p>
+      {!!policy.basedOn?.length && (
+        <p className="mt-2 text-sm text-muted">
+          Based on:{' '}
+          {policy.basedOn.map(({ label, url }, i) => (
+            <Fragment key={url}>
+              {i > 0 && ' · '}
+              <a className="text-accent hover:underline" href={url} target="_blank" rel="noreferrer noopener">{label}</a>
+            </Fragment>
+          ))}
+        </p>
+      )}
+      {roleNames.length > 0 && (
+        <p className="mt-2 text-sm text-muted" aria-label="Role names in this policy">Role names in this policy: {roleNames.join(', ')}</p>
+      )}
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <div>
           <h3 className="mb-1.5 text-sm font-semibold">Change requests</h3>
@@ -313,7 +334,7 @@ function RulesSection({
       <div className="space-y-4 p-5">
         <RuleList rules={rules} policy={policy} label={label} kind={kind} />
         <Disclosure tone="muted" title="Compare all levels" summary="every setting, side by side">
-          <RulesTable rules={rules} onChange={onChange} disabled />
+          <RulesTable policy={policy} rules={rules} onChange={onChange} disabled />
         </Disclosure>
       </div>
     );
@@ -329,7 +350,7 @@ function RulesSection({
           Compare all
         </Chip>
       </div>
-      <RulesTable rules={rules} onChange={onChange} levels={level === 'all' ? LEVELS : [level]} />
+      <RulesTable policy={policy} rules={rules} onChange={onChange} levels={level === 'all' ? LEVELS : [level]} />
       {level !== 'all' && <p className="mt-3 text-xs text-muted">In short: {ruleSummary(rules[level], level, policy, kind)}</p>}
     </div>
   );
@@ -515,7 +536,7 @@ export function GovernanceTab() {
 
       {/* Only while editing: to read the policy, "In short" above already names it and says what it means. */}
       {editing && (
-        <CollapsibleCard icon={Scale} title="Policy template" subtitle="Start from a template, then fine-tune the rules below." summary={<>Using <strong className="font-medium">{policy.name}</strong></>} defaultOpen>
+        <CollapsibleCard icon={Scale} title="Policy template" subtitle="Templates are examples. Start from the closest one, then change any rule below to match how your group works." summary={<>Using <strong className="font-medium">{policy.name}</strong></>} defaultOpen>
           <div className="p-5">
             {templates.error && !templates.data ? (
               <ErrorCard error={templates.error} onRetry={templates.reload} />

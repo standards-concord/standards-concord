@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import type { ChangeLevel, Release } from '@concord/shared';
+import type { ChangeLevel, ReleaseListItem } from '@concord/shared';
 import { ChevronDown, ChevronRight, ExternalLink, Package, Rocket } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { formatDate } from '../../lib/format';
+import { releaseBallotPassed } from '../../lib/governanceRules';
 import { GitHubIcon, LevelBadge } from '../../components/badges';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorCard, Field, InlineError, Loading, Textarea, AnchorButton } from '../../components/ui';
 import { Disclosure } from '../../components/Disclosure';
@@ -20,7 +21,8 @@ export function bumpVersion(v: string, level: ChangeLevel): string {
   return `${maj}.${min}.${pat + 1}`;
 }
 
-export function ReleaseStatus({ r }: { r: Release }) {
+export function ReleaseStatus({ r }: { r: ReleaseListItem }) {
+  if (releaseBallotPassed(r)) return <Badge tone="ok">Approved</Badge>;
   const tone = r.status === 'published' ? 'ok' : r.status === 'voting' ? 'accent' : r.status === 'rejected' ? 'danger' : 'outline';
   return <Badge tone={tone}>{r.status === 'published' ? 'Published' : r.status === 'voting' ? 'Voting' : r.status === 'rejected' ? 'Rejected' : 'Draft'}</Badge>;
 }
@@ -127,7 +129,7 @@ export function ReleasesTab() {
   );
 }
 
-function ReleaseCard({ r, ontologyId, notes = 'preview' }: { r: Release; ontologyId: string; notes?: 'preview' | 'none' }) {
+function ReleaseCard({ r, ontologyId, notes = 'preview' }: { r: ReleaseListItem; ontologyId: string; notes?: 'preview' | 'none' }) {
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -153,7 +155,7 @@ function ReleaseCard({ r, ontologyId, notes = 'preview' }: { r: Release; ontolog
 }
 
 /** A compact release row: the version link and the notes toggle are separate controls, side by side. */
-function ReleaseRow({ r, ontologyId }: { r: Release; ontologyId: string }) {
+function ReleaseRow({ r, ontologyId }: { r: ReleaseListItem; ontologyId: string }) {
   const [open, setOpen] = useState(false);
   const notesId = `release-notes-${r.id}`;
   return (
@@ -190,7 +192,7 @@ function ReleaseRow({ r, ontologyId }: { r: Release; ontologyId: string }) {
  * rejection is not lost among old releases), then older published releases as compact rows.
  * Each group is newest first.
  */
-function ReleaseGroups({ releases, ontologyId }: { releases: Release[]; ontologyId: string }) {
+function ReleaseGroups({ releases, ontologyId }: { releases: ReleaseListItem[]; ontologyId: string }) {
   const sorted = [...releases].sort((a, b) => Date.parse(b.publishedAt ?? b.createdAt) - Date.parse(a.publishedAt ?? a.createdAt));
   const inProgress = sorted.filter((r) => r.status === 'draft' || r.status === 'voting');
   const published = sorted.filter((r) => r.status === 'published');
