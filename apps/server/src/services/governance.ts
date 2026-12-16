@@ -191,6 +191,8 @@ export interface EvalInput {
   votes: Vote[];
   members: Membership[];
   validationOk: boolean;
+  /** What the process's own rules (its import checks) fail, in words, said when validation must pass. */
+  validationProblems?: string[];
   now: Date;
   /** Treat an open vote as closed (re-checking an approval that came from a vote). */
   voteClosed?: boolean;
@@ -355,7 +357,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     next = 'This change was vetoed. The author can revise it and submit a new request.';
   } else if (!validationOk) {
     outcome = 'needs-work';
-    unmet.push('Validation must pass: the ontology must stay consistent with no lint errors.');
+    unmet.push('Validation must pass: the ontology must stay consistent with no lint errors.', ...(input.validationProblems ?? []));
     next = 'Fix the validation errors (or ask the AI to revise the change).';
   } else if (changesRequested.length) {
     outcome = 'needs-work';

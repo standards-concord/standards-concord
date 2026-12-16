@@ -1,4 +1,4 @@
-import { OntologyGraph, validate, type OntologyGraph as Graph } from '@concord/core';
+import { applyImportRules, OntologyGraph, validate, type OntologyGraph as Graph } from '@concord/core';
 import type { ValidationReport } from '@concord/core/types';
 import { fairContext } from './fairResolution.js';
 import type {
@@ -218,6 +218,10 @@ export async function setGovernance(p: OntologyProject, policy: GovernancePolicy
   const wasOn = !!p.governance?.automation?.autoDraftChanges;
   if (policy.automation?.autoDraftChanges) policy.automation.autoDraftChangesSince = wasOn ? p.governance.automation.autoDraftChangesSince : clock.iso();
   else if (policy.automation) delete policy.automation.autoDraftChangesSince;
+  // Only the two switches, as booleans; both off is the same as none.
+  const checks = { failOnUnresolved: policy.importChecks?.failOnUnresolved === true, failOnImportedUnsatisfiable: policy.importChecks?.failOnImportedUnsatisfiable === true };
+  if (checks.failOnUnresolved || checks.failOnImportedUnsatisfiable) policy.importChecks = checks;
+  else delete policy.importChecks;
   p.governance = policy;
   await updateProject(p);
   await logActivity({ ontologyId: p.id, actorId: actor.id, type: 'governance.updated', message: `changed the governance policy to “${policy.name}”`, link: `/o/${p.id}/governance` });
@@ -271,7 +275,8 @@ export async function workingValidation(p: OntologyProject): Promise<ValidationR
   const cqs = await competencyTests(p.id);
   // Keyed by the questions' content, so a change in which questions run (or what they say) never reuses an old report.
   const digest = createHash('sha256').update(JSON.stringify(cqs)).digest('hex').slice(0, 16);
-  return { ...(await validateGraph(`${p.slug}@${revision}:${digest}`, graph, cqs, p.id)), revision };
+  // The process's import rules are applied after the cache, so a policy change counts at once.
+  return { ...applyImportRules(await validateGraph(`${p.slug}@${revision}:${digest}`, graph, cqs, p.id), p.governance?.importChecks), revision };
 }
 
 /**

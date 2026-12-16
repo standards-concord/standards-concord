@@ -1,5 +1,6 @@
 import {
   applyChangeOps,
+  applyImportRules,
   ChangeOpError,
   classifyChange,
   compactIRI,
@@ -373,14 +374,17 @@ export async function preview(project: OntologyProject, ops: ChangeOp[], tests: 
   const checked = await validate(after, { cqs, reasoner: 'owl', owlReasoner: reasonInWorker, fair: await fairContext(after.ontologyIRI, project.id), imports: await hostedImportClosure(after) });
   // Across federations: advisory, except that breaking one the ontology committed to (or not being able to check it) fails the change.
   const federations = await federationImpact(project, after);
-  const validation: ValidationReport = federations.length
+  const withFederations: ValidationReport = federations.length
     ? { ...checked, federations, passed: checked.passed && !federations.some((i) => i.committed && (breaks(i) || i.error !== undefined)) }
     : checked;
+  // What the ontology's process adds about its imports (governance importChecks); applied again whenever a decision reads it.
+  const validation = applyImportRules(withFederations, project.governance?.importChecks);
   return { before, after, diff, classification, validation, warnings };
 }
 
-function validationPassed(v: ValidationReport | undefined) {
-  return !!v && v.passed;
+/** Whether a stored report passes under the process as it is now (its import rules may have changed since the check). */
+function validationPassed(v: ValidationReport | undefined, policy: OntologyProject['governance'] | undefined) {
+  return !!v && applyImportRules(v, policy?.importChecks).passed;
 }
 
 /**
@@ -652,7 +656,8 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
     reviews: counted,
     votes: currentVotes,
     members: await members(cr.ontologyId),
-    validationOk: validationPassed(cr.validation),
+    validationOk: validationPassed(cr.validation, project.governance),
+    validationProblems: cr.validation ? applyImportRules(cr.validation, project.governance?.importChecks).processFailures : undefined,
     now: clock.now(),
     voteClosed: opts.voteClosed,
     coAuthorIds: cr.revisedBy,
@@ -1274,7 +1279,7 @@ async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people
 }
 
 async function mergeBlocker(cr: ChangeRequest): Promise<{ status: ChangeRequestStatus; message: string } | undefined> {
-  if (!validationPassed(cr.validation))
+  if (!validationPassed(cr.validation, (await getProject(cr.ontologyId)).governance))
     return { status: 'needs-work', message: 'needs work: combined with the changes merged since it was approved, it fails validation (see the validation panel)' };
   const g = await governanceFor(cr);
   if (cr.approvedAs && await approvalLost(cr, g.outcome))

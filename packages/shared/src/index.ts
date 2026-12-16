@@ -225,6 +225,16 @@ export interface GovernancePolicy {
   };
   /** Changes failing validation (inconsistent ontology, lint errors) can never be approved. */
   requireValidation: boolean;
+  /**
+   * Import problems that fail validation under this process, as well as the ontology's own. Missing means
+   * neither: an import that can't be loaded, and a class an imported ontology makes unsatisfiable, are only reported.
+   */
+  importChecks?: {
+    /** An owl:imports that can't be loaded (not hosted on Concord, waiting for approval, past the limit) fails validation. */
+    failOnUnresolved?: boolean;
+    /** A class of an imported ontology that is unsatisfiable, with everything loaded together, fails validation. */
+    failOnImportedUnsatisfiable?: boolean;
+  };
 }
 
 export type GovernanceTemplateId =

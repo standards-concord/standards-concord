@@ -31,6 +31,8 @@ export type { OwlReasonerOptions } from './reasoner.js';
 export { runCompetencyQuestions, validate } from './cq.js';
 export { checkImports, foreignAxioms, MAX_IMPORTS, resolveImportClosure, unionGraph } from './imports.js';
 export type { ImportClosure, ImportResolver, ResolvedImport, UnresolvedReason } from './imports.js';
+export { applyImportRules, importRuleFailures } from './importRules.js';
+export type { ImportRules } from './importRules.js';
 export { checkFederation, federationRoot, federationUnion } from './federation.js';
 export type { FederationMemberInput } from './federation.js';
 export type { CompetencyQuestion, ValidateOptions } from './cq.js';

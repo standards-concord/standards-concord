@@ -19,6 +19,7 @@ import type {
   UseCaseVisibility,
   User,
 } from '@concord/shared';
+import { applyImportRules } from '@concord/core';
 import { USE_CASE_STATUS_INFO, useCaseLabel } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
@@ -768,7 +769,8 @@ export async function crForViewer<T extends ChangeRequest>(cr: T, viewer?: User)
     ...cr,
     origin,
     ...(cr.useCaseIds ? { useCaseIds: await filterAsync(cr.useCaseIds, ok) } : {}),
-    ...(cr.validation ? { validation: await validationForViewer(cr.validation, viewer) } : {}),
+    // As the ontology's process sees it now: a change to its import rules counts at once, on checks already stored.
+    ...(cr.validation ? { validation: await validationForViewer(applyImportRules(cr.validation, (await getProject(cr.ontologyId)).governance?.importChecks), viewer) } : {}),
   } as T;
 }
 

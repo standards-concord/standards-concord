@@ -423,6 +423,13 @@ export interface ValidationReport {
    * no unsatisfiable classes. A check that did not finish never passes.
    */
   passed: boolean;
+  /**
+   * The verdict before the process's import rules (importRules.ts): set once they have been applied.
+   * `passed` is then this and no `processFailures`.
+   */
+  checksPassed?: boolean;
+  /** What the ontology's process (its governance policy's import rules) fails, in words. */
+  processFailures?: string[];
   /** The working-draft revision the report is for, when the server validated its working draft. */
   revision?: string;
   /**
