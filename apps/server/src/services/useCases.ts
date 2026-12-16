@@ -159,6 +159,12 @@ export const onNoLongerPublic = (fn: (u: UseCase) => void | Promise<void>) => vo
 /** Public, and fit to derive public material from: not withdrawn, archived, or a draft its author hasn't submitted. */
 const isPublic = (u: Pick<UseCase, 'visibility' | 'withdrawnAt' | 'status'>) => u.visibility === 'public' && !u.withdrawnAt && u.status !== 'archived' && u.status !== 'draft';
 
+/**
+ * Ready for a change request to be drafted from it without anyone asking (governance.automation.autoDraftChanges):
+ * public, in triage or accepted, and nothing drafted from it yet.
+ */
+export const readyToDraft = (u: UseCase) => isPublic(u) && (u.status === 'triage' || u.status === 'accepted') && !u.changeRequestIds?.length;
+
 /* ------------------------------------------------------------------------ */
 /* Consent at read time: records derived from use cases                      */
 /* ------------------------------------------------------------------------ */
@@ -407,6 +413,13 @@ async function saveUseCase(u: UseCase) { return transaction(async () => {
   if (formerName && formerName !== u.sections.name?.trim() && !u.formerTitles?.includes(formerName)) u.formerTitles = [...(u.formerTitles ?? []), formerName];
   u.completeness = completeness(u);
   u.updatedAt = clock.iso();
+  // Just became public and ready, in an ontology that drafts changes from new use cases: it waits to be drafted from
+  // (services/autoDraft.ts). Only the moment it becomes ready counts, so turning the setting on doesn't draft from
+  // every use case already there, and editing one that is waiting doesn't move it to the back.
+  if (!u.autoDraft && readyToDraft(u) && !(before && readyToDraft(before)) && (await get<OntologyProject>('ontologies', u.ontologyId))?.governance?.automation?.autoDraftChanges)
+    u.autoDraft = { queuedAt: clock.iso() };
+  // No longer ready (made group-only, withdrawn, drafted from): if it becomes ready again, it queues afresh.
+  else if (u.autoDraft && !readyToDraft(u)) delete u.autoDraft;
   await put('useCases', u, u.ontologyId);
   // The pod copy is network work: it runs outside this transaction, after it.
   if (u.visibility === 'private') void detached(() => mirrorToPod(u));
@@ -1280,7 +1293,12 @@ async function completeInterview(session: InterviewSession, u: UseCase, user: Us
 /* Synthesis: use cases -> proposed change request                          */
 /* ------------------------------------------------------------------------ */
 
-export async function synthesise(project: OntologyProject, actor: User, useCaseIds?: string[]) {
+/**
+ * Drafts one change request from use cases: the ones given, or every public one in triage or accepted. `automatic`
+ * is for drafting nobody asked for (services/autoDraft.ts): it says so in the request, and leaves use cases in triage
+ * for a steward to triage, instead of marking them accepted.
+ */
+export async function synthesise(project: OntologyProject, actor: User, useCaseIds?: string[], opts: { automatic?: boolean } = {}) {
   const picked = (useCaseIds?.length ? (await Promise.all(useCaseIds.map((id) => getUseCaseFor(id, actor)))) : (await allUseCases(project.id)).filter((u) => ['triage', 'accepted'].includes(u.status) && isPublic(u))).filter(
     (u) => u.ontologyId === project.id,
   );
@@ -1303,6 +1321,9 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
     ],
     fallback: () => heuristicSynthesis(graph.view().classes.map((c) => c.label?.toLowerCase() ?? ''), ucs),
   });
+  // Drafting nobody asked for, and nobody is watching: if the model failed or its spending limit is reached, the offline
+  // stand-in's guess is not stored (it would use the use cases up). They stay waiting for the model to be back.
+  if (opts.automatic && simulated && llm.provider === 'anthropic') throw new ModelUnavailableError();
   // From the consent check to the change request being stored, no use case can be withdrawn (it waits).
   return withConsentLock(project.id, async () => {
     // The model can take a while: if a use case was withdrawn or made non-public meanwhile, nothing is drafted from it.
@@ -1315,7 +1336,7 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
     const sources = ucs.map((u) => `${config.publicUrl}/o/${encodeURIComponent(project.slug)}/use-cases/${encodeURIComponent(u.id)}`);
     const cr = await createChangeRequest(project, actor, {
       title: value.title,
-      description: `${value.summary}\n\n**Rationale.** ${value.rationale}\n\nFrom use cases: ${ucs.map((u) => u.sections.name ?? u.id).join('; ')}${value.conflicts.length ? `\n\n**Terminology conflicts.**\n${value.conflicts.map((c) => `- ${c}`).join('\n')}` : ''}`,
+      description: `${opts.automatic ? `${AUTO_DRAFT_NOTE}\n\n` : ''}${value.summary}\n\n**Rationale.** ${value.rationale}\n\nFrom use cases: ${ucs.map((u) => u.sections.name ?? u.id).join('; ')}${value.conflicts.length ? `\n\n**Terminology conflicts.**\n${value.conflicts.map((c) => `- ${c}`).join('\n')}` : ''}`,
       kind: 'feature',
       origin: { type: 'synthesis', useCaseIds: ucs.map((u) => u.id) },
       ops: proposalToOps(graph, value.terms, sources).ops,
@@ -1324,8 +1345,15 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
       aiDrafting: drafted('synthesise', simulated, SYNTHESISER),
       // Checked once more in the transaction that stores the request: if the consent lease ran out (a stalled
       // instance) and a use case was withdrawn meanwhile, nothing is stored.
-      atSave: async () => {
+      atSave: async (stored) => {
         if (await changed()) throw new HttpError(409, CHANGED);
+        // Nobody watches an automatic draft: the use cases are marked as drafted from in the same transaction that stores
+        // it, so a run cut off after this point can never draft from them a second time.
+        if (opts.automatic)
+          for (const stale of ucs) {
+            const u = await get<UseCase>('useCases', stale.id);
+            if (u) await put('useCases', { ...u, changeRequestIds: [...new Set([...(u.changeRequestIds ?? []), stored.id])] }, u.ontologyId);
+          }
       },
     });
     // Carry the drafted SPARQL back onto the use cases so the tests keep running on every future change.
@@ -1344,7 +1372,7 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
         }
       }
       u.changeRequestIds = [...new Set([...(u.changeRequestIds ?? []), cr.id])];
-      if (['triage', 'accepted', 'draft'].includes(u.status)) u.status = 'accepted';
+      if (['triage', 'accepted', 'draft'].includes(u.status) && !(opts.automatic && u.status === 'triage')) u.status = 'accepted';
       await saveUseCase(u);
       await syncUseCase(u, [cr]);
     }
@@ -1353,6 +1381,16 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
     return cr;
   });
 }
+
+/** The model couldn't draft (it failed, or its spending limit is reached), so an automatic draft stores nothing. */
+export class ModelUnavailableError extends Error {
+  constructor() {
+    super('The AI model is unavailable or its spending limit is reached, so nothing was drafted');
+  }
+}
+
+/** The first line of a change request drafted without being asked. */
+export const AUTO_DRAFT_NOTE = '_Drafted automatically from new use cases, because this ontology’s governance policy asks for it._';
 
 /** Offline synthesis: each candidate class term not yet in the ontology becomes a new class. */
 function heuristicSynthesis(existingLabels: string[], ucs: UseCase[]): Proposal {
