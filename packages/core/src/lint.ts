@@ -1,7 +1,8 @@
 /**
  * Ontology lint: naming, annotation, structural and header checks with stable
  * codes, each citing the best practice it comes from (OBO principles, ROBOT
- * report checks, OOPS! pitfalls, FAIR vocabulary best practice).
+ * report checks, OOPS! pitfalls, FAIR vocabulary best practice). Every code, its severity and its
+ * source are documented in docs/lint-rules.md (a test keeps the two in step).
  */
 import type { Term } from 'n3';
 import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
@@ -20,14 +21,14 @@ export const LINT_REFERENCES = {
   domainRange: 'OOPS! P11 (missing domain or range in properties)',
   multipleDomainRange: 'OOPS! P19 (defining multiple domains or ranges: interpreted as intersection)',
   datatypeRange: 'OWL 2 DL typing constraints; OOPS! P35 (untyped property)',
-  deprecated: 'OBO principle 13 (obsoletion); ROBOT report misused_obsolete_label / deprecated_*_reference',
+  deprecated: 'OBO principle 19 (stability of term meaning: obsoletion); ROBOT report misused_obsolete_label / deprecated_*_reference',
   replacedBy: 'ROBOT report misused_replaced_by',
   cycle: 'OOPS! P06 (including cycles in a class hierarchy)',
   labelCollision: 'ROBOT report duplicate_label (ERROR); OBO principle 12',
   punning: 'OWL 2 punning; OOPS! P31-style ambiguity',
   genus: 'Seppälä, Ruttenberg & Smith (2017) definition guidelines: genus–differentia; OBO principle 6',
   circular: 'OOPS! P24 (using recursive definitions); Seppälä et al. (2017): avoid circularity',
-  superclass: 'OBO principle 10 / is_a completeness; Kendall & McGuinness (2019)',
+  superclass: 'Kendall & McGuinness (2019): place every class in the hierarchy',
   header: 'FAIR vocabulary best practice (Garijo & Poveda-Villalón 2020); ROBOT report missing_ontology_*; OOPS! P41 (no license)',
   whitespace: 'ROBOT report label_whitespace / annotation_whitespace',
   equivalentPair: 'ROBOT report equivalent_pair',
@@ -35,7 +36,7 @@ export const LINT_REFERENCES = {
   disjointness: 'OOPS! P10 (missing disjointness)',
   manySubclasses: 'Kendall & McGuinness (2019): keep hierarchies navigable',
   owl2Datatype: 'OWL 2 Structural Specification §4 (datatype maps); ROBOT validate-profile --profile DL',
-  skosLabel: 'SKOS Reference §3.5 (S14)',
+  skosLabel: 'SKOS Reference §5 (Lexical Labels; integrity condition S14)',
   skosScheme: 'SKOS Reference §4 (Concept Schemes)',
   skosBroader: 'SKOS Reference §8 (Semantic Relations)',
   skosNotation: 'SKOS Reference §6 (Notations)',
