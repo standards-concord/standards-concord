@@ -357,7 +357,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     next = 'This change was vetoed. The author can revise it and submit a new request.';
   } else if (!validationOk) {
     outcome = 'needs-work';
-    unmet.push('Validation must pass: the ontology must stay consistent with no lint errors.', ...(input.validationProblems ?? []));
+    // When the process's own rules are what fails, say which: "consistent with no lint errors" would point the wrong way.
+    unmet.push(input.validationProblems?.length ? `Validation must pass. ${input.validationProblems.join(' ')}` : 'Validation must pass: the ontology must stay consistent with no lint errors.');
     next = 'Fix the validation errors (or ask the AI to revise the change).';
   } else if (changesRequested.length) {
     outcome = 'needs-work';

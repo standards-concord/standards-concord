@@ -106,6 +106,16 @@ test('an owner makes an import that can’t be loaded fail validation, and a cha
   expect(after.validation.passed).toBe(false);
   expect(after.governance.validationOk).toBe(false);
   expect(after.governance.unmet.join(' ')).toContain(nowhere);
+
+  // Choosing another template while editing keeps the import rules: templates are about who decides, not what the checks require.
+  await page.goto(`/o/${id}/governance`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Edit policy' }).click();
+  await page.getByRole('button', { name: /^Lazy consensus \(Apache \/ IETF style\)/ }).click();
+  await openPolicyCard(page);
+  await expect(page.getByRole('switch', { name: UNRESOLVED })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: 'Discard' }).first().click();
+  await expect(page.getByRole('button', { name: 'Edit policy' })).toBeVisible();
   // Approval waits on it, and says why.
   await page.goto(`/o/${id}/changes/${unresolvedCr}`);
   await expect(page.getByText('Validation must pass before approval')).toBeVisible({ timeout: 30_000 });
@@ -150,7 +160,11 @@ test('an owner makes a class an imported ontology makes impossible fail validati
 });
 
 test('a member who is not an owner can see the import settings but not change them', async ({ page }) => {
-  await signInAs(page, { name: `Import rules contributor ${uniq()}`, role: 'contributor' });
+  const member = (await signInAs(page, { name: `Import rules steward ${uniq()}`, role: 'contributor' })).user.id;
+  // A steward and editor of this ontology (sign-in roles apply to the demo ontology only).
+  await become(page, owner);
+  await json(await page.request.put(`/api/ontologies/${id}/members/${member}`, { data: { roles: ['steward', 'editor'] } }));
+  await become(page, member);
   const summary = await readOnlySummary(page, id);
   await expect(summary.getByRole('listitem').filter({ hasText: 'can’t be loaded' })).toHaveText('On: an import that can’t be loaded fails validation');
   await expect(page.getByRole('button', { name: 'Edit policy' })).toHaveCount(0);

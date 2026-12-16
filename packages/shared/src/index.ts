@@ -424,6 +424,8 @@ export interface OntologySummary extends OntologyProject {
     reasonerConsistent?: boolean;
     /** How many unsatisfiable classes the reasoner reported. Absent on older summaries. */
     unsatisfiable?: number;
+    /** What the ontology's process (its governance import rules) fails, in words. Absent when it fails nothing. */
+    processFailures?: string[];
   };
 }
 

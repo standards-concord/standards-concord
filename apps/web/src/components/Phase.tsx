@@ -207,7 +207,8 @@ export function healthState(o: OntologySummary) {
   const incomplete = h?.incomplete ?? [];
   // A logical problem counts only when the reasoner decided it; with no verdict the chip says
   // the checks are incomplete, as the health panel's detail does.
-  const problem = h && (h.errors > 0 || (reasonerChecked(h) !== 'none' && !h.consistent));
+  // Failing the process's import rules blocks every change, so it is a problem too.
+  const problem = h && (h.errors > 0 || (reasonerChecked(h) !== 'none' && !h.consistent) || !!h.processFailures?.length);
   const caution = h && !problem && (h.warnings > 0 || h.fairScore < 0.8 || !h.passed);
   const tone: BubbleTone = !h ? 'neutral' : problem ? 'danger' : incomplete.length || caution ? 'warn' : 'ok';
   const label = !h ? 'Not validated yet' : problem ? 'Needs fixing' : incomplete.length ? 'Checks incomplete' : caution ? 'Healthy, with notes' : 'Healthy';
@@ -256,6 +257,7 @@ export function HealthBubble({ o, detailsHref, align = 'right' }: { o: OntologyS
                 value={h.errors ? plural(h.errors, 'error') : h.warnings ? plural(h.warnings, 'warning') : 'No errors or warnings'}
               />
               <HealthRow ok={h.passed} label="Overall validation" value={h.passed ? 'Passed' : 'Failing'} />
+              {h.processFailures?.map((f) => <HealthRow key={f} ok={false} label="Import rules" value={f} />)}
             </ul>
           ) : (
             <p className="text-muted">Validation runs when the ontology changes.</p>

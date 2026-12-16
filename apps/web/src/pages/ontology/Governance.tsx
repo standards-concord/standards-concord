@@ -547,7 +547,8 @@ export function GovernanceTab() {
                 {templates.data.map((t) => (
                   <button
                     key={t.templateId}
-                    onClick={() => setPolicy(structuredClone(t))}
+                    // Templates set how changes are decided; the import rules are about what the checks require, so they stay as they are.
+                    onClick={() => setPolicy((x) => ({ ...structuredClone(t), ...(x.importChecks ? { importChecks: x.importChecks } : {}) }))}
                     aria-pressed={policy.templateId === t.templateId}
                     className={cx('rounded-xl border p-4 text-left transition-colors', policy.templateId === t.templateId ? 'border-accent bg-accent-soft/50' : 'border-line hover:border-line-strong')}
                   >
@@ -669,7 +670,7 @@ export function GovernanceTab() {
               <div className="space-y-4 p-5">
                 <p className="text-xs text-muted">
                   A change is always checked together with the ontologies it imports, and fails if they contradict each other or one of this ontology’s own classes becomes impossible. These
-                  make problems in what it imports fail it too.
+                  make problems in what it imports fail it too. An import that can’t be loaded isn’t checked at all, so only the first switch fails it.
                 </p>
                 <Toggle
                   checked={policy.importChecks?.failOnUnresolved === true}

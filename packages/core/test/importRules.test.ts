@@ -69,6 +69,11 @@ describe('import rules from the ontology’s process', () => {
     expect(strict.processFailures).toEqual(["This ontology's process treats unsatisfiable classes in imported ontologies as failures: Hybrid can never have members."]);
   });
 
+  it('leaves an import that can’t be loaded to its own rule: the unsatisfiable-class rule alone doesn’t fail it', async () => {
+    const report = await check(['https://ex.org/base', 'https://elsewhere.example/x']);
+    expect(applyImportRules(report, { failOnImportedUnsatisfiable: true }).passed).toBe(true);
+  });
+
   it('fails closed when the imported classes could not all be checked', () => {
     const report = {
       passed: true,

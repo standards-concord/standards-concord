@@ -19,7 +19,6 @@ import type {
   UseCaseVisibility,
   User,
 } from '@concord/shared';
-import { applyImportRules } from '@concord/core';
 import { USE_CASE_STATUS_INFO, useCaseLabel } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
@@ -31,7 +30,7 @@ import { ontologyDigest, useCaseDigest } from '../llm/context.js';
 import { ANONYMISER, INTERVIEWER, SYNTHESISER } from '../llm/prompts.js';
 import { llm } from '../llm/provider.js';
 import { AnonymisedDraftSchema, InterviewTurnSchema, ProposalSchema, type InterviewTurn, type Proposal } from '../llm/schemas.js';
-import { createChangeRequest } from './changeRequests.js';
+import { createChangeRequest, validationUnderPolicy } from './changeRequests.js';
 import { drafted } from './aiDisclosure.js';
 import { getProject, isGroupMember, members, rolesFor, setRoles } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -770,7 +769,7 @@ export async function crForViewer<T extends ChangeRequest>(cr: T, viewer?: User)
     origin,
     ...(cr.useCaseIds ? { useCaseIds: await filterAsync(cr.useCaseIds, ok) } : {}),
     // As the ontology's process sees it now: a change to its import rules counts at once, on checks already stored.
-    ...(cr.validation ? { validation: await validationForViewer(applyImportRules(cr.validation, (await getProject(cr.ontologyId)).governance?.importChecks), viewer) } : {}),
+    ...(cr.validation ? { validation: await validationForViewer(validationUnderPolicy(cr, (await getProject(cr.ontologyId)).governance)!, viewer) } : {}),
   } as T;
 }
 

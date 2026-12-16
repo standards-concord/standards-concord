@@ -302,6 +302,7 @@ export async function summary(p: OntologyProject, { withHealth = true, withGraph
         reasonerChecked: v.reasoner.checked ?? (v.reasoner.available ? 'complete' : 'none'),
         reasonerConsistent: v.reasoner.consistent,
         unsatisfiable: v.reasoner.unsatisfiable.length,
+        ...(v.processFailures?.length ? { processFailures: v.processFailures } : {}),
         // Required checks that could not run. FAIR checks that need the network are left out of the score instead.
         incomplete: v.reasoner.available
           ? []
