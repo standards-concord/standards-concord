@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router';
-import { aiUseSummary, canCastVote, policyRoleLabel, policyRoleWord, type ReleaseDetail } from '@concord/shared';
+import { aiUseSummary, canCastVote, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type ReleaseDetail } from '@concord/shared';
 import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { api, type VoteChoice } from '../../api';
+import { api, ApiError, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
 import { formatDate, publicPageUrl } from '../../lib/format';
@@ -14,6 +14,7 @@ import { Markdown } from '../../components/Markdown';
 import { Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
+import { MergePolicyNotice } from './MergePolicyNotice';
 import { ReleaseStatus } from './Releases';
 import { canPublishRelease, releaseBallotPassed } from '../../lib/governanceRules';
 
@@ -23,7 +24,12 @@ export function ReleaseDetailPage() {
   const { session } = useSession();
   const state = useAsync(() => api.release(releaseId), [releaseId], { keep: `release|${releaseId}` });
   const act = useAction(async (fn: () => Promise<ReleaseDetail>) => {
-    state.setData(await fn());
+    try {
+      state.setData(await fn());
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) await state.reload();
+      throw err;
+    }
     void reload();
   });
   if (state.error && !state.data) return <ErrorCard error={state.error} onRetry={state.reload} />;
@@ -97,6 +103,11 @@ export function ReleaseDetailPage() {
           </Card>
         </div>
         <div className="space-y-4">
+          {r.status === 'voting' && (
+            <MergePolicyNotice message={ontology.governance.automation.holdMergesDuringReleaseVote === false
+              ? 'This ontology’s policy allows merges during a release vote. A new merge means the release needs a fresh decision.'
+              : releaseVoteHoldMessage(r.version)} />
+          )}
           {r.status === 'published' ? (
             <>
               <Card className="p-5">
@@ -121,6 +132,11 @@ export function ReleaseDetailPage() {
               </Card>
               <ApprovalHistory r={r} userById={userById} />
             </>
+          ) : r.redraftReason ? (
+            <Card className="space-y-3 p-5 text-sm">
+              <p>{r.redraftReason}</p>
+              {canPublish && <Link className="text-accent hover:underline" to={`/o/${id}/releases`}>Go to Releases to redraft</Link>}
+            </Card>
           ) : (
             <Card>
               <CardHeader icon={Scale} title="Release approval" />
@@ -148,7 +164,7 @@ export function ReleaseDetailPage() {
                           {!canVote && <p className="text-xs text-muted">Only {voterRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} can vote on releases at this level.</p>}
                         </>
                       )}
-                      <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish} onClick={() => void act.run(() => api.publishRelease(r.id))}>
+                      <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish} onClick={() => void act.run(() => api.publishRelease(r.id, r.version))}>
                         Publish v{r.version}
                       </Button>
                       {!canPublish && (

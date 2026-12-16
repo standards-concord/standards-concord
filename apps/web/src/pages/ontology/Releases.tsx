@@ -22,6 +22,7 @@ export function bumpVersion(v: string, level: ChangeLevel): string {
 }
 
 export function ReleaseStatus({ r }: { r: ReleaseListItem }) {
+  if (r.redraftReason) return <Badge tone="warn">Redraft needed</Badge>;
   if (releaseBallotPassed(r)) return <Badge tone="ok">Approved</Badge>;
   const tone = r.status === 'published' ? 'ok' : r.status === 'voting' ? 'accent' : r.status === 'rejected' ? 'danger' : 'outline';
   return <Badge tone={tone}>{r.status === 'published' ? 'Published' : r.status === 'voting' ? 'Voting' : r.status === 'rejected' ? 'Rejected' : 'Draft'}</Badge>;

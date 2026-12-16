@@ -119,7 +119,8 @@ test('the steward changes a rule, saves the policy, and it sticks', async ({ pag
   await expect(minor).toContainText('1 sign-off');
   await expect(minor).not.toContainText('merged automatically');
   await expect(page.getByRole('main').getByText(/^Steward-led \(customised\)\.$/)).toBeVisible();
-  await expect(page.getByRole('button', { name: /Ownership, oversight and automation/ })).toHaveAccessibleDescription(/4 of 6 automations on/);
+  // The merge hold is on by default alongside the other four enabled settings; drafting from use cases is off.
+  await expect(page.getByRole('button', { name: /Ownership, oversight and automation/ })).toHaveAccessibleDescription(/5 of 7 automations on/);
 });
 
 test('the steward adds people, gives them roles and removes one', async ({ page }) => {

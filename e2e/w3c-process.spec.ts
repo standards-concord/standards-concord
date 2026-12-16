@@ -49,7 +49,8 @@ test('a W3C Working Group policy can be chosen when creating an ontology, with W
   await page.goto('/');
   await page.getByRole('button', { name: 'New ontology' }).click();
   const dialog = page.getByRole('dialog', { name: 'New ontology' });
-  await expect(dialog.getByText('Templates are examples. Pick the closest one, then change any rule on the Governance page.')).toBeVisible();
+  // Both pickers now name W3C explicitly as one example among several.
+  await expect(dialog.getByText('W3C Working Group is one of several example templates. You can change any rule on the Governance page.')).toBeVisible();
   const id = uniq();
   await dialog.getByLabel('Title').fill(`Dataset exchange ${id}`);
   await dialog.getByLabel('Prefix').fill(`dx${id}`);
@@ -71,7 +72,7 @@ test('a W3C Working Group policy can be chosen when creating an ontology, with W
   await expect(release).toContainText('a vote (51% in favour)');
 
   await page.getByRole('button', { name: 'Edit policy' }).click();
-  await expect(page.getByText('Templates are examples. Start from the closest one, then change any rule below to match how your group works.')).toBeVisible();
+  await expect(page.getByText('W3C Working Group is one of several example templates. Pick one and change any rule below.')).toBeVisible();
   await expect(page.getByRole('button', { name: /^W3C Working Group/, pressed: true })).toBeVisible();
   await page.getByRole('button', { name: /^Working group \(formal vote\)/ }).click();
   await expect(page.getByLabel('Role names in this policy')).toHaveCount(0);
