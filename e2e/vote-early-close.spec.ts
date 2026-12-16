@@ -5,7 +5,8 @@ import type { APIResponse, Cookie, Page } from '@playwright/test';
  * A vote closes as soon as its result is certain. Five voting members (the owner and four others), half of the
  * yes and no votes must be yes, half must vote. Three yes votes pass a change while two members still haven't
  * voted; three no votes reject one. Before that the vote stays open and people can change their minds. Once it
- * has closed, nobody can vote. A contributor, who isn't a voting member, can't vote at any point.
+ * has closed, nobody can vote. A contributor, who isn't a voting member, can't vote at any point. A release ballot
+ * passes the same way and then waits to be published, taking no more votes.
  *
  * Regression: a vote used to stay open until its closing date (a week here) or until every eligible member had
  * voted, even when the votes still to come could no longer change the result.
@@ -72,6 +73,9 @@ test('an owner sets up a standard where changes go to a members vote', async ({ 
   for (const level of ['patch', 'minor', 'major'] as const)
     policy.changes[level] = { approverRoles: ['steward'], minApprovals: 1, reviewPeriodDays: 0, lazyConsensus: false, vetoRoles: [], autoMerge: false,
       vote: { voterRoles: ['member'], threshold: 0.5, quorum: 0.5, durationDays: 7 } };
+  for (const level of ['patch', 'minor', 'major'] as const)
+    policy.releases[level] = { approverRoles: ['steward'], minApprovals: 1, reviewPeriodDays: 0, lazyConsensus: false, vetoRoles: [], autoMerge: false,
+      vote: { voterRoles: ['member'], threshold: 0.5, quorum: 0.5, durationDays: 7 } };
   Object.assign(policy.automation, { autoDraftRelease: false, appAutopilot: false });
   await json(await page.request.put(`/api/ontologies/${id}/governance`, { data: { policy } }));
 
@@ -113,6 +117,12 @@ test('three yes votes of five pass a change at once, and the two left can no lon
   const { round } = await json(await page.request.get(`/api/change-requests/${crId}`));
   const late = await page.request.post(`/api/change-requests/${crId}/votes`, { data: { choice: 'no', round } });
   expect(late.status()).toBe(409);
+
+  // The owner merges it, ready for a release.
+  await become(page, owner);
+  await page.goto(url);
+  await actions(page).getByRole('button', { name: 'Merge into working draft' }).click();
+  await expect(status(page, 'Merged')).toBeVisible();
 });
 
 test('three no votes of five reject a change without waiting for the others', async ({ page }) => {
@@ -125,4 +135,37 @@ test('three no votes of five reject a change without waiting for the others', as
   await page.getByRole('tab', { name: /^Discussion/ }).click();
   await expect(page.getByText(/rejected/).first()).toBeVisible();
   await expectNoCrash(page);
+});
+
+test('a release ballot passes at three yes of five, and waits to be published with no more votes taken', async ({ page }) => {
+  await become(page, owner);
+  await page.goto(`/o/${id}/releases`);
+  await page.getByRole('button', { name: 'Draft release', exact: true }).first().click();
+  await page.getByRole('dialog', { name: 'Draft a release', exact: true }).getByRole('button', { name: /^Draft v/ }).click();
+  await expect(page).toHaveURL(/\/releases\/rel_/);
+  const url = page.url();
+  const releaseStatus = page.getByRole('group', { name: 'Release status' });
+  const ballot = page.getByRole('group', { name: 'Vote', exact: true });
+  await expect(releaseStatus.getByText('Voting', { exact: true })).toBeVisible();
+  await actions(page).getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect(ballot.getByText('Open', { exact: true })).toBeVisible();
+
+  await voteAs(page, members[0], url, 'Yes');
+  await expect(ballot.getByText('Open', { exact: true })).toBeVisible();
+  await expect(ballot.getByText(/closes in/)).toBeVisible();
+
+  // The third yes settles it while two members still haven't voted.
+  await voteAs(page, members[1], url, 'Yes');
+  await expect(ballot.getByText('Passed', { exact: true })).toBeVisible();
+  await expect(releaseStatus.getByText('Approved', { exact: true })).toBeVisible();
+  await expect(page.getByText('The vote passed. It closed early: the 2 votes still to come could not change the result.')).toBeVisible();
+  await expectNoCrash(page);
+
+  // A member who hadn't voted can't vote now, in the page or the API.
+  await become(page, members[3]);
+  await page.goto(url);
+  await expect(ballot.getByText('Passed', { exact: true })).toBeVisible();
+  await expect(actions(page).getByRole('button', { name: 'Yes', exact: true })).toHaveCount(0);
+  const late = await page.request.post(`/api/releases/${url.split('/releases/')[1]}/votes`, { data: { choice: 'no' } });
+  expect(late.status()).toBe(409);
 });

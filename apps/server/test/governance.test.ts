@@ -224,6 +224,13 @@ describe('a vote closes as soon as the result is certain', () => {
     expect(ballot(['no'], { eligible: 4, threshold: 2 / 3 }).outcome).toBe('voting');
   });
 
+  it('votes that may still change (autopilot’s, or a "no" from earlier edits) count but never settle it', () => {
+    const r = ballot(['no', 'no', 'no'], { extra: { provisionalVoteIds: ['v1', 'v2'] } });
+    expect(r.vote).toMatchObject({ no: 3, settled: undefined });
+    expect(r.outcome).toBe('voting');
+    expect(ballot(['yes', 'yes', 'yes'], { extra: { provisionalVoteIds: ['v3'] } }).outcome).toBe('voting');
+  });
+
   it('a vote with nobody eligible is never settled early: people may still join', () => {
     expect(ballot([], { eligible: 0 }).outcome).toBe('voting');
   });
