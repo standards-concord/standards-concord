@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChangeRequestDetail, ConnectedApp, PendingAppChecks } from '@concord/shared';
 import { createApp } from '../src/app.js';
 import { get as getDoc, insertOnce, openDb, put } from '../src/db.js';
@@ -1112,6 +1112,23 @@ describe('autopilot', () => {
     // A member whose autopilot votes yes, then objects themselves: the yes stops counting.
     const una = await login('reviewer', 'Member Una');
     const unaApp = await connect(una, 'Una’s app', { enabled: true, levels: ['patch', 'minor', 'major'] });
+    // A result that arrives once the vote has closed, before the next governance tick, is still
+    // accepted: autopilot has nothing to say. (Used to fail the app's report with a 409 after late
+    // votes started being refused.)
+    {
+      const lena = await login('reviewer', 'Member Lena');
+      const lenaApp = await connect(lena, 'Lena’s app', { enabled: true, levels: ['patch', 'minor', 'major'] });
+      const before = (await detail(majorId)).votes.length;
+      const spy = vi.spyOn(clock, 'now').mockReturnValue(new Date((await detail(majorId)).governance.vote!.closesAt!));
+      try {
+        const late = await ci(lenaApp.token!, { [majorId]: 'passed' });
+        expect(late.autopilot!.action).toBe('none');
+        expect(late.autopilot!.message).toMatch(/vote has closed/);
+      } finally {
+        spy.mockRestore();
+      }
+      expect((await detail(majorId)).votes.length).toBe(before);
+    }
     expect((await ci(unaApp.token!, { [majorId]: 'passed' })).autopilot!.action).toBe('voted-yes');
     const withUna = (await detail(majorId)).governance.vote!;
     await una.post(`/api/change-requests/${majorId}/reviews`).send({ round: (await detail(majorId)).round, decision: 'object', comment: 'On reflection, no.' });
