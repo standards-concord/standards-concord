@@ -53,8 +53,8 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.58.2',
-    date: '2026-12-16',
+    version: '0.59.1',
+    date: '2026-12-17',
     title: 'New ontologies get a Concord address',
     changes: [{
       id: 'concord-iris',
@@ -70,6 +70,20 @@ export const APP_RELEASES: AppRelease[] = [
       detail: 'The privacy policy now says Concord is run by the University of Oxford, and where it is hosted today.',
       roles: [],
       to: '/privacy',
+    }],
+  },
+  {
+    version: '0.59.0',
+    date: '2026-12-17',
+    title: 'Check competency questions against expected answers',
+    changes: [{
+      id: 'cq-expected-answers',
+      type: 'feat',
+      title: 'Check competency questions against expected answers',
+      detail: "A competency question's test used to pass whenever it returned any answer. Its author or an editor can now say what it should return: yes or no for an ASK query, or rows for a SELECT query, either exactly these rows or at least these. The question then passes only when the answer matches, and the use case page and the ontology's health show the rows that were missing or not expected. Questions without an expected answer work as before. Agents can do the same over MCP.",
+      roles: ['steward', 'contributor', 'agent'],
+      to: '{o}/use-cases',
+      ask: 'Did setting an expected answer catch a question that looked answered but was wrong?',
     }],
   },
   {
