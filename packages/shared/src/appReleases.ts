@@ -53,6 +53,19 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.59.0',
+    date: '2026-12-17',
+    title: 'W3C template: the Working Group decides releases, and they publish themselves',
+    changes: [{
+      id: 'w3c-releases-in-working-group',
+      type: 'feat',
+      title: 'W3C template: the Working Group decides releases, and they publish themselves',
+      detail: 'Under the W3C Working Group template, Concord now drafts a release when approved changes merge and publishes it as soon as the Working Group agrees, so nobody has to press Publish. A patch or minor release passes if nobody objects within a week, and a No turns it into a vote. A major release goes to a 14-day Working Group vote instead of a 28-day Advisory Committee ballot. Ontologies that already use the template keep their current rules.',
+      roles: ['steward', 'member'],
+      to: '{o}/releases',
+    }],
+  },
+  {
     version: '0.58.1',
     date: '2026-12-16',
     title: 'Release numbers match the changes published',

@@ -38,7 +38,8 @@ async function draftAndSubmit(page: Page, term: string) {
 async function expectSourcesAndRoles(page: Page) {
   const roles = page.getByLabel('Role names in this policy');
   await expect(roles).toContainText('Chair (Steward)');
-  await expect(roles).toContainText('AC representative (Reviewer)');
+  // Releases are decided within the Working Group, so there is no Advisory Committee role.
+  await expect(roles).not.toContainText('AC representative');
   await expect(roles).not.toContainText('Editor (Editor)');
   await expect(page.getByRole('link', { name: 'W3C Process Document, 18 August 2025' })).toHaveAttribute('href', 'https://www.w3.org/policies/process/20250818/');
   await expect(page.getByRole('link', { name: 'Worked example: Dataset Exchange Working Group charter' })).toHaveAttribute('href', 'https://www.w3.org/2026/04/dx-wg-charter.html');
@@ -67,9 +68,13 @@ test('a W3C Working Group policy can be chosen when creating an ontology, with W
   const changes = page.getByRole('list', { name: 'What each kind of change needs' }).getByRole('listitem');
   await expect(changes.nth(1)).toContainText('accepted if nobody objects');
   await expect(changes.nth(1)).toContainText('Chair');
-  const release = page.getByRole('list', { name: 'What each kind of release needs' }).getByRole('listitem').nth(1);
-  await expect(release).toContainText('Team Contact');
-  await expect(release).toContainText('a vote (51% in favour)');
+  const releases = page.getByRole('list', { name: 'What each kind of release needs' }).getByRole('listitem');
+  await expect(releases.nth(1)).toContainText('accepted if nobody objects');
+  await expect(releases.nth(1)).toContainText('a vote only if someone objects');
+  await expect(releases.nth(1)).toContainText('published automatically');
+  await expect(releases.nth(1)).not.toContainText('Team Contact');
+  await expect(releases.nth(2)).toContainText('a vote (51% in favour)');
+  await expect(releases.nth(2)).toContainText('published automatically');
 
   await page.getByRole('button', { name: 'Edit policy' }).click();
   await expect(page.getByText('W3C Working Group is one of several example templates. Pick one and change any rule below.')).toBeVisible();
@@ -89,7 +94,7 @@ test('a W3C Working Group policy can be chosen when creating an ontology, with W
   await expect(changes.nth(2)).toContainText('a vote only if someone objects');
   await page.getByRole('button', { name: 'Ownership, oversight and automation' }).click();
   const autoDraft = page.getByRole('switch', { name: 'Draft a release automatically when approved changes accumulate' });
-  await expect(autoDraft).not.toBeChecked();
+  await expect(autoDraft).toBeChecked();
   await page.getByRole('switch', { name: 'Nudge reviewers and voters when actions are pending' }).click();
   await page.getByRole('button', { name: 'Save policy' }).first().click();
   await expect(page.getByText('Saved', { exact: true })).toBeVisible();
@@ -112,7 +117,7 @@ test('members get W3C role names, and only the Chair or Team Contact can change 
     await page.getByRole('button', { name: 'Add as contributor' }).click();
     await expect(memberRow(page, name).getByText('Commenter', { exact: true })).toBeVisible();
   }
-  for (const [name, role] of [['Tom Okafor', 'Editor'], ['Gareth Lewis', 'Participant'], ['Mei Chen', 'AC representative']]) {
+  for (const [name, role] of [['Tom Okafor', 'Editor'], ['Gareth Lewis', 'Participant'], ['Mei Chen', 'Participant']]) {
     const row = memberRow(page, name);
     await row.getByRole('button', { name: 'Edit roles' }).click();
     const chip = row.getByRole('button', { name: role, exact: true });
@@ -173,7 +178,7 @@ test('a change with no objection is accepted when the Call for Consensus ends, a
   expect((await denied.json()).error).toContain('Only Participant / Editor / Chair');
 
   const passed = page.getByRole('button', { name: /^Status: (Approved|Merged)/ });
-  for (const voter of [chair.name, 'Gareth Lewis', 'Tom Okafor']) {
+  for (const voter of [chair.name, 'Gareth Lewis', 'Tom Okafor', 'Mei Chen']) {
     if (voter === chair.name) await asChair(page);
     else await signInAsPersona(page, voter);
     await page.reload();
@@ -184,14 +189,112 @@ test('a change with no objection is accepted when the Call for Consensus ends, a
   await expect(passed).toBeVisible();
 });
 
-test('a minor release shows Approved in the list and on its page after the Advisory Committee ballot, until the Chair publishes it', async ({ page, consoleGuard }) => {
+// Run the governance tick now (the server's own runs once a minute) by moving the shared clock forward.
+async function tick(page: Page, advanceDays = 0.01) {
+  const res = await page.request.post('/api/simulation/clock', { data: { advanceDays } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+}
+
+type ReleaseRow = { id: string; version: string; status: string; createdBy: string; governance?: { outcome: string } };
+const openRelease = async (page: Page): Promise<ReleaseRow> => {
+  const list = (await (await page.request.get(`/api/ontologies/${ontologyId}/releases`)).json()) as ReleaseRow[];
+  const open = list.find((r) => r.status === 'voting');
+  expect(open, JSON.stringify(list)).toBeTruthy();
+  return open!;
+};
+const currentVersion = async (page: Page) => (await (await page.request.get(`/api/ontologies/${ontologyId}`)).json()).currentVersion as string;
+
+// Until 0.59.0 a Chair or Team Contact drafted each release, minor and major ones waited for a 28-day Advisory
+// Committee ballot, and then someone still had to press Publish. Now nobody has to do anything.
+test('a release is drafted automatically and published a week later when nobody objects, without anyone pressing Publish', async ({ page }) => {
   await asChair(page);
-  const currentVersion = async () => (await (await page.request.get(`/api/ontologies/${ontologyId}`)).json()).currentVersion;
-  const previous = await currentVersion();
+  const previous = await currentVersion(page);
+  await tick(page);
+  const release = await openRelease(page);
+  expect(release).toMatchObject({ createdBy: 'system', governance: { outcome: 'review' } });
+
+  await page.goto(`/o/${ontologyId}/releases`);
+  const entry = page.getByRole('region', { name: 'In progress' }).getByRole('link', { name: `v${release.version}` });
+  await expect(entry.getByText('Open for objections', { exact: true })).toBeVisible();
+  await entry.click();
+  await expect(page).toHaveURL(new RegExp(`/releases/${release.id}$`));
+  await expect(page.getByText(/^Drafted automatically/)).toBeVisible();
+  await expect(page.getByText(/Accepted if nobody objects by/)).toBeVisible();
+  await expect(actions(page)).toContainText('Silence counts as agreement. A No is an objection and turns this into a vote.');
+  await expect(actions(page)).toContainText('Published automatically as soon as the decision passes.');
+
+  // A Commenter can't object to a release.
+  await signInAsPersona(page, 'Aisha Rahman');
+  await page.reload();
+  await expect(actions(page).getByRole('button', { name: 'No' })).toBeDisabled();
+  await expect(actions(page)).toContainText('Only Participant, Editor, Chair can vote on releases at this level.');
+  const denied = await page.request.post(`/api/releases/${release.id}/votes`, { data: { choice: 'no' } });
+  expect(denied.status()).toBe(403);
+
+  expect(await currentVersion(page)).toBe(previous);
+  await tick(page, 8);
+  await expect.poll(() => currentVersion(page), { timeout: 30_000 }).toBe(release.version);
+  await page.reload();
+  await expect(page.getByRole('group', { name: 'Release status' }).getByText('Published', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^How this was approved/ })).toBeVisible();
+});
+
+test('a No turns a release Call for Consensus into a Working Group vote, and the release is published as soon as the vote passes', async ({ page }) => {
+  await asChair(page);
+  // The change approved while the last release's call was open merges now, and the next release is drafted.
+  await tick(page);
+  const release = await openRelease(page);
+  expect(release.governance).toEqual({ outcome: 'review' });
+  const status = page.getByRole('group', { name: 'Release status' });
+
+  await signInAsPersona(page, 'Gareth Lewis');
+  await page.goto(`/o/${ontologyId}/releases/${release.id}`);
+  await expect(status.getByText('Open for objections', { exact: true })).toBeVisible();
+  const voted = () => page.waitForResponse((r) => r.url().endsWith(`/api/releases/${release.id}/votes`) && r.request().method() === 'POST');
+  let response = voted();
+  await actions(page).getByRole('button', { name: 'No' }).click();
+  expect((await response).status()).toBe(200);
+  await expect(status.getByText('Voting', { exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Vote', exact: true })).toContainText('Voters: Participant, Editor, Chair');
+  await expect(actions(page)).not.toContainText('Silence counts as agreement');
+
+  for (const voter of ['Tom Okafor', 'Mei Chen', chair.name]) {
+    if (voter === chair.name) await asChair(page);
+    else await signInAsPersona(page, voter);
+    await page.reload();
+    await expect(status.getByText('Voting', { exact: true })).toBeVisible();
+    response = voted();
+    await actions(page).getByRole('button', { name: 'Yes' }).click();
+    expect((await response).status()).toBe(200);
+  }
+  // Three of four voted yes: the vote passed and published the release, with nobody pressing Publish.
+  await expect(status.getByText('Published', { exact: true })).toBeVisible({ timeout: 30_000 });
+  expect(await currentVersion(page)).toBe(release.version);
+});
+
+// Regression: a passed ballot on a release that waits for someone to publish it used to keep showing Voting, a
+// countdown and vote buttons. The W3C template now publishes on its own, so this uses a customised copy that doesn't.
+test('a release ballot that passed shows Approved in the list and on its page until a Chair publishes it, when the policy does not publish automatically', async ({ page, consoleGuard }) => {
+  await asChair(page);
+  const ontology = await (await page.request.get(`/api/ontologies/${ontologyId}`)).json();
+  const policy = structuredClone(ontology.governance);
+  policy.templateId = 'custom';
+  policy.name = 'W3C Working Group (customised)';
+  policy.releases.minor = { ...policy.releases.minor, lazyConsensus: false, autoMerge: false, vote: { voterRoles: ['member', 'editor', 'steward'], threshold: 0.51, quorum: 0, durationDays: 7 } };
+  policy.automation.autoDraftRelease = false;
+  const saved = await page.request.put(`/api/ontologies/${ontologyId}/governance`, { data: { policy } });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+
+  await signInAsPersona(page, 'Tom Okafor');
+  await draftAndSubmit(page, `Distribution${uniq()}`);
+  await tick(page, 8);
+
+  await asChair(page);
+  const previous = await currentVersion(page);
   await page.goto(`/o/${ontologyId}/releases`);
   await page.getByRole('button', { name: 'Draft release' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Draft a release' });
-  await expect(dialog.getByText('Includes 2 merged changes')).toBeVisible();
+  await expect(dialog.getByText('Includes 1 merged change')).toBeVisible();
   const draft = dialog.getByRole('button', { name: /^Draft v\d+\.\d+\.\d+$/ });
   const version = (await draft.innerText()).replace('Draft v', '').trim();
   await draft.click();
@@ -201,10 +304,8 @@ test('a minor release shows Approved in the list and on its page after the Advis
   const publishPath = `${releasePath}/publish`;
   const status = page.getByRole('group', { name: 'Release status' });
   const ballot = page.getByRole('group', { name: 'Vote', exact: true });
-  await expect(page.getByRole('heading', { name: 'Included changes (2)' })).toBeVisible();
   await expect(status.getByText('Voting', { exact: true })).toBeVisible();
   await expect(ballot.getByText('Open', { exact: true })).toBeVisible();
-  await expect(ballot).toContainText('Voters: AC representative');
 
   consoleGuard.allow(/Failed to load resource: the server responded with a status of 409/);
   const publish = actions(page).getByRole('button', { name: `Publish v${version}` });
@@ -212,20 +313,20 @@ test('a minor release shows Approved in the list and on its page after the Advis
   await publish.click();
   expect((await refused).status()).toBe(409);
   await expect(actions(page).getByText(/Not ready to publish/)).toBeVisible();
-  expect(await currentVersion()).toBe(previous);
 
-  await signInAsPersona(page, 'Gareth Lewis');
-  await page.reload();
   const yes = actions(page).getByRole('button', { name: 'Yes' });
-  await expect(yes).toBeDisabled();
-  await expect(actions(page)).toContainText('Only AC representative can vote on releases at this level.');
-  const denied = await page.request.post(`${releasePath}/votes`, { data: { choice: 'yes' } });
-  expect(denied.status()).toBe(403);
-  expect((await denied.json()).error).toContain('Only AC representative can vote on releases');
-  await signInAsPersona(page, 'Mei Chen');
+  for (const voter of [chair.name, 'Tom Okafor', 'Gareth Lewis', 'Mei Chen']) {
+    if (voter === chair.name) await asChair(page);
+    else await signInAsPersona(page, voter);
+    await page.reload();
+    await expect(status).toBeVisible();
+    // Once the result is certain, the remaining voters have nothing left to vote on.
+    if (await status.getByText('Approved', { exact: true }).isVisible()) break;
+    const voted = page.waitForResponse((r) => r.url().endsWith(`${releasePath}/votes`) && r.request().method() === 'POST');
+    await yes.click();
+    expect((await voted).status()).toBe(200);
+  }
   await page.reload();
-  await yes.click();
-  // A passed ballot awaiting publication used to keep showing Voting and an open vote.
   await expect(page.getByText('The vote passed.', { exact: false })).toBeVisible();
   await expect(status.getByText('Approved', { exact: true })).toBeVisible();
   await expect(ballot.getByText('Passed', { exact: true })).toBeVisible();
@@ -247,8 +348,8 @@ test('a minor release shows Approved in the list and on its page after the Advis
   await asChair(page);
   await page.reload();
   await expect(publish).toBeEnabled();
-  expect(await currentVersion()).toBe(previous);
+  expect(await currentVersion(page)).toBe(previous);
   await publish.click();
   await expect(status.getByText('Published', { exact: true })).toBeVisible({ timeout: 30_000 });
-  expect(await currentVersion()).toBe(version);
+  expect(await currentVersion(page)).toBe(version);
 });

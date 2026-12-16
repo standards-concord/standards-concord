@@ -150,11 +150,13 @@ export const RETIRED_TEMPLATE_WORDING = {
 export async function retireTemplateWording(): Promise<number> {
   const current = template('odi-stewarded');
   const oldGroupName = 'Working group (W3C style)';
-  const w3c = GOVERNANCE_TEMPLATES['w3c-process'];
+  // Those policies keep their 28-day Advisory Committee ballot (rules are never changed here), so they get the
+  // 0.57.0 wording that describes it, not the current template's (0.59.0 moved releases into the Working Group).
+  const w3cBallotWording = 'One of several ways to agree changes. This example uses W3C voting rules. Editors handle fixes. New terms pass if nobody objects. Breaking changes also need the Chair’s approval. The Chair can call a vote on objections. Minor and major releases go to a 28-day Advisory Committee vote.';
   const oldWording = "Follows the W3C Process. Editors make editorial fixes. New terms are accepted if nobody objects during a Call for Consensus. Breaking changes also need the Chair's sign-off. If someone objects, the Chair can call a vote. Versions with new or changed terms go to a 28-day Advisory Committee ballot before they are published.";
   const reworded = (g: GovernancePolicy): Partial<Pick<GovernancePolicy, 'name' | 'description'>> | undefined => {
     // The W3C template's description now says it is one example among several.
-    if ((g.templateId === 'w3c-process' || g.templateId === 'custom') && g.description === oldWording) return { description: w3c.description };
+    if ((g.templateId === 'w3c-process' || g.templateId === 'custom') && g.description === oldWording) return { description: w3cBallotWording };
     if ((g.templateId === 'working-group' || g.templateId === 'custom') && g.name.startsWith(oldGroupName)) {
       return { name: GOVERNANCE_TEMPLATES['working-group'].name + g.name.slice(oldGroupName.length), description: g.description };
     }

@@ -16,7 +16,7 @@ import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { MergePolicyNotice } from './MergePolicyNotice';
 import { ReleaseStatus } from './Releases';
-import { canPublishRelease, releaseBallotPassed } from '../../lib/governanceRules';
+import { canPublishRelease, releaseBallotPassed, voteOnlyIfOpposed } from '../../lib/governanceRules';
 
 export function ReleaseDetailPage() {
   const { releaseId = '' } = useParams();
@@ -161,13 +161,19 @@ export function ReleaseDetailPage() {
                               Abstain
                             </Button>
                           </div>
+                          {/* A Call for Consensus on the release: nobody has to vote, and a No is the objection. */}
+                          {!g.vote && voteOnlyIfOpposed(g.rule, r.level) && (
+                            <p className="text-xs text-muted">Silence counts as agreement. A No is an objection and turns this into a vote.</p>
+                          )}
                           {!canVote && <p className="text-xs text-muted">Only {voterRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} can vote on releases at this level.</p>}
                         </>
                       )}
                       <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish} onClick={() => void act.run(() => api.publishRelease(r.id, r.version))}>
                         Publish v{r.version}
                       </Button>
-                      {!canPublish && (
+                      {g.rule.autoMerge && r.status === 'voting' ? (
+                        <p className="text-xs text-muted">Published automatically as soon as the decision passes.</p>
+                      ) : !canPublish && (
                         <p className="text-xs text-muted">
                           A {policyRoleWord(ontology.governance, 'steward')} or {policyRoleWord(ontology.governance, 'owner')} publishes releases once approval conditions are met.
                         </p>
