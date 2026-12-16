@@ -21,4 +21,4 @@ If you use Concord in your research, please cite it as [doi:10.5281/zenodo.24450
 
 ## Licence
 
-[MIT](LICENSE). The Open Data Institute's name and logo and the [third-party logos](docs/third-party-marks.md) are trademarks of their owners and aren't covered by the licence.
+Code: [MIT](LICENSE). Documentation (this README and `docs/`): [CC BY 4.0](LICENSE-docs.md). The Open Data Institute's name and logo and the [third-party logos](docs/third-party-marks.md) are trademarks of their owners and aren't covered by either licence.
