@@ -240,3 +240,15 @@ export async function publicReporter(): Promise<User> {
     await put('users', { id, name: 'Member of the public', webId: solid.localWebId(id), providers: [], simulated: true, createdAt: clock.iso() } satisfies User)
   );
 }
+
+/**
+ * The author of change requests Concord drafts without being asked (services/autoDraft.ts). Not a simulated persona,
+ * so nothing marks its work as part of the demo; it has no way to sign in.
+ */
+export async function concordDrafter(): Promise<User> {
+  const id = 'usr_concord';
+  return (
+    await getUser(id) ??
+    await put('users', { id, name: 'Concord', webId: solid.localWebId(id), providers: [], createdAt: clock.iso() } satisfies User)
+  );
+}

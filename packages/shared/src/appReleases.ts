@@ -53,6 +53,20 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.58.0',
+    date: '2026-12-16',
+    title: 'Draft changes from new use cases without being asked',
+    changes: [{
+      id: 'auto-draft-changes',
+      type: 'feat',
+      title: 'Draft changes from new use cases without being asked',
+      detail: "An ontology's governance policy can now have Concord draft a change request on its own when use cases from interviews, calls, agents or forms become public and ready. It waits until new ones stop arriving so they are drafted together, drafts at most three a day, and never drafts from the same use case twice. As with any change drafted from use cases, nothing is published until an editor, steward or owner approves it. It is off unless an owner turns it on.",
+      roles: ['steward'],
+      to: '{o}/governance',
+      ask: 'Would you turn on automatic drafting for a standard you look after? What would make you trust it?',
+    }],
+  },
+  {
     version: '0.57.0',
     date: '2026-12-16',
     title: 'A W3C Working Group governance template',

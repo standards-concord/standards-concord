@@ -495,7 +495,7 @@ export function GovernanceTab() {
   }, []);
 
   const edit = (p: Partial<GovernancePolicy>) => setPolicy((x) => ({ ...x, ...p, templateId: p.templateId ?? 'custom', name: p.name ?? (p.templateId ? x.name : x.templateId === 'custom' ? x.name : `${x.name} (customised)`) }));
-  const automations = [policy.automation.autoTriage, policy.automation.autoDraftRelease, policy.automation.reminders, policy.automation.appAutopilot !== false, policy.requireValidation].filter(Boolean).length;
+  const automations = [policy.automation.autoTriage, policy.automation.autoDraftRelease, policy.automation.reminders, policy.automation.appAutopilot !== false, policy.automation.autoDraftChanges === true, policy.requireValidation].filter(Boolean).length;
 
   const saveBar = editing && (
     <div className="flex flex-wrap items-center gap-2">
@@ -582,7 +582,7 @@ export function GovernanceTab() {
         icon={Crown}
         title="Ownership, oversight and automation"
         subtitle="Who owns the ontology, what oversight can do, and which steps run automatically."
-        summary={`${OWNERSHIP[policy.ownership.model]} · ${OVERSIGHT[policy.odiPrivilege]} · ${automations} of 5 automations on`}
+        summary={`${OWNERSHIP[policy.ownership.model]} · ${OVERSIGHT[policy.odiPrivilege]} · ${automations} of 6 automations on`}
       >
         {!editing ? (
           <dl className="grid gap-x-6 gap-y-2 p-5 text-sm sm:grid-cols-[12rem_1fr]">
@@ -599,6 +599,7 @@ export function GovernanceTab() {
                 <li>{policy.automation.autoDraftRelease ? 'On' : 'Off'}: draft a release when approved changes accumulate</li>
                 <li>{policy.automation.reminders ? 'On' : 'Off'}: nudge reviewers and voters</li>
                 <li>{policy.automation.appAutopilot !== false ? 'On' : 'Off'}: autopilot, so members can have Concord approve or vote yes for them when their apps pass a change</li>
+                <li>{policy.automation.autoDraftChanges ? 'On' : 'Off'}: draft change requests from new public use cases</li>
                 <li>{policy.requireValidation ? 'On' : 'Off'}: changes that fail validation can never be approved</li>
               </ul>
             </dd>
@@ -644,6 +645,17 @@ export function GovernanceTab() {
                   onChange={(v) => edit({ automation: { ...policy.automation, appAutopilot: v } })}
                   label="Autopilot: members can have Concord approve or vote yes for them when their apps pass a change"
                 />
+                <div>
+                  <Toggle
+                    checked={policy.automation.autoDraftChanges === true}
+                    onChange={(v) => edit({ automation: { ...policy.automation, autoDraftChanges: v } })}
+                    label="Draft change requests from new public use cases without being asked"
+                  />
+                  <p className="mt-1 pl-11 text-xs text-muted">
+                    When use cases from interviews, calls, agents or forms become public and ready, Concord drafts one change request from them, at most three a day. Nothing
+                    is published until an editor, steward or owner approves it.
+                  </p>
+                </div>
                 <Toggle checked={policy.requireValidation} onChange={(v) => edit({ requireValidation: v })} label="Changes that fail validation can never be approved" />
               </div>
             </div>

@@ -25,6 +25,7 @@ import { releasePageFiles } from '../public/routes.js';
 import { PERSONAS, type PersonaSpec } from './personas.js';
 import { describeOp } from './proposals.js';
 import { releaseGovernance, releaseTick, voteOnRelease } from './releases.js';
+import { autoDraftTick } from './autoDraft.js';
 import { sourceLinesFor } from './meetings.js';
 import { generateRequirements, markPublished } from './requirements.js';
 import { addLink, createUseCase, getUseCase, proposeAnonymised, publishAnonymised } from './useCases.js';
@@ -615,7 +616,8 @@ export async function advanceClock(days: number) {
 }
 
 export async function runTick() {
-  const changed = (await crTick()) + (await releaseTick());
+  // Drafting from new use cases comes last, so the review periods and votes above are never held up by a model.
+  const changed = (await crTick()) + (await releaseTick()) + (await autoDraftTick());
   // Finish what any app result that failed part way still had to do (its note, autopilot).
   await finishFollowUps();
   return changed;

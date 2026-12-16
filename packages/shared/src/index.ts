@@ -214,6 +214,12 @@ export interface GovernancePolicy {
      * against a proposed change, Concord approves or votes yes for them. Missing means on.
      */
     appAutopilot?: boolean;
+    /**
+     * Draft a change request, without being asked, when use cases become public and ready (in triage or accepted):
+     * from an interview, a call, an agent or a form. Batched, a few a day at most, and each one waits for an editor,
+     * steward or owner to approve what it publishes, like any change drafted from use cases. Missing means off.
+     */
+    autoDraftChanges?: boolean;
   };
   /** Changes failing validation (inconsistent ontology, lint errors) can never be approved. */
   requireValidation: boolean;
@@ -600,6 +606,11 @@ export interface UseCase {
   podUrl?: string;
   /** Titles it had before, still kept out of anything published. */
   formerTitles?: string[];
+  /**
+   * Set when it became public and ready while its ontology drafts changes automatically
+   * (governance.automation.autoDraftChanges): it waits here to be drafted from (services/autoDraft.ts).
+   */
+  autoDraft?: { queuedAt: string; attempts?: number; claimedAt?: string };
   createdAt: string;
   updatedAt: string;
 }
