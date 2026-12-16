@@ -41,7 +41,7 @@ async function expectSourcesAndRoles(page: Page) {
   await expect(roles).toContainText('AC representative (Reviewer)');
   await expect(roles).not.toContainText('Editor (Editor)');
   await expect(page.getByRole('link', { name: 'W3C Process Document, 18 August 2025' })).toHaveAttribute('href', 'https://www.w3.org/policies/process/20250818/');
-  await expect(page.getByRole('link', { name: 'Example W3C working group charter' })).toHaveAttribute('href', 'https://www.w3.org/2026/04/dx-wg-charter.html');
+  await expect(page.getByRole('link', { name: 'Worked example: Dataset Exchange Working Group charter' })).toHaveAttribute('href', 'https://www.w3.org/2026/04/dx-wg-charter.html');
 }
 
 test('a W3C Working Group policy can be chosen when creating an ontology, with W3C role names and sources', async ({ page }) => {
