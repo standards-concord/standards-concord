@@ -2714,3 +2714,58 @@ describe('governed code list edit API', () => {
     }
   });
 });
+
+describe('expected answers for competency questions', () => {
+  const ASK = 'ASK { ?s ?p ?o }';
+  /** A use case with two tested questions, the first with an expected answer, shared and submitted. */
+  async function sharedUseCase(author: Agent) {
+    const s = await author.post(`/api/ontologies/${demoId}/interviews`).send({});
+    const id = s.body.useCaseId as string;
+    const patched = await author.patch(`/api/use-cases/${id}`).send({
+      sections: { name: 'Expected answers', goal: 'Check answers' },
+      competencyQuestions: [
+        { id: 'cqKept', question: 'Is there anything?', sparql: ASK, status: 'untested', expected: { kind: 'ask', value: true } },
+        { id: 'cqFree', question: 'Is there something else?', sparql: ASK, status: 'untested' },
+      ],
+    });
+    expect(patched.status).toBe(200);
+    expect((await author.post(`/api/use-cases/${id}/visibility`).send({ visibility: 'public' })).status).toBe(200);
+    if ((await author.get(`/api/use-cases/${id}`)).body.status === 'draft') expect((await author.post(`/api/use-cases/${id}/submit`)).status).toBe(200);
+    return id;
+  }
+
+  it('the whole-list PATCH refuses a malformed expected answer, and only the group receives one', async () => {
+    const author = await login('editor', 'Expected Author');
+    const s = await author.post(`/api/ontologies/${demoId}/interviews`).send({});
+    const bad = await author.patch(`/api/use-cases/${s.body.useCaseId}`).send({ competencyQuestions: [{ id: 'cq1', question: 'Q?', sparql: ASK, status: 'untested', expected: { kind: 'ask', value: 'yes' } }] });
+    expect(bad.status).toBe(400);
+    const id = await sharedUseCase(author);
+    expect((await author.get(`/api/use-cases/${id}`)).body.competencyQuestions[0].expected).toEqual({ kind: 'ask', value: true });
+    const signedOut = await request.agent(app).get(`/api/use-cases/${id}`);
+    expect(signedOut.status).toBe(200);
+    expect(signedOut.body.competencyQuestions[0]).not.toHaveProperty('expected');
+    expect(signedOut.body.competencyQuestions[0]).not.toHaveProperty('sparql');
+  });
+
+  // Drafting changes used to replace every question's SPARQL, so a test someone had checked against an
+  // expected answer could start failing without anyone touching it.
+  it('drafting changes keeps the test of a question that has an expected answer', async () => {
+    const editor = await login('editor', 'Expected Drafter');
+    const id = await sharedUseCase(editor);
+    const redrafted = 'ASK { ?s a ?class }';
+    const original = llm.json;
+    llm.json = (async (...args: Parameters<typeof original>) => {
+      if (args[0].task !== 'synthesise') return original(...args);
+      const tests = ['Is there anything?', 'Is there something else?'].map((question) => ({ question, sparql: redrafted, exampleData: '' }));
+      return { value: { title: 'Redrafted tests', summary: 'Nothing to add.', rationale: 'Tests only.', terms: [], competencyQuestionTests: tests, conflicts: [], risks: [] }, simulated: false } as Awaited<ReturnType<typeof original>>;
+    }) as typeof original;
+    try {
+      expect((await editor.post(`/api/ontologies/${demoId}/synthesise`).send({ useCaseIds: [id] })).status).toBe(201);
+    } finally {
+      llm.json = original;
+    }
+    const qs = (await editor.get(`/api/use-cases/${id}`)).body.competencyQuestions;
+    expect(qs[0]).toMatchObject({ sparql: ASK, expected: { kind: 'ask', value: true } });
+    expect(qs[1].sparql).toBe(redrafted);
+  });
+});
