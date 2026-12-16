@@ -1008,7 +1008,13 @@ export async function applyAutopilot(crId: string, userId: string, depth = 0): P
   };
   const again = () => (depth < 3 ? applyAutopilot(crId, userId, depth + 1) : Promise.resolve(none('The change kept changing; autopilot will look again.')));
   if (sayIn === 'vote') {
-    await addVote(cr, user, d.say === 'yes' ? 'yes' : 'no', `Autopilot: ${d.why}.`, undefined, mark, stillMeant);
+    try {
+      await addVote(cr, user, d.say === 'yes' ? 'yes' : 'no', `Autopilot: ${d.why}.`, undefined, mark, stillMeant);
+    } catch (e) {
+      // The vote closed between the result arriving and the next governance tick: nothing to say.
+      if (e instanceof HttpError && e.status === 409 && /vote on this request has closed/.test(e.message)) return none('The vote has closed.');
+      throw e;
+    }
     if (changed) return again();
     return { action: d.say === 'yes' ? 'voted-yes' : 'voted-no', message: `Voted ${d.say}. ${why}.` };
   }

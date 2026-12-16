@@ -14,14 +14,15 @@ import type {
   UseCase,
   User,
 } from '@concord/shared';
-import { roleWord } from '@concord/shared';
+import { ROLE_INFO, roleWord } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
-import { template } from './governance.js';
+import { GOVERNANCE_TEMPLATES, template } from './governance.js';
 import { ontologyStore } from './ontologyStore.js';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { getUser, logActivity } from './users.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { filterAsync } from '../asyncList.js';
@@ -149,7 +150,11 @@ export const RETIRED_TEMPLATE_WORDING = {
 
 export async function retireTemplateWording(): Promise<number> {
   const current = template('odi-stewarded');
+  const oldGroupName = 'Working group (W3C style)';
   const reworded = (g: GovernancePolicy): Pick<GovernancePolicy, 'name' | 'description'> | undefined => {
+    if ((g.templateId === 'working-group' || g.templateId === 'custom') && g.name.startsWith(oldGroupName)) {
+      return { name: GOVERNANCE_TEMPLATES['working-group'].name + g.name.slice(oldGroupName.length), description: g.description };
+    }
     if (g.templateId !== 'odi-stewarded' && g.templateId !== 'custom') return undefined;
     const name = g.name.startsWith(RETIRED_TEMPLATE_WORDING.name) ? current.name + g.name.slice(RETIRED_TEMPLATE_WORDING.name.length) : g.name;
     const description = g.description === RETIRED_TEMPLATE_WORDING.description ? current.description : g.description;
@@ -200,6 +205,16 @@ export async function transferOwnership(ontologyId: string, user: User, toUserId
 }); }
 
 export async function setGovernance(p: OntologyProject, policy: GovernancePolicy, actor: User) { return transaction(async () => {
+  const labels: GovernancePolicy['roleLabels'] = {};
+  for (const role of Object.keys(ROLE_INFO) as Role[]) {
+    const value = policy.roleLabels?.[role];
+    const label = typeof value === 'string' ? value.trim() : '';
+    if (label && label.length <= 40) labels[role] = label;
+  }
+  if (Object.keys(labels).length) policy.roleLabels = labels;
+  else delete policy.roleLabels;
+  // Customised policies can keep a template's sources, but cannot supply their own links.
+  if (!Object.values(GOVERNANCE_TEMPLATES).some((t) => t.basedOn && isDeepStrictEqual(t.basedOn, policy.basedOn))) delete policy.basedOn;
   p.governance = policy;
   await updateProject(p);
   await logActivity({ ontologyId: p.id, actorId: actor.id, type: 'governance.updated', message: `changed the governance policy to “${policy.name}”`, link: `/o/${p.id}/governance` });

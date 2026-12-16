@@ -867,7 +867,10 @@ export function apiRouter(): Router {
   });
 
   /* ------------------------------ releases --------------------------- */
-  r.get('/ontologies/:id/releases', async (req, res) => res.json((await Promise.all((await releases.listReleases((await project(req)).id)).map(async (r) => await releases.releaseForViewer(r, req.user))))));
+  r.get('/ontologies/:id/releases', async (req, res) => {
+    const list = await releases.listReleases((await project(req)).id);
+    res.json(await Promise.all(list.map((r) => releases.releaseListItem(r, req.user))));
+  });
   r.post('/ontologies/:id/releases', async (req, res) => {
     res.status(201).json(await relOut(req, await releases.draftRelease(await project(req), requireUser(req), optStr(req.body?.notes))));
   });

@@ -10,7 +10,7 @@ import type {
   Role,
   Vote,
 } from '@concord/shared';
-import { canCastVote, roleWord } from '@concord/shared';
+import { canCastVote, policyRoleWord } from '@concord/shared';
 import { addDays } from '../clock.js';
 
 /* ------------------------------------------------------------------------ */
@@ -35,6 +35,9 @@ const vote = (threshold: number, quorum: number, durationDays: number, voterRole
 });
 
 const automation = { autoTriage: true, autoDraftRelease: true, reminders: true, appAutopilot: true };
+
+const cfcVote = { voterRoles: ['member', 'editor', 'steward'] as Role[], threshold: 0.51, quorum: 0, durationDays: 7, onlyIfOpposed: true };
+const acReview = { voterRoles: ['reviewer'] as Role[], threshold: 0.51, quorum: 0, durationDays: 28 };
 
 export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy> = {
   'steward-led': {
@@ -79,7 +82,7 @@ export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy
   },
   'working-group': {
     templateId: 'working-group',
-    name: 'Working group (W3C style)',
+    name: 'Working group (formal vote)',
     description:
       'Editors and reviewers do the detailed work; a chair (steward) confirms consensus, and breaking changes and major releases need a two-thirds working group vote with quorum.',
     changes: {
@@ -96,6 +99,31 @@ export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy
     odiPrivilege: 'none',
     automation,
     requireValidation: true,
+  },
+  'w3c-process': {
+    templateId: 'w3c-process',
+    name: 'W3C Working Group',
+    description:
+      "Follows the W3C Process. Editors make editorial fixes. New terms are accepted if nobody objects during a Call for Consensus. Breaking changes also need the Chair's sign-off. If someone objects, the Chair can call a vote. Versions with new or changed terms go to a 28-day Advisory Committee ballot before they are published.",
+    changes: {
+      patch: rule({ approverRoles: ['editor', 'steward'], minApprovals: 1, reviewPeriodDays: 0, vetoRoles: [] }),
+      minor: rule({ approverRoles: ['steward'], minApprovals: 1, reviewPeriodDays: 7, lazyConsensus: true, vetoRoles: [], vote: { ...cfcVote } }),
+      major: rule({ approverRoles: ['steward'], minApprovals: 1, reviewPeriodDays: 14, lazyConsensus: true, vetoRoles: [], vote: { ...cfcVote } }),
+    },
+    releases: {
+      patch: rule({ approverRoles: ['steward'], minApprovals: 1, vetoRoles: [], autoMerge: false }),
+      minor: rule({ approverRoles: ['owner'], minApprovals: 1, vetoRoles: [], autoMerge: false, vote: { ...acReview } }),
+      major: rule({ approverRoles: ['owner'], minApprovals: 1, vetoRoles: [], autoMerge: false, vote: { ...acReview } }),
+    },
+    ownership: { model: 'group', transfer: 'owner-decides' },
+    odiPrivilege: 'none',
+    automation: { ...automation, autoDraftRelease: false },
+    requireValidation: true,
+    roleLabels: { owner: 'Team Contact', steward: 'Chair', editor: 'Editor', member: 'Participant', reviewer: 'AC representative', contributor: 'Commenter' },
+    basedOn: [
+      { label: 'W3C Process Document, 18 August 2025', url: 'https://www.w3.org/policies/process/20250818/' },
+      { label: 'Worked example: Dataset Exchange Working Group charter', url: 'https://www.w3.org/2026/04/dx-wg-charter.html' },
+    ],
   },
   'membership-vote': {
     templateId: 'membership-vote',
@@ -176,7 +204,6 @@ export interface EvalInput {
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
-const roleList = (roles: Role[]) => roles.map(roleWord).join(', ');
 
 /** Effective rule after applying the oversight powers setting. */
 export function effectiveRule(policy: GovernancePolicy, level: ChangeLevel, kind: 'change' | 'release'): ApprovalRule {
@@ -242,6 +269,7 @@ function rolesOf(members: Membership[], userId: string): Role[] {
 export function evaluate(input: EvalInput): GovernanceEvaluation {
   const { policy, level, kind, members, now } = input;
   const r = effectiveRule(policy, level, kind);
+  const roleList = (roles: Role[]) => roles.map((role) => policyRoleWord(policy, role)).join(', ');
   const unmet: string[] = [];
 
   const latest = latestReviews(input.reviews);
@@ -277,8 +305,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   // Votes
   let voteState: GovernanceEvaluation['vote'];
   let voteNeeded = !!r.vote;
-  // Lazy consensus without opposition skips the vote for non-major changes.
-  if (r.vote && r.lazyConsensus && !opposed && level !== 'major') voteNeeded = false;
+  // Major changes still go to a vote by default, even under lazy consensus.
+  if (r.vote && r.lazyConsensus && !opposed && (level !== 'major' || r.vote.onlyIfOpposed)) voteNeeded = false;
   if (r.vote && voteNeeded) {
     const eligibleIds = members
       .filter((m) => canCastVote(m.roles, r.vote!.voterRoles))
