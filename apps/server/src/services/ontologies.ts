@@ -218,6 +218,11 @@ export async function setGovernance(p: OntologyProject, policy: GovernancePolicy
   else delete policy.roleLabels;
   // Customised policies can keep a template's sources, but cannot supply their own links.
   if (!Object.values(GOVERNANCE_TEMPLATES).some((t) => t.basedOn && isDeepStrictEqual(t.basedOn, policy.basedOn))) delete policy.basedOn;
+  // When drafting from new use cases was last turned on: only use cases that became ready since then are drafted from,
+  // so turning it off and on again doesn't draft from the ones that waited meanwhile (services/autoDraft.ts).
+  const wasOn = !!p.governance?.automation?.autoDraftChanges;
+  if (policy.automation?.autoDraftChanges) policy.automation.autoDraftChangesSince = wasOn ? p.governance.automation.autoDraftChangesSince : clock.iso();
+  else if (policy.automation) delete policy.automation.autoDraftChangesSince;
   p.governance = policy;
   await updateProject(p);
   await logActivity({ ontologyId: p.id, actorId: actor.id, type: 'governance.updated', message: `changed the governance policy to “${policy.name}”`, link: `/o/${p.id}/governance` });

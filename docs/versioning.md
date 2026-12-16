@@ -2,7 +2,7 @@
 
 ## Definitions
 
-Source locations refer to the code as of release 0.57.1 (the version first published as PR 31 cited revision `9c6eac72fa48d31038a68ecf3ce846108d78b144`).
+Source locations refer to the code as of release 0.58.1 (the version first published as PR 31 cited revision `9c6eac72fa48d31038a68ecf3ce846108d78b144`).
 
 **Ontology draft.** At a working revision, `G = (T, π)` comprises a set `T` of asserted RDF triples `(subject, predicate, object)` and a prefix map `π`. The header subject is the first named instance of `owl:Ontology` in IRI order, if any. [graph.ts, `OntologyGraph`, `ontologyIRI`](../packages/core/src/graph.ts#L115-L200) · [changeRequests.ts, `readDraft`](../apps/server/src/services/changeRequests.ts#L431-L437)
 
@@ -153,22 +153,22 @@ Levels follow [classify.ts, `CLASSIFICATION_RULES`](../packages/core/src/classif
 
 ## Merge-time re-check
 
-1. At approval save `approvedAs = (level, confirmation, voted)`. A missing classification defaults to `minor`. The `definition-reworded` reason requires independent confirmation. [changeRequests.ts, `advanceNow`](../apps/server/src/services/changeRequests.ts#L950-L961), [`needsConfirmation`](../apps/server/src/services/changeRequests.ts#L157), [`governanceFor`](../apps/server/src/services/changeRequests.ts#L641-L669)
-2. Check the release vote policy before reserving validation budget. Under the ontology locks, require `approved` and rerun Algorithm 1 on the latest draft. Abort on changed status, edits or draft revision. An inapplicable edit clears approval, starts another review round and sets `needs-work`. If approval no longer holds, return to the approving stage. [changeRequests.ts, `merge`, `mergeNow`](../apps/server/src/services/changeRequests.ts#L1112-L1160), [`draftMovedOn`](../apps/server/src/services/changeRequests.ts#L1250-L1257), [`approvalHolds`, `revokeApproval`](../apps/server/src/services/changeRequests.ts#L675-L693)
-3. In [changeRequests.ts, `mergeBlocker`](../apps/server/src/services/changeRequests.ts#L1307-L1338), take the first applicable branch.
+1. At approval save `approvedAs = (level, confirmation, voted)`. A missing classification defaults to `minor`. The `definition-reworded` reason requires independent confirmation. [changeRequests.ts, `advanceNow`](../apps/server/src/services/changeRequests.ts#L953-L964), [`needsConfirmation`](../apps/server/src/services/changeRequests.ts#L157), [`governanceFor`](../apps/server/src/services/changeRequests.ts#L641-L669)
+2. Check the release vote policy before reserving validation budget. Under the ontology locks, require `approved` and rerun Algorithm 1 on the latest draft. Abort on changed status, edits or draft revision. An inapplicable edit clears approval, starts another review round and sets `needs-work`. If approval no longer holds, return to the approving stage. [changeRequests.ts, `merge`, `mergeNow`](../apps/server/src/services/changeRequests.ts#L1115-L1163), [`draftMovedOn`](../apps/server/src/services/changeRequests.ts#L1253-L1260), [`approvalHolds`, `revokeApproval`](../apps/server/src/services/changeRequests.ts#L675-L693)
+3. In [changeRequests.ts, `mergeBlocker`](../apps/server/src/services/changeRequests.ts#L1310-L1341), take the first applicable branch.
    1. If validation failed, block with `needs-work`.
-   2. If `approvedAs` exists and [`approvalLost`](../apps/server/src/services/changeRequests.ts#L1266-L1270) holds, block with the governance outcome.
+   2. If `approvedAs` exists and [`approvalLost`](../apps/server/src/services/changeRequests.ts#L1269-L1273) holds, block with the governance outcome.
    3. If `approvedAs` is absent, require a passed vote or fresh approval under review rules, else return to `review`.
    4. If **`L > approvedAs.level`** or confirmation is newly required, return to `review`. Otherwise allow progression.
-4. On a blocker, clear `approvedAs`, save the status and immediately reassess any return to review. Otherwise reapply with date and request provenance. The transaction that commits the graph and marks the request `merged` checks the current release vote policy again alongside publication, revision and approval checks. [changeRequests.ts, `publicationOf`](../apps/server/src/services/changeRequests.ts#L1018-L1030), [`mergeNow`](../apps/server/src/services/changeRequests.ts#L1130-L1239)
+4. On a blocker, clear `approvedAs`, save the status and immediately reassess any return to review. Otherwise reapply with date and request provenance. The transaction that commits the graph and marks the request `merged` checks the current release vote policy again alongside publication, revision and approval checks. [changeRequests.ts, `publicationOf`](../apps/server/src/services/changeRequests.ts#L1021-L1033), [`mergeNow`](../apps/server/src/services/changeRequests.ts#L1133-L1242)
 
 ### Merges during a release vote
 
 Each ontology has a **Hold merges during a release vote** setting under **Governance → Ownership, oversight and automation**. All templates start with it on. A saved policy that omits `automation.holdMergesDuringReleaseVote` also holds merges. W3C Working Group is one of several examples. Owners can change the setting independently of the voting rules. [`GovernancePolicy`](../packages/shared/src/index.ts#L189-L222) · [templates](../apps/server/src/services/governance.ts#L37-L168)
 
-- **On.** A voting release holds merges until publication or rejection, including after the vote passes. A manual merge returns 409. An editor who approves what a request publishes keeps that approval and sees why the merge is waiting. Automatic merges wait for a later governance check. [`approvePublication`, `mergeHold`, `checkMergeHold`](../apps/server/src/services/changeRequests.ts#L1060-L1103) · [`advanceNow`](../apps/server/src/services/changeRequests.ts#L968-L984)
+- **On.** A voting release holds merges until publication or rejection, including after the vote passes. A manual merge returns 409. An editor who approves what a request publishes keeps that approval and sees why the merge is waiting. Automatic merges wait for a later governance check. [`approvePublication`, `mergeHold`, `checkMergeHold`](../apps/server/src/services/changeRequests.ts#L1063-L1106) · [`advanceNow`](../apps/server/src/services/changeRequests.ts#L971-L987)
 - **Off.** Merges can continue. A merge that changes the set of merged requests rejects the voting release straight away, keeping its votes, because the vote no longer authorises publication. Redraft for a fresh decision under the rules for the new level.
-- **After a failed vote.** The clock checks change requests before releases. When it rejects a release, it skips automatic drafting for that ontology for the rest of that check. The next check retries deferred merges before a replacement ballot can open. [`runTick`](../apps/server/src/services/simulation.ts#L617-L622) · [`tick`](../apps/server/src/services/changeRequests.ts#L1394-L1402) · [`releaseTick`](../apps/server/src/services/releases.ts#L476-L495)
+- **After a failed vote.** The clock checks change requests before releases. When it rejects a release, it skips automatic drafting for that ontology for the rest of that check. The next check retries deferred merges before a replacement ballot can open. [`runTick`](../apps/server/src/services/simulation.ts#L617-L622) · [`tick`](../apps/server/src/services/changeRequests.ts#L1397-L1405) · [`releaseTick`](../apps/server/src/services/releases.ts#L476-L495)
 
 ## Algorithm 2. Number and stamp a release
 
