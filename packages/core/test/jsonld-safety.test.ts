@@ -82,7 +82,10 @@ describe('editable metadata can’t put JSON-LD keywords in a context', () => {
       'urn:x\ud800y', 'urn:x\udc00y', 'urn:x﷐y', 'urn:x\u{1fffe}y', 'urn:x#', 'urn:x￰#',
       // Component rules: one fragment, real IP-literal hosts, one @, a numeric port.
       'https://example.org/[x]#', 'urn:[x]', 'https://example.org/a#b#c', 'https://a@b@host/ns#', 'ftp://host:not-a-port/ns#', 'http://[::1/ns#',
-      'http://[bad]/ns#', 'http://[::::]/ns#', 'http://host:foo:80/ns#'];
+      'http://[bad]/ns#', 'http://[::::]/ns#', 'http://host:foo:80/ns#',
+      // Valid on their own, but a term minted under them is not an IRI (https://example.org:8443Volunteer). When this
+      // check moved from Oxigraph to sparq they were accepted at first: sparq doesn't check what a prefixed name expands to.
+      'http://localhost:8080', 'https://example.org:8443', 'https://ex:', 'http://[::1]'];
     for (const iri of bad) expect(isSafeNamespace(iri), JSON.stringify(iri)).toBe(false);
     const ok = ['https://w3id.org/odi/vol#', 'http://example.org/ns/', 'urn:example:vol:', 'https://例え.jp/語彙#', 'https://example.org/\u{1F600}#',
       'http://[::1]/ns#', 'ftp://[::1]/ns#', 'http://[V1.fe]/ns#', 'https://user:pw@example.org:8443/a/b?c=d#', 'https://example.org/caf%C3%A9/',

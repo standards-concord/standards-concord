@@ -9,6 +9,7 @@ import { lint } from './lint.js';
 import { fairCheck } from './fair.js';
 import { owlReasoner, structuralReasoner } from './reasoner.js';
 import { checkImports, type ImportClosure } from './imports.js';
+import { parseSparql } from './sparqlGuard.js';
 
 export interface CompetencyQuestion {
   id?: string;
@@ -34,11 +35,26 @@ let sparqLoad: Promise<Sparq> | undefined;
 const loadSparq = () => (sparqLoad ??= import('@sparq-org/sparq'));
 
 /**
- * The query's form, read past its prologue (comments, PREFIX and BASE). sparq answers
+ * Frees a store. When a query traps inside the engine (out of memory, say) the store stays borrowed
+ * and freeing it throws, which would hide the question's own error and reject every question's run.
+ */
+function freeQuietly(store: { free(): void }): void {
+  try {
+    store.free();
+  } catch {
+    // The engine trapped mid-query; its memory goes with the store.
+  }
+}
+
+/**
+ * The query's form, from its syntax tree, or else read past its prologue (comments, PREFIX and BASE). sparq answers
  * SELECT and ASK through one call and CONSTRUCT and DESCRIBE through another; anything
  * else goes to the first, which rejects it with the engine's own syntax error.
  */
 export function queryForm(sparql: string): 'graph' | 'solutions' {
+  const parsed = parseSparql(sparql);
+  if ('tree' in parsed) return parsed.tree.type === 'query' && (parsed.tree.queryType === 'CONSTRUCT' || parsed.tree.queryType === 'DESCRIBE') ? 'graph' : 'solutions';
+  // Syntax sparqljs doesn't read (sparq may): read past the prologue by hand.
   const prologue = /^(?:\s+|#[^\n\r]*|PREFIX\s+(?:[^\s:]*):\s*<[^>\s]*>|BASE\s*<[^>\s]*>)/i;
   let rest = sparql;
   for (let m = prologue.exec(rest); m && m[0].length; m = prologue.exec(rest)) rest = rest.slice(m[0].length);
@@ -63,7 +79,7 @@ async function storeFor(sparq: Sparq, ontology: Quad[], exampleData: string | un
     store.addQuads(ontology.map((q) => F.quad(term(q.subject as Term) as any, q.predicate as any, term(q.object as Term) as any, F.defaultGraph())));
     return store;
   } catch (e) {
-    store.free();
+    freeQuietly(store);
     throw e;
   }
 }
@@ -99,7 +115,7 @@ export async function runCompetencyQuestions(graph: OntologyGraph, cqs: Competen
     } catch (e) {
       results.push({ ...base, error: (e as Error)?.message ?? String(e) });
     } finally {
-      store?.free();
+      if (store) freeQuietly(store);
     }
   }
   return results;

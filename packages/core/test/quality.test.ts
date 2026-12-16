@@ -454,6 +454,24 @@ describe('competency questions', () => {
     expect(bad.error).toMatch(/Turtle/);
   });
 
+  it('reads the query form past a comment inside a PREFIX declaration', async () => {
+    // Used to go wrong on sparq: the hand-written prologue reader stopped at the comment and sent the CONSTRUCT to query(), which only answers SELECT and ASK.
+    const [r] = await runCompetencyQuestions(await loadFixture(), [{ question: 'c', sparql: 'PREFIX q: # note\n <http://q/>\nCONSTRUCT { ?c a owl:Class } WHERE { ?c a owl:Class }' }]);
+    expect(r.error).toBeUndefined();
+    expect(r.rows.length).toBeGreaterThan(0);
+  });
+
+  it('names a SPARQL function sparq does not have in the question’s error', async () => {
+    // sparq's npm build has no REGEX, REPLACE, NOW, RAND, UUID, MD5/SHA or xsd:date(); the question fails with a reason, the others still run.
+    const [regex, ok] = await runCompetencyQuestions(await loadFixture(), [
+      { question: 'regex', sparql: 'SELECT ?c WHERE { ?c a owl:Class ; rdfs:label ?l FILTER REGEX(?l, "volunt", "i") }' },
+      { question: 'contains', sparql: 'SELECT ?c WHERE { ?c a owl:Class ; rdfs:label ?l FILTER CONTAINS(LCASE(?l), "volunt") }' },
+    ]);
+    expect(regex.ok).toBe(false);
+    expect(regex.error).toMatch(/Regex/i);
+    expect(ok.satisfied).toBe(true);
+  });
+
   it('refuses updates', async () => {
     const [r] = await runCompetencyQuestions(await loadFixture(), [{ question: 'u', sparql: 'INSERT DATA { <urn:a> <urn:b> <urn:c> }' }]);
     expect(r.ok).toBe(false);

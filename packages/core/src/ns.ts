@@ -123,9 +123,11 @@ function remember(iri: string, ok: boolean): boolean {
 }
 
 function parsersAgree(iri: string): boolean | 'unavailable' {
-  const doc = `@prefix ns: <${iri}> .\nns:Thing <urn:concord:check> <${iri}> .\n`;
+  // The term is written out in full as well as prefixed: sparq checks IRIs written in full, but not
+  // the IRI a prefixed name expands to (https://example.org:8443 + Thing is no IRI).
+  const doc = `<${iri}Thing> <urn:concord:check> <${iri}> .\n@prefix ns: <${iri}> .\nns:Thing <urn:concord:check> <${iri}> .\n`;
   const same = (quads: Array<{ subject: { value: string }; object: { value: string } }>) =>
-    quads.length === 1 && quads[0].subject.value === iri + 'Thing' && quads[0].object.value === iri;
+    quads.length > 0 && quads.every((q) => q.subject.value === iri + 'Thing' && q.object.value === iri);
   try {
     if (!same(new Parser({ format: 'text/turtle' }).parse(doc))) return false;
   } catch {
