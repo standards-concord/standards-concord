@@ -9,7 +9,6 @@ import { lint } from './lint.js';
 import { fairCheck } from './fair.js';
 import { owlReasoner, structuralReasoner } from './reasoner.js';
 import { checkImports, type ImportClosure } from './imports.js';
-import { parseSparql } from './sparqlGuard.js';
 
 export interface CompetencyQuestion {
   id?: string;
@@ -47,18 +46,32 @@ function freeQuietly(store: { free(): void }): void {
 }
 
 /**
- * The query's form, from its syntax tree, or else read past its prologue (comments, PREFIX and BASE). sparq answers
- * SELECT and ASK through one call and CONSTRUCT and DESCRIBE through another; anything
- * else goes to the first, which rejects it with the engine's own syntax error.
+ * The query's form, read past its prologue (comments and whitespace may sit anywhere in a PREFIX or
+ * BASE declaration). sparq answers SELECT and ASK through one call and CONSTRUCT and DESCRIBE through
+ * another; anything else goes to the first, which rejects it with the engine's own syntax error.
+ * Linear on purpose: no full parse runs before the engine's own limits (sparqljs once took minutes
+ * on a 40 KB query of nested groups).
  */
 export function queryForm(sparql: string): 'graph' | 'solutions' {
-  const parsed = parseSparql(sparql);
-  if ('tree' in parsed) return parsed.tree.type === 'query' && (parsed.tree.queryType === 'CONSTRUCT' || parsed.tree.queryType === 'DESCRIBE') ? 'graph' : 'solutions';
-  // Syntax sparqljs doesn't read (sparq may): read past the prologue by hand.
-  const prologue = /^(?:\s+|#[^\n\r]*|PREFIX\s+(?:[^\s:]*):\s*<[^>\s]*>|BASE\s*<[^>\s]*>)/i;
-  let rest = sparql;
-  for (let m = prologue.exec(rest); m && m[0].length; m = prologue.exec(rest)) rest = rest.slice(m[0].length);
-  return /^(CONSTRUCT|DESCRIBE)\b/i.test(rest) ? 'graph' : 'solutions';
+  let at = 0;
+  const eat = (re: RegExp) => {
+    re.lastIndex = at;
+    const m = re.exec(sparql);
+    if (m) at = re.lastIndex;
+    return !!m;
+  };
+  const gap = /(?:\s|#[^\n\r]*)*/y;
+  const iri = /<[^>\s]*>/y;
+  for (;;) {
+    eat(gap);
+    const start = at;
+    const ok = eat(/PREFIX(?![A-Za-z])/iy) ? eat(gap) && eat(/[^\s:#<]*:/y) && eat(gap) && eat(iri) : eat(/BASE(?![A-Za-z])/iy) ? eat(gap) && eat(iri) : false;
+    if (!ok) {
+      at = start;
+      break;
+    }
+  }
+  return eat(/(?:CONSTRUCT|DESCRIBE)\b/iy) ? 'graph' : 'solutions';
 }
 
 /**

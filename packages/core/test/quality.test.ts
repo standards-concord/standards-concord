@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DataFactory } from 'n3';
 import { NS, OntologyGraph, XSD, applyChangeOps, fairCheck, lint, owlReasoner, runCompetencyQuestions, structuralReasoner, validate } from '../src/index.js';
 import { directInferred } from '../src/reasoner.js';
+import { queryForm } from '../src/cq.js';
 import { X, baseOntology, fixtureText, loadFixture } from './helpers.js';
 
 const { namedNode, literal } = DataFactory;
@@ -459,6 +460,21 @@ describe('competency questions', () => {
     const [r] = await runCompetencyQuestions(await loadFixture(), [{ question: 'c', sparql: 'PREFIX q: # note\n <http://q/>\nCONSTRUCT { ?c a owl:Class } WHERE { ?c a owl:Class }' }]);
     expect(r.error).toBeUndefined();
     expect(r.rows.length).toBeGreaterThan(0);
+  });
+
+  it('answers a deeply nested query with the engine’s error at once', async () => {
+    // Used to go wrong: the query form was read with a full sparqljs parse first, which took minutes on this 40 KB query
+    // (on the server's main thread, from an endpoint anyone may call).
+    const started = Date.now();
+    const [r] = await runCompetencyQuestions(await loadFixture(), [{ question: 'n', sparql: `SELECT * WHERE ${'{'.repeat(20_000)}${'}'.repeat(20_000)}` }]);
+    expect(r.ok).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('reads the query form past comments anywhere in the prologue, even in a query only sparq reads', () => {
+    expect(queryForm('PREFIX q: # note\n <http://q/>\nBASE # b\n<http://b/>\n# c\nconstruct { ?s ?p ?o } WHERE { ?s undeclared:p ?o }')).toBe('graph');
+    expect(queryForm('PREFIX con: <http://x/>\nSELECT ?s WHERE { ?s con:struct ?o }')).toBe('solutions');
+    expect(queryForm('# CONSTRUCT\nASK {}')).toBe('solutions');
   });
 
   it('names a SPARQL function sparq does not have in the question’s error', async () => {
