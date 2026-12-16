@@ -122,7 +122,12 @@ const project = async (req: Request) => await mustFindProject(String(req.params.
 /** Change request detail plus the use cases it addresses that the viewer may see. */
 const crOut = async (c: import('@concord/shared').ChangeRequest, req: Request) => ({ ...await useCases.crForViewer(await crs.detail(c), req.user), useCases: await useCasesForCR(c, req.user) });
 /** Release detail plus the use cases it closes and its requirements document. */
-const relOut = async (req: Request, r: import('@concord/shared').Release) => ({ ...await releases.releaseDetail(r, req.user), ...await releaseTrace(r, req.user) });
+const relOut = async (req: Request, r: import('@concord/shared').Release) => {
+  const detail = await releases.releaseDetail(r, req.user);
+  // The preview can include later merges. The existing requirements document
+  // still belongs to the stored version until the draft is rewritten or published.
+  return { ...detail, ...await releaseTrace({ ...r, changeRequestIds: detail.changeRequestIds }, req.user) };
+};
 /** GET routes anyone may call without signing in. */
 const PUBLIC_READS = [
   /^\/ontologies$/,
@@ -491,6 +496,14 @@ export function apiRouter(): Router {
     });
   };
   r.patch('/use-cases/:id', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.updateUseCase(u, user, req.body ?? {}))));
+  // The answer a question's SPARQL test should give ({expected: null} removes it), and running a test now.
+  r.put('/use-cases/:id/competency-questions/:cqId/expected', async (req, res) => {
+    // Removing takes an explicit null: a body without `expected` (say, the answer sent unwrapped) is a mistake, not a removal.
+    if (!req.body || typeof req.body !== 'object' || !Object.hasOwn(req.body, 'expected')) throw new HttpError(400, 'Send {"expected": …}, or {"expected": null} to remove it');
+    res.json(await consentChange(req, (u, user) => useCases.setExpectedAnswer(u, user, String(req.params.cqId), req.body.expected)));
+  });
+  r.post('/use-cases/:id/competency-questions/:cqId/run', async (req, res) =>
+    res.json(await useCases.runQuestion(String(req.params.id), requireUser(req), String(req.params.cqId))));
   r.post('/use-cases/:id/visibility', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.setVisibility(u, user, req.body?.visibility))));
   r.post('/use-cases/:id/withdraw', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.withdrawUseCase(u, user))));
   r.post('/use-cases/:id/submit', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.submitUseCase(u, user))));
@@ -863,11 +876,17 @@ export function apiRouter(): Router {
   r.post('/change-requests/:id/revise', async (req, res) => res.json(await crOut(await crs.revise(await cr(req), requireUser(req), str(req.body?.instruction, 'instruction', 4000)), req)));
   r.post('/change-requests/:id/retriage', async (req, res) => {
     const user = requireUser(req);
-    res.json(await crOut(await withTriageBudget(user, async () => crs.advance(await crs.triage(await cr(req)))), req));
+    const request = await cr(req);
+    if (request.status === 'merged' || request.status === 'released')
+      throw new HttpError(409, 'This request was already merged. Its original checks are kept with the change.');
+    res.json(await crOut(await withTriageBudget(user, async () => crs.advance(await crs.triage(request))), req));
   });
 
   /* ------------------------------ releases --------------------------- */
-  r.get('/ontologies/:id/releases', async (req, res) => res.json((await Promise.all((await releases.listReleases((await project(req)).id)).map(async (r) => await releases.releaseForViewer(r, req.user))))));
+  r.get('/ontologies/:id/releases', async (req, res) => {
+    const list = await releases.listReleases((await project(req)).id);
+    res.json(await Promise.all(list.map((r) => releases.releaseListItem(r, req.user))));
+  });
   r.post('/ontologies/:id/releases', async (req, res) => {
     res.status(201).json(await relOut(req, await releases.draftRelease(await project(req), requireUser(req), optStr(req.body?.notes))));
   });
@@ -878,7 +897,7 @@ export function apiRouter(): Router {
     res.json(await relOut(req, await releases.voteOnRelease(await releases.getRelease(String(req.params.id)), requireUser(req), choice, optStr(req.body?.comment))));
   });
   r.post('/releases/:id/publish', async (req, res) => {
-    res.json(await relOut(req, await releases.publishRelease(await releases.getRelease(String(req.params.id)), requireUser(req))));
+    res.json(await relOut(req, await releases.publishRelease(await releases.getRelease(String(req.params.id)), requireUser(req), optStr(req.body?.expectedVersion))));
   });
 
   /* -------------------------- federations (Advanced) ------------------- */

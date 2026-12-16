@@ -20,6 +20,7 @@ import type {
   User,
 } from '@concord/shared';
 import { USE_CASE_STATUS_INFO, useCaseLabel } from '@concord/shared';
+import { parseExpected, queryShape, runCompetencyQuestions, withPrefixes, type CompetencyQuestionResult, type CqExpected } from '@concord/core';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { detached, get, HttpError, inTransaction, list, mustGet, put, transaction } from '../db.js';
@@ -158,6 +159,12 @@ export function withConsentLock<T>(ontologyId: string, fn: () => Promise<T> | T)
 export const onNoLongerPublic = (fn: (u: UseCase) => void | Promise<void>) => void noLongerPublic.push(fn);
 /** Public, and fit to derive public material from: not withdrawn, archived, or a draft its author hasn't submitted. */
 const isPublic = (u: Pick<UseCase, 'visibility' | 'withdrawnAt' | 'status'>) => u.visibility === 'public' && !u.withdrawnAt && u.status !== 'archived' && u.status !== 'draft';
+
+/**
+ * Ready for a change request to be drafted from it without anyone asking (governance.automation.autoDraftChanges):
+ * public, in triage or accepted, and nothing drafted from it yet.
+ */
+export const readyToDraft = (u: UseCase) => isPublic(u) && (u.status === 'triage' || u.status === 'accepted') && !u.changeRequestIds?.length;
 
 /* ------------------------------------------------------------------------ */
 /* Consent at read time: records derived from use cases                      */
@@ -407,6 +414,13 @@ async function saveUseCase(u: UseCase) { return transaction(async () => {
   if (formerName && formerName !== u.sections.name?.trim() && !u.formerTitles?.includes(formerName)) u.formerTitles = [...(u.formerTitles ?? []), formerName];
   u.completeness = completeness(u);
   u.updatedAt = clock.iso();
+  // Just became public and ready, in an ontology that drafts changes from new use cases: it waits to be drafted from
+  // (services/autoDraft.ts). Only the moment it becomes ready counts, so turning the setting on doesn't draft from
+  // every use case already there, and editing one that is waiting doesn't move it to the back.
+  if (!u.autoDraft && readyToDraft(u) && !(before && readyToDraft(before)) && (await get<OntologyProject>('ontologies', u.ontologyId))?.governance?.automation?.autoDraftChanges)
+    u.autoDraft = { queuedAt: clock.iso() };
+  // No longer ready (made group-only, withdrawn, drafted from): if it becomes ready again, it queues afresh.
+  else if (u.autoDraft && !readyToDraft(u)) delete u.autoDraft;
   await put('useCases', u, u.ontologyId);
   // The pod copy is network work: it runs outside this transaction, after it.
   if (u.visibility === 'private') void detached(() => mirrorToPod(u));
@@ -545,7 +559,7 @@ export async function updateUseCase(
   const editor = await canTriage(u.ontologyId, actor);
   if (!isAuthor(u, actor) && !editor) throw new HttpError(403, 'Only the author or an editor can change this use case');
   if (patch.sections) u.sections = { ...u.sections, ...patch.sections };
-  if (patch.competencyQuestions) u.competencyQuestions = patch.competencyQuestions.map((q) => ({ ...q, id: q.id || newId('cq'), status: q.status ?? 'draft' }));
+  if (patch.competencyQuestions) u.competencyQuestions = patch.competencyQuestions.map((q) => withExpected({ ...q, id: q.id || newId('cq'), status: q.status ?? 'draft' }, q.expected));
   if (patch.terms) u.terms = patch.terms;
   if (patch.links) u.links = patch.links;
   if (patch.visibility && patch.visibility !== u.visibility) await setVisibility(u, actor, patch.visibility, false);
@@ -558,6 +572,50 @@ export async function updateUseCase(
   }
   return await saveUseCase(u);
 }); }
+
+/** A question with its expected answer read from untrusted input (none when the input has none). */
+function withExpected<Q extends { expected?: CqExpected }>(q: Q, input: unknown): Q {
+  let expected: CqExpected | undefined;
+  try {
+    expected = parseExpected(input);
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+  const { expected: _old, ...rest } = q;
+  return (expected ? { ...rest, expected } : rest) as Q;
+}
+
+/**
+ * Sets (or with null, removes) the answer a competency question's SPARQL test should give. Its author or
+ * an editor may, as for any edit to the use case. From then on the question passes only on that answer.
+ */
+export async function setExpectedAnswer(ref: UseCase | string, actor: User, questionId: string, expected: unknown) { return transaction(async () => {
+  const u = typeof ref === 'string' ? await getUseCase(ref) : ref;
+  if (!await canSee(u, actor)) throw new HttpError(404, `useCase ${u.id} not found`);
+  if (!isAuthor(u, actor) && !await canTriage(u.ontologyId, actor)) throw new HttpError(403, 'Only the author or an editor can set the expected answer');
+  const i = u.competencyQuestions.findIndex((q) => q.id === questionId);
+  if (i < 0) throw new HttpError(404, `No competency question ${questionId} in this use case`);
+  u.competencyQuestions[i] = withExpected(u.competencyQuestions[i], expected);
+  return await saveUseCase(u);
+}); }
+
+/**
+ * Runs one question's SPARQL test against the working draft now, with its saved expected answer. The
+ * SPARQL is working material, so only the author and working group members may run it, as only they
+ * receive it (present).
+ */
+export async function runQuestion(id: string, actor: User, questionId: string): Promise<CompetencyQuestionResult & { variables: string[] }> {
+  const u = await getUseCaseFor(id, actor);
+  if (!isAuthor(u, actor) && !await isGroupMember(u.ontologyId, actor)) throw new HttpError(403, 'Only the working group can run competency question tests');
+  const q = u.competencyQuestions.find((x) => x.id === questionId);
+  if (!q) throw new HttpError(404, `No competency question ${questionId} in this use case`);
+  if (!q.sparql) throw new HttpError(409, 'This question has no SPARQL test yet');
+  const graph = await ontologyStore.working(await getProject(u.ontologyId));
+  const [result] = await runCompetencyQuestions(graph, [{ id: q.id, question: q.question, sparql: q.sparql, exampleData: q.exampleData, expected: q.expected, source: u.id }]);
+  // The columns to fill in an expected answer: what the query projects, or else what came back.
+  const projected = queryShape(withPrefixes(q.sparql, graph.prefixes))?.variables ?? [];
+  return { ...result, variables: projected.length ? projected : [...new Set(result.rows.flatMap((r) => Object.keys(r)))] };
+}
 
 /** Who can see it. Only the author decides. An anonymised version is public, or withdrawn. */
 export async function setVisibility(u: UseCase, actor: User, visibility: UseCaseVisibility, save = true) { return transaction(async () => {
@@ -1280,7 +1338,12 @@ async function completeInterview(session: InterviewSession, u: UseCase, user: Us
 /* Synthesis: use cases -> proposed change request                          */
 /* ------------------------------------------------------------------------ */
 
-export async function synthesise(project: OntologyProject, actor: User, useCaseIds?: string[]) {
+/**
+ * Drafts one change request from use cases: the ones given, or every public one in triage or accepted. `automatic`
+ * is for drafting nobody asked for (services/autoDraft.ts): it says so in the request, and leaves use cases in triage
+ * for a steward to triage, instead of marking them accepted.
+ */
+export async function synthesise(project: OntologyProject, actor: User, useCaseIds?: string[], opts: { automatic?: boolean } = {}) {
   const picked = (useCaseIds?.length ? (await Promise.all(useCaseIds.map((id) => getUseCaseFor(id, actor)))) : (await allUseCases(project.id)).filter((u) => ['triage', 'accepted'].includes(u.status) && isPublic(u))).filter(
     (u) => u.ontologyId === project.id,
   );
@@ -1303,6 +1366,9 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
     ],
     fallback: () => heuristicSynthesis(graph.view().classes.map((c) => c.label?.toLowerCase() ?? ''), ucs),
   });
+  // Drafting nobody asked for, and nobody is watching: if the model failed or its spending limit is reached, the offline
+  // stand-in's guess is not stored (it would use the use cases up). They stay waiting for the model to be back.
+  if (opts.automatic && simulated && llm.provider === 'anthropic') throw new ModelUnavailableError();
   // From the consent check to the change request being stored, no use case can be withdrawn (it waits).
   return withConsentLock(project.id, async () => {
     // The model can take a while: if a use case was withdrawn or made non-public meanwhile, nothing is drafted from it.
@@ -1315,7 +1381,7 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
     const sources = ucs.map((u) => `${config.publicUrl}/o/${encodeURIComponent(project.slug)}/use-cases/${encodeURIComponent(u.id)}`);
     const cr = await createChangeRequest(project, actor, {
       title: value.title,
-      description: `${value.summary}\n\n**Rationale.** ${value.rationale}\n\nFrom use cases: ${ucs.map((u) => u.sections.name ?? u.id).join('; ')}${value.conflicts.length ? `\n\n**Terminology conflicts.**\n${value.conflicts.map((c) => `- ${c}`).join('\n')}` : ''}`,
+      description: `${opts.automatic ? `${AUTO_DRAFT_NOTE}\n\n` : ''}${value.summary}\n\n**Rationale.** ${value.rationale}\n\nFrom use cases: ${ucs.map((u) => u.sections.name ?? u.id).join('; ')}${value.conflicts.length ? `\n\n**Terminology conflicts.**\n${value.conflicts.map((c) => `- ${c}`).join('\n')}` : ''}`,
       kind: 'feature',
       origin: { type: 'synthesis', useCaseIds: ucs.map((u) => u.id) },
       ops: proposalToOps(graph, value.terms, sources).ops,
@@ -1324,8 +1390,15 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
       aiDrafting: drafted('synthesise', simulated, SYNTHESISER),
       // Checked once more in the transaction that stores the request: if the consent lease ran out (a stalled
       // instance) and a use case was withdrawn meanwhile, nothing is stored.
-      atSave: async () => {
+      atSave: async (stored) => {
         if (await changed()) throw new HttpError(409, CHANGED);
+        // Nobody watches an automatic draft: the use cases are marked as drafted from in the same transaction that stores
+        // it, so a run cut off after this point can never draft from them a second time.
+        if (opts.automatic)
+          for (const stale of ucs) {
+            const u = await get<UseCase>('useCases', stale.id);
+            if (u) await put('useCases', { ...u, changeRequestIds: [...new Set([...(u.changeRequestIds ?? []), stored.id])] }, u.ontologyId);
+          }
       },
     });
     // Carry the drafted SPARQL back onto the use cases so the tests keep running on every future change.
@@ -1338,13 +1411,14 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
       linked.push(u.id);
       for (const q of u.competencyQuestions) {
         const t = value.competencyQuestionTests.find((x) => x.question.toLowerCase() === q.question.toLowerCase());
-        if (t) {
+        // A question someone gave an expected answer has a test they checked: a redraft doesn't replace it.
+        if (t && !q.expected) {
           q.sparql = t.sparql;
           q.exampleData = t.exampleData;
         }
       }
       u.changeRequestIds = [...new Set([...(u.changeRequestIds ?? []), cr.id])];
-      if (['triage', 'accepted', 'draft'].includes(u.status)) u.status = 'accepted';
+      if (['triage', 'accepted', 'draft'].includes(u.status) && !(opts.automatic && u.status === 'triage')) u.status = 'accepted';
       await saveUseCase(u);
       await syncUseCase(u, [cr]);
     }
@@ -1353,6 +1427,16 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
     return cr;
   });
 }
+
+/** The model couldn't draft (it failed, or its spending limit is reached), so an automatic draft stores nothing. */
+export class ModelUnavailableError extends Error {
+  constructor() {
+    super('The AI model is unavailable or its spending limit is reached, so nothing was drafted');
+  }
+}
+
+/** The first line of a change request drafted without being asked. */
+export const AUTO_DRAFT_NOTE = '_Drafted automatically from new use cases, because this ontology’s governance policy asks for it._';
 
 /** Offline synthesis: each candidate class term not yet in the ontology becomes a new class. */
 function heuristicSynthesis(existingLabels: string[], ucs: UseCase[]): Proposal {

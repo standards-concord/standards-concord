@@ -53,6 +53,73 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.59.0',
+    date: '2026-12-17',
+    title: 'Check competency questions against expected answers',
+    changes: [{
+      id: 'cq-expected-answers',
+      type: 'feat',
+      title: 'Check competency questions against expected answers',
+      detail: "A competency question's test used to pass whenever it returned any answer. Its author or an editor can now say what it should return: yes or no for an ASK query, or rows for a SELECT query, either exactly these rows or at least these. The question then passes only when the answer matches, and the use case page and the ontology's health show the rows that were missing or not expected. Questions without an expected answer work as before. Agents can do the same over MCP.",
+      roles: ['steward', 'contributor', 'agent'],
+      to: '{o}/use-cases',
+      ask: 'Did setting an expected answer catch a question that looked answered but was wrong?',
+    }],
+  },
+  {
+    version: '0.58.1',
+    date: '2026-12-16',
+    title: 'Release numbers match the changes published',
+    changes: [{
+      id: 'release-version-accuracy',
+      type: 'fix',
+      title: 'Release numbers match the changes published',
+      detail: 'Releases count changes merged after drafting. By default, merges wait during a release vote. Owners can turn this off on the Governance page. If another change merges, the release needs a fresh decision. Downloads use the same version address as the release page, first releases no longer point to an unpublished draft, and failed checks clear the old change level.',
+      roles: ['steward', 'contributor', 'member'],
+      to: '{o}/releases',
+    }],
+  },
+  {
+    version: '0.58.0',
+    date: '2026-12-16',
+    title: 'Draft changes from new use cases without being asked',
+    changes: [{
+      id: 'auto-draft-changes',
+      type: 'feat',
+      title: 'Draft changes from new use cases without being asked',
+      detail: "An ontology's governance policy can now have Concord draft a change request on its own when use cases from interviews, calls, agents or forms become public and ready. It waits until new ones stop arriving so they are drafted together, tries at most three times a day, and never drafts from the same use case twice. As with any change drafted from use cases, nothing is published until an editor, steward or owner approves it. It is off unless an owner turns it on.",
+      roles: ['steward'],
+      to: '{o}/governance',
+      ask: 'Would you turn on automatic drafting for a standard you look after? What would make you trust it?',
+    }],
+  },
+  {
+    version: '0.57.0',
+    date: '2026-12-16',
+    title: 'A W3C Working Group governance template',
+    changes: [{
+      id: 'w3c-process-template',
+      type: 'feat',
+      title: 'A W3C Working Group governance template',
+      detail: "A new template follows the W3C Process, using the Dataset Exchange Working Group as its example. Roles are named Chair, Editor, Participant, AC representative and Team Contact. New terms are accepted if nobody objects during a Call for Consensus, breaking changes also need the Chair's sign-off, an objection leads to a vote called by the Chair, and versions with new or changed terms go to a 28-day ballot of AC representatives. Templates are examples. Start from one and change any rule.",
+      roles: ['steward'],
+      to: '{o}/governance',
+    }],
+  },
+  {
+    version: '0.56.0',
+    date: '2026-12-16',
+    title: 'New to Concord? Start with the walkthrough',
+    changes: [{
+      id: 'newcomer-walkthrough-prompt',
+      type: 'feat',
+      title: 'New to Concord? Start with the walkthrough',
+      detail: 'The first time you open Concord’s home page in a browser, a pop-up offers the walkthrough videos. If you’ve used Concord before, close it and it won’t ask again.',
+      roles: [],
+      to: '/welcome',
+    }],
+  },
+  {
     version: '0.55.0',
     date: '2026-12-10',
     title: 'A plain, unbranded Concord',

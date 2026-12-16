@@ -1,4 +1,4 @@
-import { OntologyGraph, validate, type OntologyGraph as Graph } from '@concord/core';
+import { OntologyGraph, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
 import type { ValidationReport } from '@concord/core/types';
 import { fairContext } from './fairResolution.js';
 import type {
@@ -14,13 +14,14 @@ import type {
   UseCase,
   User,
 } from '@concord/shared';
-import { roleWord } from '@concord/shared';
+import { ROLE_INFO, roleWord } from '@concord/shared';
 import { clock } from '../clock.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
-import { template } from './governance.js';
+import { GOVERNANCE_TEMPLATES, template } from './governance.js';
 import { ontologyStore } from './ontologyStore.js';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { getUser, logActivity } from './users.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { filterAsync } from '../asyncList.js';
@@ -106,6 +107,7 @@ export async function createProject(
     // Made under the approval rules: nothing it publishes predates them.
     publishedWithApproval: true,
     currentVersion: '0.0.0',
+    seedVersionIRI: input.seedTurtle ? graph.metadata().versionIRI : undefined,
     ownerIds: [owner.id],
     governance: template(input.governanceTemplate),
     createdAt: now,
@@ -147,7 +149,15 @@ export const RETIRED_TEMPLATE_WORDING = {
 
 export async function retireTemplateWording(): Promise<number> {
   const current = template('odi-stewarded');
-  const reworded = (g: GovernancePolicy): Pick<GovernancePolicy, 'name' | 'description'> | undefined => {
+  const oldGroupName = 'Working group (W3C style)';
+  const w3c = GOVERNANCE_TEMPLATES['w3c-process'];
+  const oldWording = "Follows the W3C Process. Editors make editorial fixes. New terms are accepted if nobody objects during a Call for Consensus. Breaking changes also need the Chair's sign-off. If someone objects, the Chair can call a vote. Versions with new or changed terms go to a 28-day Advisory Committee ballot before they are published.";
+  const reworded = (g: GovernancePolicy): Partial<Pick<GovernancePolicy, 'name' | 'description'>> | undefined => {
+    // The W3C template's description now says it is one example among several.
+    if ((g.templateId === 'w3c-process' || g.templateId === 'custom') && g.description === oldWording) return { description: w3c.description };
+    if ((g.templateId === 'working-group' || g.templateId === 'custom') && g.name.startsWith(oldGroupName)) {
+      return { name: GOVERNANCE_TEMPLATES['working-group'].name + g.name.slice(oldGroupName.length), description: g.description };
+    }
     if (g.templateId !== 'odi-stewarded' && g.templateId !== 'custom') return undefined;
     const name = g.name.startsWith(RETIRED_TEMPLATE_WORDING.name) ? current.name + g.name.slice(RETIRED_TEMPLATE_WORDING.name.length) : g.name;
     const description = g.description === RETIRED_TEMPLATE_WORDING.description ? current.description : g.description;
@@ -198,6 +208,21 @@ export async function transferOwnership(ontologyId: string, user: User, toUserId
 }); }
 
 export async function setGovernance(p: OntologyProject, policy: GovernancePolicy, actor: User) { return transaction(async () => {
+  const labels: GovernancePolicy['roleLabels'] = {};
+  for (const role of Object.keys(ROLE_INFO) as Role[]) {
+    const value = policy.roleLabels?.[role];
+    const label = typeof value === 'string' ? value.trim() : '';
+    if (label && label.length <= 40) labels[role] = label;
+  }
+  if (Object.keys(labels).length) policy.roleLabels = labels;
+  else delete policy.roleLabels;
+  // Customised policies can keep a template's sources, but cannot supply their own links.
+  if (!Object.values(GOVERNANCE_TEMPLATES).some((t) => t.basedOn && isDeepStrictEqual(t.basedOn, policy.basedOn))) delete policy.basedOn;
+  // When drafting from new use cases was last turned on: only use cases that became ready since then are drafted from,
+  // so turning it off and on again doesn't draft from the ones that waited meanwhile (services/autoDraft.ts).
+  const wasOn = !!p.governance?.automation?.autoDraftChanges;
+  if (policy.automation?.autoDraftChanges) policy.automation.autoDraftChangesSince = wasOn ? p.governance.automation.autoDraftChangesSince : clock.iso();
+  else if (policy.automation) delete policy.automation.autoDraftChangesSince;
   p.governance = policy;
   await updateProject(p);
   await logActivity({ ontologyId: p.id, actorId: actor.id, type: 'governance.updated', message: `changed the governance policy to “${policy.name}”`, link: `/o/${p.id}/governance` });
@@ -223,10 +248,10 @@ export async function competencyTests(ontologyId: string, opts: { published?: bo
     .filter((u) => u.status !== 'archived' && u.status !== 'draft' && u.visibility === 'public' && !u.withdrawnAt)
     .flatMap((u) => (opts.published ? u.demoSeed?.competencyQuestions ?? u.competencyQuestions : u.competencyQuestions).map((q) => ({ q, source: u.id })))
     .filter(({ q }) => q.sparql)
-    .map(({ q, source }) => ({ id: q.id, question: q.question, sparql: q.sparql!, exampleData: q.exampleData, exampleAnswer: q.exampleAnswer, source }));
+    .map(({ q, source }) => ({ id: q.id, question: q.question, sparql: q.sparql!, exampleData: q.exampleData, exampleAnswer: q.exampleAnswer, ...(q.expected ? { expected: q.expected } : {}), source }));
 }
 
-export async function validateGraph(key: string, graph: Graph, cqs: { question: string; sparql: string; exampleData?: string; source?: string }[], ontologyId: string) {
+export async function validateGraph(key: string, graph: Graph, cqs: CompetencyQuestion[], ontologyId: string) {
   const fair = await fairContext(graph.ontologyIRI, ontologyId);
   key += fair.unreleased ? ':unreleased' : ':published';
   const r = fair.resolution;

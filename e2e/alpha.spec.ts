@@ -1,4 +1,4 @@
-import { test, expect, expectNoCrash, settle, demoOntology } from './fixtures';
+import { test, expect, expectNoCrash, settle, demoOntology, NEWCOMER_KEY } from './fixtures';
 
 /**
  * The alpha walkthrough at /alpha, step by step, the way a tester goes through it:
@@ -10,12 +10,13 @@ const ROLE_GROUPS = ['Ontology steward', 'Domain expert / contributor', 'Voting 
 
 test.beforeEach(async ({ page }) => {
   // The walkthrough keeps its progress in localStorage; start each test from the beginning.
-  await page.addInitScript(() => {
+  // Keep the note that this browser has seen the "New to Concord?" pop-up (newcomer.spec.ts tests it), or it covers the page.
+  await page.addInitScript((keep) => {
     if (!sessionStorage.getItem('e2e-init')) {
-      localStorage.clear();
+      for (const key of Object.keys(localStorage)) if (key !== keep) localStorage.removeItem(key);
       sessionStorage.setItem('e2e-init', '1');
     }
-  });
+  }, NEWCOMER_KEY);
 });
 
 test('a tester can go through the whole walkthrough', async ({ page, request }) => {

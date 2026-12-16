@@ -8,6 +8,8 @@ import type {
   ChangeOp,
   CodeListOp,
   ConceptAnnotations,
+  CqCheck,
+  CqExpected,
   FederationCheck,
   FederationImpact,
   FederationPin,
@@ -26,6 +28,8 @@ export type {
   ChangeOp,
   CodeListOp,
   ConceptAnnotations,
+  CqCheck,
+  CqExpected,
   FederationCheck,
   FederationImpact,
   FederationPin,
@@ -141,6 +145,14 @@ export const ROLE_INFO: Record<Role, { label: string; description: string }> = {
  */
 export const roleWord = (role: Role): string => (role === 'odi' ? 'oversight' : role);
 
+/** Keep a policy's spelling in sentences that normally use the role's short name. */
+export const policyRoleWord = (policy: Pick<GovernancePolicy, 'roleLabels'>, role: Role): string =>
+  policy.roleLabels?.[role] ?? roleWord(role);
+
+/** A role's display name under a policy: the policy's own label if it has one, else ROLE_INFO's. */
+export const policyRoleLabel = (policy: Pick<GovernancePolicy, 'roleLabels'> | undefined, role: Role): string =>
+  policy?.roleLabels?.[role] ?? ROLE_INFO[role]?.label ?? role;
+
 export interface Membership {
   ontologyId: string;
   userId: string;
@@ -165,6 +177,8 @@ export interface ApprovalRule {
     threshold: number;
     /** voting window in days */
     durationDays: number;
+    /** With lazy consensus: hold the vote only if someone objects or votes no, at major level too. */
+    onlyIfOpposed?: boolean;
   };
   /** Minimum days a request stays open for comment before it can be approved. */
   reviewPeriodDays: number;
@@ -178,6 +192,10 @@ export interface ApprovalRule {
 
 export interface GovernancePolicy {
   templateId: GovernanceTemplateId | 'custom';
+  /** Names this policy gives to roles (e.g. steward shown as "Chair"). Missing roles keep their usual name. */
+  roleLabels?: Partial<Record<Role, string>>;
+  /** Where the policy comes from: links shown under its description. Only built-in templates set this. */
+  basedOn?: { label: string; url: string }[];
   name: string;
   description: string;
   changes: Record<ChangeLevel, ApprovalRule>;
@@ -193,6 +211,8 @@ export interface GovernancePolicy {
     autoTriage: boolean;
     /** Automatically draft a release when approved changes accumulate. */
     autoDraftRelease: boolean;
+    /** Hold merges until a voting release is published or rejected. Missing means on. */
+    holdMergesDuringReleaseVote?: boolean;
     /** Nudge reviewers/voters when actions are pending. */
     reminders: boolean;
     /**
@@ -200,6 +220,14 @@ export interface GovernancePolicy {
      * against a proposed change, Concord approves or votes yes for them. Missing means on.
      */
     appAutopilot?: boolean;
+    /**
+     * Draft a change request, without being asked, when use cases become public and ready (in triage or accepted):
+     * from an interview, a call, an agent or a form. Batched, a few a day at most, and each one waits for an editor,
+     * steward or owner to approve what it publishes, like any change drafted from use cases. Missing means off.
+     */
+    autoDraftChanges?: boolean;
+    /** When autoDraftChanges was last turned on (set by the server): use cases queued before then are not drafted from. */
+    autoDraftChangesSince?: string;
   };
   /** Changes failing validation (inconsistent ontology, lint errors) can never be approved. */
   requireValidation: boolean;
@@ -209,6 +237,7 @@ export type GovernanceTemplateId =
   | 'steward-led'
   | 'lazy-consensus'
   | 'working-group'
+  | 'w3c-process'
   | 'membership-vote'
   | 'odi-stewarded';
 
@@ -228,6 +257,8 @@ export interface OntologyProject {
   ontologyIRI: string;
   stage: LifecycleStage;
   currentVersion: string; // latest released version, '0.0.0' if never released
+  /** Upstream version declared by the original Turtle seed, if supplied. */
+  seedVersionIRI?: string;
   ownerIds: string[];
   governance: GovernancePolicy;
   github?: { repo: string; branch: string; path: string };
@@ -457,6 +488,13 @@ export interface CompetencyQuestion {
   sparql?: string;
   /** Example instance data (Turtle) used to test the CQ. */
   exampleData?: string;
+  /**
+   * The answer the SPARQL test should give. With one, the question passes only when the answer matches;
+   * without one, any answer (a row, or yes) passes. Working material, like the SPARQL: a use case is sent
+   * with it only to its author and group members (validation reports of public use cases carry it, as they
+   * carry the SPARQL).
+   */
+  expected?: CqExpected;
   status: 'draft' | 'answerable' | 'unanswerable' | 'untested';
   /** Terms the question needs. */
   terms?: string[];
@@ -585,6 +623,11 @@ export interface UseCase {
   podUrl?: string;
   /** Titles it had before, still kept out of anything published. */
   formerTitles?: string[];
+  /**
+   * Set when it became public and ready while its ontology drafts changes automatically
+   * (governance.automation.autoDraftChanges): it waits here to be drafted from (services/autoDraft.ts).
+   */
+  autoDraft?: { queuedAt: string; attempts?: number; claimedAt?: string; givenBack?: number; alone?: boolean };
   createdAt: string;
   updatedAt: string;
 }
@@ -1204,7 +1247,7 @@ export interface ChangeRequest {
     /** Effective sign-offs recorded at merge time, with names kept for people who later leave. Absent on older requests. */
     approvers?: { userId: string; name?: string; autopilot?: true }[];
   };
-  /** Whose action approved it for an automatic merge that is waiting for their triage budget; the merge is charged to them. */
+  /** Who pays for a deferred automatic merge after a release vote or when their triage budget resets. */
   autoMergeBy?: string;
   /** Bumped on every write; a merge only lands if the revision it checked is still current. */
   rev?: number;
@@ -1393,6 +1436,8 @@ export interface ForkSyncResult {
 }
 
 export interface ChangeRequestDetail extends ChangeRequest {
+  /** Why a release vote is holding an approved request, evaluated when read. */
+  mergeHold?: string;
   /** The use cases it addresses that the viewer can see. */
   useCases?: UseCaseRef[];
   reviews: Review[];
@@ -1430,6 +1475,13 @@ export interface Release {
   aiUse?: ReleaseAiUse;
 }
 
+export interface ReleaseListItem extends Release {
+  /** An open release that can no longer be published as shown. */
+  redraftReason?: string;
+  /** Live outcome while voting, including a passed ballot awaiting publication. */
+  governance?: Pick<GovernanceEvaluation, 'outcome'>;
+}
+
 /**
  * Where a release's `governance` comes from:
  * - `live`: it's still open, evaluated against today's policy and members;
@@ -1439,7 +1491,7 @@ export interface Release {
  */
 export type ReleaseApprovalSource = 'live' | 'recorded' | 'bootstrap' | 'current-policy';
 
-export interface ReleaseDetail extends Release {
+export interface ReleaseDetail extends ReleaseListItem {
   /** Use cases this release closes (visible to the viewer). */
   useCases?: UseCaseRef[];
   /** The release's use cases and requirements document, if one was generated. */
@@ -1449,6 +1501,9 @@ export interface ReleaseDetail extends Release {
   approvalSource: ReleaseApprovalSource;
   changeRequests: Pick<ChangeRequest, 'id' | 'number' | 'title' | 'classification'>[];
 }
+
+export const releaseVoteHoldMessage = (version: string) =>
+  `This ontology’s policy holds merges during a release vote. Merges resume when release ${version} is published or rejected.`;
 
 /* ------------------------------------------------------------------------ */
 /* Use cases and requirements documents (published with each release)       */
@@ -1938,6 +1993,8 @@ export interface SessionInfo {
  *  GET  /api/ontologies/:id/public-use-cases         -> PublicUseCase[]  (no sign-in needed)
  *  GET  /api/use-cases/:id                           -> UseCaseDetail  (404 for private use cases of others)
  *  PATCH /api/use-cases/:id {sections?, competencyQuestions?, status?} -> UseCaseDetail
+ *  PUT  /api/use-cases/:id/competency-questions/:cqId/expected {expected: CqExpected | null} -> UseCaseDetail  (author or editor)
+ *  POST /api/use-cases/:id/competency-questions/:cqId/run -> CompetencyQuestionResult & {variables}  (author or group member; runs the test on the working draft)
  *  POST /api/use-cases/:id/visibility {visibility}   -> UseCaseDetail  (author only)
  *  POST /api/use-cases/:id/withdraw                  -> UseCaseDetail  (author only; hides it from everyone else, including an anonymised version)
  *  POST /api/use-cases/:id/submit                    -> UseCaseDetail  (draft -> triage)
@@ -1991,7 +2048,7 @@ export interface SessionInfo {
  *  POST /api/ontologies/:id/releases {notes?}        -> ReleaseDetail (draft from merged CRs; level = max of CRs)
  *  GET  /api/releases/:id                            -> ReleaseDetail
  *  POST /api/releases/:id/votes {choice, comment?}   -> ReleaseDetail
- *  POST /api/releases/:id/publish                    -> ReleaseDetail (commits, tags, pushes to GitHub if configured)
+ *  POST /api/releases/:id/publish {expectedVersion?}  -> ReleaseDetail (commits, tags, pushes to GitHub if configured)
  *
  * Agents
  *  GET  /api/agent-tokens                            -> AgentToken[]

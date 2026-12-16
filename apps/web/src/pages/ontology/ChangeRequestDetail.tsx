@@ -1,11 +1,11 @@
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { aiDrafter, canCastVote, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
+import { aiDrafter, canCastVote, policyRoleLabel, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
 import { ArrowLeft, Check, CircleSlash, ClipboardList, GitMerge, Lightbulb, MessageSquare, Send, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X, Minus, History, Scale, PenLine, ScanSearch, FileDiff, Sparkles } from 'lucide-react';
 import { api, ApiError, type ReviewDecision, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
-import { formatDate, plural, relativeTime, roleLabel, titleCase } from '../../lib/format';
+import { formatDate, plural, relativeTime, titleCase } from '../../lib/format';
 import { makeLabeler } from '../../lib/ontology';
 import { LevelBadge, OriginIcon, RoleChips } from '../../components/badges';
 import { GovernancePanel } from '../../components/GovernancePanel';
@@ -24,6 +24,7 @@ import { Disclosure, Popover } from '../../components/Disclosure';
 import { Avatar, Badge, Button, Card, CardHeader, Dialog, ErrorCard, InlineError, Loading, Textarea, cx } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
+import { MergePolicyNotice } from './MergePolicyNotice';
 import { needsOdiApproval, odiApproved } from '../../lib/asks';
 import { changeOutcome } from '../../lib/changeOutcome';
 
@@ -198,7 +199,7 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
               Comment
             </Button>
           </div>
-          {!approverOk && <p className="text-xs text-muted">Your approval is recorded but only {cr.governance.rule.approverRoles.map(roleLabel).join(', ')} approvals count towards the threshold.</p>}
+          {!approverOk && <p className="text-xs text-muted">Your approval is recorded but only {cr.governance.rule.approverRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} approvals count towards the threshold.</p>}
           {wroteEdits && <p className="text-xs text-muted">You wrote these edits, so instead of requesting changes or objecting, edit them or withdraw the request.</p>}
           {myReview?.stale ? (
             <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-xs">
@@ -222,7 +223,7 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
               Abstain
             </Button>
           </div>
-          {!canVote && <p className="text-xs text-muted">Only {voterRoles.map(roleLabel).join(', ')} can vote on this.</p>}
+          {!canVote && <p className="text-xs text-muted">Only {voterRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} can vote on this.</p>}
           {odiNeeded && !odiDone && myRoles.includes('odi') && (
             <div className="space-y-1.5 border-t border-line pt-3" data-testid="odi-approval">
               <p className="text-xs text-muted">This major change cannot pass the vote until oversight approves it.</p>
@@ -241,8 +242,9 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
           )}
         </>
       )}
+      {cr.mergeHold && <MergePolicyNotice message={cr.mergeHold} />}
       {cr.status === 'approved' && (
-        <Button variant="primary" icon={GitMerge} className="w-full" loading={act.pending} disabled={!hasRole('editor', 'steward', 'owner')} onClick={() => void act.run(() => api.merge(cr.id))}>
+        <Button variant="primary" icon={GitMerge} className="w-full" loading={act.pending} disabled={!!cr.mergeHold || !hasRole('editor', 'steward', 'owner')} onClick={() => void act.run(() => api.merge(cr.id))}>
           Merge into working draft
         </Button>
       )}
@@ -689,7 +691,7 @@ export function ChangeRequestPage() {
           <Card>
             <CardHeader icon={Scale} title="Decision" subtitle={`${ontology.governance.name} · ${plural(cr.reviews.filter((r) => r.decision !== 'comment').length, 'review')}`} />
             <div className="space-y-4 p-5">
-              <GovernancePanel g={cr.governance} userById={userById} outcome={changeOutcome(cr, (uid) => userById(uid)?.name)} actions={<ActionBar cr={cr} onUpdate={state.setData} />} />
+              <GovernancePanel g={cr.governance} roleLabels={ontology.governance.roleLabels} userById={userById} outcome={changeOutcome(cr, (uid) => userById(uid)?.name)} actions={<ActionBar cr={cr} onUpdate={state.setData} />} />
               <PolicyGlance policy={ontology.governance} ontologyId={id} />
             </div>
           </Card>

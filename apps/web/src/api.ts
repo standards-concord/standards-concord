@@ -3,7 +3,9 @@
  * packages/shared/src/index.ts. Every call sends cookies and throws ApiError
  * (with the server's `{error}` message when there is one).
  */
+import type { CompetencyQuestionResult } from '@concord/core/types';
 import type {
+  CqExpected,
   GithubAppStatus,
   Publication,
   ActivityItem,
@@ -49,8 +51,8 @@ import type {
   PublicHoldReview,
   QueryChatRequest,
   QueryChatResponse,
-  Release,
   ReleaseDetail,
+  ReleaseListItem,
   Role,
   Invite,
   InviteInput,
@@ -350,6 +352,10 @@ export const api = {
   useCase: (id: string) => get<UseCaseDetail>(`/api/use-cases/${e(id)}`),
   updateUseCase: (id: string, body: { sections?: UseCaseSections; competencyQuestions?: CompetencyQuestion[]; status?: UseCaseStatus }) =>
     patch<UseCaseDetail>(`/api/use-cases/${e(id)}`, body),
+  setExpectedAnswer: (id: string, questionId: string, expected: CqExpected | null) =>
+    put<UseCaseDetail>(`/api/use-cases/${e(id)}/competency-questions/${e(questionId)}/expected`, { expected }),
+  runCompetencyQuestion: (id: string, questionId: string) =>
+    post<CompetencyQuestionResult & { variables: string[] }>(`/api/use-cases/${e(id)}/competency-questions/${e(questionId)}/run`, {}),
   setUseCaseVisibility: (id: string, visibility: UseCaseVisibility) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/visibility`, { visibility }),
   submitUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/submit`),
   withdrawUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/withdraw`),
@@ -455,11 +461,11 @@ export const api = {
     request<DataValidation>('POST', `/def/${e(slug)}/${e(version)}`, data, { headers: mediaType ? { 'Content-Type': mediaType } : { 'Content-Type': 'text/plain' } }),
   validationReportTurtle: (slug: string, version: string, data: string, mediaType?: string) =>
     request<string>('POST', `/def/${e(slug)}/${e(version)}`, data, { raw: true, headers: { Accept: 'text/turtle', 'Content-Type': mediaType ?? 'text/plain' } }),
-  releases: (id: string) => get<Release[]>(`/api/ontologies/${e(id)}/releases`),
+  releases: (id: string) => get<ReleaseListItem[]>(`/api/ontologies/${e(id)}/releases`),
   draftRelease: (id: string, notes?: string) => post<ReleaseDetail>(`/api/ontologies/${e(id)}/releases`, { notes }),
   release: (id: string) => get<ReleaseDetail>(`/api/releases/${e(id)}`),
   voteRelease: (id: string, choice: VoteChoice, comment?: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/votes`, { choice, comment }),
-  publishRelease: (id: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/publish`),
+  publishRelease: (id: string, expectedVersion: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/publish`, { expectedVersion }),
 
   // Agents
   agentTokens: () => get<AgentToken[]>('/api/agent-tokens'),

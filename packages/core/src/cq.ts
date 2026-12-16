@@ -2,13 +2,14 @@
  * Competency questions (Grüninger & Fox): SPARQL queries run against the ontology
  * plus example data in an in-memory sparq store, and whole-ontology validation.
  */
-import type { CompetencyQuestionResult, FairContext, ReasonerResult, ValidationReport } from './types.js';
+import type { CompetencyQuestionResult, CqExpected, FairContext, ReasonerResult, ValidationReport } from './types.js';
 import type { OntologyGraph } from './graph.js';
 import type { Quad, Term } from 'n3';
 import { lint } from './lint.js';
 import { fairCheck } from './fair.js';
 import { owlReasoner, structuralReasoner } from './reasoner.js';
 import { checkImports, type ImportClosure } from './imports.js';
+import { compareExpected } from './cqExpected.js';
 
 export interface CompetencyQuestion {
   id?: string;
@@ -18,6 +19,8 @@ export interface CompetencyQuestion {
   exampleData?: string;
   /** Where the question came from (a use case id), carried onto its result so readers can check who may see it. */
   source?: string;
+  /** The answer it should give. Without one, any answer (a row, or yes) passes. */
+  expected?: CqExpected;
 }
 
 /** Adds PREFIX declarations for the graph's prefixes that the query uses but does not declare. */
@@ -27,6 +30,11 @@ export function withPrefixes(sparql: string, prefixes: Record<string, string>): 
     .filter(([p]) => !declared.has(p) && p !== '' && new RegExp(`(^|[\\s(,/^|!{;])${p.replace(/[.-]/g, '\\$&')}:`).test(sparql.replace(/<[^>]*>/g, '')))
     .map(([p, ns]) => `PREFIX ${p}: <${ns}>`);
   return lines.length ? lines.join('\n') + '\n' + sparql : sparql;
+}
+
+/** A term as a result row records it: an IRI or a literal's lexical form, or `_:` and a blank node's (per-run) label. */
+function termValue(t: { termType: string; value: string }): string {
+  return t.termType === 'BlankNode' ? `_:${t.value}` : t.value;
 }
 
 type Sparq = typeof import('@sparq-org/sparq');
@@ -104,27 +112,30 @@ export async function runCompetencyQuestions(graph: OntologyGraph, cqs: Competen
   const ontology = graph.store.getQuads(null, null, null, null) as Quad[];
   const results: CompetencyQuestionResult[] = [];
   for (const cq of cqs) {
-    const base: CompetencyQuestionResult = { question: cq.question, sparql: cq.sparql, ok: false, rows: [], satisfied: false, ...(cq.source ? { source: cq.source } : {}) };
+    const base: CompetencyQuestionResult = { ...(cq.id ? { id: cq.id } : {}), question: cq.question, sparql: cq.sparql, ok: false, rows: [], satisfied: false, ...(cq.source ? { source: cq.source } : {}) };
     let store: import('@sparq-org/sparq').SparqStore | undefined;
     try {
       store = await storeFor(sparq, ontology, cq.exampleData, graph.ontologyIRI || undefined);
       const query = withPrefixes(cq.sparql, graph.prefixes);
       let rows: Record<string, string>[];
       let satisfied: boolean;
+      let boolean: boolean | undefined;
       if (queryForm(query) === 'graph') {
-        rows = store.queryQuads(query).map((q) => ({ subject: q.subject.value, predicate: q.predicate.value, object: q.object.value }));
+        rows = store.queryQuads(query).map((q) => ({ subject: termValue(q.subject), predicate: termValue(q.predicate), object: termValue(q.object) }));
         satisfied = rows.length > 0;
       } else {
         const res = store.query(query);
         if (typeof res === 'boolean') {
-          satisfied = res;
+          satisfied = boolean = res;
           rows = [{ result: String(res) }];
         } else {
-          rows = res.map((b) => Object.fromEntries([...b.toMap()].map(([k, v]) => [k, v.value])));
+          rows = res.map((b) => Object.fromEntries([...b.toMap()].map(([k, v]) => [k, termValue(v)])));
           satisfied = rows.length > 0;
         }
       }
-      results.push({ ...base, ok: true, rows, satisfied });
+      // With an expected answer, the question passes only when the answer matches it.
+      const check = cq.expected ? compareExpected(cq.expected, boolean !== undefined ? { boolean, rows: [] } : { rows }, graph.prefixes) : undefined;
+      results.push({ ...base, ok: true, rows, ...(boolean !== undefined ? { boolean } : {}), satisfied: check ? check.matched : satisfied, ...(check ? { check } : {}) });
     } catch (e) {
       results.push({ ...base, error: (e as Error)?.message ?? String(e) });
     } finally {

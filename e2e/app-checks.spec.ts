@@ -212,7 +212,8 @@ test.describe('app checks', () => {
     await signIn(page, { name: 'Steward of autopilot', role: 'steward' });
     await page.goto(`/o/${demo.id}/governance`);
     await settle(page);
-    await expect(page.getByText(/of 5 automations on/)).toBeVisible();
+    // Holding merges during release votes and drafting from use cases are the sixth and seventh automations.
+    await expect(page.getByText(/of 7 automations on/)).toBeVisible();
     await page.getByRole('button', { name: /Ownership, oversight and automation/ }).click();
     await expect(page.getByText(/On: autopilot/)).toBeVisible();
     await page.getByRole('button', { name: 'Edit policy' }).click();

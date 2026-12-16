@@ -1,10 +1,10 @@
 import { Link, useParams } from 'react-router';
-import { aiUseSummary, canCastVote, type ReleaseDetail } from '@concord/shared';
+import { aiUseSummary, canCastVote, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type ReleaseDetail } from '@concord/shared';
 import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { api, type VoteChoice } from '../../api';
+import { api, ApiError, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
-import { formatDate, publicPageUrl, roleLabel } from '../../lib/format';
+import { formatDate, publicPageUrl } from '../../lib/format';
 import { GitHubIcon, LevelBadge } from '../../components/badges';
 import { GovernancePanel } from '../../components/GovernancePanel';
 import { ApprovalRecord } from '../../components/ApprovalRecord';
@@ -14,8 +14,9 @@ import { Markdown } from '../../components/Markdown';
 import { Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
+import { MergePolicyNotice } from './MergePolicyNotice';
 import { ReleaseStatus } from './Releases';
-import { canPublishRelease } from '../../lib/governanceRules';
+import { canPublishRelease, releaseBallotPassed } from '../../lib/governanceRules';
 
 export function ReleaseDetailPage() {
   const { releaseId = '' } = useParams();
@@ -23,7 +24,12 @@ export function ReleaseDetailPage() {
   const { session } = useSession();
   const state = useAsync(() => api.release(releaseId), [releaseId], { keep: `release|${releaseId}` });
   const act = useAction(async (fn: () => Promise<ReleaseDetail>) => {
-    state.setData(await fn());
+    try {
+      state.setData(await fn());
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) await state.reload();
+      throw err;
+    }
     void reload();
   });
   if (state.error && !state.data) return <ErrorCard error={state.error} onRetry={state.reload} />;
@@ -43,7 +49,7 @@ export function ReleaseDetailPage() {
       <Link to={`/o/${id}/releases`} className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
         <ArrowLeft className="size-4" /> Releases
       </Link>
-      <div className="mb-5 flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="Release status" className="mb-5 flex flex-wrap items-center gap-2">
         <h2 className="font-mono text-2xl font-semibold">v{r.version}</h2>
         <LevelBadge level={r.level} />
         <ReleaseStatus r={r} />
@@ -97,6 +103,11 @@ export function ReleaseDetailPage() {
           </Card>
         </div>
         <div className="space-y-4">
+          {r.status === 'voting' && (
+            <MergePolicyNotice message={ontology.governance.automation.holdMergesDuringReleaseVote === false
+              ? 'This ontology’s policy allows merges during a release vote. A new merge means the release needs a fresh decision.'
+              : releaseVoteHoldMessage(r.version)} />
+          )}
           {r.status === 'published' ? (
             <>
               <Card className="p-5">
@@ -121,17 +132,23 @@ export function ReleaseDetailPage() {
               </Card>
               <ApprovalHistory r={r} userById={userById} />
             </>
+          ) : r.redraftReason ? (
+            <Card className="space-y-3 p-5 text-sm">
+              <p>{r.redraftReason}</p>
+              {canPublish && <Link className="text-accent hover:underline" to={`/o/${id}/releases`}>Go to Releases to redraft</Link>}
+            </Card>
           ) : (
             <Card>
               <CardHeader icon={Scale} title="Release approval" />
               <div className="space-y-4 p-5">
                 <GovernancePanel
                   g={g}
+                  roleLabels={ontology.governance.roleLabels}
                   userById={userById}
                   subject="release"
                   actions={
                     <div className="space-y-3">
-                      {r.status === 'voting' && (
+                      {r.status === 'voting' && !releaseBallotPassed(r) && (
                         <>
                           <div className="grid grid-cols-3 gap-2">
                             <Button variant={myVote?.choice === 'yes' ? 'primary' : 'secondary'} icon={ThumbsUp} disabled={!canVote || act.pending} onClick={() => void vote('yes')}>
@@ -144,13 +161,17 @@ export function ReleaseDetailPage() {
                               Abstain
                             </Button>
                           </div>
-                          {!canVote && <p className="text-xs text-muted">Only {voterRoles.map(roleLabel).join(', ')} can vote on releases at this level.</p>}
+                          {!canVote && <p className="text-xs text-muted">Only {voterRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} can vote on releases at this level.</p>}
                         </>
                       )}
-                      <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish} onClick={() => void act.run(() => api.publishRelease(r.id))}>
+                      <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish} onClick={() => void act.run(() => api.publishRelease(r.id, r.version))}>
                         Publish v{r.version}
                       </Button>
-                      {!canPublish && <p className="text-xs text-muted">A steward or owner publishes releases once approval conditions are met.</p>}
+                      {!canPublish && (
+                        <p className="text-xs text-muted">
+                          A {policyRoleWord(ontology.governance, 'steward')} or {policyRoleWord(ontology.governance, 'owner')} publishes releases once approval conditions are met.
+                        </p>
+                      )}
                       <InlineError error={act.error} />
                     </div>
                   }

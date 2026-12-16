@@ -56,7 +56,7 @@ export function Button({
 type ButtonLook = { variant?: Variant; size?: 'sm' | 'md' | 'lg'; icon?: LucideIcon };
 
 /** A link that looks like a button: one interactive element, never a button inside a link. */
-export function LinkButton({ variant = 'secondary', size = 'md', icon: Icon, className, children, ...rest }: LinkProps & ButtonLook) {
+export function LinkButton({ variant = 'secondary', size = 'md', icon: Icon, className, children, ...rest }: LinkProps & ButtonLook & { ref?: Ref<HTMLAnchorElement> }) {
   return (
     <Link {...rest} className={buttonClasses(variant, size, className)}>
       {Icon && <Icon className={size === 'sm' ? 'size-3.5' : 'size-4'} aria-hidden />}
