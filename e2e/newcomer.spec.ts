@@ -39,7 +39,7 @@ test('a first-time visitor to the home page is offered the walkthrough, and gets
 });
 
 test('someone who has used Concord before says no thanks, and it stays away', async ({ page }) => {
-  await page.goto('/login');
+  await page.goto('/');
   await prompt(page).getByRole('button', { name: 'No thanks' }).click();
   await expect(prompt(page)).toHaveCount(0);
 
@@ -79,9 +79,21 @@ test('it fits a phone', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test('a link to the home page with tracking or a hash still shows it', async ({ page }) => {
+  // Links shared in mail or on social sites often get ?utm_… added; sign-in keeps it in `next`.
+  await page.goto('/?utm_source=paper#top');
+  await expect(page).toHaveURL(/\/login\?next=/);
+  await expect(prompt(page)).toBeVisible();
+});
+
 test('other pages and deep links through sign-in are left alone', async ({ page }) => {
   // Signing in on the way to a particular page: the person knows where they're going.
   await page.goto('/login?next=%2Fsettings');
+  await expect(page.getByRole('button', { name: 'Try the demo' })).toBeVisible();
+  await expect(prompt(page)).toHaveCount(0);
+
+  // Plain sign-in, with nowhere to go next, is where signing out leads.
+  await page.goto('/login');
   await expect(page.getByRole('button', { name: 'Try the demo' })).toBeVisible();
   await expect(prompt(page)).toHaveCount(0);
 
@@ -97,6 +109,15 @@ test('someone who found the walkthrough page first isn’t sent back to it', asy
   await expect(page.getByRole('heading', { level: 1, name: 'Help us test Concord' })).toBeVisible();
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Try the demo' })).toBeVisible();
+  await expect(prompt(page)).toHaveCount(0);
+});
+
+test('someone sent straight to the guided walkthrough isn’t asked later on the home page', async ({ page }) => {
+  await signIn(page, { name: `Tester ${uniq()}`, role: 'contributor' });
+  await page.goto('/alpha');
+  await expect(page.getByRole('heading', { name: 'Guided walkthrough' })).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(prompt(page)).toHaveCount(0);
 });
 

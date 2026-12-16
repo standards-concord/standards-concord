@@ -8,7 +8,7 @@ import { Button, Dialog, LinkButton } from './ui';
 /**
  * "New to Concord?": the first time someone opens the home page in a browser (signed out, that is sign-in reached
  * from the home page), point them at the walkthrough videos on /welcome. Anyone who has used Concord before closes
- * it, and it doesn't come back in that browser; nor does it once they've opened /welcome some other way.
+ * it, and it doesn't come back in that browser; nor does it once they've opened /welcome or /alpha some other way.
  */
 export const NEWCOMER_KEY = 'concord.newcomer.v1';
 
@@ -29,23 +29,31 @@ function remember(how: 'dismissed' | 'watched') {
   }
 }
 
-/** Where a first-time visitor lands: the home page, or sign-in when they were on their way to the home page. */
+/**
+ * Where a first-time visitor lands: the home page, or sign-in on their way to it. A link to the home page often
+ * carries a query or a hash (`/?utm_source=…`), which sign-in keeps in `next`, so only its path counts. Plain sign-in
+ * with no `next` is where signing out leads, not where newcomers arrive.
+ */
 function onLanding(pathname: string, search: string, signedIn: boolean) {
   if (pathname === '/') return signedIn;
-  if (pathname === '/login') return !signedIn && returnPath(new URLSearchParams(search).get('next')) === '/';
-  return false;
+  if (pathname !== '/login' || signedIn) return false;
+  const next = new URLSearchParams(search).get('next');
+  return next !== null && new URL(returnPath(next), 'https://concord.invalid').pathname === '/';
 }
+
+/** Pages that are already the way in: someone who has opened one needn't be pointed there. */
+const WAYS_IN = ['/welcome', '/alpha'];
 
 export function NewcomerPrompt() {
   const { session } = useSession();
   const { pathname, search } = useLocation();
   const [seen, setSeen] = useState(seenBefore);
-  const onWelcome = pathname === '/welcome';
+  const onWayIn = WAYS_IN.includes(pathname);
   useEffect(() => {
-    if (!onWelcome || seen) return;
+    if (!onWayIn || seen) return;
     remember('watched');
     setSeen(true);
-  }, [onWelcome, seen]);
+  }, [onWayIn, seen]);
   // Wait for the session, so the home page doesn't flash the pop-up on its way to sign-in.
   const open = !seen && !!session && onLanding(pathname, search, !!session.user);
   // Start on the main action, so Enter takes a newcomer to the videos (autoFocus only works on form controls).
