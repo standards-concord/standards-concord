@@ -72,8 +72,8 @@ export function UseCaseDetailPage() {
               uc={u}
               collapsible
               showQueries={hasRole('editor', 'steward', 'owner')}
-              // The author and the working group get each question's test, and can check it against an expected answer.
-              questionExtra={(q) => <ExpectedAnswer useCaseId={u.id} q={q} canEdit={u.can.edit && !u.withdrawnAt} onSaved={set} />}
+              // Those who may set a question's expected answer (its author and editors) see it, set it and run the test here.
+              questionExtra={u.can.edit && !u.withdrawnAt ? (q) => <ExpectedAnswer useCaseId={u.id} q={q} onSaved={set} /> : undefined}
             />
           </Card>
           <TraceCard uc={u} onChange={set} />

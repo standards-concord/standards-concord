@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CompetencyQuestion, CqCheck, CqExpected, UseCaseDetail } from '@concord/shared';
 import type { CompetencyQuestionResult } from '@concord/core/types';
-import { describeExpected } from '@concord/core/cq-expected';
+import { describeExpected, isBlankNode } from '@concord/core/cq-expected';
 import { CircleCheck, CircleX, Play, Plus, Target, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { useAction } from '../lib/hooks';
@@ -70,25 +70,27 @@ export function CheckDifferences({ check }: { check: CqCheck }) {
 type Run = CompetencyQuestionResult & { variables: string[] };
 
 /**
- * Shows a question's expected answer and, for its author and editors, lets them set, change or remove
- * it, and run the test on the working draft to see whether it passes and what differed.
+ * For a question's author and editors: its expected answer, setting, changing or removing it, and
+ * running the test on the working draft to see whether it passes and what differed.
  */
-export function ExpectedAnswer({ useCaseId, q, canEdit, onSaved }: { useCaseId: string; q: CompetencyQuestion; canEdit: boolean; onSaved: (u: UseCaseDetail) => void }) {
+export function ExpectedAnswer({ useCaseId, q, onSaved }: { useCaseId: string; q: CompetencyQuestion; onSaved: (u: UseCaseDetail) => void }) {
   const [editing, setEditing] = useState(false);
   const [run, setRun] = useState<Run>();
-  const test = useAction(async () => setRun(await api.runCompetencyQuestion(useCaseId, q.id)));
+  const test = useAction(async () => {
+    // A result from before a change must not stand in for the new one, even if this run fails.
+    setRun(undefined);
+    setRun(await api.runCompetencyQuestion(useCaseId, q.id));
+  });
   if (!q.sparql) return null;
   return (
     <div className="mt-2 space-y-2 rounded-md border border-line p-2.5">
       {q.expected ? <ExpectedSummary expected={q.expected} /> : <p className="text-xs text-muted">No expected answer: any answer passes.</p>}
       {!editing && (
         <div className="flex flex-wrap gap-2">
-          {canEdit && (
-            <Button size="sm" icon={Target} onClick={() => setEditing(true)}>
-              {q.expected ? 'Change expected answer' : 'Set expected answer'}
-              <span className="sr-only"> for “{q.question}”</span>
-            </Button>
-          )}
+          <Button size="sm" icon={Target} onClick={() => setEditing(true)}>
+            {q.expected ? 'Change expected answer' : 'Set expected answer'}
+            <span className="sr-only"> for “{q.question}”</span>
+          </Button>
           <Button size="sm" variant="ghost" icon={Play} loading={test.pending} onClick={() => void test.run()}>
             Run the test
             <span className="sr-only"> for “{q.question}”</span>
@@ -96,7 +98,8 @@ export function ExpectedAnswer({ useCaseId, q, canEdit, onSaved }: { useCaseId: 
         </div>
       )}
       <InlineError error={test.error} />
-      {!editing && run && <RunResult run={run} />}
+      {/* Always mounted, so screen readers announce a result when it arrives. */}
+      <div aria-live="polite">{!editing && run && <RunResult run={run} />}</div>
       {editing && (
         <ExpectedAnswerForm
           useCaseId={useCaseId}
@@ -116,7 +119,7 @@ export function ExpectedAnswer({ useCaseId, q, canEdit, onSaved }: { useCaseId: 
 
 function RunResult({ run }: { run: Run }) {
   return (
-    <div className="space-y-2" aria-live="polite">
+    <div className="space-y-2">
       <p className="flex items-center gap-1.5 text-xs font-medium">
         {run.satisfied ? <CircleCheck className="size-3.5 text-ok" aria-hidden /> : <CircleX className="size-3.5 text-danger" aria-hidden />}
         {run.error ? 'The test failed to run' : run.satisfied ? 'Passes on the working draft' : 'Fails on the working draft'}
@@ -148,6 +151,20 @@ function ExpectedAnswerForm({ useCaseId, q, onCancel, onSaved }: { useCaseId: st
   const setCell = (ri: number, v: string, value: string) => setRows((rs) => rs.map((r, i) => (i === ri ? { ...r, [v]: value } : r)));
   const expected: CqExpected | undefined = isAsk ? (ask === undefined ? undefined : { kind: 'ask', value: ask }) : { kind: 'rows', match, rows };
   const label = `Expected answer for “${q.question}”`;
+  // Blank nodes get new labels on every run, so rows naming one can't be expected.
+  const fillable = (current?.rows ?? []).filter((r) => !Object.values(r).some(isBlankNode));
+  const [note, setNote] = useState<string>();
+  const fill = () => {
+    const left = current!.rows.length - fillable.length;
+    setRows(fillable.slice(0, 200));
+    if (fillable.length > 200) setMatch('at-least');
+    setNote(
+      [
+        left > 0 && `${plural(left, 'row')} naming a blank node ${left === 1 ? 'was' : 'were'} left out: blank nodes have no lasting name to expect.`,
+        fillable.length > 200 && `Only the first 200 rows fit, so this now expects at least these rows.`,
+      ].filter(Boolean).join(' ') || undefined,
+    );
+  };
 
   return (
     <form
@@ -217,7 +234,7 @@ function ExpectedAnswerForm({ useCaseId, q, onCancel, onSaved }: { useCaseId: st
               </table>
             </div>
           ) : (
-            <p className="text-xs text-muted">The query names no variables, so it can only be expected to return no rows.</p>
+            <p className="text-xs text-muted">The query doesn’t name its variables (SELECT *, CONSTRUCT or DESCRIBE) and returns nothing now, so it can only be expected to return no rows.</p>
           )}
           <div className="flex flex-wrap gap-2">
             {variables.length > 0 && (
@@ -225,12 +242,13 @@ function ExpectedAnswerForm({ useCaseId, q, onCancel, onSaved }: { useCaseId: st
                 Add row
               </Button>
             )}
-            {current.rows.length > 0 && (
-              <Button type="button" size="sm" variant="ghost" onClick={() => setRows(current.rows.slice(0, 200))}>
-                Fill in the current answer ({plural(current.rows.length, 'row')})
+            {fillable.length > 0 && (
+              <Button type="button" size="sm" variant="ghost" onClick={fill}>
+                Fill in the current answer ({plural(fillable.length, 'row')})
               </Button>
             )}
           </div>
+          {note && <p className="text-xs text-muted">{note}</p>}
         </div>
       )}
       <InlineError error={save.error} />

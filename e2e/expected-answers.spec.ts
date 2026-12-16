@@ -113,25 +113,32 @@ test('an editor sets expected answers, and a question passes only when its answe
   await expect(page.getByText('Passes on the working draft')).toBeVisible();
 });
 
-test('a reviewer can run a question but not set its expected answer, and outsiders can do neither', async ({ page }) => {
+test('only the author and editors set expected answers; a reviewer can run a test by API, outsiders can do neither', async ({ page }) => {
   const reviewer = await signIn(page, { name: `Expected reviewer ${uniq()}` });
   const asReviewer = await rememberSession(page);
   const { o, useCaseId, rowsQ, rowsId } = await setUp(page);
   expect((await page.request.put(`/api/ontologies/${o.id}/members/${reviewer.user.id}`, { data: { roles: ['reviewer'] } })).ok()).toBeTruthy();
   expect((await page.request.post(`/api/use-cases/${useCaseId}/visibility`, { data: { visibility: 'group' } })).ok()).toBeTruthy();
   const expected = { kind: 'rows', match: 'at-least', rows: [{ thing: `${X}a` }] };
-  // A malformed expected answer is refused.
-  expect((await page.request.put(`/api/use-cases/${useCaseId}/competency-questions/${rowsId}/expected`, { data: { expected: { kind: 'rows', match: 'sometimes', rows: [] } } })).status()).toBe(400);
+  // A malformed expected answer is refused, and so is a body without one (it used to remove the saved answer).
+  const put = (data: unknown) => page.request.put(`/api/use-cases/${useCaseId}/competency-questions/${rowsId}/expected`, { data });
+  expect((await put({ expected: { kind: 'rows', match: 'sometimes', rows: [] } })).status()).toBe(400);
+  expect((await put({ expected: { kind: 'rows', rows: [{ thing: '_:b0' }] } })).status()).toBe(400);
+  expect((await put({ expected })).status()).toBe(200);
+  expect((await put(expected)).status()).toBe(400);
+  expect((await (await page.request.get(`/api/use-cases/${useCaseId}`)).json()).competencyQuestions[0].expected).toEqual(expected);
 
+  // A reviewer still gets the question without its test or expected answer, as before; the API lets them run it.
   await asReviewer();
   await page.goto(`/o/${o.id}/use-cases/${useCaseId}`);
   await settle(page);
-  await openQuestion(page, rowsQ);
-  await expect(page.getByRole('button', { name: `Set expected answer for “${rowsQ}”` })).toHaveCount(0);
-  await page.getByRole('button', { name: `Run the test for “${rowsQ}”` }).click();
-  await expect(page.getByText('Passes on the working draft')).toBeVisible();
-  await expect(page.getByRole('table').filter({ hasText: 'It returns 2 rows' })).toBeVisible();
-  expect((await page.request.put(`/api/use-cases/${useCaseId}/competency-questions/${rowsId}/expected`, { data: { expected } })).status()).toBe(403);
+  await expect(page.getByText(rowsQ, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Example answer, terms and test for “${rowsQ}”` })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Set expected answer|Change expected answer|Run the test/ })).toHaveCount(0);
+  const ran = await page.request.post(`/api/use-cases/${useCaseId}/competency-questions/${rowsId}/run`, { data: {} });
+  expect(ran.status()).toBe(200);
+  expect(await ran.json()).toMatchObject({ satisfied: true, check: { matched: true } });
+  expect((await put({ expected: null })).status()).toBe(403);
 
   // Someone outside the working group can't see the use case at all.
   await signIn(page, { name: `Expected outsider ${uniq()}` });

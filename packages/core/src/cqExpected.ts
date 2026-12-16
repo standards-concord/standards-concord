@@ -38,8 +38,10 @@ export function parseExpected(input: unknown): CqExpected | undefined {
       if (!VARIABLE.test(name)) throw new Error(`"${k}" in expected row ${i + 1} is not a SPARQL variable name`);
       if (typeof v !== 'string') throw new Error(`?${name} in expected row ${i + 1} must be text`);
       if (v.length > CQ_EXPECTED_LIMITS.valueLength) throw new Error(`?${name} in expected row ${i + 1} is too long`);
-      // An empty cell means the variable is unbound in that row.
-      if (v.trim() !== '') row[name] = v.trim();
+      // Blank nodes get new labels on every run, so an answer naming one could never match.
+      if (isBlankNode(v)) throw new Error(`?${name} in expected row ${i + 1} is a blank node, which has no lasting name to expect`);
+      // An empty cell means the variable is unbound in that row. Other values are kept exactly, spaces included.
+      if (v !== '') row[name] = v;
     }
     return row;
   }).filter((r) => Object.keys(r).length > 0); // a row left blank is no row
@@ -47,6 +49,9 @@ export function parseExpected(input: unknown): CqExpected | undefined {
   if (match === 'at-least' && !rows.length) throw new Error('List at least one expected row, or expect exactly no rows');
   return { kind: 'rows', match, rows: dedupe(rows) };
 }
+
+/** Whether a value, as the runner records it, is a blank node (`_:label`). */
+export const isBlankNode = (v: string) => v.startsWith('_:');
 
 /** What a query returned, as the competency question runner records it. */
 export interface CqAnswer {
@@ -58,8 +63,9 @@ export interface CqAnswer {
 
 /**
  * Compares a query's answer with the expected one. Values are compared as the runner records them (an
- * IRI, or a literal's lexical form). An expected value may also be written as a prefixed name (ex:Leeds)
- * or <IRI>, using the ontology's prefixes. Blank nodes have no stable name, so they can't be expected.
+ * IRI, or a literal's lexical form; language tags and datatypes are not compared). An expected value may
+ * also be written as a prefixed name (ex:Leeds) or <IRI>, using the ontology's prefixes. Blank nodes have
+ * no stable name, so they can't be expected, and an empty literal reads as an unbound variable.
  */
 export function compareExpected(expected: CqExpected, answer: CqAnswer, prefixes: Record<string, string> = {}): CqCheck {
   const none = { missing: [], missingCount: 0, unexpected: [], unexpectedCount: 0 };

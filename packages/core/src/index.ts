@@ -29,7 +29,7 @@ export { fairCheck } from './fair.js';
 export { structuralReasoner, owlReasoner } from './reasoner.js';
 export type { OwlReasonerOptions } from './reasoner.js';
 export { runCompetencyQuestions, validate, withPrefixes } from './cq.js';
-export { parseExpected, compareExpected, describeExpected, CQ_EXPECTED_LIMITS } from './cqExpected.js';
+export { parseExpected, compareExpected, describeExpected, isBlankNode, CQ_EXPECTED_LIMITS } from './cqExpected.js';
 export { checkImports, foreignAxioms, MAX_IMPORTS, resolveImportClosure, unionGraph } from './imports.js';
 export type { ImportClosure, ImportResolver, ResolvedImport, UnresolvedReason } from './imports.js';
 export { checkFederation, federationRoot, federationUnion } from './federation.js';

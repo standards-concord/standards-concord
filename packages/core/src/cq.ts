@@ -32,6 +32,11 @@ export function withPrefixes(sparql: string, prefixes: Record<string, string>): 
   return lines.length ? lines.join('\n') + '\n' + sparql : sparql;
 }
 
+/** A term as a result row records it: an IRI or a literal's lexical form, or `_:` and a blank node's (per-run) label. */
+function termValue(t: { termType: string; value: string }): string {
+  return t.termType === 'BlankNode' ? `_:${t.value}` : t.value;
+}
+
 export async function runCompetencyQuestions(graph: OntologyGraph, cqs: CompetencyQuestion[]): Promise<CompetencyQuestionResult[]> {
   const ox = await import('oxigraph');
   const Store = (ox as any).Store ?? (ox as any).default?.Store;
@@ -52,8 +57,8 @@ export async function runCompetencyQuestions(graph: OntologyGraph, cqs: Competen
       } else if (Array.isArray(res)) {
         rows = res.map((r: any) => {
           // SELECT solutions are Maps; CONSTRUCT/DESCRIBE results are quads.
-          if (r instanceof Map) return Object.fromEntries([...r.entries()].map(([k, v]: [string, any]) => [k, v.value]));
-          return { subject: r.subject.value, predicate: r.predicate.value, object: r.object.value };
+          if (r instanceof Map) return Object.fromEntries([...r.entries()].map(([k, v]: [string, any]) => [k, termValue(v)]));
+          return { subject: termValue(r.subject), predicate: termValue(r.predicate), object: termValue(r.object) };
         });
         satisfied = rows.length > 0;
       } else {

@@ -490,7 +490,9 @@ export interface CompetencyQuestion {
   exampleData?: string;
   /**
    * The answer the SPARQL test should give. With one, the question passes only when the answer matches;
-   * without one, any answer (a row, or yes) passes. Working material, like the SPARQL: group members see it.
+   * without one, any answer (a row, or yes) passes. Working material, like the SPARQL: a use case is sent
+   * with it only to its author and group members (validation reports of public use cases carry it, as they
+   * carry the SPARQL).
    */
   expected?: CqExpected;
   status: 'draft' | 'answerable' | 'unanswerable' | 'untested';
@@ -1992,7 +1994,7 @@ export interface SessionInfo {
  *  GET  /api/use-cases/:id                           -> UseCaseDetail  (404 for private use cases of others)
  *  PATCH /api/use-cases/:id {sections?, competencyQuestions?, status?} -> UseCaseDetail
  *  PUT  /api/use-cases/:id/competency-questions/:cqId/expected {expected: CqExpected | null} -> UseCaseDetail  (author or editor)
- *  POST /api/use-cases/:id/competency-questions/:cqId/run {expected?} -> CompetencyQuestionResult  (author or group member; runs the test on the working draft)
+ *  POST /api/use-cases/:id/competency-questions/:cqId/run -> CompetencyQuestionResult & {variables}  (author or group member; runs the test on the working draft)
  *  POST /api/use-cases/:id/visibility {visibility}   -> UseCaseDetail  (author only)
  *  POST /api/use-cases/:id/withdraw                  -> UseCaseDetail  (author only; hides it from everyone else, including an anonymised version)
  *  POST /api/use-cases/:id/submit                    -> UseCaseDetail  (draft -> triage)

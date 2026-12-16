@@ -600,19 +600,18 @@ export async function setExpectedAnswer(ref: UseCase | string, actor: User, ques
 }); }
 
 /**
- * Runs one question's SPARQL test against the working draft now, optionally with an expected answer
- * that isn't saved yet (to see whether it would match). The SPARQL is working material, so only the
- * author and working group members may run it, as only they receive it (useCaseForViewer).
+ * Runs one question's SPARQL test against the working draft now, with its saved expected answer. The
+ * SPARQL is working material, so only the author and working group members may run it, as only they
+ * receive it (present).
  */
-export async function runQuestion(id: string, actor: User, questionId: string, expected?: unknown): Promise<CompetencyQuestionResult & { variables: string[] }> {
+export async function runQuestion(id: string, actor: User, questionId: string): Promise<CompetencyQuestionResult & { variables: string[] }> {
   const u = await getUseCaseFor(id, actor);
   if (!isAuthor(u, actor) && !await isGroupMember(u.ontologyId, actor)) throw new HttpError(403, 'Only the working group can run competency question tests');
   const q = u.competencyQuestions.find((x) => x.id === questionId);
   if (!q) throw new HttpError(404, `No competency question ${questionId} in this use case`);
   if (!q.sparql) throw new HttpError(409, 'This question has no SPARQL test yet');
-  const check = expected === undefined ? q : withExpected(q, expected);
   const graph = await ontologyStore.working(await getProject(u.ontologyId));
-  const [result] = await runCompetencyQuestions(graph, [{ id: q.id, question: q.question, sparql: q.sparql, exampleData: q.exampleData, expected: check.expected, source: u.id }]);
+  const [result] = await runCompetencyQuestions(graph, [{ id: q.id, question: q.question, sparql: q.sparql, exampleData: q.exampleData, expected: q.expected, source: u.id }]);
   // The columns to fill in an expected answer: what the query projects, or else what came back.
   const projected = queryShape(withPrefixes(q.sparql, graph.prefixes))?.variables ?? [];
   return { ...result, variables: projected.length ? projected : [...new Set(result.rows.flatMap((r) => Object.keys(r)))] };
@@ -1412,7 +1411,8 @@ export async function synthesise(project: OntologyProject, actor: User, useCaseI
       linked.push(u.id);
       for (const q of u.competencyQuestions) {
         const t = value.competencyQuestionTests.find((x) => x.question.toLowerCase() === q.question.toLowerCase());
-        if (t) {
+        // A question someone gave an expected answer has a test they checked: a redraft doesn't replace it.
+        if (t && !q.expected) {
           q.sparql = t.sparql;
           q.exampleData = t.exampleData;
         }

@@ -497,10 +497,13 @@ export function apiRouter(): Router {
   };
   r.patch('/use-cases/:id', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.updateUseCase(u, user, req.body ?? {}))));
   // The answer a question's SPARQL test should give ({expected: null} removes it), and running a test now.
-  r.put('/use-cases/:id/competency-questions/:cqId/expected', async (req, res) =>
-    res.json(await consentChange(req, (u, user) => useCases.setExpectedAnswer(u, user, String(req.params.cqId), req.body?.expected ?? null))));
+  r.put('/use-cases/:id/competency-questions/:cqId/expected', async (req, res) => {
+    // Removing takes an explicit null: a body without `expected` (say, the answer sent unwrapped) is a mistake, not a removal.
+    if (!req.body || typeof req.body !== 'object' || !Object.hasOwn(req.body, 'expected')) throw new HttpError(400, 'Send {"expected": …}, or {"expected": null} to remove it');
+    res.json(await consentChange(req, (u, user) => useCases.setExpectedAnswer(u, user, String(req.params.cqId), req.body.expected)));
+  });
   r.post('/use-cases/:id/competency-questions/:cqId/run', async (req, res) =>
-    res.json(await useCases.runQuestion(String(req.params.id), requireUser(req), String(req.params.cqId), req.body?.expected)));
+    res.json(await useCases.runQuestion(String(req.params.id), requireUser(req), String(req.params.cqId))));
   r.post('/use-cases/:id/visibility', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.setVisibility(u, user, req.body?.visibility))));
   r.post('/use-cases/:id/withdraw', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.withdrawUseCase(u, user))));
   r.post('/use-cases/:id/submit', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.submitUseCase(u, user))));

@@ -61,13 +61,26 @@ describe('expected answers for competency questions', () => {
   it('reads expected answers from untrusted input', () => {
     expect(parseExpected(null)).toBeUndefined();
     expect(parseExpected({ kind: 'ask', value: true })).toEqual({ kind: 'ask', value: true });
-    expect(parseExpected({ kind: 'rows', rows: [{ '?x': ' a ', y: '' }, { x: '' }, { x: 'a' }] })).toEqual({ kind: 'rows', match: 'exactly', rows: [{ x: 'a' }] });
+    expect(parseExpected({ kind: 'rows', rows: [{ '?x': 'a', y: '' }, { x: '' }, { x: 'a' }] })).toEqual({ kind: 'rows', match: 'exactly', rows: [{ x: 'a' }] });
     expect(() => parseExpected({ kind: 'ask', value: 'yes' })).toThrow(/true or false/);
     expect(() => parseExpected({ kind: 'rows', match: 'at-least', rows: [] })).toThrow(/at least one/);
     expect(() => parseExpected({ kind: 'rows', rows: [{ 'not a var': 'x' }] })).toThrow(/variable name/);
     expect(() => parseExpected({ kind: 'rows', rows: [{ x: 3 }] })).toThrow(/text/);
     expect(() => parseExpected({ kind: 'rows', rows: Array.from({ length: 201 }, () => ({ x: 'a' })) })).toThrow(/200/);
     expect(() => parseExpected({ kind: 'maybe' })).toThrow();
+  });
+
+  // "Fill in the current answer" used to save blank node labels, which change on every run, so the question could never pass.
+  it('marks blank nodes in answers and refuses them in expected answers; values are kept exactly', async () => {
+    const g = await loadFixture();
+    const data = '@prefix ex: <https://example.org/x#> . [] ex:p " padded " .';
+    const [r] = await runCompetencyQuestions(g, [{ question: 'blank', sparql: 'SELECT ?s ?o WHERE { ?s <https://example.org/x#p> ?o }', exampleData: data }]);
+    expect(r.rows[0].s).toMatch(/^_:/);
+    expect(r.rows[0].o).toBe(' padded ');
+    expect(() => parseExpected({ kind: 'rows', rows: [{ s: r.rows[0].s }] })).toThrow(/blank node/);
+    // A row without the blank node, as typed, round-trips and matches.
+    const [again] = await runCompetencyQuestions(g, [{ question: 'literal', sparql: 'SELECT ?o WHERE { ?s <https://example.org/x#p> ?o }', exampleData: data, expected: parseExpected({ kind: 'rows', rows: [{ o: ' padded ' }] }) }]);
+    expect(again.satisfied).toBe(true);
   });
 
   it('describes an expected answer in plain words', () => {

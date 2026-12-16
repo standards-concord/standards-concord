@@ -354,8 +354,8 @@ export const api = {
     patch<UseCaseDetail>(`/api/use-cases/${e(id)}`, body),
   setExpectedAnswer: (id: string, questionId: string, expected: CqExpected | null) =>
     put<UseCaseDetail>(`/api/use-cases/${e(id)}/competency-questions/${e(questionId)}/expected`, { expected }),
-  runCompetencyQuestion: (id: string, questionId: string, expected?: CqExpected) =>
-    post<CompetencyQuestionResult & { variables: string[] }>(`/api/use-cases/${e(id)}/competency-questions/${e(questionId)}/run`, expected ? { expected } : {}),
+  runCompetencyQuestion: (id: string, questionId: string) =>
+    post<CompetencyQuestionResult & { variables: string[] }>(`/api/use-cases/${e(id)}/competency-questions/${e(questionId)}/run`, {}),
   setUseCaseVisibility: (id: string, visibility: UseCaseVisibility) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/visibility`, { visibility }),
   submitUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/submit`),
   withdrawUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/withdraw`),
