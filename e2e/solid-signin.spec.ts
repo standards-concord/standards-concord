@@ -1,4 +1,4 @@
-import { test, expect, signIn, expectNoCrash, settle } from './fixtures';
+import { test, expect, signIn, expectNoCrash, settle, returningVisitor } from './fixtures';
 import type { Page } from '@playwright/test';
 import { SOLID } from './solid/accounts';
 
@@ -102,6 +102,7 @@ test('the admin signs in with their WebID and reads testers’ feedback from the
   // The Solid login belongs to the browser session that signed in: another session of the
   // same account has its own, and signing that one out leaves this one working.
   const other = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  await returningVisitor(other);
   const otherPage = await other.newPage();
   await solidSignIn(otherPage, SOLID.admin);
   expect((await otherPage.request.get('/api/feedback/pods')).status()).toBe(200);
@@ -157,6 +158,7 @@ test('someone who signs in with Solid keeps their feedback in their own pod, pri
 
   // The team reads it from the pod, as the admin's WebID.
   const admin = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  await returningVisitor(admin);
   const adminPage = await admin.newPage();
   await solidSignIn(adminPage, SOLID.admin, { next: '/admin/feedback' });
   const card = adminPage.getByTestId('pod-feedback');

@@ -1,4 +1,4 @@
-import { test, expect, signIn, demoOntology } from './fixtures';
+import { test, expect, signIn, demoOntology, returningVisitor } from './fixtures';
 
 /**
  * The public page behind the ontology IRI and every version IRI: what someone
@@ -368,6 +368,7 @@ test.describe('Public ontology page', () => {
 
     // A steward finds it waiting on the change requests page, as typed: no image is loaded.
     const context = await browser.newContext();
+    await returningVisitor(context);
     const steward = await context.newPage();
     const remote: string[] = [];
     steward.on('request', (r) => {

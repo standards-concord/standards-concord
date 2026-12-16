@@ -53,6 +53,19 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.56.0',
+    date: '2026-12-16',
+    title: 'New to Concord? Start with the walkthrough',
+    changes: [{
+      id: 'newcomer-walkthrough-prompt',
+      type: 'feat',
+      title: 'New to Concord? Start with the walkthrough',
+      detail: 'The first time you open Concord’s home page in a browser, a pop-up offers the walkthrough videos. If you’ve used Concord before, close it and it won’t ask again.',
+      roles: [],
+      to: '/welcome',
+    }],
+  },
+  {
     version: '0.55.0',
     date: '2026-12-10',
     title: 'A plain, unbranded Concord',

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { demoOntology, expect, expectNoCrash, settle, signIn, test } from './fixtures';
+import { demoOntology, expect, expectNoCrash, settle, signIn, test, returningVisitor } from './fixtures';
 
 /**
  * Use case sharing modes (private, working group, public), the anonymised version
@@ -93,6 +93,7 @@ test.describe('use cases', () => {
 
     // Someone else sees the anonymised version but not the private original.
     const other = await page.context().browser()!.newContext();
+    await returningVisitor(other);
     const p2 = await other.newPage();
     await signIn(p2, { name: 'Member Mira', role: 'member' });
     await p2.goto(`/o/${demo.id}/use-cases`);
@@ -127,6 +128,7 @@ test.describe('use cases', () => {
     expect((await page.request.post(`/api/use-cases/${id}/withdraw`)).ok()).toBe(true);
 
     const other = await page.context().browser()!.newContext();
+    await returningVisitor(other);
     const p2 = await other.newPage();
     await signIn(p2, { name: 'Outsider Olu', role: 'contributor' });
     await p2.goto(`/o/${demo.id}/changes/${cr.id}`);
