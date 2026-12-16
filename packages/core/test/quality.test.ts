@@ -414,6 +414,51 @@ describe('competency questions', () => {
     expect(broken.ok).toBe(false);
     expect(broken.error).toBeTruthy();
   });
+
+  it('runs on sparq: CONSTRUCT and DESCRIBE give triples, and a prologue with comments is read past', async () => {
+    const g = await loadFixture();
+    const data = fixtureText('volunteering-example-data.ttl');
+    const [construct, describe_, select] = await runCompetencyQuestions(g, [
+      { question: 'c', sparql: '# who offers what\nPREFIX ex: <https://example.org/#x>\nCONSTRUCT { ?o vol:offeredBy ?org } WHERE { ?o vol:offeredBy ?org }', exampleData: data },
+      { question: 'd', sparql: 'BASE <https://example.org/volunteering-data/>\ndescribe <parkCleanUp>', exampleData: data },
+      { question: 's', sparql: '# CONSTRUCT is only mentioned in this comment\nSELECT ?o WHERE { ?o vol:offeredBy ?org }', exampleData: data },
+    ]);
+    expect(construct.error).toBeUndefined();
+    expect(construct.rows).toContainEqual({ subject: 'https://example.org/volunteering-data/parkCleanUp', predicate: VOL + 'offeredBy', object: 'https://example.org/volunteering-data/greenSpacesTrust' });
+    expect(construct.satisfied).toBe(true);
+    expect(describe_.error).toBeUndefined();
+    expect(describe_.rows.some((r) => r.subject === 'https://example.org/volunteering-data/parkCleanUp')).toBe(true);
+    expect(select.rows).toContainEqual({ o: 'https://example.org/volunteering-data/parkCleanUp' });
+  });
+
+  it('keeps the ontology and the example data separate documents: same blank node labels are different nodes', async () => {
+    const g = await OntologyGraph.fromTurtle(`@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix ex: <https://example.org/ns#> .
+      <https://example.org/ns> a owl:Ontology . _:b0 ex:from "ontology" . _:ontology-b0 ex:from "ontology too" .`);
+    // Data whose labels match what the ontology's blank nodes could be called once loaded.
+    const labels = g.store.getQuads(null, null, null, null).filter((q) => q.subject.termType === 'BlankNode').map((q) => q.subject.value);
+    const data = ['b0', ...labels, ...labels.map((l) => `ontology-${l}`)].map((l, i) => `_:${l} <https://example.org/ns#from> "data ${i}" .`).join('\n');
+    const [r] = await runCompetencyQuestions(g, [{ question: 'q', sparql: 'SELECT ?s (COUNT(*) AS ?n) WHERE { ?s ex:from ?o } GROUP BY ?s', exampleData: data }]);
+    expect(r.error).toBeUndefined();
+    expect(r.rows.map((x) => x.n)).toEqual(r.rows.map(() => '1'));
+  });
+
+  it('resolves relative IRIs in example data against the ontology IRI, and reports data that does not parse', async () => {
+    const g = await loadFixture();
+    const [rel, bad] = await runCompetencyQuestions(g, [
+      { question: 'rel', sparql: 'ASK { ?s vol:title "Relative" }', exampleData: '<thing> <https://w3id.org/odi/volunteering#title> "Relative" .' },
+      { question: 'bad', sparql: 'ASK { ?s ?p ?o }', exampleData: '<a> <b> .' },
+    ]);
+    expect(rel.error).toBeUndefined();
+    expect(rel.satisfied).toBe(true);
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/Turtle/);
+  });
+
+  it('refuses updates', async () => {
+    const [r] = await runCompetencyQuestions(await loadFixture(), [{ question: 'u', sparql: 'INSERT DATA { <urn:a> <urn:b> <urn:c> }' }]);
+    expect(r.ok).toBe(false);
+    expect(r.error).toBeTruthy();
+  });
 });
 
 describe('validate', () => {

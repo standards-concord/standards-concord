@@ -1,10 +1,10 @@
 /**
  * Competency questions (Grüninger & Fox): SPARQL queries run against the ontology
- * plus example data in an in-memory Oxigraph store, and whole-ontology validation.
+ * plus example data in an in-memory sparq store, and whole-ontology validation.
  */
 import type { CompetencyQuestionResult, FairContext, ReasonerResult, ValidationReport } from './types.js';
 import type { OntologyGraph } from './graph.js';
-import { writeNTriples } from './turtle.js';
+import type { Quad, Term } from 'n3';
 import { lint } from './lint.js';
 import { fairCheck } from './fair.js';
 import { owlReasoner, structuralReasoner } from './reasoner.js';
@@ -29,36 +29,77 @@ export function withPrefixes(sparql: string, prefixes: Record<string, string>): 
   return lines.length ? lines.join('\n') + '\n' + sparql : sparql;
 }
 
+type Sparq = typeof import('@sparq-org/sparq');
+let sparqLoad: Promise<Sparq> | undefined;
+const loadSparq = () => (sparqLoad ??= import('@sparq-org/sparq'));
+
+/**
+ * The query's form, read past its prologue (comments, PREFIX and BASE). sparq answers
+ * SELECT and ASK through one call and CONSTRUCT and DESCRIBE through another; anything
+ * else goes to the first, which rejects it with the engine's own syntax error.
+ */
+export function queryForm(sparql: string): 'graph' | 'solutions' {
+  const prologue = /^(?:\s+|#[^\n\r]*|PREFIX\s+(?:[^\s:]*):\s*<[^>\s]*>|BASE\s*<[^>\s]*>)/i;
+  let rest = sparql;
+  for (let m = prologue.exec(rest); m && m[0].length; m = prologue.exec(rest)) rest = rest.slice(m[0].length);
+  return /^(CONSTRUCT|DESCRIBE)\b/i.test(rest) ? 'graph' : 'solutions';
+}
+
+/**
+ * Loads the ontology and a question's example data into one sparq store. They are separate
+ * documents, so a blank node in one is never the same node as a blank node in the other, even
+ * when their labels match: the ontology's blank nodes get labels under a prefix that no blank
+ * node in the example data starts with.
+ */
+async function storeFor(sparq: Sparq, ontology: Quad[], exampleData: string | undefined, baseIri: string | undefined) {
+  const { SparqStore, DataFactory: F } = sparq;
+  const store = exampleData?.trim() ? await SparqStore.fromString(exampleData, 'turtle', baseIri ? { baseIri } : undefined) : await SparqStore.empty();
+  try {
+    const taken = new Set<string>();
+    for (const q of store.matchStream()) for (const t of [q.subject, q.object]) if (t.termType === 'BlankNode') taken.add(t.value);
+    let prefix = 'ontology-';
+    while ([...taken].some((l) => l.startsWith(prefix))) prefix = `x${prefix}`;
+    const term = <T extends Term>(t: T): T => (t.termType === 'BlankNode' ? (F.blankNode(prefix + t.value) as unknown as T) : t);
+    store.addQuads(ontology.map((q) => F.quad(term(q.subject as Term) as any, q.predicate as any, term(q.object as Term) as any, F.defaultGraph())));
+    return store;
+  } catch (e) {
+    store.free();
+    throw e;
+  }
+}
+
+/** Runs each question with sparq against the ontology plus the question's example data, each in a fresh store. */
 export async function runCompetencyQuestions(graph: OntologyGraph, cqs: CompetencyQuestion[]): Promise<CompetencyQuestionResult[]> {
-  const ox = await import('oxigraph');
-  const Store = (ox as any).Store ?? (ox as any).default?.Store;
-  const ontology = writeNTriples(graph.store);
+  if (!cqs.length) return [];
+  const sparq = await loadSparq();
+  const ontology = graph.store.getQuads(null, null, null, null) as Quad[];
   const results: CompetencyQuestionResult[] = [];
   for (const cq of cqs) {
     const base: CompetencyQuestionResult = { question: cq.question, sparql: cq.sparql, ok: false, rows: [], satisfied: false, ...(cq.source ? { source: cq.source } : {}) };
+    let store: import('@sparq-org/sparq').SparqStore | undefined;
     try {
-      const store = new Store();
-      store.load(ontology, { format: 'application/n-triples' });
-      if (cq.exampleData?.trim()) store.load(cq.exampleData, { format: 'text/turtle', base_iri: graph.ontologyIRI || undefined });
-      const res = store.query(withPrefixes(cq.sparql, graph.prefixes));
-      let rows: Record<string, string>[] = [];
+      store = await storeFor(sparq, ontology, cq.exampleData, graph.ontologyIRI || undefined);
+      const query = withPrefixes(cq.sparql, graph.prefixes);
+      let rows: Record<string, string>[];
       let satisfied: boolean;
-      if (typeof res === 'boolean') {
-        satisfied = res;
-        rows = [{ result: String(res) }];
-      } else if (Array.isArray(res)) {
-        rows = res.map((r: any) => {
-          // SELECT solutions are Maps; CONSTRUCT/DESCRIBE results are quads.
-          if (r instanceof Map) return Object.fromEntries([...r.entries()].map(([k, v]: [string, any]) => [k, v.value]));
-          return { subject: r.subject.value, predicate: r.predicate.value, object: r.object.value };
-        });
+      if (queryForm(query) === 'graph') {
+        rows = store.queryQuads(query).map((q) => ({ subject: q.subject.value, predicate: q.predicate.value, object: q.object.value }));
         satisfied = rows.length > 0;
       } else {
-        satisfied = false;
+        const res = store.query(query);
+        if (typeof res === 'boolean') {
+          satisfied = res;
+          rows = [{ result: String(res) }];
+        } else {
+          rows = res.map((b) => Object.fromEntries([...b.toMap()].map(([k, v]) => [k, v.value])));
+          satisfied = rows.length > 0;
+        }
       }
       results.push({ ...base, ok: true, rows, satisfied });
     } catch (e) {
-      results.push({ ...base, error: (e as Error).message ?? String(e) });
+      results.push({ ...base, error: (e as Error)?.message ?? String(e) });
+    } finally {
+      store?.free();
     }
   }
   return results;
