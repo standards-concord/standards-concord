@@ -294,14 +294,14 @@ it('lets merges proceed with the hold off but never auto-publishes the old vote'
   expect((await releaseDetail(old)).governance.outcome).toBe('approved');
   const late = await proposeVenue(ctx);
   expect((await addReview(late, owner, 'approve', undefined, late.round)).status).toBe('merged');
-  await expect(publishRelease(old, owner)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/redraft/i) });
-  project.governance.releases.patch.autoMerge = true;
-  project.governance.releases.minor.autoMerge = true;
-  await updateProject({ ...await getProject(project.id), governance: project.governance });
-  await releaseTick();
+  // The merge ends the old ballot at once, keeping its votes (it used to wait for the next clock tick).
   expect(await releaseDetail(await getRelease(old.id))).toMatchObject({
     status: 'rejected', votes: [{ choice: 'yes' }], governance: { next: expect.stringMatching(/redraft/i) },
   });
+  await expect(publishRelease(old, owner)).rejects.toMatchObject({ status: 409 });
+  project.governance.releases.patch.autoMerge = true;
+  project.governance.releases.minor.autoMerge = true;
+  await updateProject({ ...await getProject(project.id), governance: project.governance });
   expect((await getProject(project.id)).currentVersion).toBe('0.0.0');
   await releaseTick();
   const fresh = (await listReleases(project.id)).find((r) => r.status === 'voting')!;

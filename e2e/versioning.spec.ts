@@ -207,7 +207,8 @@ test('the steward can turn off the hold and redraft after a merge changes a vote
   await page.getByRole('button', { name: 'Merge into working draft' }).click();
   await expect(page.getByRole('button', { name: /^Status: Merged/ })).toBeVisible();
   await page.goto(url);
-  await expect(page.getByText(/This ontology’s policy allows merges during a release vote/)).toBeVisible();
+  // The merge ends the ballot at once, keeping its votes; it used to stay open until the governance clock next ran.
+  await expect(page.getByRole('group', { name: 'Release status' })).toContainText('Rejected');
   await expect(page.getByText(/Redraft the release for a fresh decision/)).toBeVisible();
   expect((await page.request.post(`/api/releases/${old}/publish`)).status()).toBe(409);
   await page.goto(`/o/${project.id}/releases`);
@@ -229,10 +230,11 @@ test('after a failed vote the governance clock merges waiting changes before the
   policy.changes.minor.autoMerge = true;
   policy.releases.minor = policy.releases.patch;
   await json(await page.request.put(`/api/ontologies/${project.id}/governance`, { data: { policy } }));
-  const tick = () => page.request.post('/api/simulation/clock', { data: { advanceDays: 30 } }).then(json);
-  await tick();
+  // The clock is shared by every spec, so move it only as far as the 5-day ballot needs, then by one tick.
+  const tick = (advanceDays: number) => page.request.post('/api/simulation/clock', { data: { advanceDays } }).then(json);
+  await tick(6);
   expect((await json(await page.request.get(`/api/releases/${old}`))).status).toBe('rejected');
-  await tick();
+  await tick(0.01);
   await page.goto(`/o/${project.id}/changes/${second.id}`);
   await expect(page.getByRole('button', { name: /^Status: Merged/ })).toBeVisible();
   await page.goto(`/o/${project.id}/releases`);

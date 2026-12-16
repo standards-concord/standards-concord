@@ -1115,6 +1115,10 @@ export async function merge(cr: ChangeRequest, actor: User | undefined, chargeTo
   const run = async () => {
     await withOntologyLocks(cr.ontologyId, async () => mergeNow(await refresh(cr), actor));
     if (cr.status === 'merged') {
+      // With the hold off, a merge during a release vote changes what the release would publish. End that ballot
+      // now, recording why, rather than whenever the governance clock next looks (it used to stay open until then).
+      const vote = (await list<Release>('releases', cr.ontologyId)).find((r) => r.status === 'voting');
+      if (vote) await (await import('./releases.js')).advanceRelease(vote);
       // Re-check other open requests against the new head so their diffs stay accurate (no LLM: rule-based only).
       for (const other of (await listCRs(cr.ontologyId)).filter((o) => o.id !== cr.id && ['review', 'voting', 'needs-work'].includes(o.status))) {
         await triage(other, { analyse: false });

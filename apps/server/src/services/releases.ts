@@ -293,8 +293,10 @@ export async function advanceRelease(stale: Release): Promise<Release> {
     } catch (err) {
       // A merge landed while automatic publication waited for the working draft lock.
       // Record the rejection and let the clock continue with the other ontologies.
-      if (!(err instanceof StaleReleaseVote)) throw err;
-      return Object.assign(stale, (await decide()).release);
+      // Or the merge itself already ended this ballot (see changeRequests.merge): nothing left to publish.
+      const after = (await decide()).release;
+      if (!(err instanceof StaleReleaseVote) && after.status === 'voting') throw err;
+      return Object.assign(stale, after);
     }
   }
   return Object.assign(stale, release);

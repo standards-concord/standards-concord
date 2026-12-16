@@ -2,7 +2,7 @@
 
 ## Definitions
 
-Source locations refer to revision `9c6eac72fa48d31038a68ecf3ce846108d78b144`.
+Source locations refer to the code as of release 0.57.1 (the version first published as PR 31 cited revision `9c6eac72fa48d31038a68ecf3ce846108d78b144`).
 
 **Ontology draft.** At a working revision, `G = (T, π)` comprises a set `T` of asserted RDF triples `(subject, predicate, object)` and a prefix map `π`. The header subject is the first named instance of `owl:Ontology` in IRI order, if any. [graph.ts, `OntologyGraph`, `ontologyIRI`](../packages/core/src/graph.ts#L115-L200) · [changeRequests.ts, `readDraft`](../apps/server/src/services/changeRequests.ts#L431-L437)
 
@@ -167,7 +167,7 @@ Levels follow [classify.ts, `CLASSIFICATION_RULES`](../packages/core/src/classif
 Each ontology has a **Hold merges during a release vote** setting under **Governance → Ownership, oversight and automation**. All templates start with it on. A saved policy that omits `automation.holdMergesDuringReleaseVote` also holds merges. W3C Working Group is one of several examples. Owners can change the setting independently of the voting rules. [`GovernancePolicy`](../packages/shared/src/index.ts#L189-L222) · [templates](../apps/server/src/services/governance.ts#L37-L168)
 
 - **On.** A voting release holds merges until publication or rejection, including after the vote passes. A manual merge returns 409. An editor who approves what a request publishes keeps that approval and sees why the merge is waiting. Automatic merges wait for a later governance check. [`approvePublication`, `mergeHold`, `checkMergeHold`](../apps/server/src/services/changeRequests.ts#L1060-L1103) · [`advanceNow`](../apps/server/src/services/changeRequests.ts#L968-L984)
-- **Off.** Merges can continue. If the set of merged requests changes, the vote no longer authorises publication. Redraft for a fresh decision under the rules for the new level.
+- **Off.** Merges can continue. A merge that changes the set of merged requests rejects the voting release straight away, keeping its votes, because the vote no longer authorises publication. Redraft for a fresh decision under the rules for the new level.
 - **After a failed vote.** The clock checks change requests before releases. When it rejects a release, it skips automatic drafting for that ontology for the rest of that check. The next check retries deferred merges before a replacement ballot can open. [`runTick`](../apps/server/src/services/simulation.ts#L617-L622) · [`tick`](../apps/server/src/services/changeRequests.ts#L1394-L1402) · [`releaseTick`](../apps/server/src/services/releases.ts#L476-L495)
 
 ## Algorithm 2. Number and stamp a release
