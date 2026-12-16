@@ -50,9 +50,26 @@ function trackNetwork(page: Page) {
   });
 }
 
-export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
+/** Where the app remembers that this browser has seen the "New to Concord?" pop-up (components/NewcomerPrompt.tsx). */
+export const NEWCOMER_KEY = 'concord.newcomer.v1';
+
+export const test = base.extend<{ consoleGuard: ConsoleGuard; newcomer: boolean }>({
+  /**
+   * Whether the browser is a first-time visitor's. Tests are returning visitors unless they say otherwise
+   * (`test.use({ newcomer: true })`, as newcomer.spec.ts does), so the "New to Concord?" pop-up doesn't cover the
+   * page they came to test. The flag is set again on every page load, as a test that clears storage expects.
+   */
+  newcomer: [false, { option: true }],
   consoleGuard: [
-    async ({ page, context }, use) => {
+    async ({ page, context, newcomer }, use) => {
+      if (!newcomer)
+        await context.addInitScript((key) => {
+          try {
+            if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify({ how: 'e2e' }));
+          } catch {
+            /* about:blank and the like have no storage */
+          }
+        }, NEWCOMER_KEY);
       trackNetwork(page);
       context.on('page', trackNetwork);
       const allowed = [...ALWAYS_ALLOWED];

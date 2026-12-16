@@ -228,6 +228,14 @@ async function main() {
     await context.addInitScript('globalThis.__name ??= (f) => f;');
     await guardContext(context);
     await context.addInitScript({ path: path.join(HERE, 'stage', 'overlay.js') });
+    // The story's developer has used Concord before, so the "New to Concord?" pop-up stays away (it would cover the hub).
+    await context.addInitScript(() => {
+      try {
+        localStorage.setItem('concord.newcomer.v1', JSON.stringify({ how: 'dismissed' }));
+      } catch {
+        /* about:blank and the stage pages may have no storage */
+      }
+    });
     // The browser's clock agrees with the server's, and runs normally from there.
     if (!argv.hub) await context.clock.setSystemTime(new Date(EPOCH));
     const page = await context.newPage();
