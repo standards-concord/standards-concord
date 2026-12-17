@@ -9,14 +9,16 @@
  * either, or a worker can't even start, the result says nothing was checked (engine 'none')
  * and is not consistent. reasonInWorker never rejects.
  */
+import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
-import type { OntologyGraph } from '@concord/core';
+import type { ClassHierarchy, OntologyGraph } from '@concord/core';
 import type { ReasonerResult } from '@concord/core/types';
 
 const TIMEOUT_MS = Number(process.env.REASONER_TIMEOUT_MS ?? 60_000);
 const STRUCTURAL_TIMEOUT_MS = Number(process.env.REASONER_STRUCTURAL_TIMEOUT_MS ?? 20_000);
 
-type Outcome = { result: ReasonerResult } | { error: string };
+type Mode = 'owl' | 'structural' | 'hierarchy';
+type Outcome<R = ReasonerResult> = { result: R } | { error: string };
 /** Tests only: make a job never answer, have its worker exit, or have it report a failure. */
 export type TestFault = 'hang' | 'exit' | 'throw';
 const createWorker = (url: URL): Worker => new Worker(url);
@@ -24,7 +26,7 @@ const createWorker = (url: URL): Worker => new Worker(url);
 const testing = () => process.env.VITEST !== undefined;
 /** Tests only: how workers are created (honoured only under the test runner), and how many have been. */
 export const poolTesting = { createWorker, spawned: 0 };
-type Pending = { resolve: (o: Outcome) => void; worker: Worker };
+type Pending = { resolve: (o: Outcome<unknown>) => void; worker: Worker };
 let worker: Worker | undefined;
 const pending = new Map<number, Pending>();
 let nextId = 1;
@@ -38,7 +40,7 @@ function failJobsOn(w: Worker, error: string) {
 function spawn(): Worker {
   const w = (testing() ? poolTesting.createWorker : createWorker)(new URL('./worker.boot.mjs', import.meta.url));
   poolTesting.spawned++;
-  w.on('message', ({ id, result, error }: { id: number; result?: ReasonerResult; error?: string }) => {
+  w.on('message', ({ id, result, error }: { id: number; result?: unknown; error?: string }) => {
     const p = pending.get(id);
     if (!p) return;
     pending.delete(id);
@@ -55,7 +57,7 @@ function spawn(): Worker {
 const duration = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`);
 
 /** Runs one job in the worker; on timeout the worker is stopped and replaced. Never rejects. */
-function runIn(turtle: string, mode: 'owl' | 'structural', timeoutMs: number, fault?: TestFault): Promise<Outcome> {
+function runIn<R = ReasonerResult>(turtle: string, mode: Mode, timeoutMs: number, fault?: TestFault): Promise<Outcome<R>> {
   let w: Worker;
   try {
     w = worker ??= spawn();
@@ -63,7 +65,7 @@ function runIn(turtle: string, mode: 'owl' | 'structural', timeoutMs: number, fa
     return Promise.resolve({ error: `could not start: ${(e as Error).message ?? String(e)}` });
   }
   const id = nextId++;
-  return new Promise<Outcome>((resolve) => {
+  return new Promise<Outcome<R>>((resolve) => {
     const timer = setTimeout(() => {
       if (!pending.delete(id)) return;
       w.unref();
@@ -72,7 +74,7 @@ function runIn(turtle: string, mode: 'owl' | 'structural', timeoutMs: number, fa
       resolve({ error: `took longer than ${duration(timeoutMs)} and was stopped` });
     }, timeoutMs);
     timer.unref();
-    pending.set(id, { worker: w, resolve: (o) => { clearTimeout(timer); if (pending.size === 0) w.unref(); resolve(o); } });
+    pending.set(id, { worker: w, resolve: (o) => { clearTimeout(timer); if (pending.size === 0) w.unref(); resolve(o as Outcome<R>); } });
     w.ref();
     try {
       w.postMessage({ id, turtle, mode, fault });
@@ -130,6 +132,42 @@ export function reasonInWorker(
     } catch (e) {
       // Nothing above should throw, but if it does the answer is still "nothing was checked", never a rejection a caller might paper over.
       return nothingChecked(`the reasoner could not run: ${(e as Error).message ?? String(e)}`, elapsed());
+    }
+  });
+  tail = job;
+  return job;
+}
+
+/** Recent hierarchies by the hash of the Turtle they were computed from: the draft before a change and the last release are asked for again and again. */
+const hierarchies = new Map<string, ClassHierarchy>();
+const HIERARCHY_CACHE = 16;
+
+/**
+ * Every subsumption the ontology entails between named classes (core entailedHierarchy), worked out in the reasoner
+ * worker, one job at a time with the other reasoning. Never rejects: a job that fails or runs past REASONER_TIMEOUT_MS
+ * answers status 'unknown' with the reason, so the entailment comparison notes it and leaves the level to the rules.
+ */
+export function hierarchyInWorker(graph: OntologyGraph, opts: { timeoutMs?: number; fault?: TestFault } = {}): Promise<ClassHierarchy> {
+  const job = tail.then(async (): Promise<ClassHierarchy> => {
+    try {
+      const turtle = await graph.toTurtle();
+      const key = createHash('sha256').update(turtle).digest('base64url');
+      const hit = hierarchies.get(key);
+      if (hit) {
+        hierarchies.delete(key);
+        hierarchies.set(key, hit);
+        return hit;
+      }
+      const out = await runIn<ClassHierarchy>(turtle, 'hierarchy', opts.timeoutMs ?? TIMEOUT_MS, testing() ? opts.fault : undefined);
+      if ('error' in out) return { status: 'unknown', reason: `the reasoner ${out.error}`, unsatisfiable: [], subsumptions: [] };
+      // Only decided answers are kept: a budget or timeout may not recur.
+      if (out.result.status === 'complete') {
+        hierarchies.set(key, out.result);
+        if (hierarchies.size > HIERARCHY_CACHE) hierarchies.delete(hierarchies.keys().next().value!);
+      }
+      return out.result;
+    } catch (e) {
+      return { status: 'unknown', reason: `the reasoner could not run: ${(e as Error).message ?? String(e)}`, unsatisfiable: [], subsumptions: [] };
     }
   });
   tail = job;

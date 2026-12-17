@@ -1,0 +1,109 @@
+import request from 'supertest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { ChangeRequest } from '@concord/shared';
+import { createApp } from '../src/app.js';
+import { get, openDb, put } from '../src/db.js';
+
+/**
+ * Release and change levels follow what the reasoner entails, not only what each edit says (paper M3):
+ * a new class Venue under Place, with the existing Person placed under Venue, makes Person ⊑ Place a new
+ * entailment. The rules call each edit minor, which used to make a minor release that reclassified Person.
+ */
+const app = createApp();
+type Agent = ReturnType<typeof request.agent>;
+const X = 'https://example.org/entail#';
+
+async function login(role: string, name: string): Promise<Agent> {
+  const agent = request.agent(app);
+  expect((await agent.post('/api/auth/demo').send({ name, role })).status).toBe(200);
+  return agent;
+}
+
+let steward: Agent;
+let contributor: Agent;
+let id: string;
+let ns: string;
+
+async function propose(title: string, ops: unknown[]) {
+  const res = await contributor.post(`/api/ontologies/${id}/change-requests`).send({ title, submit: true, ops });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body as ChangeRequest;
+}
+
+async function approveAndMerge(cr: ChangeRequest) {
+  const approved = await steward.post(`/api/change-requests/${cr.id}/reviews`).send({ decision: 'approve', round: cr.round });
+  expect(approved.body.status, JSON.stringify(approved.body)).toBe('approved');
+  const merged = await steward.post(`/api/change-requests/${cr.id}/merge`);
+  expect(merged.body.status, JSON.stringify(merged.body)).toBe('merged');
+  return merged.body as ChangeRequest;
+}
+
+beforeAll(async () => {
+  await openDb();
+  steward = await login('steward', 'Entailment steward');
+  contributor = await login('contributor', 'Entailment author');
+  const project = (await steward.post('/api/ontologies').send({ title: 'Entailment register', prefix: 'ent', description: 'Places and people.', governanceTemplate: 'steward-led', namespace: X })).body;
+  id = project.id;
+  ns = project.namespace ?? X;
+  const policy = project.governance;
+  for (const level of ['patch', 'minor', 'major']) Object.assign(policy.changes[level], { minApprovals: 1, reviewPeriodDays: 0, autoMerge: false, vote: undefined });
+  for (const level of ['patch', 'minor', 'major']) Object.assign(policy.releases[level], { vote: undefined, autoMerge: false });
+  policy.automation.autoDraftRelease = false;
+  expect((await steward.put(`/api/ontologies/${id}/governance`).send({ policy })).status).toBe(200);
+  // Version 0.1.0: Person under Agent, and Place.
+  await approveAndMerge(await propose('People and places', [
+    { op: 'addClass', localName: 'Agent', label: 'agent', definition: 'Something that can act.' },
+    { op: 'addClass', localName: 'Person', label: 'person', definition: 'An agent that is a human being.', subClassOf: [`${ns}Agent`] },
+    { op: 'addClass', localName: 'Place', label: 'place', definition: 'A location in space.' },
+  ]));
+  const first = (await steward.post(`/api/ontologies/${id}/releases`).send({})).body;
+  expect(first.version).toBe('0.1.0');
+  expect((await steward.post(`/api/releases/${first.id}/publish`)).body.status).toBe('published');
+});
+
+describe('entailment-based versioning', () => {
+  it('classifies two minor edits that make an existing class a subclass of another as major, and says why', async () => {
+    const cr = await propose('Venues', [
+      { op: 'addClass', localName: 'Venue', label: 'venue', definition: 'A place where people meet.', subClassOf: [`${ns}Place`] },
+      { op: 'setSuperClasses', iri: `${ns}Person`, superClasses: [`${ns}Agent`, `${ns}Venue`] },
+    ]);
+    expect(cr.classification?.level).toBe('major');
+    const rules = cr.classification!.reasons.map((r) => r.rule);
+    expect(rules).toContain('entailment-added');
+    expect(rules).not.toContain('superclass-added-existing');
+    expect(cr.classification!.reasons.find((r) => r.rule === 'entailment-added')!.message).toBe('ent:Person is now entailed to be a subclass of ent:Place, which it was not before this change, through ent:Venue');
+
+    const merged = await approveAndMerge(cr);
+    expect(merged.classification?.level).toBe('major');
+    // A request classified before the reasoner compared entailments kept its minor level. The release is still major.
+    const stored = (await get<ChangeRequest>('changeRequests', cr.id))!;
+    await put('changeRequests', { ...stored, classification: { level: 'minor', reasons: stored.classification!.reasons.filter((r) => !r.rule.startsWith('entailment-')) } }, id);
+
+    const plan = (await steward.get(`/api/ontologies/${id}/releases/next`)).body;
+    expect(plan).toMatchObject({ changesLevel: 'minor', level: 'major', version: '1.0.0', changeRequestIds: [cr.id] });
+    expect(plan.entailments).toEqual([expect.objectContaining({ rule: 'entailment-added', level: 'major', message: 'ent:Person is now entailed to be a subclass of ent:Place, which it was not in 0.1.0, through ent:Venue' })]);
+
+    const draft = (await steward.post(`/api/ontologies/${id}/releases`).send({})).body;
+    expect(draft).toMatchObject({ level: 'major', version: '1.0.0' });
+    expect(draft.entailments).toEqual(plan.entailments);
+    expect(draft.notes).toContain('### Changes in what existing classes entail');
+    expect(draft.notes).toContain('- ent:Person is now entailed to be a subclass of ent:Place');
+    const published = (await steward.post(`/api/releases/${draft.id}/publish`).send({ expectedVersion: '1.0.0' })).body;
+    expect(published).toMatchObject({ status: 'published', version: '1.0.0', level: 'major' });
+    const v = await steward.get(`/api/ontologies/${id}/source?format=turtle&ref=1.0.0`);
+    expect(v.text).toMatch(/owl:incompatibleWith/);
+  });
+
+  it('leaves a release that changes nothing about existing classes at the level of its changes', async () => {
+    await approveAndMerge(await propose('Halls', [
+      { op: 'addClass', localName: 'Hall', label: 'hall', definition: 'A large room for meetings.', subClassOf: [`${ns}Venue`] },
+    ]));
+    const plan = (await steward.get(`/api/ontologies/${id}/releases/next`)).body;
+    expect(plan).toMatchObject({ changesLevel: 'minor', level: 'minor', version: '1.1.0' });
+    expect(plan.entailments).toEqual([]);
+  });
+
+  it('only works out the next release for people who are signed in', async () => {
+    expect((await request(app).get(`/api/ontologies/${id}/releases/next`)).status).toBe(401);
+  });
+});

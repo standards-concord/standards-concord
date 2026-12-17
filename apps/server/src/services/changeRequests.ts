@@ -4,9 +4,12 @@ import {
   classifyChange,
   compactIRI,
   diffOntologies,
+  entailmentReasons,
+  entailmentsCanRaise,
   toKGCL,
   validate,
   withDeclaredLevel,
+  withEntailments,
   type OntologyGraph,
 } from '@concord/core';
 import type { ChangeOp, ValidationReport } from '@concord/core/types';
@@ -53,7 +56,7 @@ import { CONCORD_DRAFTER_ID, getUser, logActivity, publicUser } from './users.js
 import { syncUseCasesForCR } from './traceability.js';
 import { createHash } from 'node:crypto';
 import { findSecrets, secretsOf } from './redact.js';
-import { reasonInWorker } from '../reasoner/pool.js';
+import { hierarchyInWorker, reasonInWorker } from '../reasoner/pool.js';
 
 const OPEN: ChangeRequestStatus[] = ['triage', 'review', 'voting', 'approved', 'needs-work'];
 
@@ -368,7 +371,9 @@ export async function preview(project: OntologyProject, ops: ChangeOp[], tests: 
   const before = base ?? (await ontologyStore.working(project));
   const { graph: after, warnings } = applyChangeOps(before, ops, { author: author?.name, date: clock.iso().slice(0, 10) });
   const diff = diffOntologies(before, after);
-  const classification = classifyChange(diff, before, after);
+  // Edits the rules each find minor can together change what existing classes entail: the reasoner compares both.
+  const rules = classifyChange(diff, before, after);
+  const classification = entailmentsCanRaise(rules.level) ? withEntailments(rules, await entailmentReasons(before, after, { hierarchy: hierarchyInWorker })) : rules;
   // The request's own tests are marked as such, so readers can tell them from use cases' questions.
   const cqs = [...await competencyTests(project.id), ...(tests ?? []).map((t) => ({ ...t, source: OWN_TEST }))];
   const checked = await validate(after, { cqs, reasoner: 'owl', owlReasoner: reasonInWorker, fair: await fairContext(after.ontologyIRI, project.id), imports: await hostedImportClosure(after) });

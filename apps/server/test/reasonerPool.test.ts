@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { describe, expect, it } from 'vitest';
 import { OntologyGraph } from '@concord/core';
-import { poolTesting, reasonInWorker } from '../src/reasoner/pool.js';
+import { hierarchyInWorker, poolTesting, reasonInWorker } from '../src/reasoner/pool.js';
 
 const fixture = readFileSync(new URL('../../../packages/core/fixtures/volunteering.ttl', import.meta.url), 'utf8');
 // An individual in two disjoint classes: inconsistent, and the structural checks can tell.
@@ -12,6 +12,25 @@ const inconsistent = `
   ex:x a owl:NamedIndividual, ex:A, ex:B .`;
 
 describe('reasoner worker pool', () => {
+  it('computes the whole entailed class hierarchy in the worker, and reuses it for the same ontology', async () => {
+    const g = await OntologyGraph.fromTurtle(fixture);
+    const spawned = poolTesting.spawned;
+    const h = await hierarchyInWorker(g);
+    expect(h.status).toBe('complete');
+    expect(h.subsumptions.length).toBeGreaterThan(0);
+    const again = await hierarchyInWorker(await OntologyGraph.fromTurtle(fixture));
+    expect(again).toBe(h);
+    expect(poolTesting.spawned - spawned).toBeLessThanOrEqual(1);
+  });
+
+  // A hierarchy job that never answers must leave the level to the rules, not stall triage or claim a verdict.
+  it('answers unknown, with the reason, when the hierarchy job runs too long', async () => {
+    const g = await OntologyGraph.fromTurtle(inconsistent.replace('ex:x a', 'ex:y a'));
+    const h = await hierarchyInWorker(g, { timeoutMs: 50, fault: 'hang' });
+    expect(h).toMatchObject({ status: 'unknown', subsumptions: [] });
+    expect(h.reason).toMatch(/took longer than/);
+  });
+
   it('reasons in the worker, one job at a time, with the same result for each', async () => {
     const g = await OntologyGraph.fromTurtle(fixture);
     const [a, b] = await Promise.all([reasonInWorker(g), reasonInWorker(g)]);
