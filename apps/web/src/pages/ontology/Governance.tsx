@@ -548,7 +548,8 @@ export function GovernanceTab() {
                 {templates.data.map((t) => (
                   <button
                     key={t.templateId}
-                    onClick={() => setPolicy(structuredClone(t))}
+                    // Templates set how changes are decided; the import rules are about what the checks require, so they stay as they are.
+                    onClick={() => setPolicy((x) => ({ ...structuredClone(t), ...(x.importChecks ? { importChecks: x.importChecks } : {}) }))}
                     aria-pressed={policy.templateId === t.templateId}
                     className={cx('rounded-xl border p-4 text-left transition-colors', policy.templateId === t.templateId ? 'border-accent bg-accent-soft/50' : 'border-line hover:border-line-strong')}
                   >
@@ -603,6 +604,13 @@ export function GovernanceTab() {
                 <li>{policy.automation.appAutopilot !== false ? 'On' : 'Off'}: autopilot, so members can have Concord approve or vote yes for them when their apps pass a change</li>
                 <li>{policy.automation.autoDraftChanges ? 'On' : 'Off'}: draft change requests from new public use cases</li>
                 <li>{policy.requireValidation ? 'On' : 'Off'}: changes that fail validation can never be approved</li>
+              </ul>
+            </dd>
+            <dt className="text-muted">Imports</dt>
+            <dd>
+              <ul className="space-y-0.5" aria-label="Import checks">
+                <li>{policy.importChecks?.failOnUnresolved ? 'On' : 'Off'}: an import that can’t be loaded fails validation</li>
+                <li>{policy.importChecks?.failOnImportedUnsatisfiable ? 'On' : 'Off'}: an unsatisfiable class in an imported ontology fails validation</li>
               </ul>
             </dd>
           </dl>
@@ -663,6 +671,23 @@ export function GovernanceTab() {
                   </p>
                 </div>
                 <Toggle checked={policy.requireValidation} onChange={(v) => edit({ requireValidation: v })} label="Changes that fail validation can never be approved" />
+              </div>
+              <h4 className="px-5 pt-1 text-sm font-semibold">Imports</h4>
+              <div className="space-y-4 p-5">
+                <p className="text-xs text-muted">
+                  A change is always checked together with the ontologies it imports, and fails if they contradict each other or one of this ontology’s own classes becomes impossible. These
+                  make problems in what it imports fail it too. An import that can’t be loaded isn’t checked at all, so only the first switch fails it.
+                </p>
+                <Toggle
+                  checked={policy.importChecks?.failOnUnresolved === true}
+                  onChange={(v) => edit({ importChecks: { ...policy.importChecks, failOnUnresolved: v } })}
+                  label="An import that can’t be loaded fails validation"
+                />
+                <Toggle
+                  checked={policy.importChecks?.failOnImportedUnsatisfiable === true}
+                  onChange={(v) => edit({ importChecks: { ...policy.importChecks, failOnImportedUnsatisfiable: v } })}
+                  label="An unsatisfiable class in an imported ontology fails validation"
+                />
               </div>
             </div>
           </div>

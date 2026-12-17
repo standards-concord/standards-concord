@@ -53,6 +53,20 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.62.0',
+    date: '2026-12-17',
+    title: 'Choose whether problems in imported ontologies block a change',
+    changes: [{
+      id: 'import-checks-policy',
+      type: 'feat',
+      title: 'Choose whether problems in imported ontologies block a change',
+      detail: "Every change is checked together with the ontologies it imports, and by default only this ontology's own problems fail it. An owner can now make two more things fail validation in the governance policy: an import that can't be loaded, and a class that an imported ontology makes impossible. A change that fails can't be approved or merged, and the checks say which rule it fails. Turning a rule on or off counts at once for open changes already checked; merged changes keep their verdict.",
+      roles: ['steward'],
+      to: '{o}/governance',
+      ask: 'Would you want problems in the ontologies you import to block your own changes?',
+    }],
+  },
+  {
     version: '0.61.0',
     date: '2026-12-17',
     title: 'W3C template: the Working Group decides releases, and they publish themselves',

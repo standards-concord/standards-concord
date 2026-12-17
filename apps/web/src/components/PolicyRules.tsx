@@ -57,6 +57,8 @@ export function alwaysRules(policy: GovernancePolicy): string[] {
     policy.odiPrivilege === 'veto' && 'Oversight can veto any change or release',
     policy.odiPrivilege === 'final-say' && 'Oversight can veto anything and must approve major changes and releases',
     policy.requireValidation && 'changes that fail validation can never be approved',
+    policy.importChecks?.failOnUnresolved && 'an import that can’t be loaded fails validation',
+    policy.importChecks?.failOnImportedUnsatisfiable && 'an unsatisfiable class in an imported ontology fails validation',
   ].filter(Boolean) as string[];
 }
 
