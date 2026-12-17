@@ -36,8 +36,18 @@ const vote = (threshold: number, quorum: number, durationDays: number, voterRole
 
 const automation = { autoTriage: true, autoDraftRelease: true, holdMergesDuringReleaseVote: true, reminders: true, appAutopilot: true, autoDraftChanges: false };
 
-const cfcVote = { voterRoles: ['member', 'editor', 'steward'] as Role[], threshold: 0.51, quorum: 0, durationDays: 7, onlyIfOpposed: true };
-const acReview = { voterRoles: ['reviewer'] as Role[], threshold: 0.51, quorum: 0, durationDays: 28 };
+/**
+ * The W3C example's Working Group: Participants, Editors and Chairs vote. A simple majority with no quorum is
+ * Concord's choice: the Process (5.2.3) leaves vote thresholds and quorum to each group's charter.
+ */
+const wgVoters: Role[] = ['member', 'editor', 'steward'];
+const cfcVote = { voterRoles: wgVoters, threshold: 0.51, quorum: 0, durationDays: 7, onlyIfOpposed: true };
+/**
+ * A release's Call for Consensus. Its vote opens with the call (a release has no separate comment period), so it
+ * closes 14 days after the call opened: a No in the first week leaves at least a week to vote.
+ */
+const releaseCfc = { voterRoles: wgVoters, threshold: 0.51, quorum: 0, durationDays: 14, onlyIfOpposed: true };
+const wgReleaseVote = { voterRoles: wgVoters, threshold: 0.51, quorum: 0, durationDays: 14 };
 
 export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy> = {
   'steward-led': {
@@ -104,22 +114,23 @@ export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy
     templateId: 'w3c-process',
     name: 'W3C Working Group',
     description:
-      'One of several ways to agree changes. This example uses W3C voting rules. Editors handle fixes. New terms pass if nobody objects. Breaking changes also need the Chair’s approval. The Chair can call a vote on objections. Minor and major releases go to a 28-day Advisory Committee vote.',
+      'One of several ways to agree changes. This example is inspired by the W3C Process, not a full encoding of it. Editors handle fixes. New terms pass if nobody objects. Breaking changes also need the Chair’s approval. The Chair can call a vote on objections. The Working Group decides releases too: a release passes if nobody objects within a week, and a major release needs a Working Group vote. Releases are drafted and published automatically.',
     changes: {
       patch: rule({ approverRoles: ['editor', 'steward'], minApprovals: 1, reviewPeriodDays: 0, vetoRoles: [] }),
       minor: rule({ approverRoles: ['steward'], minApprovals: 1, reviewPeriodDays: 7, lazyConsensus: true, vetoRoles: [], vote: { ...cfcVote } }),
       major: rule({ approverRoles: ['steward'], minApprovals: 1, reviewPeriodDays: 14, lazyConsensus: true, vetoRoles: [], vote: { ...cfcVote } }),
     },
+    // Decided within the Working Group and published as soon as the decision passes: nobody presses Publish.
     releases: {
-      patch: rule({ approverRoles: ['steward'], minApprovals: 1, vetoRoles: [], autoMerge: false }),
-      minor: rule({ approverRoles: ['owner'], minApprovals: 1, vetoRoles: [], autoMerge: false, vote: { ...acReview } }),
-      major: rule({ approverRoles: ['owner'], minApprovals: 1, vetoRoles: [], autoMerge: false, vote: { ...acReview } }),
+      patch: rule({ approverRoles: ['steward'], minApprovals: 0, reviewPeriodDays: 7, lazyConsensus: true, vetoRoles: [], vote: { ...releaseCfc } }),
+      minor: rule({ approverRoles: ['steward'], minApprovals: 0, reviewPeriodDays: 7, lazyConsensus: true, vetoRoles: [], vote: { ...releaseCfc } }),
+      major: rule({ approverRoles: ['steward'], minApprovals: 0, vetoRoles: [], vote: { ...wgReleaseVote } }),
     },
     ownership: { model: 'group', transfer: 'owner-decides' },
     odiPrivilege: 'none',
-    automation: { ...automation, autoDraftRelease: false },
+    automation,
     requireValidation: true,
-    roleLabels: { owner: 'Team Contact', steward: 'Chair', editor: 'Editor', member: 'Participant', reviewer: 'AC representative', contributor: 'Commenter' },
+    roleLabels: { owner: 'Team Contact', steward: 'Chair', editor: 'Editor', member: 'Participant', contributor: 'Commenter' },
     basedOn: [
       { label: 'W3C Process Document, 18 August 2025', url: 'https://www.w3.org/policies/process/20250818/' },
       { label: 'Worked example: Dataset Exchange Working Group charter', url: 'https://www.w3.org/2026/04/dx-wg-charter.html' },
@@ -210,6 +221,10 @@ export interface EvalInput {
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
+
+/** Mirrors the web app's lib/governanceRules. The rule's vote is held only if someone objects (a Call for Consensus); a major vote is mandatory unless the rule says otherwise. */
+export const voteOnlyIfOpposed = (rule: Pick<ApprovalRule, 'lazyConsensus' | 'vote'>, level: ChangeLevel) =>
+  !!rule.vote && rule.lazyConsensus && (level !== 'major' || !!rule.vote.onlyIfOpposed);
 
 /** Effective rule after applying the oversight powers setting. */
 export function effectiveRule(policy: GovernancePolicy, level: ChangeLevel, kind: 'change' | 'release'): ApprovalRule {
@@ -443,6 +458,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       outcome = 'review';
       if (opposed && r.lazyConsensus) next = `${opposition}; it will go to a vote when the comment period ends.`;
       else if (approvals < requiredApprovals) next = `Needs ${requiredApprovals - approvals} more approval(s) from ${roleList(approverRoles)}.`;
+      else if (r.lazyConsensus && !opposed && requiredApprovals === 0) next = `Accepted if nobody objects by ${reviewPeriodEndsAt}.`;
       else next = `Waiting for the review period to end (${reviewPeriodEndsAt}).`;
     }
   }

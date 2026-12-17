@@ -32,8 +32,11 @@ it('offers W3C Working Group without vetoes alongside the existing formal vote r
   expect(policy.odiPrivilege).toBe('none');
   expect(policy.roleLabels?.steward).toBe('Chair');
   expect(policy.basedOn).toHaveLength(2);
-  expect(policy.automation.autoDraftRelease).toBe(false);
-  expect(listTemplates().filter((t) => !t.automation.autoDraftRelease)).toEqual([policy]);
+  // Releases are drafted and published automatically (0.61.0): nobody has to press Publish.
+  expect(policy.automation.autoDraftRelease).toBe(true);
+  for (const rule of Object.values(policy.releases)) expect(rule.autoMerge).toBe(true);
+  // No Advisory Committee role: releases are decided within the Working Group.
+  expect(policy.roleLabels?.reviewer).toBeUndefined();
   const formal = template('working-group');
   expect(formal.name).toBe('Working group (formal vote)');
   const ballot = { voterRoles: ['member', 'editor', 'reviewer', 'steward'], threshold: 2 / 3, quorum: 0.5, durationDays: 7 };
@@ -94,13 +97,31 @@ it('lazy consensus still always votes on major changes unless the rule says only
   expect(evaluate(major).outcome).toBe('voting');
 });
 
-it('reserves the 28-day release ballot for AC representatives and skips it for patches', () => {
-  const release = input({ kind: 'release', status: 'voting', reviews: [] });
-  expect(evaluate({ ...release, level: 'patch', status: 'draft' }).rule.vote).toBeUndefined();
-  expect(release.policy.releases.major).toEqual(release.policy.releases.minor);
-  expect(evaluate({ ...release, votes: [vote('participant', 'yes', 'release')] })).toMatchObject({
-    outcome: 'voting', vote: { eligible: 1, cast: 0, closesAt: day(28).toISOString() },
-  });
-  expect(evaluate({ ...release, votes: [vote('acRep', 'yes', 'release')] }).outcome).toBe('approved');
-  expect(evaluate({ ...release, voteClosed: true }).outcome).toBe('rejected');
+// Releases used to wait for a 28-day Advisory Committee ballot and then for a Chair or Team Contact to press Publish.
+// Now the Working Group decides, and the release is published as soon as that decision passes (releases.ts advanceRelease).
+const release = (overrides: Partial<EvalInput> = {}) => input({ kind: 'release', status: 'voting', reviews: [], ...overrides });
+
+it('accepts a patch or minor release after a one-week Call for Consensus nobody objects to', () => {
+  for (const level of ['patch', 'minor'] as const) {
+    expect(evaluate(release({ level, now: day(6) }))).toMatchObject({ outcome: 'review', next: `Accepted if nobody objects by ${day(7).toISOString()}.` });
+    expect(evaluate(release({ level, now: day(7) }))).toMatchObject({ outcome: 'approved', vote: undefined, rule: { autoMerge: true } });
+    // A "yes" is not an objection.
+    expect(evaluate(release({ level, now: day(7), votes: [vote('editor', 'yes', 'release')] })).outcome).toBe('approved');
+  }
+});
+
+it('turns a release Call for Consensus into a Working Group vote when someone votes no', () => {
+  const opposed = release({ now: day(8), votes: [vote('participant', 'no', 'release')] });
+  expect(evaluate(opposed)).toMatchObject({ outcome: 'voting', vote: { eligible: 5, cast: 1, no: 1, closesAt: day(14).toISOString() } });
+  expect(evaluate({ ...opposed, voteClosed: true }).outcome).toBe('rejected');
+  const outvoted = [vote('participant', 'no', 'release'), vote('editor', 'yes', 'release'), vote('chair', 'yes', 'release')];
+  expect(evaluate({ ...opposed, votes: outvoted, voteClosed: true }).outcome).toBe('approved');
+});
+
+it('puts a major release to a 14-day Working Group vote, with no Advisory Committee', () => {
+  const major = release({ level: 'major', now: day(1) });
+  expect(evaluate(major)).toMatchObject({ outcome: 'voting', vote: { eligible: 5, closesAt: day(14).toISOString() } });
+  expect(evaluate({ ...major, votes: [vote('acRep', 'yes', 'release')], voteClosed: true })).toMatchObject({ outcome: 'rejected', vote: { cast: 0 } });
+  expect(evaluate({ ...major, votes: [vote('participant', 'yes', 'release'), vote('editor', 'yes', 'release'), vote('chair2', 'no', 'release')], voteClosed: true }).outcome).toBe('approved');
+  expect(evaluate({ ...major, votes: [vote('participant', 'yes', 'release'), vote('chair2', 'no', 'release')], voteClosed: true }).outcome).toBe('rejected');
 });
