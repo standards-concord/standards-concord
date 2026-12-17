@@ -274,7 +274,7 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
   await logActivity({ ontologyId: r.ontologyId, actorId: actor.id, type: 'release.voted', message: `voted ${choice} on release ${r.version}`, link: `/o/${r.ontologyId}/releases/${r.id}` });
   if (objected) {
     const vote = (await releaseGovernance(r)).rule.vote!;
-    await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message: `vote opened on release ${r.version} after an objection (${vote.durationDays} days from the call, ${Math.round(vote.threshold * 100)}% in favour needed)`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+    await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message: `an objection put release ${r.version} to a vote (${vote.durationDays} days from the call, ${Math.round(vote.threshold * 100)}% in favour needed)`, link: `/o/${r.ontologyId}/releases/${r.id}` });
   }
   return Object.assign(stale, await advanceRelease(r));
 }

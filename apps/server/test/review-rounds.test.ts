@@ -90,7 +90,7 @@ describe('ballot deadlines', () => {
     const merged = (await review(a, crId, 'approve')).body;
     expect(merged.status).toBe('merged');
     const ontology = `/api/ontologies/${merged.ontologyId}`;
-    // A release ballot of reviewers only (what the W3C template's Advisory Committee ballot was until 0.59.0).
+    // A release ballot of reviewers only (what the W3C template's Advisory Committee ballot was until 0.61.0).
     const policy = template('w3c-process');
     policy.releases.minor = { ...policy.releases.minor, lazyConsensus: false, autoMerge: false, vote: { voterRoles: ['reviewer'], threshold: 0.51, quorum: 0, durationDays: 28 } };
     policy.automation.autoDraftRelease = false;

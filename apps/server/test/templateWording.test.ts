@@ -81,7 +81,7 @@ describe('bringing copied governance template wording up to date', () => {
     expect(await retireTemplateWording()).toBe(0);
   });
 
-  // Policies saved from the template before 0.59.0 still have its Advisory Committee ballot, but the Governance page
+  // Policies saved from the template before 0.61.0 still have its Advisory Committee ballot, but the Governance page
   // marked the new template (whose releases the Working Group decides) as Selected beside them.
   it('makes a saved W3C policy with the old release ballot a customised copy, keeping its rules', async () => {
     const w3c = GOVERNANCE_TEMPLATES['w3c-process'];

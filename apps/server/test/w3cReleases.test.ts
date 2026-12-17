@@ -8,7 +8,7 @@ import { template } from '../src/services/governance.js';
 import { advanceClock, seedDemo } from '../src/services/simulation.js';
 
 /**
- * Releases under the W3C Working Group template (0.59.0), driven through the API and the governance tick: drafted
+ * Releases under the W3C Working Group template (0.61.0), driven through the API and the governance tick: drafted
  * automatically, a one-week Call for Consensus, a No turns it into a Working Group vote, published as soon as the
  * decision passes. Each test makes its own ontology; the shared clock only moves forward.
  */
@@ -82,7 +82,7 @@ describe('W3C Working Group releases', () => {
     expect(again.body).toMatchObject({ status: 'voting', governance: { outcome: 'review' } });
     const feed = ((await o.chair.agent.get(`/api/activity?ontologyId=${o.id}`)).body as { message: string }[]).map((a) => a.message);
     expect(feed).toContainEqual(expect.stringMatching(/^call for consensus opened on release .* \(7 days; a No opens a vote\)$/));
-    expect(feed).toContainEqual(expect.stringMatching(/^vote opened on release .* after an objection \(14 days from the call, 51% in favour needed\)$/));
+    expect(feed).toContainEqual(expect.stringMatching(/^an objection put release .* to a vote \(14 days from the call, 51% in favour needed\)$/));
   });
 
   // Review of PR #39 round 2: a release with a mandatory vote that nobody joined was rejected and re-balloted for ever.

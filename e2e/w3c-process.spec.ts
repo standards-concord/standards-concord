@@ -204,7 +204,7 @@ const openRelease = async (page: Page): Promise<ReleaseRow> => {
 };
 const currentVersion = async (page: Page) => (await (await page.request.get(`/api/ontologies/${ontologyId}`)).json()).currentVersion as string;
 
-// Until 0.59.0 a Chair or Team Contact drafted each release, minor and major ones waited for a 28-day Advisory
+// Until 0.61.0 a Chair or Team Contact drafted each release, minor and major ones waited for a 28-day Advisory
 // Committee ballot, and then someone still had to press Publish. Now nobody has to do anything.
 test('a release is drafted automatically and published a week later when nobody objects, without anyone pressing Publish', async ({ page }) => {
   await asChair(page);

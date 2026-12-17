@@ -32,7 +32,7 @@ it('offers W3C Working Group without vetoes alongside the existing formal vote r
   expect(policy.odiPrivilege).toBe('none');
   expect(policy.roleLabels?.steward).toBe('Chair');
   expect(policy.basedOn).toHaveLength(2);
-  // Releases are drafted and published automatically (0.59.0): nobody has to press Publish.
+  // Releases are drafted and published automatically (0.61.0): nobody has to press Publish.
   expect(policy.automation.autoDraftRelease).toBe(true);
   for (const rule of Object.values(policy.releases)) expect(rule.autoMerge).toBe(true);
   // No Advisory Committee role: releases are decided within the Working Group.
