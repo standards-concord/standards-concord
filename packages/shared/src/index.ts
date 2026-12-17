@@ -1116,6 +1116,11 @@ export interface GovernanceEvaluation {
     abstain: number;
     quorumMet: boolean;
     thresholdMet: boolean;
+    /**
+     * Set once the votes still to come can no longer change the result, whatever they are: the vote then
+     * closes at once with that result, before its closing date and without waiting for everyone.
+     */
+    settled?: 'pass' | 'fail';
   };
   vetoedBy: string[];
   validationOk: boolean;
