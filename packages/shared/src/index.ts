@@ -5,6 +5,7 @@
 import type {
   ChangeClassification,
   ChangeLevel,
+  ClassificationReason,
   ChangeOp,
   CodeListOp,
   ConceptAnnotations,
@@ -1467,6 +1468,18 @@ export interface ChangeRequestDetail extends ChangeRequest {
   revision?: string;
 }
 
+/** The release drafting would make now (GET /api/ontologies/:id/releases/next). */
+export interface ReleasePlan {
+  changeRequestIds: string[];
+  /** The highest level among the merged changes waiting for a release (unclassified ones count as minor). */
+  changesLevel: ChangeLevel;
+  /** changesLevel, raised to major when the reasoner finds the changes together alter what the last release's classes entail. */
+  level: ChangeLevel;
+  version: string;
+  /** As Release.entailments. */
+  entailments?: ClassificationReason[];
+}
+
 export interface Release {
   id: string;
   ontologyId: string;
@@ -1490,6 +1503,12 @@ export interface Release {
   approval?: GovernanceEvaluation;
   /** How AI was used across its changes, recorded when it was published. Absent on releases from before. */
   aiUse?: ReleaseAiUse;
+  /**
+   * What the reasoner found comparing the previous release with this one, when its changes alone were not
+   * major: entailment-added / entailment-removed reasons (which make the release major) or an entailment-unchecked
+   * note. Absent when no comparison was made (a first release, or a release already major by its changes).
+   */
+  entailments?: ClassificationReason[];
 }
 
 export interface ReleaseListItem extends Release {

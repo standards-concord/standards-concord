@@ -53,6 +53,7 @@ import type {
   QueryChatResponse,
   ReleaseDetail,
   ReleaseListItem,
+  ReleasePlan,
   Role,
   Invite,
   InviteInput,
@@ -462,6 +463,7 @@ export const api = {
   validationReportTurtle: (slug: string, version: string, data: string, mediaType?: string) =>
     request<string>('POST', `/def/${e(slug)}/${e(version)}`, data, { raw: true, headers: { Accept: 'text/turtle', 'Content-Type': mediaType ?? 'text/plain' } }),
   releases: (id: string) => get<ReleaseListItem[]>(`/api/ontologies/${e(id)}/releases`),
+  releasePlan: (id: string) => get<ReleasePlan>(`/api/ontologies/${e(id)}/releases/next`),
   draftRelease: (id: string, notes?: string) => post<ReleaseDetail>(`/api/ontologies/${e(id)}/releases`, { notes }),
   release: (id: string) => get<ReleaseDetail>(`/api/releases/${e(id)}`),
   voteRelease: (id: string, choice: VoteChoice, comment?: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/votes`, { choice, comment }),

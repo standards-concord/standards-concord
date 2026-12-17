@@ -378,6 +378,87 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
+/**
+ * Every subsumption between named classes that an ontology entails, for comparing two versions
+ * (entailments.ts). Unlike owlReasoner's `inferredSubClassOf`, which keeps only the direct, unasserted
+ * pairs an editor wants to see, this is the whole relation: asserted and inferred, transitively closed.
+ */
+export interface ClassHierarchy {
+  /** complete: consistent and every named class classified. Otherwise there is nothing to compare, and `reason` says why. */
+  status: 'complete' | 'inconsistent' | 'unknown';
+  reason?: string;
+  /** Unsatisfiable named classes (owl:Nothing left out), sorted. */
+  unsatisfiable: string[];
+  /** Entailed [sub, super] pairs of distinct named classes, sorted. Leaves out owl:Thing as a superclass, owl:Nothing and unsatisfiable subclasses. */
+  subsumptions: [string, string][];
+  /** Time spent inside sparq. */
+  checkMs?: number;
+}
+
+/** Closures larger than this are not compared (they would be slow to send between threads and to diff). */
+export const MAX_SUBSUMPTIONS = 2_000_000;
+
+/**
+ * Classifies the ontology's own axioms with sparq (owl:imports are not followed: changes to imports are
+ * classified by the import rules) and returns its entailed named-class subsumptions. Never rejects.
+ */
+export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerOptions = {}): Promise<ClassHierarchy> {
+  const none = (status: ClassHierarchy['status'], reason: string): ClassHierarchy => ({ status, reason, unsatisfiable: [], subsumptions: [] });
+  let checkOwlDl: CheckOwlDl;
+  try {
+    checkOwlDl = await loadSparq();
+  } catch (e) {
+    return none('unknown', `the sparq reasoner could not load: ${(e as Error).message}`);
+  }
+  const { store } = owl2DatatypesOnly(graph);
+  for (const q of store.getQuads(null, NS.owl + 'imports', null, null)) store.removeQuad(q);
+  let r: SparqOwlDlResult;
+  const t0 = now();
+  try {
+    r = await checkOwlDl(writeNTriples(store), undefined, { format: 'ntriples', ...(opts.budget ? { budget: opts.budget } : {}) });
+  } catch (e) {
+    return none('unknown', `sparq failed: ${(e as Error).message}`);
+  }
+  const checkMs = Math.round((now() - t0) * 10) / 10;
+  if (r.consistent === 'unknown') return { ...none('unknown', undecidedReason(r, graph)), checkMs };
+  if (r.consistent === false) return { ...none('inconsistent', 'the ontology is inconsistent, so it entails everything'), checkMs };
+  if (r.classification !== 'complete') {
+    const kind = r.classification && typeof r.classification === 'object' ? r.classification.unknown : 'unknown';
+    return { ...none('unknown', `sparq could not finish classifying every class (${kind === 'ResourceBudget' ? 'it ran out of its work budget' : kind})`), checkMs };
+  }
+  const unsat = new Set(r.unsatisfiable.filter((c) => c !== T.Nothing));
+  // The asserted named edges plus sparq's unasserted entailments; closed again here so the result
+  // never depends on which pairs sparq counts as asserted.
+  const parents = new Map<string, Set<string>>();
+  const link = (a: string, b: string) => {
+    if (a === b) return;
+    let ps = parents.get(a);
+    if (!ps) parents.set(a, (ps = new Set()));
+    ps.add(b);
+  };
+  for (const q of store.getQuads(null, P.subClassOf, null, null)) {
+    if (q.subject.termType === 'NamedNode' && q.object.termType === 'NamedNode') link(q.subject.value, q.object.value);
+  }
+  for (const q of store.getQuads(null, P.equivalentClass, null, null)) {
+    if (q.subject.termType !== 'NamedNode' || q.object.termType !== 'NamedNode') continue;
+    link(q.subject.value, q.object.value);
+    link(q.object.value, q.subject.value);
+  }
+  for (const [a, b] of r.inferredSubClassOf) link(a, b);
+  const out: [string, string][] = [];
+  const skip = (x: string) => x === T.Thing || x === T.Nothing;
+  for (const a of [...parents.keys()].sort()) {
+    if (skip(a) || unsat.has(a)) continue;
+    const seen = new Set<string>([a]);
+    const stack = [a];
+    while (stack.length) for (const p of parents.get(stack.pop()!) ?? []) if (!seen.has(p)) { seen.add(p); stack.push(p); }
+    seen.delete(a);
+    for (const b of [...seen].sort()) if (!skip(b)) out.push([a, b]);
+    if (out.length > MAX_SUBSUMPTIONS) return { ...none('unknown', `the ontology entails more than ${MAX_SUBSUMPTIONS.toLocaleString('en')} subsumptions, too many to compare`), checkMs };
+  }
+  return { status: 'complete', unsatisfiable: [...unsat].sort(), subsumptions: out, checkMs };
+}
+
 /** OWL 2 DL profile violations sparq reported, other than ones caused by our datatype rewrite. */
 function profileNotes(r: SparqOwlDlResult, g: OntologyGraph): OwlProfileNote[] | undefined {
   const c = (iri: string) => compactIRI(iri, g.prefixes);

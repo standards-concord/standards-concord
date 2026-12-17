@@ -8,7 +8,9 @@
  *    without retracting anything about existing terms;
  *  - PATCH if the logical content is unchanged (annotation/metadata only).
  * The overall level is the maximum over all matching reasons; every matching
- * reason is returned so reviewers see why.
+ * reason is returned so reviewers see why. The rules compare asserted axioms;
+ * entailments.ts then compares what the two versions entail, when the rules
+ * found nothing major.
  */
 import type { ChangeClassification, ChangeLevel, ClassificationReason, FieldChange, OntologyDiff, TermChange } from './types.js';
 import { NS, compactIRI, isBuiltinDatatype, isWellKnown } from './ns.js';
@@ -42,7 +44,7 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'term-deprecated', level: 'minor', description: 'A term was marked owl:deprecated; the IRI is kept so existing data still resolves. Final removal comes later as a major change.' },
   { id: 'term-renamed', level: 'minor', description: 'A term was renamed OBO-style: a new IRI was minted and the old IRI deprecated with dcterms:isReplacedBy. Old data still resolves. (Removing the old IRI instead would be term-removed, MAJOR.)' },
   { id: 'term-undeprecated', level: 'minor', description: 'A deprecated term was restored; no existing data becomes invalid.' },
-  { id: 'axiom-relates-new-term', level: 'minor', description: 'A logical axiom on an existing term only relates it to a newly added term (e.g. an existing class placed beneath a new intermediate class, or a new inverse); no entailment over the old signature changes.' },
+  { id: 'axiom-relates-new-term', level: 'minor', description: 'A logical axiom on an existing term only relates it to a newly added term (e.g. an existing class placed beneath a new intermediate class, or a new inverse). If that changes what the old classes entail (the new class sits under another existing class), the reasoner comparison adds entailment-added.' },
   { id: 'mapping-added', level: 'minor', description: 'A mapping annotation (skos:exactMatch/closeMatch/broadMatch/narrowMatch/relatedMatch, rdfs:seeAlso) was added.' },
   { id: 'domain-range-broadened', level: 'minor', description: 'An object property domain/range was replaced by a superclass of the old one (or removed): existing data stays valid.' },
   { id: 'import-added', level: 'minor', description: 'An owl:imports was added (check with the reasoner that no new unsatisfiable classes appear).' },
@@ -74,6 +76,9 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'mapping-removed', level: 'major', description: 'A mapping annotation was removed: integrations relying on it break.' },
   { id: 'definition-reworded', level: 'patch', description: 'An existing definition was replaced with a new one. Patch only if it keeps the same referents (OBO principle 19), so governance asks someone other than the author to confirm that, even where patches need no approval.' },
   { id: 'meaning-changed', level: 'major', description: 'The person proposing a definition change said it changes what the term means. OBO principle 19 treats that as a different term, so it is reviewed as a breaking change.' },
+  { id: 'entailment-added', level: 'major', description: 'Together, the changes make the reasoner entail something new about classes that already existed: one is now a subclass of (or equivalent to) another, or can have no members, though no single edit says so (for example an existing class placed under a new class that sits under another existing class). Existing data is reclassified. Found by comparing what both versions entail over the earlier version\'s classes (after ecco), only when no other rule already made the change major.' },
+  { id: 'entailment-removed', level: 'major', description: 'Something the reasoner entailed about classes that already existed no longer follows: one is no longer a subclass of another, though no single edit removed that axiom. Queries that relied on it get fewer answers. Found by comparing what both versions entail, only when no other rule already made the change major.' },
+  { id: 'entailment-unchecked', level: 'patch', description: 'Informational: the reasoner gave no verdict on one of the versions (for example a construct outside OWL 2 DL, or its work budget ran out), so what they entail could not be compared and the level rests on the other rules.' },
   { id: 'label-or-definition-removed', level: 'major', description: 'The label or definition of an existing term was removed (also covers deprecated terms, OBO "M5").' },
 ];
 
