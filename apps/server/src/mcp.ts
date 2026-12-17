@@ -313,7 +313,7 @@ async function summariseCR(id: string, p: OntologyProject, viewer: User) {
     level: d.classification?.level,
     reasons: d.classification?.reasons.map((r) => `[${r.level}] ${r.message}`),
     validationPassed: d.validation?.passed,
-    errors: d.validation?.lint.filter((i) => i.severity === 'error').map((i) => i.message),
+    errors: [...(d.validation?.lint.filter((i) => i.severity === 'error').map((i) => i.message) ?? []), ...(d.validation?.processFailures ?? [])],
     next: d.governance.next,
     url: link(`/o/${p.id}/changes/${d.id}`),
   };

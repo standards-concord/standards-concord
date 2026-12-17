@@ -297,7 +297,7 @@ export const importsSummary = (c: ImportCheck) =>
  * The ontology checked together with every ontology it imports: whether the combination still makes sense,
  * which import a problem comes from, and what couldn't be loaded.
  */
-export function ImportResults({ check, label }: { check: ImportCheck; label: Labeler }) {
+export function ImportResults({ check, label, processFailures }: { check: ImportCheck; label: Labeler; processFailures?: string[] }) {
   const name = (iri: string) => label(iri) || localName(iri);
   const verdict = check.checked === 'none' ? (
     <span className="text-warn">It couldn't be checked together with what it imports, so validation can't pass.</span>
@@ -315,6 +315,16 @@ export function ImportResults({ check, label }: { check: ImportCheck; label: Lab
   return (
     <div className="space-y-3 text-sm">
       <p>{verdict}</p>
+      {processFailures && processFailures.length > 0 && (
+        <ul className="space-y-1" aria-label="Fails this ontology’s import rules">
+          {processFailures.map((f) => (
+            <li key={f} className="flex items-start gap-2">
+              <CircleX className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden />
+              <span>{f}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {check.checked === 'none' && check.error && <p className="text-xs text-muted">Why: {check.error}</p>}
       {check.blame.length > 0 && (
         <ul className="space-y-1" aria-label="Where the problem comes from">
@@ -471,12 +481,12 @@ export function ValidationDetails({
             className="px-4 py-3"
             heading={headingLevel}
             title="Imported ontologies"
-            summary={importsSummary(report.imports)}
-            defaultOpen={!report.imports.passed || report.imports.foreignAxioms.length > 0}
-            failures={[...report.imports.unsatisfiable, ...(report.imports.consistent ? [] : ['inconsistent'])]}
+            summary={report.processFailures?.length ? 'fails this ontology’s import rules' : importsSummary(report.imports)}
+            defaultOpen={!report.imports.passed || !!report.processFailures?.length || report.imports.foreignAxioms.length > 0}
+            failures={[...report.imports.unsatisfiable, ...(report.imports.consistent ? [] : ['inconsistent']), ...(report.processFailures ?? [])]}
             keepMounted
           >
-            <ImportResults check={report.imports} label={label} />
+            <ImportResults check={report.imports} label={label} processFailures={report.processFailures} />
           </Disclosure>
         )}
         {report.federations && report.federations.length > 0 && (

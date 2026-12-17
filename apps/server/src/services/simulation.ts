@@ -15,7 +15,7 @@ import { llm } from '../llm/provider.js';
 import { PersonaActionSchema } from '../llm/schemas.js';
 import { reportGap } from './agents.js';
 import { baselineRevision, createApp as createConnectedApp, finishFollowUps, reportAs, revisionOf, startRunAs } from './appChecks.js';
-import { addReview, addVote, createChangeRequest, getCR, governanceFor, hasRespondedThisRound, hasVotedOnTheseEdits, merge, submit, tick as crTick } from './changeRequests.js';
+import { addReview, addVote, createChangeRequest, getCR, governanceFor, hasRespondedThisRound, hasVotedOnTheseEdits, merge, submit, tick as crTick, validationUnderPolicy } from './changeRequests.js';
 import { canApprove, canVote } from './governance.js';
 import { snapshotKeptMedia } from './media.js';
 import { createProject, rolesFor, setRoles, updateProject } from './ontologies.js';
@@ -535,6 +535,9 @@ function notYet(stillWanted: (c: ChangeRequest) => Promise<boolean>) {
 }
 
 async function personaReaction(p: PersonaSpec, cr: ChangeRequest, compact: (iri: string) => string) {
+  // Its checks as the ontology's process sees them now (its import rules may have changed since the check).
+  const policy = (await get<OntologyProject>('ontologies', cr.ontologyId))?.governance;
+  cr = { ...cr, validation: validationUnderPolicy(cr, policy) };
   const { value } = await llm.json({
     task: 'persona',
     system: `${PERSONA_ACTOR}\n\nYou are ${p.name} from ${p.organisation}. ${p.persona}\n\n${UNTRUSTED_TEXT}`,
