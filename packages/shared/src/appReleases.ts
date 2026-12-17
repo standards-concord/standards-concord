@@ -53,6 +53,20 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.63.0',
+    date: '2026-12-17',
+    title: 'Change and release levels follow what the reasoner entails',
+    changes: [{
+      id: 'entailment-versioning',
+      type: 'feat',
+      title: 'Change and release levels follow what the reasoner entails',
+      detail: 'Edits that are each minor can together change what existing classes mean: a new class under Place, with Person placed under it, makes every person a place. When the rules find nothing major, Concord now asks the reasoner what the ontology entails before and after, over the classes that already existed. If a subclass relation between them appears or disappears, or a class can no longer have members, the change or release is major, and the level badge, the Draft a release dialog and the release page say which classes changed and through which new class.',
+      roles: ['steward', 'contributor'],
+      to: '{o}/releases',
+      ask: 'Did a change or release come out major because of what the reasoner found, and did the reason make sense?',
+    }],
+  },
+  {
     version: '0.62.0',
     date: '2026-12-17',
     title: 'Choose whether problems in imported ontologies block a change',

@@ -11,6 +11,7 @@ import { ApprovalRecord } from '../../components/ApprovalRecord';
 import { PolicyGlance } from '../../components/PolicyRules';
 import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
+import { EntailmentReasons } from '../../components/EntailmentReasons';
 import { Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
@@ -80,6 +81,8 @@ export function ReleaseDetailPage() {
               </div>
             </Disclosure>
           </Card>
+          {/* Also shown apart from the notes: a steward's own notes don't list them. Compared against the version before this one. */}
+          <EntailmentReasons reasons={r.entailments} prior={r.status === 'draft' || r.status === 'voting' ? ontology.currentVersion : undefined} />
           <RequirementsCard r={r} canWrite={canWrite} onChange={() => void state.reload()} />
           {aiUseSummary(r.aiUse) && (
             <Card>

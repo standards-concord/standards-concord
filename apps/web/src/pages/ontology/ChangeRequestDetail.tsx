@@ -320,7 +320,9 @@ function ClassificationBubble({ cr }: { cr: ChangeRequestDetail }) {
   return (
     <Popover label={`Level: ${c.level}. Why it’s ${c.level}`} className="rounded-pill focus-visible:outline-offset-2" trigger={<LevelBadge level={c.level} />}>
       <h4 className="mb-1 text-sm font-semibold">Why it’s {c.level}</h4>
-      <p className="mb-3 text-xs text-muted">Rule-based semantic versioning classification. The level decides which governance rules apply.</p>
+      <p className="mb-3 text-xs text-muted">
+        Rule-based semantic versioning classification{c.reasons.some((r) => r.rule === 'entailment-added' || r.rule === 'entailment-removed') ? ', checked against what the reasoner entails before and after the change' : ''}. The level decides which governance rules apply.
+      </p>
       <ul className="space-y-2 text-sm">
         {c.reasons.map((r, i) => (
           <li key={i} className="flex items-start gap-2">

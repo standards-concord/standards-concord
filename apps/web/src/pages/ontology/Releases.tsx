@@ -10,6 +10,7 @@ import { GitHubIcon, LevelBadge } from '../../components/badges';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorCard, Field, InlineError, Loading, Textarea, AnchorButton } from '../../components/ui';
 import { Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
+import { EntailmentReasons } from '../../components/EntailmentReasons';
 import { useOntology } from './Layout';
 
 const ORDER: ChangeLevel[] = ['patch', 'minor', 'major'];
@@ -34,10 +35,16 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
   const { id, ontology } = useOntology();
   const nav = useNavigate();
   const merged = useAsync(async () => (open ? api.changeRequests(id, 'merged') : []), [id, open]);
+  // The server's plan: the changes' highest level, raised when the reasoner finds they alter what existing classes entail.
+  const plan = useAsync(async () => (open ? api.releasePlan(id) : undefined), [id, open]);
   const [notes, setNotes] = useState('');
   const crs = (merged.data ?? []).filter((c) => c.status === 'merged' && !c.releaseId);
-  const level = crs.reduce<ChangeLevel>((acc, c) => (ORDER.indexOf(c.classification?.level ?? 'patch') > ORDER.indexOf(acc) ? c.classification!.level : acc), 'patch');
-  const next = bumpVersion(ontology.currentVersion, level);
+  const changesLevel = crs.reduce<ChangeLevel>((acc, c) => (ORDER.indexOf(c.classification?.level ?? 'patch') > ORDER.indexOf(acc) ? c.classification!.level : acc), 'patch');
+  // Without the plan (the request failed), the changes' own level: drafting still works, and the server reasons then.
+  const level = plan.data?.level ?? changesLevel;
+  const next = plan.data?.version ?? bumpVersion(ontology.currentVersion, level);
+  const raised = !!plan.data && plan.data.level !== plan.data.changesLevel;
+  const planned = !!plan.data || !!plan.error;
   const draft = useAction(async () => {
     const r = await api.draftRelease(id, notes.trim() || undefined);
     onClose();
@@ -53,7 +60,7 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" loading={draft.pending} disabled={!crs.length} onClick={() => void draft.run()}>
+          <Button variant="primary" loading={draft.pending} disabled={!crs.length || !planned} onClick={() => void draft.run()}>
             Draft v{next}
           </Button>
         </>
@@ -61,7 +68,7 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
     >
       {merged.error ? (
         <ErrorCard error={merged.error} onRetry={merged.reload} />
-      ) : !merged.data ? (
+      ) : !merged.data || !planned ? (
         <Loading />
       ) : !crs.length ? (
         <p className="text-sm text-muted">There are no merged changes waiting for a release. Merge approved change requests first.</p>
@@ -70,8 +77,13 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
           <div className="flex items-center gap-3 rounded-lg bg-surface-2 p-3 text-sm">
             <span className="font-mono text-muted">v{ontology.currentVersion}</span> → <span className="font-mono font-semibold">v{next}</span>
             <LevelBadge level={level} />
-            <span className="text-xs text-muted">level = the highest of the included changes</span>
+            <span className="text-xs text-muted">{raised ? 'raised by the reasoner, see below' : 'level = the highest of the included changes'}</span>
           </div>
+          {plan.error ? (
+            level !== 'major' && <p className="text-xs text-muted" role="note">The reasoner could not be asked what these changes entail just now. Drafting compares them, and may make the release major.</p>
+          ) : (
+            <EntailmentReasons reasons={plan.data?.entailments} prior={ontology.currentVersion} />
+          )}
           <div>
             <div className="mb-1 text-sm font-medium">Includes {crs.length} merged change{crs.length === 1 ? '' : 's'}</div>
             <ul className="divide-y divide-line rounded-lg border border-line">
