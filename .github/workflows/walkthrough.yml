@@ -13,6 +13,10 @@ name: Walkthrough video
 # ELEVENLABS_API_KEY repository secret (or OPENAI_API_KEY / GOOGLE_TTS_API_KEY) for the
 # narration; without one, release runs are skipped with a notice.
 #
+# The narrator is Jesse Wright's own cloned voice (DEFAULTS in walkthrough/lib/tts.ts). A
+# cloned voice works only with its own ElevenLabs account, so ELEVENLABS_API_KEY must be a
+# key from the account that owns it.
+#
 # Voice characters are limited (and ElevenLabs flags bursts of use), so narration is
 # cached per paragraph and kept with each release: a release re-voices only the paragraphs
 # whose words changed. A run may send at most VOICE_CHAR_BUDGET new characters (repository
