@@ -98,7 +98,8 @@ describe('saying what the AI did', () => {
   });
 
   describe('who counts as checking AI-drafted edits', () => {
-    const vote = { voterRoles: ['member'], quorum: 0.5, threshold: 0.5, durationDays: 5 };
+    // Everyone must vote: a vote closes as soon as its result is certain, and with a lower quorum the first of two yes votes would settle it.
+    const vote = { voterRoles: ['member'], quorum: 1, threshold: 0.5, durationDays: 5 };
 
     it('a change merged with no one else approving it is not reviewed', async () => {
       const { owner, project } = await setup({ minApprovals: 0 });

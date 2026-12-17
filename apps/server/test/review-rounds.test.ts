@@ -205,6 +205,27 @@ describe('review rounds', () => {
     expect((await vote(a, crId, 'yes')).body.governance.vote.no).toBe(0);
   });
 
+  // Votes close as soon as their result is certain. A "no" standing from earlier edits counts, but its voter hasn't
+  // been asked about the new edits, so it mustn't settle the vote: here the stricter threshold set meanwhile would
+  // have made the revised change's vote fail the moment it opened, and the voter could never have changed their mind.
+  it('a "no" standing from earlier edits doesn’t end the vote on the new edits before its voter is asked', async () => {
+    const { owner, author, a, crId, ops } = await setUp({ minApprovals: 0, vote: { voterRoles: ['member'], threshold: 0.5, quorum: 0.5, durationDays: 5 } });
+    expect((await vote(a, crId, 'no')).body.status).toBe('voting');
+    const ontologyId = (await get(owner, crId)).ontologyId;
+    const policy = structuredClone((await owner.agent.get(`/api/ontologies/${ontologyId}`)).body.governance) as GovernancePolicy;
+    policy.changes.minor = { ...policy.changes.minor, vote: { voterRoles: ['member'], threshold: 0.8, quorum: 0.5, durationDays: 5 } };
+    expect((await owner.agent.put(`/api/ontologies/${ontologyId}/governance`).send({ policy })).status).toBe(200);
+    const changed = (await author.agent.patch(`/api/change-requests/${crId}`).send({ ops: [{ ...ops[0], definition: 'A scheduled block of volunteering time.' }] })).body;
+    expect(changed.editsVersion).toBe(2);
+    expect(changed.governance.vote.no).toBe(1);
+    expect(changed.governance.vote.settled).toBeUndefined();
+    expect(changed.status).toBe('voting');
+    // The voter can still answer the new edits.
+    const after = (await vote(a, crId, 'yes')).body;
+    expect(after.governance.vote.no).toBe(0);
+    expect(after.governance.vote.yes).toBe(1);
+  });
+
   // A "no" stands across new edits, but lazy consensus only looked for objections, so it read the standing
   // "no" as silence: a change whose rule had become lazy consensus (in the Astra repro, a major change
   // rewritten as a minor one) auto-merged with no approvals, saying "No objections were raised".
