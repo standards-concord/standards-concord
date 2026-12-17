@@ -146,6 +146,7 @@ async function releaseEntailments(project: OntologyProject, changes: ChangeReque
   // Never wait for the reasoner while holding the writer lock. Tests make this loud; in production, settle for the note.
   if (inTransaction()) {
     if (process.env.VITEST !== undefined) throw new Error('A release comparison was awaited inside a database transaction');
+    console.warn(`releases: a comparison for ${project.id} was asked for inside a database transaction; using what is already known`);
     return await releaseEntailments(project, changes, 'known');
   }
   const running = comparing.get(key);

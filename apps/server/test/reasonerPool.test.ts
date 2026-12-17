@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { describe, expect, it } from 'vitest';
 import { OntologyGraph } from '@concord/core';
-import { hierarchyInWorker, poolTesting, reasonInWorker } from '../src/reasoner/pool.js';
+import { HierarchyCache, hierarchyInWorker, poolTesting, reasonInWorker } from '../src/reasoner/pool.js';
 
 const fixture = readFileSync(new URL('../../../packages/core/fixtures/volunteering.ttl', import.meta.url), 'utf8');
 // An individual in two disjoint classes: inconsistent, and the structural checks can tell.
@@ -29,6 +29,23 @@ describe('reasoner worker pool', () => {
     const h = await hierarchyInWorker(g, { timeoutMs: 50, fault: 'hang' });
     expect(h).toMatchObject({ status: 'unknown', subsumptions: [] });
     expect(h.reason).toMatch(/took longer than/);
+  });
+
+  // A transient sparq failure on the last release used to be cached for good: it held no pairs, so it was never
+  // evicted, and every later comparison against that release said it could not be made.
+  it('keeps only answers sparq gave, and evicts undecided ones like any other', () => {
+    const cache = new HierarchyCache(5);
+    cache.remember('failed', { status: 'unknown', reason: 'sparq failed: boom', unsatisfiable: [], subsumptions: [] });
+    expect(cache.recall('failed')).toBeUndefined();
+    const budget = { status: 'unknown' as const, reason: 'ran out of its work budget', unsatisfiable: [], subsumptions: [], checkMs: 3 };
+    cache.remember('budget', budget);
+    expect(cache.recall('budget')).toBe(budget);
+    cache.remember('pairs', { status: 'complete', unsatisfiable: [], subsumptions: [['a', 'b'], ['b', 'c'], ['a', 'c']], checkMs: 1 });
+    expect(cache.weight).toBe(5);
+    cache.remember('more', { status: 'complete', unsatisfiable: [], subsumptions: [], checkMs: 1 });
+    expect(cache.recall('budget')).toBeUndefined();
+    expect(cache.size).toBe(2);
+    expect(cache.weight).toBe(5);
   });
 
   it('reasons in the worker, one job at a time, with the same result for each', async () => {

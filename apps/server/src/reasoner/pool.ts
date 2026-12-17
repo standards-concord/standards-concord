@@ -145,26 +145,31 @@ export function reasonInWorker(
  * that could not be loaded into it (no check time). Bounded by the pairs held, each entry counting as one more, since
  * one ontology can entail millions and an undecided answer holds none.
  */
-const hierarchies = new Map<string, ClassHierarchy>();
-const MAX_CACHED_WEIGHT = 4_000_000;
-let cachedWeight = 0;
-const weight = (h: ClassHierarchy) => h.subsumptions.length + 1;
-const remember = (key: string, h: ClassHierarchy) => {
-  if (h.status === 'unknown' && h.checkMs === undefined) return;
-  if (hierarchies.has(key)) return;
-  hierarchies.set(key, h);
-  cachedWeight += weight(h);
-  for (const [k, old] of hierarchies) {
-    if (cachedWeight <= MAX_CACHED_WEIGHT || k === key) break;
-    hierarchies.delete(k);
-    cachedWeight -= weight(old);
+export class HierarchyCache {
+  private readonly entries = new Map<string, ClassHierarchy>();
+  private held = 0;
+  constructor(private readonly maxWeight = 4_000_000) {}
+  private static weight(h: ClassHierarchy) { return h.subsumptions.length + 1; }
+  get size() { return this.entries.size; }
+  get weight() { return this.held; }
+  remember(key: string, h: ClassHierarchy) {
+    if (h.status === 'unknown' && h.checkMs === undefined) return;
+    if (this.entries.has(key)) return;
+    this.entries.set(key, h);
+    this.held += HierarchyCache.weight(h);
+    for (const [k, old] of this.entries) {
+      if (this.held <= this.maxWeight || k === key) break;
+      this.entries.delete(k);
+      this.held -= HierarchyCache.weight(old);
+    }
   }
-};
-const recall = (key: string) => {
-  const hit = hierarchies.get(key);
-  if (hit) { hierarchies.delete(key); hierarchies.set(key, hit); }
-  return hit;
-};
+  recall(key: string) {
+    const hit = this.entries.get(key);
+    if (hit) { this.entries.delete(key); this.entries.set(key, hit); }
+    return hit;
+  }
+}
+const hierarchies = new HierarchyCache();
 /** A hierarchy job's own time limit, shorter than validation's: when it runs out the level is left to the rules. */
 const HIERARCHY_TIMEOUT_MS = Number(process.env.REASONER_HIERARCHY_TIMEOUT_MS ?? 20_000);
 /** Tests only (honoured under VITEST): a fault for every hierarchy job, and a time limit for them. */
@@ -185,17 +190,17 @@ export async function hierarchyInWorker(graph: OntologyGraph, opts: { timeoutMs?
     return unknown(`the ontology could not be written out for the reasoner: ${(e as Error).message ?? String(e)}`);
   }
   const key = createHash('sha256').update(turtle).digest('base64url');
-  const hit = recall(key);
+  const hit = hierarchies.recall(key);
   if (hit) return hit;
   const fault = testing() ? (opts.fault ?? hierarchyTesting.fault) : undefined;
   const timeoutMs = opts.timeoutMs ?? (testing() ? hierarchyTesting.timeoutMs : undefined) ?? HIERARCHY_TIMEOUT_MS;
   const job = tail.then(async (): Promise<ClassHierarchy> => {
     try {
-      const again = recall(key);
+      const again = hierarchies.recall(key);
       if (again) return again;
       const out = await runIn<ClassHierarchy>(turtle, 'hierarchy', timeoutMs, fault);
       if ('error' in out) return unknown(`the reasoner ${out.error}`);
-      remember(key, out.result);
+      hierarchies.remember(key, out.result);
       return out.result;
     } catch (e) {
       return unknown(`the reasoner could not run: ${(e as Error).message ?? String(e)}`);

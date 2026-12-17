@@ -190,6 +190,31 @@ describe('entailment-based versioning', () => {
     }
   });
 
+  // A comparison that timed out used to be asked for again on every view of a stale draft, each time queueing
+  // reasoner jobs ahead of everyone's validation.
+  it('reuses a recent no-verdict answer when a stale draft is viewed again', async () => {
+    const list = (await steward.get(`/api/ontologies/${id}/releases`)).body as { id: string; status: string }[];
+    const draft = list.find((r) => r.status === 'draft')!;
+    expect(draft).toBeTruthy();
+    const more = await propose('Annexes', [{ op: 'addClass', localName: 'Annex', label: 'annex', definition: 'A building joined to a larger one.', subClassOf: [`${ns}Room`] }]);
+    let compared = 0;
+    releaseTesting.comparing = () => { compared++; };
+    Object.assign(hierarchyTesting, { fault: 'hang', timeoutMs: 100 });
+    try {
+      await approveAndMerge(more);
+      compared = 0;
+      for (let view = 0; view < 2; view++) {
+        const seen = (await steward.get(`/api/releases/${draft.id}`)).body;
+        expect(seen.changeRequestIds).toContain(more.id);
+        expect(seen.entailments.map((r: { rule: string }) => r.rule)).toEqual(['entailment-unchecked']);
+      }
+      expect(compared).toBe(1);
+    } finally {
+      for (const k of Object.keys(releaseTesting)) delete (releaseTesting as Record<string, unknown>)[k];
+      for (const k of Object.keys(hierarchyTesting)) delete (hierarchyTesting as Record<string, unknown>)[k];
+    }
+  });
+
   it('only works out the next release for people who are signed in', async () => {
     expect((await request(app).get(`/api/ontologies/${id}/releases/next`)).status).toBe(401);
   });
