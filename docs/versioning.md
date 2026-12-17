@@ -2,7 +2,7 @@
 
 ## Definitions
 
-Source locations refer to the code as of release 0.58.1 (the version first published as PR 31 cited revision `9c6eac72fa48d31038a68ecf3ce846108d78b144`). Algorithm E and the steps that cite it refer to 0.62.0. Line anchors into files changed since 0.58.1 may have drifted. Function names remain authoritative.
+Source locations refer to the code as of release 0.58.1 (the version first published as PR 31 cited revision `9c6eac72fa48d31038a68ecf3ce846108d78b144`). Algorithm E and the steps that cite it refer to 0.63.0. Line anchors into files changed since 0.58.1 may have drifted. Function names remain authoritative.
 
 **Ontology draft.** At a working revision, `G = (T, π)` comprises a set `T` of asserted RDF triples `(subject, predicate, object)` and a prefix map `π`. The header subject is the first named instance of `owl:Ontology` in IRI order, if any. [graph.ts, `OntologyGraph`, `ontologyIRI`](../packages/core/src/graph.ts#L115-L200) · [changeRequests.ts, `readDraft`](../apps/server/src/services/changeRequests.ts#L431-L437)
 

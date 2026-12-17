@@ -562,6 +562,8 @@ export interface ForkEditResult {
 
 function validationBrief(v: ValidationReport) {
   return {
+    // The fork's own checks. Its parent's import rules (governance importChecks) apply when the fork is proposed
+    // back as a change request, not to edits in the fork itself.
     passed: v.passed,
     reasoner: v.reasoner.available ? ('owl' as const) : ('structural' as const),
     consistent: v.reasoner.consistent && v.reasoner.unsatisfiable.length === 0,

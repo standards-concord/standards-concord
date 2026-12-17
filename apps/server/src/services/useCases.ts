@@ -31,7 +31,7 @@ import { ontologyDigest, useCaseDigest } from '../llm/context.js';
 import { ANONYMISER, INTERVIEWER, SYNTHESISER } from '../llm/prompts.js';
 import { llm } from '../llm/provider.js';
 import { AnonymisedDraftSchema, InterviewTurnSchema, ProposalSchema, type InterviewTurn, type Proposal } from '../llm/schemas.js';
-import { createChangeRequest } from './changeRequests.js';
+import { createChangeRequest, validationUnderPolicy } from './changeRequests.js';
 import { drafted } from './aiDisclosure.js';
 import { getProject, isGroupMember, members, rolesFor, setRoles } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -813,7 +813,8 @@ export async function crForViewer<T extends ChangeRequest>(cr: T, viewer?: User)
     ...cr,
     origin,
     ...(cr.useCaseIds ? { useCaseIds: await filterAsync(cr.useCaseIds, ok) } : {}),
-    ...(cr.validation ? { validation: await validationForViewer(cr.validation, viewer) } : {}),
+    // As the ontology's process sees it now: a change to its import rules counts at once, on checks already stored.
+    ...(cr.validation ? { validation: await validationForViewer(validationUnderPolicy(cr, (await getProject(cr.ontologyId)).governance)!, viewer) } : {}),
   } as T;
 }
 

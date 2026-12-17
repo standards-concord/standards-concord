@@ -4,7 +4,7 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { clientIp } from '../oauth.js';
 import { DbRateStore } from '../rateLimitStore.js';
 import * as invites from '../services/invites.js';
-import { allTerms, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, usedBy, validate } from '@concord/core';
+import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, usedBy, validate } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
 import type { ChangeRequestKind, GovernancePolicy, Meeting, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
 import { PUBLIC_NOTICE_VERSION, ROLE_INFO } from '@concord/shared';
@@ -418,7 +418,7 @@ export function apiRouter(): Router {
     // viewer may see that use case now: a report that was running when one was withdrawn drops it.
     if (!ref || ref === 'working') return void res.json(await useCases.validationForViewer(await workingValidation(p), req.user));
     const graph = await ontologyStore.at(p, ref);
-    res.json(await useCases.validationForViewer(await validate(graph, { cqs: await competencyTests(p.id), reasoner: 'owl', owlReasoner: reasonInWorker, fair: await fairContext(graph.ontologyIRI, p.id), imports: await hostedImportClosure(graph) }), req.user));
+    res.json(await useCases.validationForViewer(applyImportRules(await validate(graph, { cqs: await competencyTests(p.id), reasoner: 'owl', owlReasoner: reasonInWorker, fair: await fairContext(graph.ontologyIRI, p.id), imports: await hostedImportClosure(graph) }), p.governance?.importChecks), req.user));
   });
 
   r.post('/ontologies/:id/sparql', async (req, res) => {
@@ -993,7 +993,7 @@ export function apiRouter(): Router {
     const p = await project(req);
     const f = await fork(req);
     const graph = await ontologyStore.graphAt(p, f.head);
-    res.json(await validate(graph, { cqs: await competencyTests(p.id), reasoner: 'owl', fair: await fairContext(graph.ontologyIRI, p.id), imports: await hostedImportClosure(graph) }));
+    res.json(applyImportRules(await validate(graph, { cqs: await competencyTests(p.id), reasoner: 'owl', fair: await fairContext(graph.ontologyIRI, p.id), imports: await hostedImportClosure(graph) }), p.governance?.importChecks));
   });
   r.post('/ontologies/:id/forks/:fork/edits', async (req, res) => {
     const b = req.body ?? {};

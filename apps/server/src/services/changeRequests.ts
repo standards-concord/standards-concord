@@ -1,5 +1,6 @@
 import {
   applyChangeOps,
+  applyImportRules,
   ChangeOpError,
   classifyChange,
   compactIRI,
@@ -380,14 +381,29 @@ export async function preview(project: OntologyProject, ops: ChangeOp[], tests: 
   const checked = await validate(after, { cqs, reasoner: 'owl', owlReasoner: reasonInWorker, fair: await fairContext(after.ontologyIRI, project.id), imports: await hostedImportClosure(after) });
   // Across federations: advisory, except that breaking one the ontology committed to (or not being able to check it) fails the change.
   const federations = await federationImpact(project, after);
-  const validation: ValidationReport = federations.length
+  const withFederations: ValidationReport = federations.length
     ? { ...checked, federations, passed: checked.passed && !federations.some((i) => i.committed && (breaks(i) || i.error !== undefined)) }
     : checked;
+  // What the ontology's process adds about its imports (governance importChecks); applied again whenever a decision reads it.
+  const validation = applyImportRules(withFederations, project.governance?.importChecks);
   return { before, after, diff, classification, validation, warnings };
 }
 
-function validationPassed(v: ValidationReport | undefined) {
-  return !!v && v.passed;
+/** Decided requests: their checks stand as stored (for merged and released ones, as checked at the merge). */
+const DECIDED: ChangeRequestStatus[] = ['merged', 'released', 'rejected', 'withdrawn'];
+
+/**
+ * A request's checks as its ontology's process sees them: an open request's under the import rules as they are now
+ * (they may have changed since the check), a decided one's as they were.
+ */
+export function validationUnderPolicy(cr: Pick<ChangeRequest, 'status' | 'validation'>, policy: OntologyProject['governance'] | undefined): ValidationReport | undefined {
+  if (!cr.validation) return undefined;
+  return DECIDED.includes(cr.status) ? cr.validation : applyImportRules(cr.validation, policy?.importChecks);
+}
+
+/** Whether an open request's stored checks pass under the process as it is now. */
+function validationPassed(cr: Pick<ChangeRequest, 'status' | 'validation'>, policy: OntologyProject['governance'] | undefined) {
+  return !!validationUnderPolicy(cr, policy)?.passed;
 }
 
 /**
@@ -666,7 +682,9 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
     reviews: counted,
     votes: currentVotes,
     members: await members(cr.ontologyId),
-    validationOk: validationPassed(cr.validation),
+    validationOk: validationPassed(cr, project.governance),
+    validationProblems: validationUnderPolicy(cr, project.governance)?.processFailures,
+    checksPassed: validationUnderPolicy(cr, project.governance)?.checksPassed,
     now: clock.now(),
     voteClosed: opts.voteClosed,
     // A "no" standing from earlier edits, or autopilot's vote, can't settle the vote early: the voter hasn't been asked about these edits, or autopilot may take it back.
@@ -1322,7 +1340,7 @@ async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people
 }
 
 async function mergeBlocker(cr: ChangeRequest): Promise<{ status: ChangeRequestStatus; message: string } | undefined> {
-  if (!validationPassed(cr.validation))
+  if (!validationPassed(cr, (await getProject(cr.ontologyId)).governance))
     return { status: 'needs-work', message: 'needs work: combined with the changes merged since it was approved, it fails validation (see the validation panel)' };
   const g = await governanceFor(cr);
   if (cr.approvedAs && await approvalLost(cr, g.outcome))
@@ -1378,7 +1396,10 @@ async function reviseNow(cr: ChangeRequest, actor: User, instruction: string) {
     .filter((r) => r.comment)
     .map(async (r) => `- ${(await getUser(r.userId))?.name ?? 'Reviewer'} (${r.decision}): ${r.comment}`)))
     .join('\n');
-  const issues = cr.validation?.lint.filter((i) => i.severity !== 'info').map((i) => `- ${i.severity}: ${i.message}`).join('\n');
+  const issues = [
+    ...(cr.validation?.lint.filter((i) => i.severity !== 'info').map((i) => `- ${i.severity}: ${i.message}`) ?? []),
+    ...(validationUnderPolicy(cr, project.governance)?.processFailures?.map((f) => `- error: ${f}`) ?? []),
+  ].join('\n');
   const system = `${REVISER}\n\n${UNTRUSTED_TEXT}`;
   const { value, simulated } = await llm.json<Proposal>({
     task: 'revise',
