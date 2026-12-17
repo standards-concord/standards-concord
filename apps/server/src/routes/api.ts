@@ -887,6 +887,11 @@ export function apiRouter(): Router {
     const list = await releases.listReleases((await project(req)).id);
     res.json(await Promise.all(list.map((r) => releases.releaseListItem(r, req.user))));
   });
+  // Runs the reasoner (cached by content), so only for people signed in.
+  r.get('/ontologies/:id/releases/next', async (req, res) => {
+    requireUser(req);
+    res.json(await releases.releasePlan(await project(req)));
+  });
   r.post('/ontologies/:id/releases', async (req, res) => {
     res.status(201).json(await relOut(req, await releases.draftRelease(await project(req), requireUser(req), optStr(req.body?.notes))));
   });
