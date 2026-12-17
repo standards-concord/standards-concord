@@ -81,7 +81,7 @@ export type { UpstreamPlan } from './upstream.js';
 export { termNamespace } from './termRules.js';
 export { workedExamples, exampleData, exampleFiles, queryShape } from './examples.js';
 export type { WorkedExample } from './examples.js';
-export { entailmentReasons, compareHierarchies, withEntailments, entailmentsCanRaise } from './entailments.js';
+export { entailmentReasons, compareHierarchies, withEntailments, entailmentsCanRaise, keepEarlierEntailments } from './entailments.js';
 export type { EntailmentOptions } from './entailments.js';
 export { entailedHierarchy } from './reasoner.js';
 export type { ClassHierarchy } from './reasoner.js';

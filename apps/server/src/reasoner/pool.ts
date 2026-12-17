@@ -138,36 +138,64 @@ export function reasonInWorker(
   return job;
 }
 
-/** Recent hierarchies by the hash of the Turtle they were computed from: the draft before a change and the last release are asked for again and again. */
+/**
+ * Recent hierarchies by the hash of the Turtle they were computed from: the draft before a change and the last
+ * release are asked for again and again. Every answer the reasoner itself gave is kept, undecided ones included
+ * (its work budget is deterministic, so they would recur); a timeout or a failed worker is not. Bounded by the
+ * number of pairs held, not entries, since one ontology can entail millions.
+ */
 const hierarchies = new Map<string, ClassHierarchy>();
-const HIERARCHY_CACHE = 16;
+const MAX_CACHED_PAIRS = 4_000_000;
+let cachedPairs = 0;
+const remember = (key: string, h: ClassHierarchy) => {
+  if (hierarchies.has(key)) return;
+  hierarchies.set(key, h);
+  cachedPairs += h.subsumptions.length;
+  for (const [k, old] of hierarchies) {
+    if (cachedPairs <= MAX_CACHED_PAIRS || k === key) break;
+    hierarchies.delete(k);
+    cachedPairs -= old.subsumptions.length;
+  }
+};
+const recall = (key: string) => {
+  const hit = hierarchies.get(key);
+  if (hit) { hierarchies.delete(key); hierarchies.set(key, hit); }
+  return hit;
+};
+/** A hierarchy job's own time limit, shorter than validation's: when it runs out the level is left to the rules. */
+const HIERARCHY_TIMEOUT_MS = Number(process.env.REASONER_HIERARCHY_TIMEOUT_MS ?? 20_000);
+/** Tests only (honoured under VITEST): a fault for every hierarchy job, and a time limit for them. */
+export const hierarchyTesting: { fault?: TestFault; timeoutMs?: number } = {};
 
 /**
  * Every subsumption the ontology entails between named classes (core entailedHierarchy), worked out in the reasoner
- * worker, one job at a time with the other reasoning. Never rejects: a job that fails or runs past REASONER_TIMEOUT_MS
- * answers status 'unknown' with the reason, so the entailment comparison notes it and leaves the level to the rules.
+ * worker, one job at a time with the other reasoning. A cached answer is returned without queueing. Never rejects: a
+ * job that fails or runs past its time limit answers status 'unknown' with the reason, so the entailment comparison
+ * notes it and leaves the level to the rules.
  */
-export function hierarchyInWorker(graph: OntologyGraph, opts: { timeoutMs?: number; fault?: TestFault } = {}): Promise<ClassHierarchy> {
+export async function hierarchyInWorker(graph: OntologyGraph, opts: { timeoutMs?: number; fault?: TestFault } = {}): Promise<ClassHierarchy> {
+  const unknown = (reason: string): ClassHierarchy => ({ status: 'unknown', reason, unsatisfiable: [], subsumptions: [] });
+  let turtle: string;
+  try {
+    turtle = await graph.toTurtle();
+  } catch (e) {
+    return unknown(`the ontology could not be written out for the reasoner: ${(e as Error).message ?? String(e)}`);
+  }
+  const key = createHash('sha256').update(turtle).digest('base64url');
+  const hit = recall(key);
+  if (hit) return hit;
+  const fault = testing() ? (opts.fault ?? hierarchyTesting.fault) : undefined;
+  const timeoutMs = opts.timeoutMs ?? (testing() ? hierarchyTesting.timeoutMs : undefined) ?? HIERARCHY_TIMEOUT_MS;
   const job = tail.then(async (): Promise<ClassHierarchy> => {
     try {
-      const turtle = await graph.toTurtle();
-      const key = createHash('sha256').update(turtle).digest('base64url');
-      const hit = hierarchies.get(key);
-      if (hit) {
-        hierarchies.delete(key);
-        hierarchies.set(key, hit);
-        return hit;
-      }
-      const out = await runIn<ClassHierarchy>(turtle, 'hierarchy', opts.timeoutMs ?? TIMEOUT_MS, testing() ? opts.fault : undefined);
-      if ('error' in out) return { status: 'unknown', reason: `the reasoner ${out.error}`, unsatisfiable: [], subsumptions: [] };
-      // Only decided answers are kept: a budget or timeout may not recur.
-      if (out.result.status === 'complete') {
-        hierarchies.set(key, out.result);
-        if (hierarchies.size > HIERARCHY_CACHE) hierarchies.delete(hierarchies.keys().next().value!);
-      }
+      const again = recall(key);
+      if (again) return again;
+      const out = await runIn<ClassHierarchy>(turtle, 'hierarchy', timeoutMs, fault);
+      if ('error' in out) return unknown(`the reasoner ${out.error}`);
+      remember(key, out.result);
       return out.result;
     } catch (e) {
-      return { status: 'unknown', reason: `the reasoner could not run: ${(e as Error).message ?? String(e)}`, unsatisfiable: [], subsumptions: [] };
+      return unknown(`the reasoner could not run: ${(e as Error).message ?? String(e)}`);
     }
   });
   tail = job;

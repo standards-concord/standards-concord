@@ -38,9 +38,11 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
   const [notes, setNotes] = useState('');
   const crs = (merged.data ?? []).filter((c) => c.status === 'merged' && !c.releaseId);
   const changesLevel = crs.reduce<ChangeLevel>((acc, c) => (ORDER.indexOf(c.classification?.level ?? 'patch') > ORDER.indexOf(acc) ? c.classification!.level : acc), 'patch');
+  // Without the plan (the request failed), the changes' own level: drafting still works, and the server reasons then.
   const level = plan.data?.level ?? changesLevel;
   const next = plan.data?.version ?? bumpVersion(ontology.currentVersion, level);
   const raised = !!plan.data && plan.data.level !== plan.data.changesLevel;
+  const planned = !!plan.data || !!plan.error;
   const draft = useAction(async () => {
     const r = await api.draftRelease(id, notes.trim() || undefined);
     onClose();
@@ -56,15 +58,15 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" loading={draft.pending} disabled={!crs.length || !plan.data} onClick={() => void draft.run()}>
+          <Button variant="primary" loading={draft.pending} disabled={!crs.length || !planned} onClick={() => void draft.run()}>
             Draft v{next}
           </Button>
         </>
       }
     >
-      {merged.error || plan.error ? (
-        <ErrorCard error={merged.error ?? plan.error} onRetry={() => { void merged.reload(); void plan.reload(); }} />
-      ) : !merged.data || !plan.data ? (
+      {merged.error ? (
+        <ErrorCard error={merged.error} onRetry={merged.reload} />
+      ) : !merged.data || !planned ? (
         <Loading />
       ) : !crs.length ? (
         <p className="text-sm text-muted">There are no merged changes waiting for a release. Merge approved change requests first.</p>
@@ -75,7 +77,11 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
             <LevelBadge level={level} />
             <span className="text-xs text-muted">{raised ? 'raised by the reasoner, see below' : 'level = the highest of the included changes'}</span>
           </div>
-          <EntailmentReasons reasons={plan.data.entailments} prior={ontology.currentVersion} />
+          {plan.error ? (
+            <p className="text-xs text-muted" role="note">The reasoner could not be asked what these changes entail just now. Drafting compares them, and may make the release major.</p>
+          ) : (
+            <EntailmentReasons reasons={plan.data?.entailments} prior={ontology.currentVersion} />
+          )}
           <div>
             <div className="mb-1 text-sm font-medium">Includes {crs.length} merged change{crs.length === 1 ? '' : 's'}</div>
             <ul className="divide-y divide-line rounded-lg border border-line">

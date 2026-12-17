@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { ChangeRequest } from '@concord/shared';
 import { createApp } from '../src/app.js';
 import { get, openDb, put } from '../src/db.js';
+import { hierarchyTesting } from '../src/reasoner/pool.js';
+import { releaseTesting } from '../src/services/releases.js';
 
 /**
  * Release and change levels follow what the reasoner entails, not only what each edit says (paper M3):
@@ -101,6 +103,51 @@ describe('entailment-based versioning', () => {
     const plan = (await steward.get(`/api/ontologies/${id}/releases/next`)).body;
     expect(plan).toMatchObject({ changesLevel: 'minor', level: 'minor', version: '1.1.0' });
     expect(plan.entailments).toEqual([]);
+  });
+
+  // A check that timed out used to replace the level the reasoner had raised, so the request could merge as minor.
+  it('keeps a level the reasoner raised when a later check of the same edits gets no verdict', async () => {
+    const cr = await propose('Kiosks', [
+      { op: 'addClass', localName: 'Kiosk', label: 'kiosk', definition: 'A small agent-run booth.', subClassOf: [`${ns}Agent`] },
+      { op: 'setSuperClasses', iri: `${ns}Place`, superClasses: [`${ns}Kiosk`] },
+    ]);
+    expect(cr.classification?.level).toBe('major');
+    // Move the draft, so the next check can't reuse a cached hierarchy, and make every hierarchy job time out.
+    const rooms = await propose('Rooms', [{ op: 'addClass', localName: 'Room', label: 'room', definition: 'A part of a building.' }]);
+    Object.assign(hierarchyTesting, { fault: 'hang', timeoutMs: 50 });
+    try {
+      await approveAndMerge(rooms);
+      const again = await steward.post(`/api/change-requests/${cr.id}/retriage`);
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+      expect(again.body.classification.level).toBe('major');
+      const rules = again.body.classification.reasons.map((r: { rule: string }) => r.rule);
+      expect(rules).toContain('entailment-added');
+      expect(again.body.classification.reasons.find((r: { rule: string; message: string }) => r.rule === 'entailment-unchecked' && /earlier check/.test(r.message))).toBeTruthy();
+    } finally {
+      for (const k of Object.keys(hierarchyTesting)) delete (hierarchyTesting as Record<string, unknown>)[k];
+    }
+  });
+
+  // A merge landing between comparing and drafting used to make drafting reason inside its database transaction.
+  it('compares again, outside the transaction, when a merge lands while a release is drafted', async () => {
+    const late = await propose('Late kiosks', [{ op: 'addClass', localName: 'Stall', label: 'stall', definition: 'A small market booth.', subClassOf: [`${ns}Room`] }]);
+    const approved = await steward.post(`/api/change-requests/${late.id}/reviews`).send({ decision: 'approve', round: late.round });
+    expect(approved.body.status).toBe('approved');
+    let merged = false;
+    releaseTesting.afterCompare = async () => {
+      if (merged) return;
+      merged = true;
+      expect((await steward.post(`/api/change-requests/${late.id}/merge`)).body.status).toBe('merged');
+    };
+    try {
+      const draft = (await steward.post(`/api/ontologies/${id}/releases`).send({})).body;
+      expect(draft.changeRequestIds).toContain(late.id);
+      // Compared, with the late merge, rather than drafted with a note that it couldn't be.
+      expect(draft.level).toBe('minor');
+      expect(draft.entailments).toEqual([]);
+    } finally {
+      delete releaseTesting.afterCompare;
+    }
   });
 
   it('only works out the next release for people who are signed in', async () => {

@@ -78,7 +78,10 @@ export function compareHierarchies(before: OntologyGraph, after: OntologyGraph, 
   const old = declaredClasses(before);
   const now = declaredClasses(after);
   const rho = renames(before, after, old, now);
-  const back = new Map([...rho].map(([x, y]) => [y, x]));
+  // Later IRI → the earlier classes it replaces (two classes can be merged into one).
+  const back = new Map<string, string[]>();
+  for (const [x, y] of rho) { const l = back.get(y); if (l) l.push(x); else back.set(y, [x]); }
+  const olds = (y: string) => back.get(y) ?? [y];
   // The earlier version's signature: its declared classes and every class its hierarchy names.
   const sigma = new Set(old);
   for (const [a, b] of h0.subsumptions) { sigma.add(a); sigma.add(b); }
@@ -100,10 +103,10 @@ export function compareHierarchies(before: OntologyGraph, after: OntologyGraph, 
   }
   const added: [string, string][] = [];
   for (const [x, y] of h1.subsumptions) {
-    const a = back.get(x) ?? x;
-    const b = back.get(y) ?? y;
-    if (!kept(a) || !kept(b) || U0.has(a)) continue;
-    if (!E0.has(key(a, b))) added.push([a, b]);
+    for (const a of olds(x)) for (const b of olds(y)) {
+      if (a === b || !kept(a) || !kept(b) || U0.has(a)) continue;
+      if (!E0.has(key(a, b))) added.push([a, b]);
+    }
   }
   const becameUnsat = [...sigma].filter((a) => kept(a) && !U0.has(a) && U1.has(fwd(a))).sort();
   const noLongerUnsat = [...sigma].filter((a) => kept(a) && U0.has(a) && !U1.has(fwd(a))).sort();
@@ -130,7 +133,7 @@ export function compareHierarchies(before: OntologyGraph, after: OntologyGraph, 
   };
   const supers0 = supersOf(h0.subsumptions);
   const supers1 = supersOf(h1.subsumptions);
-  const addedShown = minimal(added, (m, b) => E1.has(key(fwd(m), fwd(b))), (a) => (supers1.get(fwd(a)) ?? []).map((t) => back.get(t) ?? t));
+  const addedShown = minimal(added, (m, b) => E1.has(key(fwd(m), fwd(b))), (a) => (supers1.get(fwd(a)) ?? []).flatMap(olds));
   const removedShown = minimal(removed, (m, b) => E0.has(key(m, b)), (a) => supers0.get(a) ?? []);
   // A class newly between them (in the later version, not in the earlier signature) explains most gains.
   const via = (a: string, b: string) => {
@@ -175,6 +178,20 @@ export function withEntailments(c: ChangeClassification, found: ClassificationRe
   const reasons = [...c.reasons.filter((r) => !(raises && r.rule === 'no-op')), ...found];
   const level = reasons.reduce<ChangeLevel>((m, r) => (RANK[r.level] > RANK[m] ? r.level : m), c.level);
   return { level, reasons };
+}
+
+/**
+ * A request checked again whose new check could not compare entailments (a timeout, say) keeps the differences an
+ * earlier check of the same edits found, so a reasoner with no verdict never lowers a level it had raised.
+ */
+export function keepEarlierEntailments(earlier: ChangeClassification | undefined, now: ChangeClassification): ChangeClassification {
+  if (!earlier || !now.reasons.some((r) => r.rule === 'entailment-unchecked')) return now;
+  const found = earlier.reasons.filter((r) => r.rule === 'entailment-added' || r.rule === 'entailment-removed');
+  if (!found.length) return now;
+  return withEntailments(now, [
+    ...found,
+    { rule: 'entailment-unchecked', level: 'patch', message: 'The differences in what existing classes entail were found by an earlier check of these edits. This check could not confirm them, so they are kept.' },
+  ]);
 }
 
 /** Whether a classification leaves room for the entailment check to raise it (it never lowers a level). */

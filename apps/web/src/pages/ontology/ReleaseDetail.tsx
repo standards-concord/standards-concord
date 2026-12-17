@@ -82,7 +82,7 @@ export function ReleaseDetailPage() {
             </Disclosure>
           </Card>
           {/* Also shown apart from the notes: a steward's own notes don't list them. Compared against the version before this one. */}
-          <EntailmentReasons reasons={r.entailments} prior={r.status === 'published' ? undefined : ontology.currentVersion} />
+          <EntailmentReasons reasons={r.entailments} prior={r.status === 'draft' || r.status === 'voting' ? ontology.currentVersion : undefined} />
           <RequirementsCard r={r} canWrite={canWrite} onChange={() => void state.reload()} />
           {aiUseSummary(r.aiUse) && (
             <Card>

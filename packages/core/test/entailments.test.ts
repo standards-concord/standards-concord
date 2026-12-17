@@ -77,6 +77,32 @@ describe('entailment comparison', () => {
     }
   });
 
+  // Two classes replaced by one new class used to map back to only one of them, so the other's gain was missed.
+  it('finds a gain for each of two classes merged into one new class', async () => {
+    const base = applyChangeOps(baseOntology(), [
+      { op: 'addClass', localName: 'Site', label: 'site', definition: 'Where something is.' },
+      { op: 'addClass', localName: 'Spot', label: 'spot', definition: 'A small place.', subClassOf: [X('Place')] },
+    ], { date: '2026-01-01' }).graph;
+    const r = await run([
+      { op: 'addClass', localName: 'Location', label: 'location', definition: 'A place where something is.', subClassOf: [X('Place')] },
+      { op: 'deprecateTerm', iri: X('Site'), reason: 'Merged into location.', replacedBy: X('Location') },
+      { op: 'deprecateTerm', iri: X('Spot'), reason: 'Merged into location.', replacedBy: X('Location') },
+    ], base);
+    expect(r.found.map((x) => x.message)).toEqual(['ex:Site is now entailed to be a subclass of ex:Place, which it was not before this change']);
+  });
+
+  it('keeps differences an earlier check of the same edits found when this check has no verdict', async () => {
+    const { keepEarlierEntailments } = await import('../src/index.js');
+    const earlier = { level: 'major' as const, reasons: [{ rule: 'entailment-added', level: 'major' as const, iri: X('Person'), message: 'ex:Person is now entailed to be a subclass of ex:Place' }, { rule: 'term-added', level: 'minor' as const, message: 'added' }] };
+    const now = { level: 'minor' as const, reasons: [{ rule: 'term-added', level: 'minor' as const, message: 'added' }, { rule: 'entailment-unchecked', level: 'patch' as const, message: 'timed out' }] };
+    const kept = keepEarlierEntailments(earlier, now);
+    expect(kept.level).toBe('major');
+    expect(kept.reasons.map((x) => x.rule)).toEqual(['term-added', 'entailment-unchecked', 'entailment-added', 'entailment-unchecked']);
+    // A check that did compare, and found nothing, is believed.
+    const clean = { level: 'minor' as const, reasons: [{ rule: 'term-added', level: 'minor' as const, message: 'added' }] };
+    expect(keepEarlierEntailments(earlier, clean)).toBe(clean);
+  });
+
   it('notes when it could not compare, without changing the level', async () => {
     const unknown = async (): Promise<ClassHierarchy> => ({ status: 'unknown', reason: 'sparq ran out of its work budget before reaching a verdict', unsatisfiable: [], subsumptions: [] });
     const r = await run([{ op: 'addClass', localName: 'Venue', label: 'venue', definition: 'A place where people meet.', subClassOf: [X('Place')] }], baseOntology(), unknown);

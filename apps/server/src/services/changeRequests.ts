@@ -6,6 +6,7 @@ import {
   diffOntologies,
   entailmentReasons,
   entailmentsCanRaise,
+  keepEarlierEntailments,
   toKGCL,
   validate,
   withDeclaredLevel,
@@ -472,7 +473,9 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
     checkedHead = base.head;
     const p = await preview(project, cr.ops, cr.tests, author, base.graph);
     result.diff = trimDiff(p.diff);
-    result.classification = withDeclaredLevel(p.classification, cr.declaredLevel);
+    // The same edits checked before: differences the reasoner found then stand if it gives no verdict now.
+    const earlier = JSON.stringify(stored.ops) === opsKey ? stored.classification : undefined;
+    result.classification = withDeclaredLevel(keepEarlierEntailments(earlier, p.classification), cr.declaredLevel);
     result.validation = p.validation;
     result.warnings = [...new Set([...(cr.warnings ?? []), ...p.warnings])];
     result.kgcl = toKGCL(cr.ops, p.after.prefixes);
