@@ -1508,7 +1508,7 @@ export interface ReleaseDetail extends ReleaseListItem {
 }
 
 export const releaseVoteHoldMessage = (version: string) =>
-  `This ontology’s policy holds merges during a release vote. Merges resume when release ${version} is published or rejected.`;
+  `This ontology’s policy holds merges while a release is being decided. Merges resume when release ${version} is published or rejected.`;
 
 /* ------------------------------------------------------------------------ */
 /* Use cases and requirements documents (published with each release)       */
