@@ -1,4 +1,4 @@
-import { applyImportRules, OntologyGraph, validate, type OntologyGraph as Graph } from '@concord/core';
+import { applyImportRules, OntologyGraph, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
 import type { ValidationReport } from '@concord/core/types';
 import { fairContext } from './fairResolution.js';
 import type {
@@ -252,10 +252,10 @@ export async function competencyTests(ontologyId: string, opts: { published?: bo
     .filter((u) => u.status !== 'archived' && u.status !== 'draft' && u.visibility === 'public' && !u.withdrawnAt)
     .flatMap((u) => (opts.published ? u.demoSeed?.competencyQuestions ?? u.competencyQuestions : u.competencyQuestions).map((q) => ({ q, source: u.id })))
     .filter(({ q }) => q.sparql)
-    .map(({ q, source }) => ({ id: q.id, question: q.question, sparql: q.sparql!, exampleData: q.exampleData, exampleAnswer: q.exampleAnswer, source }));
+    .map(({ q, source }) => ({ id: q.id, question: q.question, sparql: q.sparql!, exampleData: q.exampleData, exampleAnswer: q.exampleAnswer, ...(q.expected ? { expected: q.expected } : {}), source }));
 }
 
-export async function validateGraph(key: string, graph: Graph, cqs: { question: string; sparql: string; exampleData?: string; source?: string }[], ontologyId: string) {
+export async function validateGraph(key: string, graph: Graph, cqs: CompetencyQuestion[], ontologyId: string) {
   const fair = await fairContext(graph.ontologyIRI, ontologyId);
   key += fair.unreleased ? ':unreleased' : ':published';
   const r = fair.resolution;

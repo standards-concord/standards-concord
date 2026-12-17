@@ -10,6 +10,7 @@ import { useAdvancedFeatures } from '../lib/advanced';
 import { ProgressBar, cx } from './ui';
 import { HighlightedCode } from './code/HighlightedCode';
 import { Disclosure } from './Disclosure';
+import { CheckDifferences, ExpectedSummary } from './ExpectedAnswer';
 
 const SEV: Record<IssueSeverity, { icon: typeof Info; cls: string; label: string }> = {
   error: { icon: CircleX, cls: 'text-danger', label: 'Errors' },
@@ -207,8 +208,9 @@ export function CqResults({ report, showQueries = false }: { report: ValidationR
       <ul className="divide-y divide-line rounded-lg border border-line text-sm">
         {report.competencyQuestions.map((q, i) => (
           <li key={i} className="flex items-start gap-2 px-3 py-2">
-            {q.satisfied ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-label="Answerable" role="img" /> : <CircleX className="mt-0.5 size-4 shrink-0 text-danger" aria-label="Not answerable" role="img" />}
+            {q.satisfied ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-label={q.check ? 'Gives the expected answer' : 'Answerable'} role="img" /> : <CircleX className="mt-0.5 size-4 shrink-0 text-danger" aria-label={q.check ? 'Does not give the expected answer' : 'Not answerable'} role="img" />}
             <span className="flex-1">{q.question}</span>
+            {q.check && !q.satisfied && <span className="text-xs text-danger">wrong answer</span>}
           </li>
         ))}
       </ul>
@@ -218,14 +220,16 @@ export function CqResults({ report, showQueries = false }: { report: ValidationR
       {report.competencyQuestions.map((q, i) => (
         <li key={i} className="px-3 py-2">
           <button className="flex w-full items-start gap-2 text-left" onClick={() => setOpenIdx(openIdx === i ? undefined : i)}>
-            {q.satisfied ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" /> : <CircleX className="mt-0.5 size-4 shrink-0 text-danger" />}
+            {q.satisfied ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-label={q.check ? 'Gives the expected answer' : 'Answerable'} role="img" /> : <CircleX className="mt-0.5 size-4 shrink-0 text-danger" aria-label={q.check ? 'Does not give the expected answer' : 'Not answerable'} role="img" />}
             <span className="flex-1">{q.question}</span>
-            <span className="text-xs text-muted">{q.ok ? plural(q.rows.length, 'row') : 'error'}</span>
+            <span className="text-xs text-muted">{!q.ok ? 'error' : q.check && !q.satisfied ? 'wrong answer' : q.boolean !== undefined ? (q.boolean ? 'yes' : 'no') : plural(q.rows.length, 'row')}</span>
           </button>
           {openIdx === i && (
             <div className="mt-2 space-y-2 pl-6">
               <HighlightedCode code={q.sparql} language="sparql" />
               {q.error && <p className="text-xs text-danger">{q.error}</p>}
+              {q.check && <ExpectedSummary expected={q.check.expected} />}
+              {q.check && !q.check.matched && <CheckDifferences check={q.check} />}
               {q.rows.length > 0 && (
                 <div className="overflow-x-auto">
                   <table className="text-xs">
@@ -503,7 +507,7 @@ export function ValidationDetails({
           heading={headingLevel}
           title="Competency questions"
           summary={questionCount === undefined
-            ? report.competencyQuestions.length ? `${cqOk} of ${report.competencyQuestions.length} answerable` : 'none yet'
+            ? report.competencyQuestions.length ? `${cqOk} of ${report.competencyQuestions.length} ${report.competencyQuestions.some((q) => q.check) ? 'pass' : 'answerable'}` : 'none yet'
             : !questionCount ? 'none yet'
               : !report.competencyQuestions.length ? `${plural(questionCount, 'question')}, none tested yet`
                 : `${report.competencyQuestions.length} of ${questionCount} tested, ${cqOk === report.competencyQuestions.length ? 'all pass' : `${report.competencyQuestions.length - cqOk} fail`}`}

@@ -1,4 +1,4 @@
-import { compactIRI, DATA_FORMATS, expandIRI, FORMAT_INFO, serialize, type DataFormat } from '@concord/core';
+import { compactIRI, DATA_FORMATS, expandIRI, FORMAT_INFO, runCompetencyQuestions, serialize, type CompetencyQuestion, type DataFormat } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
 import type { OntologyProject, User } from '@concord/shared';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -15,7 +15,7 @@ import { PUBLIC_BASE } from './public/w3id.js';
 import { createChangeRequest, detail, getCR } from './services/changeRequests.js';
 import { findProject } from './services/ontologies.js';
 import { ontologyStore } from './services/ontologyStore.js';
-import { crForViewer } from './services/useCases.js';
+import { crForViewer, getUseCaseFor, listUseCases, setExpectedAnswer, withConsentLock } from './services/useCases.js';
 import { authenticateMcp, publicOrigin, refuseUnknownOrigin, resourceMetadataUrlFor } from './oauth.js';
 import { FORK_INSTRUCTIONS, registerForkTools } from './mcpForks.js';
 
@@ -229,6 +229,70 @@ function buildServer(user: User, agentName: string) {
         return json(await summariseCR(cr.id, (await resolve(cr.ontologyId))!, user));
       } catch {
         return fail(`No change request ${id}`);
+      }
+    },
+  );
+
+  const expectedArg = z
+    .union([
+      z.object({ kind: z.literal('ask'), value: z.boolean().describe('The yes/no answer an ASK query should give') }),
+      z.object({
+        kind: z.literal('rows'),
+        match: z.enum(['exactly', 'at-least']).default('exactly').describe('exactly: these rows and no others; at-least: these rows, others allowed'),
+        rows: z.array(z.record(z.string(), z.string())).max(200).describe('Each row maps variable names (without ?) to values: full IRIs, prefixed names such as vol:Volunteer, or literal values'),
+      }),
+    ])
+    .nullable();
+
+  server.registerTool(
+    'competency_questions',
+    {
+      title: 'Competency questions',
+      description:
+        'Run the competency questions (from use cases you may see the tests of) against the working draft. Each has a SPARQL test; when it has an expected answer it passes only if the answer matches (ASK: yes or no; SELECT: rows compared as a set), and the result says which rows were missing or unexpected. Without one, any answer passes.',
+      inputSchema: { ontology: ontologyArg },
+      annotations: { readOnlyHint: true },
+    },
+    ({ ontology }) =>
+      withProject(ontology, async (p) => {
+        // Only the author and the working group receive a question's SPARQL (useCases.ts present), so only theirs run.
+        const ucs = (await listUseCases(p.id, user)).filter((u) => u.status !== 'archived' && !u.withdrawnAt);
+        const cqs: CompetencyQuestion[] = ucs.flatMap((u) => u.competencyQuestions.filter((q) => q.sparql).map((q) => ({ id: q.id, question: q.question, sparql: q.sparql!, exampleData: q.exampleData, expected: q.expected, source: u.id })));
+        const results = await runCompetencyQuestions(await ontologyStore.working(p), cqs.slice(0, 100));
+        return json({
+          ...(cqs.length > 100 ? { note: `Showing the first 100 of ${cqs.length} questions.` } : {}),
+          questions: results.map((r) => ({
+            useCase: r.source,
+            questionId: r.id,
+            question: r.question,
+            sparql: r.sparql,
+            passes: r.satisfied,
+            expected: r.check?.expected,
+            ...(r.check && !r.check.matched ? { differences: { message: r.check.message, missing: r.check.missing, unexpected: r.check.unexpected } } : {}),
+            answer: r.rows.slice(0, 20),
+            error: r.error,
+          })),
+        });
+      }),
+  );
+
+  server.registerTool(
+    'set_expected_answer',
+    {
+      title: 'Set a competency question\'s expected answer',
+      description:
+        'Set the answer a competency question\'s SPARQL test should give (from competency_questions: useCase and questionId), or pass null to remove it. From then on the question passes only when its answer matches. Only the use case\'s author or an editor may.',
+      inputSchema: { useCase: z.string(), questionId: z.string(), expected: expectedArg },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ useCase, questionId, expected }) => {
+      try {
+        const u = await getUseCaseFor(useCase, user);
+        const saved = await withConsentLock(u.ontologyId, () => setExpectedAnswer(useCase, user, questionId, expected));
+        const q = saved.competencyQuestions.find((x) => x.id === questionId);
+        return json({ useCase, questionId, expected: q?.expected ?? null, url: link(`/o/${u.ontologyId}/use-cases/${u.id}`) });
+      } catch (err) {
+        return fail((err as Error).message);
       }
     },
   );

@@ -401,14 +401,46 @@ export interface ReasonerResult {
   error?: string;
 }
 
+/**
+ * The answer a competency question should give. ASK queries expect yes or no; SELECT (and CONSTRUCT)
+ * queries expect rows of variable bindings, compared as a set (order and duplicates ignored), either
+ * at least these rows (others may come back too) or exactly these rows.
+ */
+export type CqExpected =
+  | { kind: 'ask'; value: boolean }
+  | { kind: 'rows'; match: 'at-least' | 'exactly'; rows: Record<string, string>[] };
+
+/** How a question's answer compared with its expected answer. */
+export interface CqCheck {
+  expected: CqExpected;
+  matched: boolean;
+  /** Expected rows the query did not return (at most 20; `missingCount` counts them all). */
+  missing: Record<string, string>[];
+  missingCount: number;
+  /** Rows the query returned that were not expected, when exactly the expected rows are wanted (at most 20). */
+  unexpected: Record<string, string>[];
+  unexpectedCount: number;
+  /** Why it did not match, in plain words, when that isn't just missing or extra rows. */
+  message?: string;
+}
+
 export interface CompetencyQuestionResult {
+  /** The question's id, when it has one (use case questions do). */
+  id?: string;
   question: string;
   sparql: string;
   ok: boolean;
   rows: Record<string, string>[];
+  /** The ASK answer, when the query is an ASK query (rows then holds it as { result: 'true' | 'false' }). */
+  boolean?: boolean;
   error?: string;
-  /** Satisfied = query ran and returned at least one row (or matched expected). */
+  /**
+   * Whether the question passes. Without an expected answer: the query ran and returned at least one
+   * row (or ASK said yes). With one: the query ran and its answer matched (`check` says how).
+   */
   satisfied: boolean;
+  /** Present when the question has an expected answer. */
+  check?: CqCheck;
   /** The use case the question came from, if any. Results are shown only to people who may see it. */
   source?: string;
 }
