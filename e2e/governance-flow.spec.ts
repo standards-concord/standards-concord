@@ -372,6 +372,11 @@ test('when the policy asks for a vote, members vote after review and the result 
 // Regression: rewriting a change's edits used to erase every vote, "no" included, so an author could
 // clear opposition by rewording the edits. Now a vote against stands until the voter changes it.
 test('a vote against stands when the edits change, until the voter changes it', async ({ page }) => {
+  // A third voter, so one "no" doesn't settle the vote: a vote closes as soon as its result is certain, and with only
+  // the steward and Gareth voting, Gareth's "no" alone would already make a two-thirds majority impossible.
+  await asSteward(page);
+  const mei = (await (await page.request.get('/api/personas')).json()).find((p: { name: string }) => p.name === 'Mei Chen');
+  expect((await page.request.put(`/api/ontologies/${ontologyId}/members/${mei.id}`, { data: { roles: ['member'] } })).ok()).toBeTruthy();
   await signInAsPersona(page, 'Tom Okafor');
   const url = await draftAndSubmit(page, `Add a standing vote test ${uniq()}`, `Add a class Standing${uniq()}.`);
   await asSteward(page);

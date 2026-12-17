@@ -264,6 +264,9 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
       const voters = g.rule.vote?.voterRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
       throw new HttpError(403, `Only ${voters || 'voters'} can vote on releases`);
     }
+    // A ballot that has passed (its result settled, or everyone voted) is closed too, though the release waits in
+    // 'voting' to be published: nobody can change a vote that decided it.
+    if (g.outcome === 'approved') throw new HttpError(409, 'The ballot on this release has closed: it passed');
     await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at } satisfies Vote, now.id);
     return { release: now, objected: !g.vote && !!(await releaseGovernance(now)).vote };
   });

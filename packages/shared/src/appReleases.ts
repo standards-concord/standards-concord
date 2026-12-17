@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.59.0',
+    version: '0.61.0',
     date: '2026-12-17',
     title: 'W3C template: the Working Group decides releases, and they publish themselves',
     changes: [{
@@ -63,6 +63,34 @@ export const APP_RELEASES: AppRelease[] = [
       detail: 'Under the W3C Working Group template, Concord now drafts a release when approved changes merge and publishes it as soon as the Working Group agrees, so nobody has to press Publish. A patch or minor release passes if nobody objects within a week, and a No turns it into a vote. A major release goes to a 14-day Working Group vote instead of a 28-day Advisory Committee ballot. Ontologies that already use the template keep their current rules.',
       roles: ['steward', 'member'],
       to: '{o}/releases',
+    }],
+  },
+  {
+    version: '0.60.0',
+    date: '2026-12-17',
+    title: 'Votes close as soon as the result is certain',
+    changes: [{
+      id: 'vote-early-close',
+      type: 'feat',
+      title: 'Votes close as soon as the result is certain',
+      detail: "A vote on a change or a release now closes the moment the votes still to come can't change the result, instead of waiting for its closing date or for everyone to vote. It passes once quorum is met and yes would still win if everyone left voted no; it fails once yes couldn't win even if everyone left voted yes. Abstentions count towards quorum only. Vetoes and oversight approval still apply, and nobody can vote once it has closed.",
+      roles: ['steward', 'member', 'odi'],
+      to: '{o}/changes',
+      ask: 'Did a vote closing early ever surprise you, or cut off someone who still wanted to have their say?',
+    }],
+  },
+  {
+    version: '0.59.0',
+    date: '2026-12-17',
+    title: 'Check competency questions against expected answers',
+    changes: [{
+      id: 'cq-expected-answers',
+      type: 'feat',
+      title: 'Check competency questions against expected answers',
+      detail: "A competency question's test used to pass whenever it returned any answer. Its author or an editor can now say what it should return: yes or no for an ASK query, or rows for a SELECT query, either exactly these rows or at least these. The question then passes only when the answer matches, and the use case page and the ontology's health show the rows that were missing or not expected. Questions without an expected answer work as before. Agents can do the same over MCP.",
+      roles: ['steward', 'contributor', 'agent'],
+      to: '{o}/use-cases',
+      ask: 'Did setting an expected answer catch a question that looked answered but was wrong?',
     }],
   },
   {

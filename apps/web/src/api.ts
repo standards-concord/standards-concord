@@ -3,7 +3,9 @@
  * packages/shared/src/index.ts. Every call sends cookies and throws ApiError
  * (with the server's `{error}` message when there is one).
  */
+import type { CompetencyQuestionResult } from '@concord/core/types';
 import type {
+  CqExpected,
   GithubAppStatus,
   Publication,
   ActivityItem,
@@ -350,6 +352,10 @@ export const api = {
   useCase: (id: string) => get<UseCaseDetail>(`/api/use-cases/${e(id)}`),
   updateUseCase: (id: string, body: { sections?: UseCaseSections; competencyQuestions?: CompetencyQuestion[]; status?: UseCaseStatus }) =>
     patch<UseCaseDetail>(`/api/use-cases/${e(id)}`, body),
+  setExpectedAnswer: (id: string, questionId: string, expected: CqExpected | null) =>
+    put<UseCaseDetail>(`/api/use-cases/${e(id)}/competency-questions/${e(questionId)}/expected`, { expected }),
+  runCompetencyQuestion: (id: string, questionId: string) =>
+    post<CompetencyQuestionResult & { variables: string[] }>(`/api/use-cases/${e(id)}/competency-questions/${e(questionId)}/run`, {}),
   setUseCaseVisibility: (id: string, visibility: UseCaseVisibility) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/visibility`, { visibility }),
   submitUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/submit`),
   withdrawUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/withdraw`),

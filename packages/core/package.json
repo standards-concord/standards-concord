@@ -13,6 +13,7 @@
     "./data-formats": "./src/dataFormats.ts",
     "./terms": "./src/termIndex.ts",
     "./data-check": "./src/dataCheck.ts",
+    "./cq-expected": "./src/cqExpected.ts",
     "./xsd-types": "./src/xsdTypes.ts"
   },
   "scripts": {

@@ -7,6 +7,7 @@ import { Badge, ProgressBar, cx } from './ui';
 import { HighlightedCode } from './code/HighlightedCode';
 import { pct, titleCase } from '../lib/format';
 import { Disclosure } from './Disclosure';
+import { ExpectedSummary } from './ExpectedAnswer';
 
 type Key = keyof UseCaseSections;
 
@@ -144,6 +145,7 @@ export function UseCaseDocument({
   highlight = [],
   collapsible,
   showQueries = false,
+  questionExtra,
 }: {
   uc: UseCase;
   live?: boolean;
@@ -152,6 +154,8 @@ export function UseCaseDocument({
   collapsible?: boolean;
   /** Show each question's SPARQL test (editors). Off by default: others need the question and whether it's answered. */
   showQueries?: boolean;
+  /** More for each question that has a SPARQL test, under its detail (its expected answer, on the use case page). */
+  questionExtra?: (q: UseCase['competencyQuestions'][number]) => ReactNode;
 }) {
   const s = uc.sections ?? {};
   const firstShown = SECTION_GROUPS.findIndex((g) => g.keys.some((k) => isFilled(s[k])));
@@ -188,7 +192,7 @@ export function UseCaseDocument({
         );
       })}
       <GroupSection title={`Competency questions (${uc.competencyQuestions.length})`} collapsible={collapsible} defaultOpen>
-        <CompetencyQuestions uc={uc} highlight={highlight.includes('competencyQuestions')} compact={collapsible} bare showQueries={showQueries} />
+        <CompetencyQuestions uc={uc} highlight={highlight.includes('competencyQuestions')} compact={collapsible} bare showQueries={showQueries} questionExtra={questionExtra} />
       </GroupSection>
       <GroupSection title={`Terms mentioned (${uc.terms.length})`} collapsible={collapsible}>
         <ElicitedTerms uc={uc} highlight={highlight.includes('terms')} bare />
@@ -203,6 +207,7 @@ export function CompetencyQuestions({
   compact,
   bare,
   showQueries = false,
+  questionExtra,
 }: {
   uc: UseCase;
   highlight?: boolean;
@@ -210,6 +215,7 @@ export function CompetencyQuestions({
   compact?: boolean;
   bare?: boolean;
   showQueries?: boolean;
+  questionExtra?: (q: UseCase['competencyQuestions'][number]) => ReactNode;
 }) {
   return (
     <section>
@@ -223,22 +229,22 @@ export function CompetencyQuestions({
                 <CqStatusChip status={q.status} />
               </div>
               {compact ? (
-                hasDetail(q, showQueries) && (
+                hasDetail(q, showQueries || !!questionExtra) && (
                   <Disclosure
                     className="mt-1"
                     tone="muted"
                     title={
                       <span className="text-xs">
-                        {showQueries && q.sparql ? 'Example answer, terms and test' : 'Example answer and terms'}
+                        {(showQueries || questionExtra) && q.sparql ? 'Example answer, terms and test' : 'Example answer and terms'}
                         <span className="sr-only"> for “{q.question}”</span>
                       </span>
                     }
                   >
-                    <CqDetail q={q} showTest={showQueries} />
+                    <CqDetail q={q} showTest={showQueries} extra={questionExtra} />
                   </Disclosure>
                 )
               ) : (
-                <CqDetail q={q} showTest={showQueries ? undefined : false} />
+                <CqDetail q={q} showTest={showQueries ? undefined : false} extra={questionExtra} />
               )}
             </li>
           ))}
@@ -297,7 +303,7 @@ function hasDetail(q: UseCase['competencyQuestions'][number], showQueries: boole
  * `showTest` true shows the SPARQL test directly, for when the detail is already behind a disclosure;
  * left out, the test is behind its own toggle; false leaves it out.
  */
-function CqDetail({ q, showTest }: { q: UseCase['competencyQuestions'][number]; showTest?: boolean }) {
+function CqDetail({ q, showTest, extra }: { q: UseCase['competencyQuestions'][number]; showTest?: boolean; extra?: (q: UseCase['competencyQuestions'][number]) => ReactNode }) {
   return (
     <>
       {q.exampleAnswer && <p className="mt-1 text-xs text-muted">e.g. {q.exampleAnswer}</p>}
@@ -322,6 +328,7 @@ function CqDetail({ q, showTest }: { q: UseCase['competencyQuestions'][number]; 
           <HighlightedCode code={q.sparql} language="sparql" className="mt-1" />
         </details>
       )}
+      {q.sparql && extra ? extra(q) : q.expected && showTest !== false && <ExpectedSummary expected={q.expected} />}
     </>
   );
 }

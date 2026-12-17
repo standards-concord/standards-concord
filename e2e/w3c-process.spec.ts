@@ -321,7 +321,9 @@ test('a release ballot that passed shows Approved in the list and on its page un
     if (voter === chair.name) await asChair(page);
     else await signInAsPersona(page, voter);
     await page.reload();
-    await expect(status.getByText('Voting', { exact: true })).toBeVisible();
+    await expect(status.getByText(/^(Voting|Approved)$/)).toBeVisible();
+    // The vote closes as soon as its result is certain (0.60.0): three yes of four already settle it.
+    if (await status.getByText('Approved', { exact: true }).isVisible()) break;
     const voted = page.waitForResponse((r) => r.url().endsWith(`${releasePath}/votes`) && r.request().method() === 'POST');
     await yes.click();
     expect((await voted).status()).toBe(200);
