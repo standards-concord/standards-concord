@@ -21,7 +21,7 @@ import { anyHeld, historyApproved, holdReleaseIfDraftHeld } from '../public/hold
 import { newId } from '../ids.js';
 import { markReleased, withOntologyLocks } from './changeRequests.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
-import { evaluate } from './governance.js';
+import { evaluate, voteOnlyIfOpposed } from './governance.js';
 import { getProject, members, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { enqueueGitHubPublish, runGitHubPublish, runGitHubPublishes } from './githubOutbox.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -236,7 +236,11 @@ async function openVoteIfNeeded(r: Release): Promise<Release> { return transacti
     r.status = 'voting';
     r.statusSince = clock.iso();
     await save(r);
-    await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message: `vote opened on release ${r.version} (${g.rule.vote.durationDays} days, quorum ${Math.round(g.rule.vote.quorum * 100)}%)`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+    // A Call for Consensus opens no vote: one opens only if someone votes No (voteOnRelease logs that).
+    const message = voteOnlyIfOpposed(g.rule, r.level)
+      ? `call for consensus opened on release ${r.version} (${g.rule.reviewPeriodDays} days; a No opens a vote)`
+      : `vote opened on release ${r.version} (${g.rule.vote.durationDays} days, quorum ${Math.round(g.rule.vote.quorum * 100)}%)`;
+    await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message, link: `/o/${r.ontologyId}/releases/${r.id}` });
   }
   return r;
 }); }
@@ -244,7 +248,7 @@ async function openVoteIfNeeded(r: Release): Promise<Release> { return transacti
 export async function voteOnRelease(stale: Release, actor: User, choice: Vote['choice'], comment?: string) {
   // The vote only counts on the release as it is stored now, checked in the same transaction it is written in:
   // a vote begun before the release was published (or closed) is refused, not recorded against it.
-  const r = await transaction(async () => {
+  const decided = await transaction(async () => {
     const now = await mustGet<Release>('releases', stale.id);
     if (now.status !== 'voting') throw new HttpError(409, 'There is no open vote on this release');
     if (!sameChanges(now, await pendingChanges(now.ontologyId))) throw new StaleReleaseVote(409, changedVote);
@@ -253,6 +257,8 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
     // A passed ballot can stay in 'voting' until someone publishes it.
     const at = clock.iso();
     if (g.vote?.closesAt && at >= g.vote.closesAt) throw new HttpError(409, 'The ballot on this release has closed');
+    // An unopposed Call for Consensus is decided when its period ends, even before the tick publishes the release.
+    if (!g.vote && g.reviewPeriodOver) throw new HttpError(409, 'The call for consensus on this release has ended');
     if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles)) {
       const { governance } = await getProject(now.ontologyId);
       const voters = g.rule.vote?.voterRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
@@ -262,9 +268,14 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
     // 'voting' to be published: nobody can change a vote that decided it.
     if (g.outcome === 'approved') throw new HttpError(409, 'The ballot on this release has closed: it passed');
     await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at } satisfies Vote, now.id);
-    return now;
+    return { release: now, objected: !g.vote && !!(await releaseGovernance(now)).vote };
   });
+  const { release: r, objected } = decided;
   await logActivity({ ontologyId: r.ontologyId, actorId: actor.id, type: 'release.voted', message: `voted ${choice} on release ${r.version}`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+  if (objected) {
+    const vote = (await releaseGovernance(r)).rule.vote!;
+    await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message: `an objection put release ${r.version} to a vote (${vote.durationDays} days from the call, ${Math.round(vote.threshold * 100)}% in favour needed)`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+  }
   return Object.assign(stale, await advanceRelease(r));
 }
 
@@ -490,7 +501,14 @@ export async function releaseTick(): Promise<number> {
     // The next tick checks waiting merges before it drafts another ballot.
     if (rejected.has(p.id) || !p.governance.automation.autoDraftRelease) continue;
     if (!(await pendingChanges(p.id)).length) continue;
-    if ((await listReleases(p.id)).some((r) => r.status === 'draft' || r.status === 'voting')) continue;
+    const all = await listReleases(p.id);
+    if (all.some((r) => r.status === 'draft' || r.status === 'voting')) continue;
+    // A release the group turned down isn't put back on its own while its changes are the same: a redraft under a
+    // Call for Consensus would pass on silence, and one with a mandatory vote that nobody joins would be re-balloted
+    // for ever, holding merges. A new merge, or a steward or owner drafting it by hand, puts it to the group again.
+    const pending = await pendingChanges(p.id);
+    const last = all.find((r) => r.status === 'published' || r.status === 'rejected');
+    if (last?.status === 'rejected' && sameChanges(last, pending)) continue;
     await draftRelease(p, undefined);
     changed++;
   }
