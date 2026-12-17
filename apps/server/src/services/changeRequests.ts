@@ -679,6 +679,8 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
     checksPassed: validationUnderPolicy(cr, project.governance)?.checksPassed,
     now: clock.now(),
     voteClosed: opts.voteClosed,
+    // A "no" standing from earlier edits, or autopilot's vote, can't settle the vote early: the voter hasn't been asked about these edits, or autopilot may take it back.
+    provisionalVoteIds: currentVotes.filter((v) => v.autopilot || voteVersion(cr, v) !== editsVersionOf(cr)).map((v) => v.id),
     coAuthorIds: cr.revisedBy,
     independentConfirmation: needsConfirmation(cr)
       ? 'A definition was reworded, so someone other than the author must confirm it still means the same thing.'

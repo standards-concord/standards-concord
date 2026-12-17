@@ -99,3 +99,51 @@ describe('vote eligibility', () => {
     expect(mismatches).toEqual([]);
   });
 });
+
+/**
+ * A release ballot closes as soon as its result is certain. A passed ballot waits in 'voting' until someone publishes
+ * it, and votes used to be accepted then, so a voter could change a vote that had already decided it.
+ */
+describe('a release ballot closes once its result is certain', () => {
+  async function ballot(name: string) {
+    const base = template('working-group') as GovernancePolicy;
+    const rule: ApprovalRule = { ...voting(['member']), vote: { voterRoles: ['member'], quorum: 0.5, threshold: 0.5, durationDays: 30 } };
+    const governance: GovernancePolicy = { ...base, odiPrivilege: 'none', releases: { ...base.releases, major: rule } };
+    const id = `ont-early-${name}`;
+    const now = clock.iso();
+    await put('ontologies', { id, slug: id, title: id, governance, ownerIds: [], createdAt: now, updatedAt: now } as unknown as OntologyProject);
+    const voters = [];
+    for (let n = 0; n < 5; n++) {
+      const u = await createUser({ name: `Voter ${n}`, provider: 'demo', subject: `${id}-${n}` });
+      await setRoles(id, u.id, ['member']);
+      voters.push(u);
+    }
+    const release = await put('releases', { id: `${id}-rel`, ontologyId: id, version: '2.0.0', level: 'major', status: 'voting', changeRequestIds: [], notes: '', versionIRI: '', createdBy: voters[0].id, createdAt: now, statusSince: now } as Release, id);
+    return { voters, release };
+  }
+
+  it('passes with three yes of five, and then takes no more votes', async () => {
+    const { voters, release } = await ballot('pass');
+    await voteOnRelease(release, voters[0], 'yes');
+    await voteOnRelease(release, voters[1], 'yes');
+    expect((await releaseGovernance(release)).outcome).toBe('voting');
+    await voteOnRelease(release, voters[2], 'yes');
+    const g = await releaseGovernance(release);
+    expect(g.outcome).toBe('approved');
+    expect(g.next).toBe('The vote passed. It closed early: the 2 votes still to come could not change the result.');
+    // Nobody can change a vote that decided it, nor add one: the ballot has closed.
+    await expect(voteOnRelease(release, voters[0], 'no')).rejects.toMatchObject({ status: 409 });
+    await expect(voteOnRelease(release, voters[3], 'no')).rejects.toMatchObject({ status: 409 });
+    expect((await releaseGovernance(release)).vote).toMatchObject({ yes: 3, no: 0 });
+  });
+
+  it('is rejected with three no of five, without waiting for the others', async () => {
+    const { voters, release } = await ballot('fail');
+    await voteOnRelease(release, voters[0], 'no');
+    await voteOnRelease(release, voters[1], 'no');
+    expect(release.status).toBe('voting');
+    await voteOnRelease(release, voters[2], 'no');
+    expect(release.status).toBe('rejected');
+    await expect(voteOnRelease(release, voters[3], 'yes')).rejects.toMatchObject({ status: 409 });
+  });
+});

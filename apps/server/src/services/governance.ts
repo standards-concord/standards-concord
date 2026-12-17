@@ -199,6 +199,12 @@ export interface EvalInput {
   /** Treat an open vote as closed (re-checking an approval that came from a vote). */
   voteClosed?: boolean;
   /**
+   * Votes that count now but may still change on their own or without the voter having been asked about the
+   * subject as it is now: a "no" standing from earlier edits, or one autopilot cast. They count in the tally,
+   * but can't settle a vote early (see settledBallot): their voters are treated as not having voted yet.
+   */
+  provisionalVoteIds?: string[];
+  /**
    * Set when the change needs someone other than the author to sign it off
    * whatever the policy says (e.g. a reworded definition, whose meaning must
    * be confirmed unchanged): lazy consensus or zero-approval rules then need one.
@@ -270,6 +276,28 @@ function rolesOf(members: Membership[], userId: string): Role[] {
   return members.find((m) => m.userId === userId)?.roles ?? [];
 }
 
+/**
+ * Whether a vote's result is already certain: true for every way the eligible members who haven't voted yet
+ * could still vote (yes, no, abstain or not at all), with the votes cast so far. It passes for certain when
+ * quorum is already met, and the share of yes stays at the threshold even if everyone left votes no (and
+ * oversight, where it must approve, already has). It fails for certain when even all of them voting yes
+ * couldn't reach the threshold. Abstentions only count towards quorum. Votes that may still change without the
+ * voter acting on the subject as it is now (a "no" standing from earlier edits, autopilot's) are left out of the
+ * counts given here, so their voters count as not having voted yet. Quorum alone never settles a
+ * failure, since everyone left could still vote. Closing settles it: nobody can vote or change their vote
+ * after that, just as when everyone has voted. With no eligible voters nothing is settled, as people may
+ * still join, and the vote runs to its closing date.
+ */
+export function settledBallot(b: { eligible: number; yes: number; no: number; cast: number; quorumMet: boolean; threshold: number; oversightApproved: boolean }): 'pass' | 'fail' | undefined {
+  if (b.eligible <= 0) return undefined;
+  const left = Math.max(0, b.eligible - b.cast);
+  const best = b.yes + b.no + left > 0 && (b.yes + left) / (b.yes + b.no + left) >= b.threshold - 1e-9;
+  if (!best) return 'fail';
+  const worst = b.yes > 0 && b.yes / (b.yes + b.no + left) >= b.threshold - 1e-9;
+  if (b.quorumMet && worst && b.oversightApproved) return 'pass';
+  return undefined;
+}
+
 export function evaluate(input: EvalInput): GovernanceEvaluation {
   const { policy, level, kind, members, now } = input;
   const r = effectiveRule(policy, level, kind);
@@ -326,6 +354,12 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     const open = input.status === 'voting' && !input.voteClosed;
     const opensAt = open ? input.statusSince : undefined;
     const closesAt = open ? addDays(input.statusSince, r.vote.durationDays) : undefined;
+    const quorumMet = eligible > 0 && cast / eligible >= r.vote.quorum - 1e-9;
+    // Only votes their voters gave on the subject as it is now settle a vote early; the rest might still go any way.
+    const provisional = new Set(input.provisionalVoteIds ?? []);
+    const firm = vs.filter((v) => !provisional.has(v.id));
+    const firmYes = firm.filter((v) => v.choice === 'yes').length;
+    const firmNo = firm.filter((v) => v.choice === 'no').length;
     voteState = {
       open,
       opensAt,
@@ -335,8 +369,17 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       yes,
       no,
       abstain,
-      quorumMet: eligible > 0 && cast / eligible >= r.vote.quorum - 1e-9,
+      quorumMet,
       thresholdMet: yes + no > 0 && yes / (yes + no) >= r.vote.threshold - 1e-9,
+      settled: settledBallot({
+        eligible,
+        yes: firmYes,
+        no: firmNo,
+        cast: firm.length,
+        quorumMet: eligible > 0 && firm.length / eligible >= r.vote.quorum - 1e-9,
+        threshold: r.vote.threshold,
+        oversightApproved: !odiFinalSay || odiApproved,
+      }),
     };
   }
 
@@ -376,9 +419,14 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       outcome = voteState.quorumMet && voteState.thresholdMet && (!odiFinalSay || odiApproved) ? 'approved' : 'rejected';
       if (odiFinalSay && !odiApproved) unmet.push('Oversight must approve major changes.');
       next = outcome === 'approved' ? 'The vote passed.' : 'The vote did not pass.';
+    } else if (voteState.settled) {
+      // The votes still to come can't change the result, so the vote closes now rather than at its closing date.
+      outcome = voteState.settled === 'pass' ? 'approved' : 'rejected';
+      const left = voteState.eligible - voteState.cast;
+      next = `${outcome === 'approved' ? 'The vote passed.' : 'The vote did not pass.'} It closed early: the ${left === 1 ? 'one vote' : `${left} votes`} still to come could not change the result.`;
     } else {
       outcome = 'voting';
-      next = `Voting closes ${voteState.closesAt}. ${voteState.eligible - voteState.cast} eligible voter(s) have not voted yet.`;
+      next = `Voting closes ${voteState.closesAt}, or as soon as the votes still to come can't change the result. ${voteState.eligible - voteState.cast} eligible voter(s) have not voted yet.`;
     }
   } else {
     // review (or triage / needs-work being re-evaluated)
