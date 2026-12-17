@@ -80,6 +80,23 @@ describe('W3C Working Group releases', () => {
     // A Chair can put it to the group again.
     const again = await o.chair.agent.post(`/api/ontologies/${o.id}/releases`).expect(201);
     expect(again.body).toMatchObject({ status: 'voting', governance: { outcome: 'review' } });
+    const feed = ((await o.chair.agent.get(`/api/activity?ontologyId=${o.id}`)).body as { message: string }[]).map((a) => a.message);
+    expect(feed).toContainEqual(expect.stringMatching(/^call for consensus opened on release .* \(7 days; a No opens a vote\)$/));
+    expect(feed).toContainEqual(expect.stringMatching(/^vote opened on release .* after an objection \(14 days from the call, 51% in favour needed\)$/));
+  });
+
+  // Review of PR #39 round 2: a release with a mandatory vote that nobody joined was rejected and re-balloted for ever.
+  it('does not re-ballot a voted-down release with a mandatory vote either', async () => {
+    const o = await merged();
+    const policy = template('w3c-process');
+    policy.releases.minor = { ...policy.releases.minor, lazyConsensus: false, vote: { voterRoles: ['member', 'editor', 'steward'], threshold: 0.51, quorum: 0, durationDays: 7 } };
+    expect((await o.chair.agent.put(`/api/ontologies/${o.id}/governance`).send({ policy })).status).toBe(200);
+    await advanceClock(0.01);
+    expect((await o.releases()).map((r) => r.status)).toEqual(['voting']);
+    await advanceClock(8);
+    expect((await o.releases()).map((r) => r.status)).toEqual(['rejected']);
+    await advanceClock(8);
+    expect((await o.releases()).map((r) => r.status)).toEqual(['rejected']);
   });
 
   // Review of PR #39: a No cast after the week ended (before the tick published the release) reopened it as a vote.

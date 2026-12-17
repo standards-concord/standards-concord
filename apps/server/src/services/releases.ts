@@ -21,7 +21,7 @@ import { anyHeld, historyApproved, holdReleaseIfDraftHeld } from '../public/hold
 import { newId } from '../ids.js';
 import { markReleased, withOntologyLocks } from './changeRequests.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
-import { acceptedOnSilence, evaluate, voteOnlyIfOpposed } from './governance.js';
+import { evaluate, voteOnlyIfOpposed } from './governance.js';
 import { getProject, members, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { enqueueGitHubPublish, runGitHubPublish, runGitHubPublishes } from './githubOutbox.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -500,12 +500,12 @@ export async function releaseTick(): Promise<number> {
     if (!(await pendingChanges(p.id)).length) continue;
     const all = await listReleases(p.id);
     if (all.some((r) => r.status === 'draft' || r.status === 'voting')) continue;
-    // A release the group turned down isn't put back on its own while its changes are the same, if a redraft would
-    // pass on silence (a Call for Consensus): a failed vote would otherwise only delay it. A new merge, or a
-    // steward drafting it by hand, puts it to the group again.
+    // A release the group turned down isn't put back on its own while its changes are the same: a redraft under a
+    // Call for Consensus would pass on silence, and one with a mandatory vote that nobody joins would be re-balloted
+    // for ever, holding merges. A new merge, or a steward or owner drafting it by hand, puts it to the group again.
     const pending = await pendingChanges(p.id);
     const last = all.find((r) => r.status === 'published' || r.status === 'rejected');
-    if (last?.status === 'rejected' && sameChanges(last, pending) && acceptedOnSilence(p.governance.releases[last.level], last.level)) continue;
+    if (last?.status === 'rejected' && sameChanges(last, pending)) continue;
     await draftRelease(p, undefined);
     changed++;
   }

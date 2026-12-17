@@ -216,9 +216,7 @@ export interface EvalInput {
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-/** Lazy consensus decides it on silence at this level (majors still need their sign-offs). Mirrors the web app's lib/governanceRules. */
-export const acceptedOnSilence = (rule: Pick<ApprovalRule, 'lazyConsensus'>, level: ChangeLevel) => rule.lazyConsensus && level !== 'major';
-/** The rule's vote is held only if someone objects (a Call for Consensus); a major vote is mandatory unless the rule says otherwise. */
+/** Mirrors the web app's lib/governanceRules. The rule's vote is held only if someone objects (a Call for Consensus); a major vote is mandatory unless the rule says otherwise. */
 export const voteOnlyIfOpposed = (rule: Pick<ApprovalRule, 'lazyConsensus' | 'vote'>, level: ChangeLevel) =>
   !!rule.vote && rule.lazyConsensus && (level !== 'major' || !!rule.vote.onlyIfOpposed);
 
