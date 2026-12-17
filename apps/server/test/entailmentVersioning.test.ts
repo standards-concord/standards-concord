@@ -2,7 +2,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ChangeRequest } from '@concord/shared';
 import { createApp } from '../src/app.js';
-import { get, openDb, put } from '../src/db.js';
+import { detached, get, openDb, put } from '../src/db.js';
 import { hierarchyTesting } from '../src/reasoner/pool.js';
 import { releaseTesting } from '../src/services/releases.js';
 
@@ -147,6 +147,46 @@ describe('entailment-based versioning', () => {
       expect(draft.entailments).toEqual([]);
     } finally {
       delete releaseTesting.afterCompare;
+    }
+  });
+
+  // A comparison another request had started (the Draft dialog's plan) used to count as known when drafting, so the
+  // drafting transaction waited for the reasoner while holding the database's writer lock.
+  it('drafts without waiting for a comparison still running elsewhere', async () => {
+    const late = await propose('Booths', [{ op: 'addClass', localName: 'Booth', label: 'booth', definition: 'A small enclosed stand.', subClassOf: [`${ns}Room`] }]);
+    const approved = await steward.post(`/api/change-requests/${late.id}/reviews`).send({ decision: 'approve', round: late.round });
+    expect(approved.body.status).toBe('approved');
+    let plan: Promise<request.Response> | undefined;
+    let probe: Promise<number> | undefined;
+    releaseTesting.afterCompare = async () => {
+      if (plan) return;
+      // The reasoner is slow from here on (so nothing about the merged draft is cached), and the plan starts
+      // comparing the new contents without being awaited.
+      Object.assign(hierarchyTesting, { fault: 'hang', timeoutMs: 1500 });
+      expect((await steward.post(`/api/change-requests/${late.id}/merge`)).body.status).toBe('merged');
+      const started = new Promise<void>((resolve) => { releaseTesting.comparing = resolve; });
+      plan = steward.get(`/api/ontologies/${id}/releases/next`).then((r) => r);
+      await started;
+    };
+    // As drafting's transaction opens, something else reads the database. It waits for the connection, so it
+    // waits as long as the transaction does.
+    releaseTesting.drafting = () => {
+      if (probe) return;
+      const t0 = Date.now();
+      probe = detached(async () => { await get('releases', 'none'); return Date.now() - t0; });
+    };
+    try {
+      const drafted = await steward.post(`/api/ontologies/${id}/releases`).send({});
+      expect(drafted.status, JSON.stringify(drafted.body)).toBe(201);
+      expect(drafted.body.changeRequestIds).toContain(late.id);
+      expect(drafted.body.level).toBe('minor');
+      expect(drafted.body.entailments.map((r: { rule: string }) => r.rule)).toEqual(['entailment-unchecked']);
+      expect((await plan!).status).toBe(200);
+      // Not held for the 1.5 s the reasoner took.
+      expect(await probe!).toBeLessThan(750);
+    } finally {
+      for (const k of Object.keys(releaseTesting)) delete (releaseTesting as Record<string, unknown>)[k];
+      for (const k of Object.keys(hierarchyTesting)) delete (hierarchyTesting as Record<string, unknown>)[k];
     }
   });
 

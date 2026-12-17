@@ -140,21 +140,24 @@ export function reasonInWorker(
 
 /**
  * Recent hierarchies by the hash of the Turtle they were computed from: the draft before a change and the last
- * release are asked for again and again. Every answer the reasoner itself gave is kept, undecided ones included
- * (its work budget is deterministic, so they would recur); a timeout or a failed worker is not. Bounded by the
- * number of pairs held, not entries, since one ontology can entail millions.
+ * release are asked for again and again. Answers sparq itself gave are kept, undecided ones included (its work budget
+ * is deterministic, so they would recur). Answers it never gave are not: a timeout, a failed worker, or an ontology
+ * that could not be loaded into it (no check time). Bounded by the pairs held, each entry counting as one more, since
+ * one ontology can entail millions and an undecided answer holds none.
  */
 const hierarchies = new Map<string, ClassHierarchy>();
-const MAX_CACHED_PAIRS = 4_000_000;
-let cachedPairs = 0;
+const MAX_CACHED_WEIGHT = 4_000_000;
+let cachedWeight = 0;
+const weight = (h: ClassHierarchy) => h.subsumptions.length + 1;
 const remember = (key: string, h: ClassHierarchy) => {
+  if (h.status === 'unknown' && h.checkMs === undefined) return;
   if (hierarchies.has(key)) return;
   hierarchies.set(key, h);
-  cachedPairs += h.subsumptions.length;
+  cachedWeight += weight(h);
   for (const [k, old] of hierarchies) {
-    if (cachedPairs <= MAX_CACHED_PAIRS || k === key) break;
+    if (cachedWeight <= MAX_CACHED_WEIGHT || k === key) break;
     hierarchies.delete(k);
-    cachedPairs -= old.subsumptions.length;
+    cachedWeight -= weight(old);
   }
 };
 const recall = (key: string) => {

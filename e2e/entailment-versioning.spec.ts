@@ -111,3 +111,28 @@ test('a contributor sees the level of the next release but cannot draft or publi
   await expect(dialog.getByText(/^Only .* can draft a release/)).toBeVisible();
   expect((await page.request.post(`/api/ontologies/${project.id}/releases`, { data: {} })).status()).toBe(403);
 });
+
+// When the plan fails, the dialog falls back to the changes' own level and still drafts; the server compares then.
+test('the draft dialog still drafts when the plan of the next release cannot be worked out', async ({ page, consoleGuard }) => {
+  const { project, steward, contributor } = await setup(page);
+  const ns: string = project.namespace;
+  await as(page, contributor);
+  const halls = await json(await page.request.post(`/api/ontologies/${project.id}/change-requests`, { data: { title: 'Halls', submit: true, ops: [
+    { op: 'addClass', localName: 'Hall', label: 'hall', definition: 'A large room for meetings.', subClassOf: [`${ns}Place`] },
+  ] } }));
+  await as(page, steward);
+  await json(await page.request.post(`/api/change-requests/${halls.id}/reviews`, { data: { decision: 'approve', round: halls.round } }));
+  await json(await page.request.post(`/api/change-requests/${halls.id}/merge`));
+
+  await page.route('**/api/ontologies/*/releases/next', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The reasoner is unavailable' }) }));
+  consoleGuard.allow(/Failed to load resource: the server responded with a status of 500/);
+  await page.goto(`/o/${project.id}/releases`);
+  await page.getByRole('button', { name: 'Draft release', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Draft a release' });
+  await expect(dialog.getByRole('note')).toHaveText(/could not be asked what these changes entail/);
+  await dialog.getByRole('button', { name: 'Draft v0.2.0' }).click();
+  await expect(page).toHaveURL(/\/releases\/rel_/);
+  const status = page.getByRole('group', { name: 'Release status' });
+  await expect(status).toContainText('v0.2.0');
+  await expect(status).toContainText('Minor');
+});

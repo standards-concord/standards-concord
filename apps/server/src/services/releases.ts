@@ -18,7 +18,7 @@ import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, Rel
 import { canCastVote, policyRoleWord } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
-import { get, HttpError, list, mustGet, put, transaction } from '../db.js';
+import { get, HttpError, inTransaction, list, mustGet, put, transaction } from '../db.js';
 import { releasePageFiles, releaseRequirements, REQUIREMENTS_SNAPSHOT, snapshotFile } from '../public/routes.js';
 import { liveExamples } from '../public/examples.js';
 import { anyHeld, historyApproved, holdReleaseIfDraftHeld } from '../public/holds.js';
@@ -75,13 +75,13 @@ async function pendingChanges(ontologyId: string) {
  * each classified against the draft as it was can add up to more than any one of them.
  *
  * The comparison is worked out once per release contents (the previous version and the changes merged since) and
- * remembered, so page views and the publish path don't reason again. With `reason: false` (inside a database
- * transaction, which must not wait for the reasoner) contents that weren't compared yet get an entailment-unchecked
- * note instead; callers compare first, outside it (see draftRelease).
+ * remembered, so page views and the publish path don't reason again. With `asking: 'known'` (inside a database
+ * transaction, which must not wait for the reasoner, not even for a comparison already running) contents without a
+ * finished comparison get an entailment-unchecked note instead; callers compare first, outside it (see draftRelease).
  */
-async function releaseContents(project: OntologyProject, changes: ChangeRequest[], opts: { reason?: boolean; working?: OntologyGraph } = {}) {
+async function releaseContents(project: OntologyProject, changes: ChangeRequest[], opts: { asking?: Asking; working?: OntologyGraph } = {}) {
   const ruled = maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
-  const entailments = await releaseEntailments(project, changes, opts.reason !== false, opts.working);
+  const entailments = await releaseEntailments(project, changes, opts.asking ?? 'compare', opts.working);
   const level = maxLevel([ruled, ...(entailments ?? []).map((r) => r.level)]);
   const version = bumpVersion(project.currentVersion, level);
   return { changeRequestIds: changes.map((c) => c.id), level, version, versionIRI: versionIRI(project, version), entailments };
@@ -102,28 +102,54 @@ export async function releasePlan(project: OntologyProject): Promise<ReleasePlan
  */
 const contentsKey = (project: OntologyProject, changes: ChangeRequest[]) =>
   JSON.stringify([project.id, project.currentVersion, changes.map((c) => [c.id, c.classification?.level ?? 'minor'])]);
-/** Comparisons by contents key, most recent last; an answer in progress is shared by everyone asking for it. */
-const compared = new Map<string, Promise<ClassificationReason[] | undefined>>();
+/** Comparisons the reasoner is working on, by contents key: everyone asking for the same contents shares one. */
+const comparing = new Map<string, Promise<ClassificationReason[] | undefined>>();
+/** Finished comparisons by contents key, most recent last. Only these (and `undecided`) are read inside a transaction. */
+const settled = new Map<string, ClassificationReason[] | undefined>();
 const MAX_COMPARED = 64;
-/** The last answer for contents the reasoner gave no verdict on: asked again next time, but drafting can use it. */
-const undecided = new Map<string, ClassificationReason[]>();
+/**
+ * The last answer for contents the reasoner gave no verdict on (it may have been a timeout), and when. Drafting
+ * uses it; page views reuse it for a few minutes rather than ask the reasoner again on every view; the plan and
+ * drafting ask again.
+ */
+const undecided = new Map<string, { at: number; reasons: ClassificationReason[] }>();
+const UNDECIDED_REUSE_MS = 5 * 60_000;
+
+const remember = <V>(m: Map<string, V>, key: string, value: V) => {
+  m.delete(key);
+  m.set(key, value);
+  if (m.size > MAX_COMPARED) m.delete(m.keys().next().value!);
+};
+
+/**
+ * How to get the comparison: `compare` asks the reasoner unless a finished answer is known (sharing one in
+ * progress); `preview` also reuses a recent no-verdict answer; `known` never waits (inside a transaction) and,
+ * without a finished answer, returns a note.
+ */
+type Asking = 'compare' | 'preview' | 'known';
 
 /** Compares the last release with the working draft, unless there is none or the changes are already major. */
-async function releaseEntailments(project: OntologyProject, changes: ChangeRequest[], reason: boolean, working?: OntologyGraph): Promise<ClassificationReason[] | undefined> {
+async function releaseEntailments(project: OntologyProject, changes: ChangeRequest[], asking: Asking, working?: OntologyGraph): Promise<ClassificationReason[] | undefined> {
   const ruled = maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
   if (!entailmentsCanRaise(ruled) || project.currentVersion === '0.0.0') return undefined;
   const key = contentsKey(project, changes);
-  const known = compared.get(key);
-  if (known) {
-    compared.delete(key);
-    compared.set(key, known);
-    return await known;
+  if (settled.has(key)) {
+    const out = settled.get(key);
+    remember(settled, key, out);
+    return out;
   }
-  if (!reason) {
-    const last = undecided.get(key);
-    if (last) return last;
+  const last = undecided.get(key);
+  if (last && (asking === 'known' || (asking === 'preview' && Date.now() - last.at < UNDECIDED_REUSE_MS))) return last.reasons;
+  if (asking === 'known') {
     return [{ rule: 'entailment-unchecked', level: 'patch', message: `What ${project.currentVersion} and this release entail was not compared, because more changes merged while the release was being drafted. Draft it again to compare them.` }];
   }
+  // Never wait for the reasoner while holding the writer lock. Tests make this loud; in production, settle for the note.
+  if (inTransaction()) {
+    if (process.env.VITEST !== undefined) throw new Error('A release comparison was awaited inside a database transaction');
+    return await releaseEntailments(project, changes, 'known');
+  }
+  const running = comparing.get(key);
+  if (running) return await running;
   const job = (async () => {
     let prior: OntologyGraph;
     try {
@@ -133,16 +159,20 @@ async function releaseEntailments(project: OntologyProject, changes: ChangeReque
     }
     return await entailmentReasons(prior, working ?? (await ontologyStore.working(project)), { hierarchy: hierarchyInWorker, prior: project.currentVersion });
   })();
-  compared.set(key, job);
-  if (compared.size > MAX_COMPARED) compared.delete(compared.keys().next().value!);
-  // An answer that says the reasoner gave no verdict is not kept: it may have been a timeout.
-  const out = await job.catch((e) => { compared.delete(key); throw e; });
-  if (out?.some((r) => r.rule === 'entailment-unchecked')) {
-    compared.delete(key);
-    undecided.set(key, out);
-    if (undecided.size > MAX_COMPARED) undecided.delete(undecided.keys().next().value!);
+  comparing.set(key, job);
+  if (process.env.VITEST !== undefined) releaseTesting.comparing?.();
+  try {
+    const out = await job;
+    // An answer that says the reasoner gave no verdict is not settled: it may have been a timeout.
+    if (out?.some((r) => r.rule === 'entailment-unchecked')) remember(undecided, key, { at: Date.now(), reasons: out });
+    else {
+      undecided.delete(key);
+      remember(settled, key, out);
+    }
+    return out;
+  } finally {
+    comparing.delete(key);
   }
-  return out;
 }
 
 function sameChanges(r: Release, changes: ChangeRequest[]) {
@@ -216,7 +246,7 @@ async function releasePreview(r: Release): Promise<ReleaseListItem> {
   if (r.status === 'voting') return { ...r, redraftReason: changedVote };
   if (r.notesBy) return { ...r, redraftReason: changedNotes };
   const project = await getProject(r.ontologyId);
-  const contents = await releaseContents(project, changes);
+  const contents = await releaseContents(project, changes, { asking: 'preview' });
   return {
     ...r, ...contents,
     notes: draftNotes(project, changes, contents.level, contents.version, undefined, contents.entailments),
@@ -278,7 +308,7 @@ export async function draftRelease(stale: OntologyProject, actor: User | undefin
   for (let attempt = 1; ; attempt++) {
     const before = await getProject(stale.id);
     const changes = await pendingChanges(before.id);
-    if (changes.length) await releaseEntailments(before, changes, true);
+    if (changes.length) await releaseEntailments(before, changes, 'compare');
     if (process.env.VITEST !== undefined) await releaseTesting.afterCompare?.();
     try {
       return await draftWith(stale, actor, notes, attempt < DRAFT_TRIES);
@@ -288,12 +318,13 @@ export async function draftRelease(stale: OntologyProject, actor: User | undefin
   }
 }
 const DRAFT_TRIES = 3;
-/** Tests only (under VITEST): runs between comparing the contents and the drafting transaction, e.g. to merge something. */
-export const releaseTesting: { afterCompare?: () => Promise<void> } = {};
+/** Tests only (under VITEST): `afterCompare` runs between comparing the contents and the drafting transaction, e.g. to merge something; `comparing` as a comparison starts; `drafting` as the drafting transaction starts. */
+export const releaseTesting: { afterCompare?: () => Promise<void>; comparing?: () => void; drafting?: () => void } = {};
 /** The release's contents changed between comparing them and drafting: compare again, outside the transaction. */
 class ContentsMoved extends Error {}
 
 async function draftWith(stale: OntologyProject, actor: User | undefined, notes: string | undefined, retry: boolean): Promise<Release> { return transaction(async () => {
+  if (process.env.VITEST !== undefined) releaseTesting.drafting?.();
   const project = await getProject(stale.id);
   if (actor) await requireRole(project.id, actor, ['steward', 'owner'], 'draft a release');
   let existing = (await listReleases(project.id)).find((r) => r.status === 'draft' || r.status === 'voting');
@@ -302,13 +333,13 @@ async function draftWith(stale: OntologyProject, actor: User | undefined, notes:
   // Before anything is written: contents the reasoner hasn't compared yet are compared outside the transaction.
   const ruled = maxLevel(crs.map((c) => c.classification?.level ?? 'minor'));
   const key = contentsKey(project, crs);
-  if (retry && entailmentsCanRaise(ruled) && project.currentVersion !== '0.0.0' && !compared.has(key) && !undecided.has(key)) throw new ContentsMoved();
+  if (retry && entailmentsCanRaise(ruled) && project.currentVersion !== '0.0.0' && !settled.has(key) && !undecided.has(key)) throw new ContentsMoved();
   if (existing?.status === 'voting' && !sameChanges(existing, crs)) {
     // Close the overtaken ballot and leave all its votes on its own id.
     await advanceRelease(existing);
     existing = undefined;
   }
-  const contents = await releaseContents(project, crs, { reason: false });
+  const contents = await releaseContents(project, crs, { asking: 'known' });
   const now = clock.iso();
   const r: Release = {
     id: newId('rel'),

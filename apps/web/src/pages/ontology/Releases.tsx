@@ -78,7 +78,7 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
             <span className="text-xs text-muted">{raised ? 'raised by the reasoner, see below' : 'level = the highest of the included changes'}</span>
           </div>
           {plan.error ? (
-            <p className="text-xs text-muted" role="note">The reasoner could not be asked what these changes entail just now. Drafting compares them, and may make the release major.</p>
+            level !== 'major' && <p className="text-xs text-muted" role="note">The reasoner could not be asked what these changes entail just now. Drafting compares them, and may make the release major.</p>
           ) : (
             <EntailmentReasons reasons={plan.data?.entailments} prior={ontology.currentVersion} />
           )}
