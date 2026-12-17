@@ -222,6 +222,7 @@ test('a release is drafted automatically and published a week later when nobody 
   await expect(page.getByText(/Accepted if nobody objects by/)).toBeVisible();
   await expect(actions(page)).toContainText('Silence counts as agreement. A No is an objection and turns this into a vote.');
   await expect(actions(page)).toContainText('Published automatically as soon as the decision passes.');
+  await expect(actions(page).getByRole('button', { name: `Publish v${release.version}` })).toBeDisabled();
 
   // A Commenter can't object to a release.
   await signInAsPersona(page, 'Aisha Rahman');
@@ -230,6 +231,7 @@ test('a release is drafted automatically and published a week later when nobody 
   await expect(actions(page)).toContainText('Only Participant, Editor, Chair can vote on releases at this level.');
   const denied = await page.request.post(`/api/releases/${release.id}/votes`, { data: { choice: 'no' } });
   expect(denied.status()).toBe(403);
+  expect((await denied.json()).error).toContain('Only Participant / Editor / Chair can vote on releases');
 
   expect(await currentVersion(page)).toBe(previous);
   await tick(page, 8);
@@ -319,9 +321,7 @@ test('a release ballot that passed shows Approved in the list and on its page un
     if (voter === chair.name) await asChair(page);
     else await signInAsPersona(page, voter);
     await page.reload();
-    await expect(status).toBeVisible();
-    // Once the result is certain, the remaining voters have nothing left to vote on.
-    if (await status.getByText('Approved', { exact: true }).isVisible()) break;
+    await expect(status.getByText('Voting', { exact: true })).toBeVisible();
     const voted = page.waitForResponse((r) => r.url().endsWith(`${releasePath}/votes`) && r.request().method() === 'POST');
     await yes.click();
     expect((await voted).status()).toBe(200);

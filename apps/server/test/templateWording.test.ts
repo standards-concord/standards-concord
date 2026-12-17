@@ -81,6 +81,20 @@ describe('bringing copied governance template wording up to date', () => {
     expect(await retireTemplateWording()).toBe(0);
   });
 
+  // Policies saved from the template before 0.59.0 still have its Advisory Committee ballot, but the Governance page
+  // marked the new template (whose releases the Working Group decides) as Selected beside them.
+  it('makes a saved W3C policy with the old release ballot a customised copy, keeping its rules', async () => {
+    const w3c = GOVERNANCE_TEMPLATES['w3c-process'];
+    const ballot = { voterRoles: ['reviewer' as const], threshold: 0.51, quorum: 0, durationDays: 28 };
+    const releases = { ...w3c.releases, minor: { ...w3c.releases.minor, lazyConsensus: false, autoMerge: false, vote: ballot }, major: { ...w3c.releases.major, autoMerge: false, vote: ballot } };
+    const old = await ontologyWith({ releases }, 'w3c-process');
+    const current = await ontologyWith({}, 'w3c-process');
+    await retireTemplateWording();
+    expect((await get<OntologyProject>('ontologies', old.id))?.governance).toEqual({ ...old.governance, templateId: 'custom', name: 'W3C Working Group (customised)' });
+    expect((await get<OntologyProject>('ontologies', current.id))?.governance).toEqual(current.governance);
+    expect(await retireTemplateWording()).toBe(0);
+  });
+
   it('runs at start-up, on every server', async () => {
     expect((await defaultStartupTasks()).map((t) => t.name)).toContain('template-wording');
   });

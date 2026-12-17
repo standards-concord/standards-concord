@@ -36,7 +36,10 @@ const vote = (threshold: number, quorum: number, durationDays: number, voterRole
 
 const automation = { autoTriage: true, autoDraftRelease: true, holdMergesDuringReleaseVote: true, reminders: true, appAutopilot: true, autoDraftChanges: false };
 
-/** The W3C example's Working Group: Participants, Editors and Chairs vote; a simple majority, no quorum (Process 5.2.3). */
+/**
+ * The W3C example's Working Group: Participants, Editors and Chairs vote. A simple majority with no quorum is
+ * Concord's choice: the Process (5.2.3) leaves vote thresholds and quorum to each group's charter.
+ */
 const wgVoters: Role[] = ['member', 'editor', 'steward'];
 const cfcVote = { voterRoles: wgVoters, threshold: 0.51, quorum: 0, durationDays: 7, onlyIfOpposed: true };
 /**
@@ -212,6 +215,12 @@ export interface EvalInput {
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
+
+/** Lazy consensus decides it on silence at this level (majors still need their sign-offs). Mirrors the web app's lib/governanceRules. */
+export const acceptedOnSilence = (rule: Pick<ApprovalRule, 'lazyConsensus'>, level: ChangeLevel) => rule.lazyConsensus && level !== 'major';
+/** The rule's vote is held only if someone objects (a Call for Consensus); a major vote is mandatory unless the rule says otherwise. */
+export const voteOnlyIfOpposed = (rule: Pick<ApprovalRule, 'lazyConsensus' | 'vote'>, level: ChangeLevel) =>
+  !!rule.vote && rule.lazyConsensus && (level !== 'major' || !!rule.vote.onlyIfOpposed);
 
 /** Effective rule after applying the oversight powers setting. */
 export function effectiveRule(policy: GovernancePolicy, level: ChangeLevel, kind: 'change' | 'release'): ApprovalRule {

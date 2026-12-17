@@ -154,7 +154,13 @@ export async function retireTemplateWording(): Promise<number> {
   // 0.57.0 wording that describes it, not the current template's (0.59.0 moved releases into the Working Group).
   const w3cBallotWording = 'One of several ways to agree changes. This example uses W3C voting rules. Editors handle fixes. New terms pass if nobody objects. Breaking changes also need the Chair’s approval. The Chair can call a vote on objections. Minor and major releases go to a 28-day Advisory Committee vote.';
   const oldWording = "Follows the W3C Process. Editors make editorial fixes. New terms are accepted if nobody objects during a Call for Consensus. Breaking changes also need the Chair's sign-off. If someone objects, the Chair can call a vote. Versions with new or changed terms go to a 28-day Advisory Committee ballot before they are published.";
-  const reworded = (g: GovernancePolicy): Partial<Pick<GovernancePolicy, 'name' | 'description'>> | undefined => {
+  const w3c = GOVERNANCE_TEMPLATES['w3c-process'];
+  const reworded = (g: GovernancePolicy): Partial<Pick<GovernancePolicy, 'templateId' | 'name' | 'description'>> | undefined => {
+    // Saved before 0.59.0, a W3C policy keeps its Advisory Committee ballot, so it no longer is the template the
+    // Governance page would show as selected: it becomes a customised copy, with the wording that describes it.
+    if (g.templateId === 'w3c-process' && !isDeepStrictEqual(g.releases, w3c.releases)) {
+      return { templateId: 'custom', name: g.name === w3c.name ? `${w3c.name} (customised)` : g.name, description: g.description === oldWording ? w3cBallotWording : g.description };
+    }
     // The W3C template's description now says it is one example among several.
     if ((g.templateId === 'w3c-process' || g.templateId === 'custom') && g.description === oldWording) return { description: w3cBallotWording };
     if ((g.templateId === 'working-group' || g.templateId === 'custom') && g.name.startsWith(oldGroupName)) {

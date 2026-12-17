@@ -168,7 +168,7 @@ export function ReleaseDetailPage() {
                           {!canVote && <p className="text-xs text-muted">Only {voterRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} can vote on releases at this level.</p>}
                         </>
                       )}
-                      <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish} onClick={() => void act.run(() => api.publishRelease(r.id, r.version))}>
+                      <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish || (g.rule.autoMerge && r.status === 'voting')} onClick={() => void act.run(() => api.publishRelease(r.id, r.version))}>
                         Publish v{r.version}
                       </Button>
                       {g.rule.autoMerge && r.status === 'voting' ? (
