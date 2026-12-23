@@ -255,6 +255,7 @@ export async function releaseForViewer(r: Release, viewer?: User): Promise<Relea
 const changedVote = 'The merged changes no longer match the release vote. Redraft the release for a fresh decision.';
 const changedNotes = 'More changes have merged. Redraft the release and review your release notes before publishing.';
 const voteNeeded = 'The merged changes now require a vote. Redraft the release to open it.';
+const endedVote = 'The policy no longer asks for a vote on this release, so its vote was closed. Draft the release again.';
 const policyVote = 'The policy now asks for a vote on this release. Redraft it to open one.';
 class StaleReleaseVote extends HttpError {}
 
@@ -524,6 +525,12 @@ async function refuseVetoed(ontologyId: string, pending: ChangeRequest[]) {
     throw new HttpError(409, `${(await getUser(veto.userId))?.name ?? 'A member'} vetoed release ${last.version}, which has the same changes: “${veto.reason}” Merge a change that settles it, or ask them to lift the veto.`);
 }
 
+/** After the policy changes: it may have settled, or done away with, the vote on the open release. */
+export async function reconsiderRelease(ontologyId: string) {
+  const open = (await listReleases(ontologyId)).find((r) => r.status === 'voting');
+  if (open) await advanceRelease(open);
+}
+
 export const advanceRelease = (stale: Release): Promise<Release> => onOntologyClock(stale.ontologyId, () => decideNow(stale));
 
 async function decideNow(stale: Release): Promise<Release> {
@@ -536,6 +543,11 @@ async function decideNow(stale: Release): Promise<Release> {
       // Keep the tally, even for a passed ballot. The release no longer matches what members voted on.
       g.outcome = 'rejected';
       g.next = changedVote;
+      g.unmet = [g.next];
+    } else if (!g.rule.vote && g.outcome !== 'rejected') {
+      // The policy has dropped the vote, so nothing could settle this one, and it would hold up merges for ever.
+      g.outcome = 'rejected';
+      g.next = endedVote;
       g.unmet = [g.next];
     }
     if (g.outcome !== 'rejected') return { release: now, autoPublish: g.outcome === 'approved' && g.rule.autoMerge };

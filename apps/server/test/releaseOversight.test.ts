@@ -63,7 +63,7 @@ async function group(change: (p: GovernancePolicy) => void = () => {}, privilege
   const vote = (p: Person, id: string, choice = 'yes') => p.agent.post(`/api/releases/${id}/votes`).send({ choice });
   const waiting = async (p: Person) => ((await p.agent.get('/api/me/waiting')).body as WaitingItem[]).filter((w) => w.ontologyId === o.id);
   const days = (d: number) => owner.agent.post('/api/simulation/clock').send({ ontologyId: o.id, advanceDays: d }).expect(200);
-  return { id: o.id as string, owner, steward, oversight, start, draft, publish, get, vote, waiting, days };
+  return { id: o.id as string, owner, steward, oversight, start, add, govern, policy, draft, publish, get, vote, waiting, days };
 }
 
 describe('a major release under oversight’s final say, with no vote in the policy', () => {
@@ -76,7 +76,6 @@ describe('a major release under oversight’s final say, with no vote in the pol
     expect(await g.waiting(g.oversight)).toMatchObject([{ action: 'Vote on', why: 'It needs oversight’s approval' }]);
     expect((await g.vote(g.steward, r.id)).status).toBe(403);
     await g.vote(g.oversight, r.id).expect(200);
-    await g.publish(r.id).then((x) => expect([200, 409]).toContain(x.status));
     expect((await g.get(r.id)).status).toBe('published');
   });
 
@@ -101,6 +100,29 @@ describe('a major release under oversight’s final say, with no vote in the pol
     expect(await g.draft()).toMatchObject({ id: r.id, status: 'voting' });
   });
 
+  it('passes with the yes of any one of them, and fails only when none is left to give it', async () => {
+    const g = await group();
+    await g.start();
+    const others = [await g.add('Second', ['odi']), await g.add('Third', ['odi'])];
+    const r = await g.draft();
+    await g.vote(g.oversight, r.id, 'no').expect(200);
+    expect((await g.get(r.id)).status).toBe('voting');
+    await g.vote(others[0], r.id).expect(200);
+    expect((await g.get(r.id)).status).toBe('published');
+  });
+
+  // It would have stayed open with nobody able to vote or publish, holding up merges.
+  it('closes that vote if the policy stops asking for it, so the release can be drafted again', async () => {
+    const g = await group();
+    await g.start();
+    const r = await g.draft();
+    await g.govern({ ...g.policy, odiPrivilege: 'none' });
+    expect(await g.get(r.id)).toMatchObject({ status: 'rejected', governance: { next: expect.stringContaining('no longer asks for a vote') } });
+    const again = await g.draft();
+    expect(again.status).toBe('draft');
+    await g.publish(again.id).expect(200);
+  });
+
   it('needs nobody else where oversight can only veto', async () => {
     const g = await group(() => {}, 'veto');
     await g.start();
@@ -120,6 +142,9 @@ it('oversight can still approve a major release after a call for consensus has e
   expect((await g.get(r.id)).governance.next).toBe('Waiting for oversight to approve it.');
   expect(await g.waiting(g.oversight)).toMatchObject([{ why: 'It needs oversight’s approval' }]);
   expect((await g.vote(g.steward, r.id)).status).toBe(409);
+  // Abstaining settles nothing, so they are still asked.
+  await g.vote(g.oversight, r.id, 'abstain').expect(200);
+  expect(await g.waiting(g.oversight)).toHaveLength(1);
   await g.vote(g.oversight, r.id).expect(200);
   expect(await g.get(r.id)).toMatchObject({ governance: { outcome: 'approved' } });
 });

@@ -171,8 +171,11 @@ export function canVoteOnRelease(policy: Pick<GovernancePolicy, 'odiPrivilege'>,
   return !!rule.vote && (canCastVote(roles, rule.vote.voterRoles) || (oversightMustApprove(policy, level) && roles.includes('odi')));
 }
 
-/** How oversight with the final say approves a major release when the policy holds no vote on one: a ballot of its own. */
-const OVERSIGHT_BALLOT: NonNullable<ApprovalRule['vote']> = { voterRoles: ['odi'], quorum: 0, threshold: 0.5, durationDays: 7 };
+/**
+ * How oversight with the final say approves a major release when the policy holds no vote on one: a ballot of its own,
+ * which any one of them can pass, as they can a change. Whoever would stop it has the veto.
+ */
+const OVERSIGHT_BALLOT: NonNullable<ApprovalRule['vote']> = { voterRoles: ['odi'], quorum: 0, threshold: 0.01, durationDays: 7 };
 
 /** The vote a release needs: the policy's, or oversight's own where only oversight must approve. */
 export function releaseVote(policy: Pick<GovernancePolicy, 'odiPrivilege' | 'releases'>, level: ChangeLevel): ApprovalRule['vote'] {
