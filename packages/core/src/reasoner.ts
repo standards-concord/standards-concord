@@ -591,9 +591,9 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
     }
   }
   for (const s of store.getSubjects(RDF_TYPE, T.RdfsClass, null)) if (s.termType === 'NamedNode' && store.countQuads(s, nn(RDF_TYPE), nn(T.Datatype), null) === 0) store.addQuad(s, nn(RDF_TYPE), nn(T.Class));
-  // A property typed only rdf:Property has no place in OWL's logic, so it takes no part, and the caveat says so.
+  // A property typed only rdf:Property (no OWL type, not even a characteristic such as transitive) has no place in OWL's logic, so it takes no part, and the caveat says so.
   const plain = store.getSubjects(RDF_TYPE, NS.rdf + 'Property', null)
-    .filter((s) => ![T.ObjectProperty, T.DatatypeProperty, T.AnnotationProperty].some((t) => store.countQuads(s, nn(RDF_TYPE), nn(t), null)) && s.termType === 'NamedNode');
+    .filter((s) => s.termType === 'NamedNode' && !store.getObjects(s, RDF_TYPE, null).some((t) => t.value.startsWith(NS.owl)));
   for (const s of plain) store.addQuad(s, nn(RDF_TYPE), nn(T.AnnotationProperty));
   return { store, replaced: [...replaced].sort(), leftOut: plain.map((s) => s.value).sort() };
 }

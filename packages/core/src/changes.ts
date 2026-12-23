@@ -264,6 +264,9 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (t?.kind === 'concept') todo.push(...t.broader);
     }
   };
+  const listOnly = (r: Restriction) => {
+    if (r.filler && r.kind !== 'only' && r.kind !== 'value' && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
+  };
   const setCodeList = (property: string, scheme: string | null, onClass?: string) => {
     if (!g.kindsOf(property).has('objectProperty')) fail(`<${property}> is not an object property`);
     if (scheme !== null) requireScheme(scheme);
@@ -277,6 +280,15 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       for (const node of lists) {
         s.removeQuad(nn(onClass), nn(P.subClassOf), node as any, defaultGraph());
         removeBlankSubtree(s, node);
+      }
+      // Rules of the classes above it hold here too.
+      const above = new Set<string>([onClass]);
+      for (const c of above) for (const o of objects(s, c, P.subClassOf)) if (o.termType === 'NamedNode') above.add(o.value);
+      if (scheme !== null) for (const c of above) for (const o of objects(s, c, P.subClassOf)) {
+        const r = o.termType === 'BlankNode' ? g.restrictionOf(o) : undefined;
+        if (r?.kind !== 'only' || r.property !== property || !r.filler || r.filler === scheme || r.filler === T.Thing) continue;
+        if (g.term(r.filler)?.kind !== 'conceptScheme') warnings.push(`<${c}> already says the values of <${property}> are of the class <${r.filler}>, so data has to say that of each code as well. Remove that restriction if the list is enough`);
+        else warnings.push(`<${property}> takes its values from <${r.filler}> on <${c}>, which <${onClass}> is a kind of, so on <${onClass}> only codes in both lists are allowed`);
       }
       const everywhere = g.term(property);
       const outer = everywhere && 'codeList' in everywhere ? everywhere.codeList : undefined;
@@ -404,6 +416,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const eqs = (op.equivalentTo ?? []).map(ex).map(notRecorded).map(requireClass);
       const disj = (op.disjointWith ?? []).map(ex).map(notRecorded).map(requireClass);
       const restrictions = (op.restrictions ?? []).map((r) => normaliseRestriction(g, r, ex, requireKnown));
+      restrictions.forEach(listOnly);
       const iri = newTerm(op.localName, 'class', T.Class, op);
       for (const sc of supers) add(iri, P.subClassOf, nn(sc));
       for (const e of eqs) add(iri, P.equivalentClass, nn(e));
@@ -546,7 +559,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const iri = requireTerm(ex(op.classIri));
       if (!g.isClassIri(iri)) fail(`<${iri}> is not a class`);
       const r = normaliseRestriction(g, op.restriction, ex, requireKnown);
-      if (r.filler && r.kind !== 'only' && r.kind !== 'value' && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
+      listOnly(r);
       if (findRestriction(g, iri, r)) fail('the class already has this restriction');
       add(iri, P.subClassOf, writeRestriction(g, r));
       touched.add(iri);

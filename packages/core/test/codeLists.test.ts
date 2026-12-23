@@ -269,6 +269,19 @@ describe('governed code list operations', () => {
     const check = async (value: string) => (await checkData(prepared, data(value), 'turtle', { baseIRI: 'https://data.example/', maxTriples: 100 })).valid;
     expect(await check(I('indoor'))).toBe(true);
     expect(await check(I('other'))).toBe(false);
+    // A class the records themselves are held to stays a rule of its own, so setting the list says what that means.
+    const typed = apply(governed(), { op: 'setCodeList', property: I('activity'), scheme: null }, { op: 'addClass', localName: 'Status', label: 'status', definition: 'How far an event has got' },
+      { op: 'addRestriction', classIri: I('Event'), restriction: { property: I('activity'), kind: 'only', filler: I('Status') } });
+    expect(applyChangeOps(typed, [{ op: 'setCodeList', property: I('activity'), scheme: I('ActivityTypes'), onClass: I('Event') }]).warnings.join()).toMatch(/say that of each code as well/);
+  });
+
+  it('says so when a broader class already has another list for the property', () => {
+    const base = apply(governed(), { ...schemeOp, localName: 'Statuses', label: 'statuses' }, { op: 'setCodeList', property: I('activity'), scheme: null }, { op: 'setCodeList', property: I('activity'), scheme: I('ActivityTypes'), onClass: I('Event') },
+      { op: 'addClass', localName: 'Talk', label: 'talk', definition: 'A spoken event', subClassOf: [I('Event')] });
+    const set = (scheme: string) => applyChangeOps(base, [{ op: 'setCodeList', property: I('activity'), scheme: I(scheme), onClass: I('Talk') }]).warnings.join();
+    expect(set('Statuses')).toMatch(/only codes in both lists/);
+    expect(set('ActivityTypes')).not.toMatch(/both lists/);
+    expect(() => apply(base, { op: 'addClass', localName: 'Walk', label: 'walk', definition: 'A walk', restrictions: [{ property: I('activity'), kind: 'some', filler: I('Statuses') }] })).toThrow(/needs an "only" restriction/);
   });
 
   it('can still remove a restriction that names a code list as if it were a class', () => {

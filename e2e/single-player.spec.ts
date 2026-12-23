@@ -159,10 +159,10 @@ test('an ontology started from a file is released as it is', async ({ page }) =>
   await page.getByRole('button', { name: 'Draft the first release' }).click();
   const dialog = page.getByRole('dialog', { name: 'Draft a release' });
   await expect(dialog.getByText('This releases the ontology as it was in the file you started from.')).toBeVisible();
-  await dialog.getByRole('button', { name: 'Draft v2.0.1' }).click();
+  await dialog.getByRole('button', { name: 'Draft v2.1.0' }).click();
   await expect(page).toHaveURL(/\/releases\/rel_/);
   await page.goto(`/o/${id}`);
-  await page.getByRole('link', { name: 'Review draft release v2.0.1 (as imported)' }).click();
+  await page.getByRole('link', { name: 'Review draft release v2.1.0 (as imported)' }).click();
   await page.getByRole('button', { name: /^Publish/ }).first().click();
   await expect(page.getByText('Published', { exact: true }).first()).toBeVisible();
   await expectNoCrash(page);

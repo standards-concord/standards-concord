@@ -435,7 +435,9 @@ export class OntologyGraph {
     const r: Restriction = { property: prop.value, kind: 'some' };
     const setFiller = (f: Term | undefined) => {
       if (!f) return;
-      const list = r.kind === 'only' ? this.codeListOf(f) : undefined;
+      // A list this ontology doesn't declare stays an expression: read as a filler it would pass for a class.
+      const found = r.kind === 'only' ? this.codeListOf(f) : undefined;
+      const list = found && hasType(s, found, T.ConceptScheme) ? found : undefined;
       if (f.termType === 'NamedNode' || list) r.filler = list ?? f.value;
       else r.fillerExpression = manchesterExpr(s, f, this.prefixes);
     };

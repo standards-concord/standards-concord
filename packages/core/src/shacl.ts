@@ -9,7 +9,7 @@ import type { Literal, Quad, Term } from 'n3';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type { Restriction } from './types.js';
-import { NS, RDF_TYPE, localName } from './ns.js';
+import { NS, RDF_TYPE, compactIRI, localName } from './ns.js';
 import { blankNode, canonical, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
 import { isDatatype } from './changes.js';
 import type { OntologyGraph } from './graph.js';
@@ -150,7 +150,10 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       else applyRestriction(graph, get(r.property), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
     for (const ps of byPath.values()) {
       const everywhere = props.get(ps.path)?.codeList;
-      const codeLists = [...(everywhere ? [everywhere] : []), ...(lists.get(ps.path) ?? [])];
+      const named = [...(everywhere ? [everywhere] : []), ...(lists.get(ps.path) ?? [])];
+      // Another vocabulary's list whose codes aren't here can't say which values are allowed. An empty list of this ontology's own allows none.
+      const codeLists = named.filter((list) => isOwn(list) || v.concepts.some((c) => c.inScheme.includes(list)));
+      for (const list of named) if (!codeLists.includes(list)) notes.push(`${compactIRI(k.iri, graph.prefixes)}, ${compactIRI(ps.path, graph.prefixes)}: the code list ${compactIRI(list, graph.prefixes)} has no codes in this ontology, so values are not checked against it.`);
       if (codeLists.length) {
         // The list names every allowed value. Data that uses a code doesn't also say what type the code is.
         if (ps.fromRange) delete ps.cls;

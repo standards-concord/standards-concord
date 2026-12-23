@@ -89,11 +89,12 @@ async function releaseContents(project: OntologyProject, changes: ChangeRequest[
 
 /**
  * An ontology started from a file, before its first release, has something to release with no change merged: the file.
- * That release is a patch on the version the file says it was (its terms are the same), or 0.1.0 if it says none.
+ * That release is minor, whatever version the file says it was: all its terms are new here, so it needs the approval
+ * that new terms need.
  */
-const releasableAsImported = (project: OntologyProject) => !!project.startedFromFile && project.currentVersion === '0.0.0';
+const releasableAsImported = (project: OntologyProject) => (!!project.startedFromFile || !!project.importedVersion) && project.currentVersion === '0.0.0';
 const changesLevelOf = (project: OntologyProject, changes: ChangeRequest[]): ChangeLevel =>
-  !changes.length && releasableAsImported(project) && !project.importedVersion ? 'minor' : maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
+  !changes.length && releasableAsImported(project) ? 'minor' : maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
 
 /** The version the next release counts on from: the last one here or, before any, the one an imported file said it was. */
 const countsFrom = (project: OntologyProject) => (project.currentVersion !== '0.0.0' ? project.currentVersion : project.importedVersion ?? project.currentVersion);

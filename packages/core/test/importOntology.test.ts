@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OntologyGraph, applyChangeOps, importOntology, owlReasoner, toShaclc, validate } from '../src/index.js';
+import { OntologyGraph, applyChangeOps, importOntology, owlReasoner, toLinkML, toShacl, toShaclc, validate } from '../src/index.js';
 
 const opts = { title: 'Journal', description: 'Entries a person writes.', prefix: 'journal', license: 'https://creativecommons.org/licenses/by/4.0/' };
 const head = `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix dcterms: <http://purl.org/dc/terms/> .
@@ -71,7 +71,8 @@ j:Entry a owl:Class .`, opts);
 it('an ontology with classes and properties typed only in RDFS is reasoned over, and one contradiction among them is found', async () => {
   const file = (more: string) => `@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> . @prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix x: <https://example.org/x#> .
 x:A a rdfs:Class . x:B a owl:Class ; rdfs:subClassOf x:A . x:T a rdfs:Class, rdfs:Datatype .
-x:p a rdf:Property ; rdfs:range x:A . x:q a rdf:Property, owl:ObjectProperty . ${more}`;
+x:p a rdf:Property ; rdfs:range x:A . x:q a rdf:Property, owl:ObjectProperty .
+x:t a rdf:Property, owl:TransitiveProperty . x:i a rdf:Property, owl:InverseFunctionalProperty . x:f a rdf:Property, owl:FunctionalProperty . x:a a x:A ; x:f x:b . x:b a x:A . ${more}`;
   const ok = await owlReasoner(await OntologyGraph.fromTurtle(file('')));
   expect(ok).toMatchObject({ engine: 'sparq', checked: 'complete', consistent: true, unsatisfiable: [] });
   expect(ok.explanation).toMatch(/rdf:Property .*: x:p\.$/);
@@ -89,4 +90,19 @@ it('shapes for a property whose values are SHACL terms can be written in compact
 <https://example.org/x> a owl:Ontology . x:App a owl:Class . sh:NodeShape a owl:Class .
 x:shape a owl:ObjectProperty ; rdfs:domain x:App ; rdfs:range sh:NodeShape . x:any a owl:ObjectProperty ; rdfs:domain x:App .`);
   expect(await toShaclc(g)).toContain('<http://www.w3.org/ns/shacl#NodeShape>');
+});
+
+// The scheme used to be read as a class, so every value had to be of type <scheme>, or as an empty list that nothing is in.
+it('a class rule that names a code list whose codes are not in the file is noted, not turned into a check nothing passes', async () => {
+  const file = (more: string) => `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix skos: <http://www.w3.org/2004/02/skos/core#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix x: <https://example.org/x#> .
+<https://example.org/x> a owl:Ontology . x:p a owl:ObjectProperty . skos:Concept a owl:Class .
+x:E a owl:Class ; rdfs:subClassOf [ a owl:Restriction ; owl:onProperty x:p ; owl:allValuesFrom [ a owl:Class ; owl:intersectionOf ( skos:Concept [ a owl:Restriction ; owl:onProperty skos:inScheme ; owl:hasValue <https://other.example/S> ] ) ] ] . ${more}`;
+  for (const more of ['', '<https://other.example/S> a skos:ConceptScheme .']) {
+    const g = await OntologyGraph.fromTurtle(file(more));
+    const shapes = await toShacl(g);
+    expect(shapes).not.toMatch(/sh:class|sh:in /);
+    expect(shapes).toMatch(/sh:nodeKind sh:BlankNodeOrIRI/);
+    expect(toLinkML(g)).not.toMatch(/^ {2}S:/m);
+  }
+  expect((await toShacl(await OntologyGraph.fromTurtle(file('<https://other.example/S> a skos:ConceptScheme .'))))).toMatch(/has no codes in this ontology/);
 });

@@ -155,11 +155,11 @@ it('an ontology started from a file can be released as it is, following on from 
   };
   const two = await start('; owl:versionInfo "2.0.0" ');
   const a = await release(two.id);
-  expect(a.plan).toMatchObject({ asImported: true, version: '2.0.1', level: 'patch' });
-  expect(a.published).toMatchObject({ version: '2.0.1', status: 'published', changeRequestIds: [] });
+  expect(a.plan).toMatchObject({ asImported: true, version: '2.1.0', level: 'minor' });
+  expect(a.published).toMatchObject({ version: '2.1.0', status: 'published', changeRequestIds: [] });
   expect(a.published.notes).toMatch(/as it was in the file it was started from, which said it was version 2\.0\.0/);
   expect((await owner.agent.get(`/api/releases/${a.published.id}`)).body.approvalSource).toBe('recorded');
-  expect((await request(app).get(`/def/${two.slug}/2.0.1.ttl`)).text).toMatch(/Something a person writes in a journal/);
+  expect((await request(app).get(`/def/${two.slug}/2.1.0.ttl`)).text).toMatch(/Something a person writes in a journal/);
   // Once: with that published and nothing merged since, there is nothing more to release.
   expect((await owner.agent.get(`/api/ontologies/${two.id}/releases/next`)).body.asImported).toBeUndefined();
   expect((await owner.agent.post(`/api/ontologies/${two.id}/releases`).send({})).status).toBe(409);
@@ -178,4 +178,13 @@ it('an ontology started from a file can be released as it is, following on from 
   // An empty ontology has nothing in it to release.
   const empty = await owner.agent.post('/api/ontologies').send({ title: `Empty ${n}`, description: 'Empty.', prefix: `em${n}`, governanceTemplate: 'solo-maintainer' });
   expect((await owner.agent.post(`/api/ontologies/${empty.body.id}/releases`).send({})).status).toBe(409);
+});
+
+it('an imported ontology that says its version still goes to the vote that new terms need', async () => {
+  const owner = await person('steward');
+  const ns = `https://example.org/voted${++n}#`;
+  const made = await owner.agent.post('/api/ontologies').send({ title: `Voted ${n}`, description: 'Voted.', prefix: `vo${n}`, governanceTemplate: 'membership-vote', turtle: `${turtle(ns)}\n<${ns.slice(0, -1)}> a owl:Ontology ; owl:versionInfo "2.0.0" .`, license: 'https://creativecommons.org/licenses/by/4.0/' });
+  const draft = await owner.agent.post(`/api/ontologies/${made.body.id}/releases`).send({});
+  expect(draft.body, JSON.stringify(draft.body)).toMatchObject({ status: 'voting', version: '2.1.0' });
+  expect((await owner.agent.post(`/api/releases/${draft.body.id}/publish`).send({})).status).toBe(409);
 });
