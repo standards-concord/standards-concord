@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { ActivityItem, AgentToken, AuthProvider, User } from '@concord/shared';
-import { clock } from '../clock.js';
+import type { ActivityItem, AgentToken, AuthProvider, MemberProfile, User } from '@concord/shared';
+import { clock, ontologyOffset } from '../clock.js';
 import { transaction, get, HttpError, list, put, remove } from '../db.js';
 import { newId, newToken } from '../ids.js';
 import { demoAvatarFor } from './avatars.js';
@@ -136,6 +136,8 @@ export const allUsers = async () => await list<User>('users');
 export const personas = async () => (await allUsers()).filter((u) => u.simulated);
 
 export const publicUser = (u?: User) => (u ? { id: u.id, name: u.name, avatarUrl: u.avatarUrl, simulated: u.simulated } : undefined);
+/** A member as others in Concord see them. Never their email address or sign-ins: anyone signed in can read a member list. */
+export const memberProfile = (u: User): MemberProfile => ({ ...publicUser(u)!, organisation: u.organisation, persona: u.persona });
 
 /* ------------------------------------------------------------------------ */
 /* Browser sessions                                                          */
@@ -216,12 +218,15 @@ export async function userForAgentToken(token: string): Promise<{ user: User; to
 
 export async function logActivity(a: Omit<ActivityItem, 'id' | 'at' | 'actorName' | 'simulated'> & { at?: string }): Promise<ActivityItem> { return transaction(async () => {
   const actor = a.actorId ? await getUser(a.actorId) : undefined;
-  const item: ActivityItem = { id: newId('act'), at: a.at ?? clock.iso(), actorName: actor?.name, simulated: actor?.simulated, ...a };
+  const item: ActivityItem = { id: newId('act'), at: a.at ?? clock.iso(), actorName: actor?.name, simulated: actor?.simulated, ...(a.ontologyId && ontologyOffset(a.ontologyId) && { recordedAt: new Date().toISOString() }), ...a };
   return await put('activity', item, a.ontologyId ?? 'global');
 }); }
 
 export async function listActivity(ontologyId?: string, limit = 50): Promise<ActivityItem[]> {
-  const items = ontologyId ? await list<ActivityItem>('activity', ontologyId) : await list<ActivityItem>('activity');
+  let items = ontologyId ? await list<ActivityItem>('activity', ontologyId) : await list<ActivityItem>('activity');
+  // Across ontologies, times are real ones: a fast-forwarded ontology's would come before everyone else's.
+  const now = new Date().toISOString();
+  if (!ontologyId) items = items.map((a) => ({ ...a, at: a.recordedAt ?? (a.at > now ? now : a.at) }));
   // The picture is looked up when read, so older entries and changed pictures show too.
   const latest = items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
   const pictures = new Map<string, Promise<string | undefined>>();

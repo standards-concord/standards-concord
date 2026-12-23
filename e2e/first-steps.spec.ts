@@ -67,6 +67,7 @@ test('a new steward has four steps to do, useful links and neutral address check
   await expect(list.getByRole('listitem')).toHaveCount(4);
   await expect(list.getByText('To do', { exact: true })).toHaveCount(4);
   await expect(steps(page)).toContainText(`Decisions follow the ${o.governance.name} policy.`);
+  await expect(steps(page).getByRole('link', { name: 'Guide to running a group' })).toHaveAttribute('href', /\/docs\/running-a-group\.md$/);
   for (const [name, path] of [['Describe a use case', 'use-cases'], ['Members and roles', 'governance#roles'], ['Releases', 'releases']]) {
     await steps(page).getByRole('link', { name, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/o/${o.id}/${path}$`));

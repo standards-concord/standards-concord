@@ -8,7 +8,7 @@ GitHub Actions minutes are free and unlimited on a public repository, but metere
 | --- | --- | --- |
 | Push to a branch with no PR | nothing | 0 min |
 | Push to a draft PR | `test` (typecheck, unit tests, build, listing checks) | 14 min |
-| PR marked ready for review, and every push after | `test`, `e2e` (preview: everything; dev: smoke test), `e2e-vercel` (two packaged API servers on Postgres), `walkthrough` | 25 min |
+| PR marked ready for review, and every push after | `test`, `e2e` (preview: everything, in two halves; dev: smoke test), `e2e-vercel` (two packaged API servers on Postgres), `walkthrough` | 25 min |
 | Push to `main` | all of the above, then `image` (the server image for running your own server) | 30 min |
 | Vercel production deploy | `Live site` smoke test | 2 min |
 | Only `docs/`, `deploy/`, Markdown (outside `walkthrough/`) or the citation files (`CITATION.cff`, `.zenodo.json`) changed | nothing | 0 min |
@@ -20,6 +20,7 @@ Other savings:
 - **Concurrency.** A newer push to a PR cancels the run it replaces. `main` never cancels, so the backend image always reaches the server (see the comment in [ci.yml](../.github/workflows/ci.yml)).
 - **Bundles.** The quick `test` job checks the initial JavaScript budgets and offline chunk list using its existing web build (`node scripts/check-bundles.mjs`); it adds no build or dependency installation. See [Bundles](development.md#bundles).
 - **Caches.** pnpm's store, Playwright's Chromium (per Playwright version), the Python toolkit's virtualenv and the MCP Registry publisher binary are cached, so a job spends its minutes on tests rather than downloads. The shared steps live in [.github/actions/setup](../.github/actions/setup/action.yml).
+- **Two halves.** The production-build browser suite had grown to 30 to 40 minutes on one runner, so it runs on two, split by [e2e/timings.json](../e2e/timings.json) as below. Each has its own server and data. That costs about a minute more of setup.
 - **Timeouts.** Every job has one, so a hung server can't burn hours. Each leaves about half again the job's usual time (`test` 25 min, `e2e` 40, `walkthrough` 25), so a slow runner doesn't cancel a run whose tests all pass. Raise them when a job's usual time creeps up.
 - **Vercel.** Only `main` deploys (`git.deploymentEnabled`), and [scripts/vercel-ignore-build.sh](../scripts/vercel-ignore-build.sh) skips the build when nothing the web app or the routing middleware uses has changed since the last deployment. Server-only changes reach the backend through the CI image, not Vercel. CI tests the production build of every ready PR (`E2E_MODE=preview`), so preview links aren't needed; to get one anyway, use **Redeploy** or **Deploy** from the Vercel dashboard.
 

@@ -7,8 +7,10 @@ import { relativeTime } from '../lib/format';
 import { useSession } from '../lib/session';
 import { Avatar, EmptyState, ErrorCard, Loading, cx } from './ui';
 
-export function ActivityList({ items, compact }: { items: ActivityItem[]; compact?: boolean }) {
-  const { now } = useSession();
+/** `now`: the time on the clock the items are dated by, when that isn't the page's. */
+export function ActivityList({ items, compact, now: at }: { items: ActivityItem[]; compact?: boolean; now?: () => number }) {
+  const session = useSession();
+  const now = at ?? session.now;
   if (!items.length) return <p className="py-6 text-center text-sm text-muted">No activity yet.</p>;
   return (
     <ol className="space-y-0.5">

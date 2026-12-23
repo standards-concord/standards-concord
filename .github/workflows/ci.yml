@@ -135,7 +135,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [dev, preview]
+        mode: [dev]
+        # The whole suite on one runner came close to the limit above, and passed it on a slow one.
+        include:
+          - { mode: preview, shard: 1 }
+          - { mode: preview, shard: 2 }
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -145,13 +149,15 @@ jobs:
         if: matrix.mode == 'preview'
         run: pnpm --filter @concord/web build
       - name: Playwright
-        run: pnpm ${{ matrix.mode == 'dev' && 'test:e2e:smoke' || 'test:e2e' }}
+        run: |
+          if [ "$E2E_MODE" = dev ]; then pnpm test:e2e:smoke; else pnpm test:e2e $(node scripts/e2e-shards.mjs 2 | sed -n "${SHARD}p"); fi
         env:
           E2E_MODE: ${{ matrix.mode }}
+          SHARD: ${{ matrix.shard }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-${{ matrix.mode }}
+          name: playwright-${{ matrix.mode }}${{ matrix.shard }}
           path: |
             playwright-report
             test-results

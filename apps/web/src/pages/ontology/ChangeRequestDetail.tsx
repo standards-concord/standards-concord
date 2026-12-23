@@ -1,6 +1,6 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { aiDrafter, canCastVote, policyRoleLabel, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
+import { aiDrafter, canCastVote, changeGaps, policyRoleLabel, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
 import { ArrowLeft, Check, CircleSlash, ClipboardList, GitMerge, Lightbulb, MessageSquare, Send, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X, Minus, History, Scale, PenLine, ScanSearch, FileDiff, Sparkles } from 'lucide-react';
 import { api, ApiError, type ReviewDecision, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
@@ -9,6 +9,7 @@ import { formatDate, plural, relativeTime, titleCase } from '../../lib/format';
 import { makeLabeler } from '../../lib/ontology';
 import { LevelBadge, OriginIcon, RoleChips } from '../../components/badges';
 import { GovernancePanel } from '../../components/GovernancePanel';
+import { PolicyGaps } from '../../components/PolicyGaps';
 import { PolicyGlance } from '../../components/PolicyRules';
 import { OpCards, TermChanges } from '../../components/OpsView';
 import { ChangeRequestEditDialog, type RequestEdit, type RequestPatch } from '../../components/ChangeRequestEdit';
@@ -391,6 +392,11 @@ export function ChangeRequestPage() {
   const { id, ontology, view, userById, hasRole } = useOntology();
   const { now, session } = useSession();
   const state = useAsync(() => api.changeRequest(crId), [crId], { keep: `changeRequest|${crId}` });
+  // The author has now seen what others said here, so it stops being news to them (lib/waiting.tsx).
+  const seen = state.data && !state.data.withheld && state.data.authorId === session?.user?.id ? state.data.timeline.length : 0;
+  useEffect(() => {
+    if (seen) api.markSeen(crId, seen).catch(() => undefined); // Tried again the next time it is opened.
+  }, [crId, seen]);
   const [editing, setEditing] = useState<RequestEdit>();
   const saveEdit = useAction(async (patch: RequestPatch) => {
     if (!editing) return;
@@ -648,7 +654,9 @@ export function ChangeRequestPage() {
                           <>
                             <div className="flex flex-wrap items-center gap-1.5">
                               <strong className="font-medium">{nameOf(item.r.userId)}</strong>
-                              {item.r.stale ? (
+                              {item.r.withdrawnAt && !item.r.autopilot ? (
+                                <Badge tone="neutral" title="Taken back when they left the group as a simulated member, so it no longer counts.">{DECISION[item.r.decision].label} · withdrawn</Badge>
+                              ) : item.r.stale ? (
                                 <Badge tone="neutral" title="Given before this was resubmitted or its edits changed, so it no longer counts.">
                                   {DECISION[item.r.decision].label} · earlier round
                                 </Badge>
@@ -665,7 +673,9 @@ export function ChangeRequestPage() {
                         {item.kind === 'vote' && (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <strong className="font-medium">{nameOf(item.v.userId)}</strong> voted
-                            {voteStanding(item.v, cr.editsVersion) === 'earlier' ? (
+                            {item.v.withdrawnAt && !item.v.autopilot ? (
+                              <Badge tone="neutral" title="Taken back when they left the group as a simulated member, so it no longer counts.">{item.v.choice} · withdrawn</Badge>
+                            ) : voteStanding(item.v, cr.editsVersion) === 'earlier' ? (
                               <Badge tone="neutral" title="Cast before the edits changed, so it no longer counts.">{item.v.choice} · earlier edits</Badge>
                             ) : voteStanding(item.v, cr.editsVersion) === 'earlier-still-counts' ? (
                               <Badge tone="danger" title="Cast before the edits changed. A vote against stands until the voter changes it.">{item.v.choice} · earlier edits, still counts</Badge>
@@ -697,13 +707,28 @@ export function ChangeRequestPage() {
           <Card>
             <CardHeader icon={Scale} title="Decision" subtitle={`${ontology.governance.name} · ${plural(cr.reviews.filter((r) => r.decision !== 'comment').length, 'review')}`} />
             <div className="space-y-4 p-5">
-              <GovernancePanel g={cr.governance} roleLabels={ontology.governance.roleLabels} userById={userById} outcome={changeOutcome(cr, (uid) => userById(uid)?.name)} actions={<ActionBar cr={cr} onUpdate={state.setData} />} />
+              <GovernancePanel g={cr.governance} roleLabels={ontology.governance.roleLabels} userById={userById} outcome={changeOutcome(cr, (uid) => userById(uid)?.name)} notice={<ChangeGaps cr={cr} />} actions={<ActionBar cr={cr} onUpdate={state.setData} />} />
               <PolicyGlance policy={ontology.governance} ontologyId={id} />
             </div>
           </Card>
         </div>
       </div>
     </div>
+  );
+}
+
+/** When nobody here can give what this change still needs, says so, instead of leaving it to wait with no explanation. */
+function ChangeGaps({ cr }: { cr: ChangeRequestDetail }) {
+  const { id, ontology, hasRole } = useOntology();
+  const canFix = hasRole('owner', 'steward');
+  const gaps = changeGaps(ontology.governance, ontology.members, { evaluation: cr.governance, status: cr.status, writerIds: [cr.authorId, ...(cr.revisedBy ?? [])] });
+  return (
+    <PolicyGaps title="This change can’t be approved as things are" gaps={gaps} policy={ontology.governance} canFix={canFix}>
+      <Link className="text-accent hover:underline" to={`/o/${id}/governance#roles`}>
+        {canFix ? 'Open members and rules' : 'See members and rules'}
+      </Link>
+      {!canFix && <span className="text-xs text-muted">An owner or steward can invite people or change the rule.</span>}
+    </PolicyGaps>
   );
 }
 

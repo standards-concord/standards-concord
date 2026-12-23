@@ -111,6 +111,11 @@ export async function list<T>(collection: Collection, parent?: string): Promise<
   return (await conn()).list<T>(collection, parent);
 }
 
+/** The documents whose top-level `field` is this string, e.g. one person's memberships, without reading the rest. */
+export async function listWhere<T>(collection: Collection, field: string, value: string): Promise<T[]> {
+  return (await conn()).listWhere<T>(collection, field, value);
+}
+
 export async function remove(collection: Collection, id: string): Promise<void> {
   await (await conn()).remove(collection, id);
 }

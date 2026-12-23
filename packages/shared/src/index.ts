@@ -68,6 +68,9 @@ export interface User {
   createdAt: string;
 }
 
+/** A person as the other people in Concord see them: no email address, sign-ins or WebID. */
+export type MemberProfile = Pick<User, 'id' | 'name' | 'avatarUrl' | 'simulated' | 'organisation' | 'persona'>;
+
 /**
  * Roles within one ontology's lifecycle. A person can hold several.
  * - owner: accountable for the ontology; can transfer ownership.
@@ -88,6 +91,36 @@ export type Role =
   | 'contributor'
   | 'agent'
   | 'odi';
+
+/** One thing that needs this person, or is news to them (GET /api/me/waiting). */
+export interface WaitingItem {
+  /** Stable for as long as it is the same ask: a new review round or a reopened vote gets a new one. */
+  id: string;
+  ontologyId: string;
+  ontologyTitle: string;
+  kind: 'change' | 'release' | 'ownership';
+  /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news only). */
+  action: string;
+  /** What it is asked about: "#12: Add shifts", "release v1.2.0". */
+  subject: string;
+  why: string;
+  /** Path in the web app. */
+  link: string;
+  /** When it started waiting, on the ontology's clock. */
+  since: string;
+  /** When a review period or vote closes, if this one does. */
+  deadline?: string;
+  /** When its reminder fell due: set from then until the deadline, if the ontology's policy has reminders on. */
+  remindedAt?: string;
+  /** What others said about the person's own change since they last opened it. */
+  news?: { id: string; text: string; at: string };
+}
+/** The person's private feed. `url` is only given once, when it is made. */
+export interface WaitingFeedStatus {
+  on: boolean;
+  createdAt?: string;
+  url?: string;
+}
 
 export type InviteState = 'active' | 'used up' | 'expired' | 'revoked';
 /** Public invitation record. The server alone keeps its secret's hash. */
@@ -127,6 +160,15 @@ export interface InviteLookup {
  */
 export function canCastVote(roles: readonly Role[], voterRoles: readonly Role[]): boolean {
   return roles.some((r) => voterRoles.includes(r)) && !roles.every((r) => r === 'agent');
+}
+
+/**
+ * Whether someone may vote on a release under its rule: its voters, and under oversight's final say also whoever
+ * holds oversight on a major release. A release has no reviews, so their yes is how oversight approves it; it only
+ * counts in the tally if they hold a voting role too.
+ */
+export function canVoteOnRelease(policy: Pick<GovernancePolicy, 'odiPrivilege'>, level: ChangeLevel, rule: Pick<ApprovalRule, 'vote'>, roles: readonly Role[]): boolean {
+  return !!rule.vote && (canCastVote(roles, rule.vote.voterRoles) || (policy.odiPrivilege === 'final-say' && level === 'major' && roles.includes('odi')));
 }
 
 export const ROLE_INFO: Record<Role, { label: string; description: string }> = {
@@ -216,7 +258,7 @@ export interface GovernancePolicy {
     autoDraftRelease: boolean;
     /** Hold merges until a voting release is published or rejected. Missing means on. */
     holdMergesDuringReleaseVote?: boolean;
-    /** Nudge reviewers/voters when actions are pending. */
+    /** Add a second entry to people's private feeds shortly before a review or vote they are asked for closes (services/waiting.ts). */
     reminders: boolean;
     /**
      * Let members put their say on autopilot: when their application's checks pass
@@ -244,6 +286,31 @@ export interface GovernancePolicy {
     /** A class of an imported ontology that is unsatisfiable, with everything loaded together, fails validation. */
     failOnImportedUnsatisfiable?: boolean;
   };
+}
+
+/**
+ * A new owner the policy puts to a members vote or to oversight, open or decided. Counts only: it never says who
+ * voted which way.
+ */
+export interface OwnershipTransferView {
+  id: string;
+  /** The owner who proposed it. */
+  from: { id: string; name: string };
+  /** The member it would make an owner. */
+  to: { id: string; name: string };
+  needs: 'member-vote' | 'odi-approval';
+  at: string;
+  closesAt: string;
+  status: 'open' | 'completed' | 'declined' | 'cancelled' | 'expired';
+  /** How it ended, in words. */
+  reason?: string;
+  decidedAt?: string;
+  rule?: { voterRoles: Role[]; threshold: number; quorum: number; durationDays: number };
+  tally?: { eligible: number; cast: number; yes: number; no: number; abstain: number; quorumMet: boolean; thresholdMet: boolean };
+  myVote?: Vote['choice'];
+  canVote: boolean;
+  canDecide: boolean;
+  canCancel: boolean;
 }
 
 export type GovernanceTemplateId =
@@ -414,6 +481,12 @@ export interface FederationDetail extends Federation {
 
 
 export interface OntologySummary extends OntologyProject {
+  /** How far this ontology's clock has been fast-forwarded (demo mode only). Absent when it is on real time. */
+  clockOffsetMs?: number;
+  /** One ontology's page: whether the caller may fast-forward its clock (POST /api/simulation/clock). */
+  canFastForward?: boolean;
+  /** In the list of ontologies: the roles the signed-in caller holds here. Absent when they hold none. */
+  myRoles?: Role[];
   /** Counts a caller may not see are left out: activity for signed-out callers, and the graph's while its working draft waits for approval. */
   stats: {
     classes?: number;
@@ -1934,7 +2007,10 @@ export interface ActivityItem {
   type: string;
   message: string;
   link?: string;
+  /** When it happened, on its ontology's clock. */
   at: string;
+  /** The real time it happened, where the ontology had been fast-forwarded. */
+  recordedAt?: string;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1963,6 +2039,21 @@ export interface PodFeedbackReport {
   folders: PodFeedbackFolder[];
 }
 
+/** GET /api/session/demo-account: what signing out of a demo account in this browser would lose. */
+export interface DemoAccountInfo {
+  /** The demo account's name; absent when this browser has none. */
+  name?: string;
+  /** Ontologies it owns, and ones outside the demo it belongs to. */
+  ontologies: { id: string; title: string; owner: boolean }[];
+}
+
+/** An ontology's clock after it was fast-forwarded (POST /api/simulation/clock). */
+export interface OntologyClock {
+  ontologyId: string;
+  clockOffsetMs: number;
+  now: string;
+}
+
 export interface SessionInfo {
   user?: User;
   /**
@@ -1981,9 +2072,10 @@ export interface SessionInfo {
   llm: { provider: 'anthropic' | 'simulated'; model: string };
   solid: { enabled: boolean; serverUrl?: string };
   meetBot: MeetBotInfo;
-  /** Simulated clock offset in ms (demo mode lets testers fast-forward time). */
-  clockOffsetMs: number;
+  /** The server's time. An ontology that has been fast-forwarded is ahead of it (OntologySummary.clockOffsetMs). */
   now: string;
+  /** Whether this person may reset the demo ontology (POST /api/simulation/reset). */
+  canResetDemo?: boolean;
 }
 
 /**
@@ -1991,6 +2083,7 @@ export interface SessionInfo {
  *
  * Auth
  *  GET  /api/session                              -> SessionInfo
+ *  GET  /api/session/demo-account                 -> DemoAccountInfo
  *  GET  /auth/google, /auth/github                -> OAuth redirect
  *  GET  /auth/solid?webId=<WebID or provider URL>  -> Solid-OIDC redirect (DPoP); /auth/solid/client.jsonld is the Client ID Document
  *  POST /api/auth/demo {userId? , name?, role?}   -> SessionInfo   (log in as a persona or create a demo user)
@@ -1998,11 +2091,13 @@ export interface SessionInfo {
  *  GET  /api/personas                              -> User[] (simulated personas available for demo login)
  *
  * Ontologies
+ *  GET  /api/me/waiting [?ontologyId=]             -> WaitingItem[]
  *  GET  /api/ontologies                            -> OntologySummary[]
  *  POST /api/ontologies {title, description, prefix, namespace?, domain?, governanceTemplate?} -> OntologySummary
  *  GET  /api/ontologies/:id                        -> OntologySummary & { members: (Membership & {user: User})[] }
  *  GET  /api/ontologies/:id/view?ref=working|<version> -> OntologyView
  *  GET  /api/ontologies/:id/terms/:iri(encoded)    -> TermView & { usedBy: {iri:string; label?:string; via:string}[] }
+ *  GET  /api/ontologies/:id/record.zip             -> application/zip: the ontology, its releases and the group's record, as this person may see them (people with a role here)
  *  GET  /api/ontologies/:id/search?q=              -> TermView[]
  *  GET  /api/ontologies/:id/source?format=turtle|...&ref=working|<version>  -> text (Content-Type by format); ?download=1 sets attachment
  *  GET  /api/ontologies/:id/examples/:version     -> {available:boolean} (signed in; release version or draft; false while held)
@@ -2121,9 +2216,9 @@ export interface SessionInfo {
  *                                                    -> { check?, stale, autopilot? }   (Bearer app token)
  *
  * Simulation (alpha walkthrough)
- *  POST /api/simulation/step {ontologyId}            -> { events: ActivityItem[] }  (simulated people act: comment, vote, add use case)
- *  POST /api/simulation/clock {advanceDays}          -> SessionInfo   (fast-forward the governance clock)
- *  POST /api/simulation/reset                        -> {}
+ *  POST /api/simulation/step {ontologyId?}           -> { events: ActivityItem[] }  (simulated people act: comment, vote, add use case)
+ *  POST /api/simulation/clock {advanceDays, ontologyId?} -> OntologyClock (fast-forward one ontology's clock, the demo's unless named; the demo, or a group of demo accounts by its owner or steward)
+ *  POST /api/simulation/reset                        -> {ok}   (clears and re-seeds the demo ontology only; administrators, or SessionInfo.canResetDemo)
  *
  * Activity
  *  GET  /api/activity?ontologyId=                    -> ActivityItem[]
@@ -2184,3 +2279,4 @@ export interface QueryChatResponse {
   offlineState?: unknown;
 }
 export * from './workflowYaml.js';
+export * from './policyGaps.js';

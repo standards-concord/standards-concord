@@ -15,8 +15,8 @@ import type { OntologyGraph } from '@concord/core';
 import type { ChangeLevel, ClassificationReason, OutputFormat } from '@concord/core/types';
 import { hierarchyInWorker } from '../reasoner/pool.js';
 import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleasePlan, ReleaseDetail, ReleaseListItem, User, Vote } from '@concord/shared';
-import { canCastVote, policyRoleWord } from '@concord/shared';
-import { clock } from '../clock.js';
+import { canVoteOnRelease, policyRoleWord } from '@concord/shared';
+import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, inTransaction, list, mustGet, put, transaction } from '../db.js';
 import { releasePageFiles, releaseRequirements, REQUIREMENTS_SNAPSHOT, snapshotFile } from '../public/routes.js';
@@ -106,6 +106,12 @@ export async function releasePlan(project: OntologyProject): Promise<ReleasePlan
   if (!changes.length) return { changeRequestIds: [], changesLevel, level: changesLevel, version: bumpVersion(countsFrom(project), changesLevel), ...(releasableAsImported(project) && { asImported: true as const }) };
   const { changeRequestIds, level, version, entailments } = await releaseContents(project, changes);
   return { changeRequestIds, changesLevel, level, version, ...(entailments ? { entailments } : {}) };
+}
+
+/** The number a release of these changes would take, if that is known without asking the reasoner. */
+export async function versionIfKnown(project: OntologyProject, changes: ChangeRequest[]): Promise<string | undefined> {
+  const { version, entailments } = await releaseContents(project, changes, { asking: 'known' });
+  return entailments?.some((r) => r.rule === 'entailment-unchecked') ? undefined : version;
 }
 
 /**
@@ -208,7 +214,7 @@ export async function releaseGovernance(r: Release, until?: string) {
     votes: (await list<Vote>('votes', r.id)).filter((v) => !until || v.at <= until),
     members: await members(r.ontologyId),
     validationOk: true,
-    now: clock.now(),
+    now: nowFor(r.ontologyId),
   });
 }
 
@@ -318,7 +324,9 @@ function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: Chang
  * runs first, outside it (it can take a while, and the transaction holds the writer lock); inside, contents it has
  * not compared (a merge landed in between) are compared again outside, a few times, before settling for a note.
  */
-export async function draftRelease(stale: OntologyProject, actor: User | undefined, notes?: string, keepWritten = false): Promise<Release> {
+export const draftRelease = (stale: OntologyProject, actor: User | undefined, notes?: string, keepWritten = false): Promise<Release> => onOntologyClock(stale.id, () => draftNow(stale, actor, notes, keepWritten));
+
+async function draftNow(stale: OntologyProject, actor: User | undefined, notes: string | undefined, keepWritten: boolean): Promise<Release> {
   for (let attempt = 1; ; attempt++) {
     const before = await getProject(stale.id);
     const changes = await pendingChanges(before.id);
@@ -395,7 +403,9 @@ async function openVoteIfNeeded(r: Release): Promise<Release> { return transacti
   return r;
 }); }
 
-export async function voteOnRelease(stale: Release, actor: User, choice: Vote['choice'], comment?: string) {
+export const voteOnRelease = (stale: Release, actor: User, choice: Vote['choice'], comment?: string) => onOntologyClock(stale.ontologyId, () => voteNow(stale, actor, choice, comment));
+
+async function voteNow(stale: Release, actor: User, choice: Vote['choice'], comment?: string) {
   // The vote only counts on the release as it is stored now, checked in the same transaction it is written in:
   // a vote begun before the release was published (or closed) is refused, not recorded against it.
   const decided = await transaction(async () => {
@@ -409,15 +419,17 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
     if (g.vote?.closesAt && at >= g.vote.closesAt) throw new HttpError(409, 'The ballot on this release has closed');
     // An unopposed Call for Consensus is decided when its period ends, even before the tick publishes the release.
     if (!g.vote && g.reviewPeriodOver) throw new HttpError(409, 'The call for consensus on this release has ended');
-    if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles)) {
-      const { governance } = await getProject(now.ontologyId);
+    const { governance } = await getProject(now.ontologyId);
+    if (!canVoteOnRelease(governance, now.level, g.rule, roles)) {
       const voters = g.rule.vote?.voterRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
       throw new HttpError(403, `Only ${voters || 'voters'} can vote on releases`);
     }
     // A ballot that has passed (its result settled, or everyone voted) is closed too, though the release waits in
     // 'voting' to be published: nobody can change a vote that decided it.
     if (g.outcome === 'approved') throw new HttpError(409, 'The ballot on this release has closed: it passed');
-    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at } satisfies Vote, now.id);
+    // Numbered, as a change request's are: the ontology's clock can have been put back since an earlier vote.
+    const seq = Math.max(0, ...(await list<Vote>('votes', now.id)).map((v) => v.seq ?? 0)) + 1;
+    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at, seq } satisfies Vote, now.id);
     return { release: now, objected: !g.vote && !!(await releaseGovernance(now)).vote };
   });
   const { release: r, objected } = decided;
@@ -429,7 +441,9 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
   return Object.assign(stale, await advanceRelease(r));
 }
 
-export async function advanceRelease(stale: Release): Promise<Release> {
+export const advanceRelease = (stale: Release): Promise<Release> => onOntologyClock(stale.ontologyId, () => decideNow(stale));
+
+async function decideNow(stale: Release): Promise<Release> {
   // Decided and written in one transaction, from the stored release and its votes as they are now.
   const decide = () => transaction(async () => {
     const now = await mustGet<Release>('releases', stale.id);

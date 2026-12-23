@@ -1,7 +1,8 @@
-import { Component, useEffect, type ReactNode } from 'react';
+import { Component, Fragment, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { SessionProvider, useSession } from './lib/session';
 import { OntologiesProvider } from './lib/ontologies';
+import { WaitingProvider } from './lib/waiting';
 import { WalkthroughProvider } from './lib/walkthrough';
 import { Page, Shell } from './components/Shell';
 import { Button, ErrorCard, Loading } from './components/ui';
@@ -108,7 +109,9 @@ function RequireUser({ children }: { children: ReactNode }) {
       </Page>
     );
   if (!session.user) return null;
-  return <>{children}</>;
+  // A page belongs to the account it was opened by. Switching role in the guide used to leave it up with the last
+  // person's data and controls (and their private feed address) until it had loaded again.
+  return <Fragment key={session.user.id}>{children}</Fragment>;
 }
 
 /** Agents, tokens and appearance used to live in Settings. Old links go straight to their public pages, signed in or not. */
@@ -178,13 +181,15 @@ export function App() {
   return (
     <SessionProvider>
       <OntologiesProvider>
-        <WalkthroughProvider>
-          <PagePending />
-          <NewcomerPrompt />
-          <Shell>
-            <Routed />
-          </Shell>
-        </WalkthroughProvider>
+        <WaitingProvider>
+          <WalkthroughProvider>
+            <PagePending />
+            <NewcomerPrompt />
+            <Shell>
+              <Routed />
+            </Shell>
+          </WalkthroughProvider>
+        </WaitingProvider>
       </OntologiesProvider>
     </SessionProvider>
   );

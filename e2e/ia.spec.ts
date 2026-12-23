@@ -247,16 +247,17 @@ test.describe('progressive disclosure', () => {
       const o = await (await route.fetch()).json();
       await route.fulfill({ json: { ...o, governance: { ...o.governance, odiPrivilege: 'final-say' } } });
     });
-    await page.route(new RegExp(`/api/ontologies/${demo.id}/change-requests$`), async (route) => {
-      const list = (await (await route.fetch()).json()) as { id: string }[];
-      await route.fulfill({ json: list.map((c) => (c.id === target.id ? asVoting(c) : c)) });
-    });
+    // The server decides who is asked (apps/server/test/waiting.test.ts covers this case of its rule).
+    await page.route(new RegExp(`/api/me/waiting\\?ontologyId=${demo.id}$`), (route) =>
+      route.fulfill({ json: [{ id: 'w', ontologyId: demo.id, ontologyTitle: demo.title, kind: 'change', action: 'Approve', subject: `#${target.number}: ${target.title}`, why: 'It cannot pass until oversight approves it', link: `/o/${demo.id}/changes/${target.id}`, since: '2026-12-01T00:00:00.000Z' }] }),
+    );
     let reviewed: unknown;
     await page.route(new RegExp(`/api/change-requests/${target.id}(/reviews)?$`), async (route) => {
       if (route.request().method() === 'POST') reviewed = route.request().postDataJSON();
       const d = await (await page.request.get(`/api/change-requests/${target.id}`)).json();
       // Stamp the approval with the demo clock, which runs ahead of real time, as the server would.
-      const at = ((await (await page.request.get('/api/session')).json()) as { now: string }).now;
+      const { clockOffsetMs = 0 } = (await (await page.request.get(`/api/ontologies/${demo.id}`)).json()) as { clockOffsetMs?: number };
+      const at = new Date(Date.now() + clockOffsetMs).toISOString();
       expect(at >= (d.opsUpdatedAt ?? d.createdAt), 'the mock approval comes after the latest edits').toBe(true);
       const reviews = reviewed ? [{ id: 'rev-odi', changeRequestId: target.id, userId: me.user.id, roles: ['odi'], decision: 'approve', at }] : [];
       await route.fulfill({ json: { ...asVoting(d), reviews, votes: [] } });

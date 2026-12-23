@@ -1,6 +1,7 @@
 import type { ForkSummary, OntologyProject, User } from '@concord/shared';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod';
+import { onOntologyClock } from './clock.js';
 import { config } from './config.js';
 import { HttpError } from './db.js';
 import { ProposedTermSchema } from './llm/schemas.js';
@@ -62,7 +63,7 @@ export function registerForkTools(server: McpServer, user: User, resolveOntology
     guard(async () => {
       const f = await findFork(ref);
       if (!f) return fail(`No fork called "${ref}". Call list_forks to see yours.`);
-      return await fn(f);
+      return await onOntologyClock(f.ontologyId, () => fn(f));
     });
 
   server.registerTool(
