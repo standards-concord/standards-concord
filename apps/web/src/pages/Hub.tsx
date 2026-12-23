@@ -13,6 +13,7 @@ import { Page } from '../components/Shell';
 import { HealthChip } from '../components/Phase';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { OntologyDetailsFields } from '../components/OntologyDetails';
+import { PROFILE_HINT } from '../components/ProfileSetting';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorCard, Field, InlineError, Input, Loading, PageHeader, Select, Textarea, LinkButton } from '../components/ui';
 
 function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -20,7 +21,7 @@ function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const ontologies = useOntologies();
   const templates = useAsync(() => api.governanceTemplates(), []);
   const user = useSession().session?.user;
-  const [form, setForm] = useState({ title: '', prefix: '', description: '', domain: '', governanceTemplate: '' as GovernanceTemplateId | '', creditCreator: false, turtle: '', namespace: '', license: '' });
+  const [form, setForm] = useState({ title: '', prefix: '', description: '', domain: '', governanceTemplate: '' as GovernanceTemplateId | '', creditCreator: false, profile: false, turtle: '', namespace: '', license: '' });
   const [fromFile, setFromFile] = useState(false);
   const [fileError, setFileError] = useState<string>();
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -32,6 +33,7 @@ function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => vo
       domain: form.domain.trim() || undefined,
       governanceTemplate: form.governanceTemplate || undefined,
       creditCreator: form.creditCreator,
+      profile: form.profile,
       ...(fromFile && { turtle: form.turtle, namespace: form.namespace.trim() || undefined, license: form.license.trim() || undefined }),
     });
     onClose();
@@ -111,6 +113,13 @@ function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => vo
             </Field>
           </div>
         )}
+        <div className="text-sm">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" aria-describedby={`${hintId}-profile`} checked={form.profile} onChange={(e) => setForm((f) => ({ ...f, profile: e.target.checked }))} />
+            This is a profile of other vocabularies
+          </label>
+          <p id={`${hintId}-profile`} className="ml-6 text-xs text-muted">{PROFILE_HINT} You can change this later.</p>
+        </div>
         <Field label="Governance policy" hint="W3C Working Group is one of several example templates. You can change any rule on the Governance page.">
           <Select value={form.governanceTemplate} onChange={set('governanceTemplate')} disabled={!templates.data}>
             <option value="">Default</option>

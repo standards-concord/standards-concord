@@ -17,6 +17,7 @@ import { Disclosure } from '../../components/Disclosure';
 import { ValidationDetails } from '../../components/Validation';
 import { ImportsSection } from '../../components/Imports';
 import { EditOntologyDetailsDialog } from '../../components/OntologyDetails';
+import { PROFILE_HINT, ProfileDialog } from '../../components/ProfileSetting';
 import { Avatar, Button, ErrorCard, Loading } from '../../components/ui';
 import { useOntology } from './Layout';
 
@@ -37,6 +38,7 @@ export function OverviewTab() {
   const me = session?.user?.id;
   const [hiddenSteps, setHiddenSteps] = useLocalStorage(`concord:first-steps:${me ?? 'guest'}:${o.id}`, false);
   const [editingDetails, setEditingDetails] = useState(false);
+  const [settingProfile, setSettingProfile] = useState(false);
   const firstSteps = !!me && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
   const validation = useAsync(() => api.validation(id, 'working'), [id], { keep: `validation|${id}|working` });
   const changes = useAsync(() => api.changeRequests(id), [id], { keep: `changeRequests|${id}|` });
@@ -153,6 +155,13 @@ export function OverviewTab() {
               </Row>
               {(o.stats.individuals ?? 0) > 0 && <Row term="Individuals">{o.stats.individuals}</Row>}
               {o.domain && <Row term="Subject area">{o.domain}</Row>}
+              {view.data && (
+                <Row term="Profile">
+                  {view.data.metadata.profile ? 'Yes. ' : 'No. '}
+                  <span className="text-muted">{view.data.metadata.profile ? 'Its rules about other vocabularies’ classes hold only for data that follows it.' : PROFILE_HINT}</span>
+                  {me && <Button variant="ghost" size="sm" className="ml-1" onClick={() => setSettingProfile(true)}>{view.data.metadata.profile ? 'Stop being a profile' : 'Make it a profile'}</Button>}
+                </Row>
+              )}
               <Row term="Created">{formatDate(o.createdAt)}</Row>
               {o.github && (
                 <Row term="Published to">
@@ -305,6 +314,7 @@ export function OverviewTab() {
         </section>
       </div>
 
+      {settingProfile && <ProfileDialog onClose={() => setSettingProfile(false)} />}
       {editingDetails && <EditOntologyDetailsDialog key={o.id} ontology={o} onClose={() => setEditingDetails(false)} onSaved={async (details) => {
         forgetKept(`ontology|${details.id}`);
         forgetKept(`ontology|${details.slug}`);

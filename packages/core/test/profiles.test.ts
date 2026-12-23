@@ -71,6 +71,8 @@ describe('profiles', () => {
     // Only the ontology's own class has a rule, or the borrowed one has advice: nothing stops being claimed.
     const own = apply(base(), rule('v:Visit', { property: 'v:note', kind: 'max', cardinality: 1 }), rule('schema:Place', phone));
     expect(levels(own, apply(own, PROFILE)).level).toBe('minor');
+    // What changed is the ontology, not the annotation properties Concord declares for its own use.
+    expect(diffOntologies(plain, apply(plain, PROFILE)).terms.map((t) => t.kind)).toEqual(['ontology']);
     // A first rule in the same change is a new rule, not one that moved.
     expect(levels(base(), apply(base(), PROFILE, rule('schema:Place', oneName))).reasons.map((r) => [r.rule, r.level])).toEqual([['cardinality-added', 'major'], ['profile-set', 'minor']]);
   });

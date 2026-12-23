@@ -9,7 +9,7 @@ import type {
 } from './types.js';
 import { compactIRI } from './ns.js';
 import { canonical } from './rdf.js';
-import { P } from './graph.js';
+import { P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 
 /** Stable string for a restriction, using full IRIs (also used by classification). */
@@ -83,6 +83,8 @@ function allTerms(g: OntologyGraph): Map<string, TermView> {
   const v = g.view();
   const m = new Map<string, TermView>();
   for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
+    // Declared by Concord along with rule classes and the profile mark: not a change anyone made.
+    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, PROFILE.p].includes(t.iri)) continue;
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;
