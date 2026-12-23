@@ -1146,10 +1146,12 @@ export interface Vote {
   roles: Role[];
   choice: 'yes' | 'no' | 'abstain';
   comment?: string;
+  /** On a release: not a vote but a veto, by someone in a veto role. Never in the tally. */
+  veto?: true;
   at: string;
   /** Set when autopilot cast this vote because of the person's app checks. */
   autopilot?: AutopilotMark;
-  /** When autopilot took this vote back. A withdrawn vote means the person has no vote until they cast one. */
+  /** When autopilot took this vote back, or its holder lifted a veto. A withdrawn vote means the person has no vote until they cast one. */
   withdrawnAt?: string;
   /** For change requests: the round and edits version it was cast on, and its place in the request's order of decisions. */
   round?: number;
@@ -1615,6 +1617,8 @@ export interface ReleaseDetail extends ReleaseListItem {
   /** The release's use cases and requirements document, if one was generated. */
   requirements?: Pick<RequirementsDocument, 'id' | 'version' | 'status' | 'generatedAt' | 'title'>;
   votes: Vote[];
+  /** Who stopped it with a veto, and whether that still stops the same changes being drafted again. */
+  veto?: { userId: string; reason: string; at: string; liftedAt?: string; stands: boolean };
   governance: GovernanceEvaluation;
   approvalSource: ReleaseApprovalSource;
   changeRequests: Pick<ChangeRequest, 'id' | 'number' | 'title' | 'classification'>[];

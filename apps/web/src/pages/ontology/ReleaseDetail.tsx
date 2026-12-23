@@ -1,6 +1,7 @@
+import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { aiUseSummary, canVoteOnRelease, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type ReleaseDetail } from '@concord/shared';
-import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, ShieldAlert, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api, ApiError, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
@@ -12,7 +13,7 @@ import { PolicyGlance } from '../../components/PolicyRules';
 import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
 import { EntailmentReasons } from '../../components/EntailmentReasons';
-import { Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
+import { Button, Card, CardHeader, CopyButton, Dialog, ErrorCard, Field, InlineError, Loading, Textarea } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { MergePolicyNotice } from './MergePolicyNotice';
@@ -43,8 +44,10 @@ export function ReleaseDetailPage() {
   // Oversight approves a major release by voting yes on it; without a voting role too, that yes isn't in the count.
   const oversees = canVote && ontology.governance.odiPrivilege === 'final-say' && r.level === 'major' && myRoles.includes('odi');
   // Their latest: an earlier vote they changed is still on the record.
-  const myVote = r.votes.filter((v) => v.userId === session?.user?.id).sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || b.at.localeCompare(a.at))[0];
+  const myVote = r.votes.filter((v) => v.userId === session?.user?.id && !v.veto).sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || b.at.localeCompare(a.at))[0];
   const vote = (c: VoteChoice) => act.run(() => api.voteRelease(r.id, c));
+  // Alone, there is nobody whose release to stop: they just don't publish it.
+  const canVeto = ontology.members.length > 1 && myRoles.some((role) => g.rule.vetoRoles.includes(role));
   const canPublish = canPublishRelease(myRoles, session?.user?.isPlatformAdmin);
   const canWrite = hasRole('editor', 'steward', 'owner');
 
@@ -133,7 +136,18 @@ export function ReleaseDetailPage() {
           ) : r.status === 'rejected' ? (
             <>
               <Card className="p-5">
-                <p className="text-sm text-muted">This release attempt was rejected. Draft a new release to try again.</p>
+                {r.veto ? (
+                  <VetoNote veto={r.veto} name={userById(r.veto.userId)?.name ?? 'A former member'}>
+                    {r.veto.stands && r.veto.userId === session?.user?.id && (
+                      <Button size="sm" loading={act.pending} onClick={() => void act.run(() => api.liftVeto(r.id))}>
+                        Lift the veto
+                      </Button>
+                    )}
+                    <InlineError error={act.error} />
+                  </VetoNote>
+                ) : (
+                  <p className="text-sm text-muted">This release attempt was rejected. Draft a new release to try again.</p>
+                )}
                 <PolicyGlance policy={ontology.governance} ontologyId={id} kind="release" title="Current release policy" className="mt-4 border-t border-line pt-3" />
               </Card>
               <ApprovalHistory r={r} userById={userById} />
@@ -185,6 +199,7 @@ export function ReleaseDetailPage() {
                           A {policyRoleWord(ontology.governance, 'steward')} or {policyRoleWord(ontology.governance, 'owner')} publishes releases once approval conditions are met.
                         </p>
                       )}
+                      {canVeto && <VetoButton version={r.version} onVeto={(reason) => api.vetoRelease(r.id, reason, r.version).then((x) => { state.setData(x); void reload(); })} />}
                       <InlineError error={act.error} />
                     </div>
                   }
@@ -195,6 +210,58 @@ export function ReleaseDetailPage() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Stops the release, for someone the policy gives a veto. Asks for the reason, which everyone sees. */
+function VetoButton({ version, onVeto }: { version: string; onVeto: (reason: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const act = useAction(async () => onVeto(reason.trim()));
+  return (
+    <>
+      <Button variant="ghost" icon={ShieldAlert} className="w-full" onClick={() => setOpen(true)}>
+        Veto this release
+      </Button>
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={`Veto v${version}?`}
+        footer={
+          <>
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="danger" loading={act.pending} disabled={!reason.trim()} onClick={() => void act.run()}>
+              Veto the release
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm">This rejects the release, whatever the votes say. The same changes can’t be drafted again until you lift the veto or something else merges.</p>
+          <Field label="Why?" hint="Everyone who can see the release sees this.">
+            <Textarea value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <InlineError error={act.error} />
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+function VetoNote({ veto, name, children }: { veto: NonNullable<ReleaseDetail['veto']>; name: string; children: ReactNode }) {
+  return (
+    <div className="space-y-3 text-sm" data-testid="release-veto">
+      <p>
+        <strong className="font-medium">{name}</strong> vetoed this release on {formatDate(veto.at)}.
+      </p>
+      <blockquote className="border-l-2 border-line pl-3 whitespace-pre-wrap">{veto.reason}</blockquote>
+      <p className="text-muted">
+        {veto.stands
+          ? 'The same changes can’t be released while the veto stands. Merge a change that settles it, or ask them to lift it.'
+          : `${veto.liftedAt ? `The veto was lifted on ${formatDate(veto.liftedAt)}.` : 'They no longer hold a role with a veto.'} Draft a new release to try again.`}
+      </p>
+      {children}
     </div>
   );
 }

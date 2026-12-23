@@ -53,6 +53,21 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.67.0',
+    date: '2026-12-23',
+    title: 'A veto can stop a release',
+    changes: [
+      {
+        id: 'release-veto',
+        type: 'feat',
+        title: 'Veto a release',
+        detail: 'A role with a veto can now stop a release until it is published, with a reason everyone sees. The policy page always said so, but there was no way to do it. The same changes can’t be drafted again until the veto is lifted or something else merges. A No vote is still only a vote.',
+        roles: ['steward', 'odi'],
+        to: '{o}/releases',
+      },
+    ],
+  },
+  {
     version: '0.66.0',
     date: '2026-12-23',
     title: 'Ready for groups to run on their own',
