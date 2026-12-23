@@ -4,7 +4,7 @@
 export * from './types.js';
 
 // Graph handling
-export { OntologyGraph } from './graph.js';
+export { OntologyGraph, restrictionKey } from './graph.js';
 export { allTerms, datatypeText, findTerm, searchTerms, termDetail, usedBy, type TermDetail, type UsedBy } from './termIndex.js';
 export type { EmptyOntologyOptions } from './graph.js';
 export { serialize, FORMAT_INFO } from './serialize.js';
@@ -14,6 +14,7 @@ export type { ImportedOntology, ImportOntologyOptions } from './importOntology.j
 
 // Changes
 export { applyChangeOps, ChangeOpError, sameAnnotationValue, setMetadata } from './changes.js';
+export { setProfile } from './profile.js';
 export { generatedProvenanceTitles, rewriteLiterals, scrubGeneratedProvenance } from './remediate.js';
 export type { ChangeContext, ApplyResult } from './changes.js';
 export { canonicalTriples, diffOntologies, termDescription } from './diff.js';

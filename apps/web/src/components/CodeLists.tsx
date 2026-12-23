@@ -97,7 +97,7 @@ export function useFormLifetime() {
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    ref.current?.querySelector<HTMLInputElement>('input')?.focus();
+    (ref.current?.querySelector<HTMLElement>('input') ?? ref.current?.querySelector<HTMLElement>('select, textarea'))?.focus();
     return () => { alive.current = false; };
   }, []);
   return { ref, alive };
@@ -121,12 +121,12 @@ function UseFields({ use, scheme, onChange, properties, propertyLabel, placehold
   // What the choice would replace or combine with, so nobody drops another list without knowing.
   const lists = new Set((v.conceptSchemes ?? []).map((s) => s.iri));
   const everywhere = v.objectProperties.find((p) => p.iri === use.property)?.codeList;
-  const here = v.classes.find((k) => k.iri === use.onClass)?.restrictions.find((r) => r.kind === 'only' && r.property === use.property && r.filler && lists.has(r.filler))?.filler;
+  const here = v.classes.find((k) => k.iri === use.onClass)?.restrictions.find((r) => r.kind === 'only' && !r.strength && r.property === use.property && r.filler && lists.has(r.filler))?.filler;
   // Classes above it that have a list of their own for this property: their rules hold for it too.
   const above = new Set(use.onClass ? [use.onClass] : []);
   for (const c of above) for (const s of v.classes.find((k) => k.iri === c)?.superClasses ?? []) above.add(s);
-  const inherited = v.classes.filter((k) => k.iri !== use.onClass && above.has(k.iri)).flatMap((k) => k.restrictions).find((r) => r.kind === 'only' && r.property === use.property && r.filler && r.filler !== scheme && lists.has(r.filler))?.filler;
-  const typed = v.classes.filter((k) => above.has(k.iri)).flatMap((k) => k.restrictions).find((r) => r.kind === 'only' && r.property === use.property && r.filler && !lists.has(r.filler) && r.filler !== 'http://www.w3.org/2002/07/owl#Thing')?.filler;
+  const inherited = v.classes.filter((k) => k.iri !== use.onClass && above.has(k.iri)).flatMap((k) => k.restrictions).find((r) => r.kind === 'only' && !r.strength && r.property === use.property && r.filler && r.filler !== scheme && lists.has(r.filler))?.filler;
+  const typed = v.classes.filter((k) => above.has(k.iri)).flatMap((k) => k.restrictions).find((r) => r.kind === 'only' && !r.strength && r.property === use.property && r.filler && !lists.has(r.filler) && r.filler !== 'http://www.w3.org/2002/07/owl#Thing')?.filler;
   const effect = !use.property ? '' : use.onClass
     ? here && here === scheme ? 'It already uses this list there.' : here ? `This replaces “${label(here)}” there.` : everywhere ? `This property already uses “${label(everywhere)}” everywhere, so only codes in both lists would be allowed.` : inherited ? `A broader class already uses “${label(inherited)}” for it, so only codes in both lists would be allowed.` : ''
     : everywhere ? `This replaces “${label(everywhere)}”.` : '';
@@ -202,7 +202,7 @@ export function CodeListContents({ scheme, onSelect, onProposed, refreshKey }: {
   const others = useOpenRequestsFor(id, scheme.iri, refreshKey);
   const codes = (view.data!.concepts ?? []).filter((c) => c.inScheme.includes(scheme.iri)).sort((a, b) => (a.notation ?? '').localeCompare(b.notation ?? '') || label(a.iri).localeCompare(label(b.iri)));
   const properties = view.data!.objectProperties.filter((p) => p.codeList === scheme.iri);
-  const onClasses = view.data!.classes.flatMap((k) => k.restrictions.filter((r) => r.kind === 'only' && r.filler === scheme.iri).map((r) => ({ property: r.property, onClass: k.iri })));
+  const onClasses = view.data!.classes.flatMap((k) => k.restrictions.filter((r) => r.kind === 'only' && !r.strength && r.filler === scheme.iri).map((r) => ({ property: r.property, onClass: k.iri })));
   const available = view.data!.objectProperties.filter((p) => p.codeList !== scheme.iri);
   const uses: Use[] = [...properties.map((p) => ({ property: p.iri, onClass: '' })), ...onClasses];
   const link = (iri: string) => <button type="button" className="text-left text-accent hover:underline" onClick={() => onSelect(iri)}>{label(iri)}</button>;

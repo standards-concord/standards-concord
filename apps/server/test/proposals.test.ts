@@ -12,3 +12,15 @@ it('changing what a datatype allows keeps its base when the proposal doesn’t n
   expect(update({})).toEqual([expect.objectContaining({ op: 'setDatatype', iri: 'https://example.org/r#Rating', base: `${X}integer` })]);
   expect(update({ base: 'xsd:string' })).toEqual([expect.objectContaining({ base: `${X}string` })]);
 });
+
+it('a proposal can give a class rules about rdfs:label, and reusing rdfs:label adds nothing', () => {
+  const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
+  const graph = OntologyGraph.empty({ iri: 'https://example.org/r', namespace: 'https://example.org/r#', prefix: 'r', title: 'Rooms', description: 'Rooms.' });
+  const { ops, warnings } = proposalToOps(graph, [
+    { action: 'reuse', kind: 'datatypeProperty', existing: 'rdfs:label' },
+    { action: 'add', kind: 'class', localName: 'Room', label: 'room', definition: 'Part of a building.', restrictions: [{ property: 'rdfs:label', kind: 'exactly', cardinality: 1 }, { property: 'rdfs:label', kind: 'only', filler: 'xsd:string' }] },
+  ] as unknown as ProposedTerm[]);
+  expect(warnings).toEqual([expect.stringContaining('needs no reuse')]);
+  expect(ops.map((o) => o.op)).toEqual(['addClass']);
+  expect(applyChangeOps(graph, ops).graph.view().classes[0].restrictions).toEqual(expect.arrayContaining([expect.objectContaining({ property: `${RDFS}label`, kind: 'exactly', cardinality: 1 })]));
+});

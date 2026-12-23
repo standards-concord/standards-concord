@@ -27,9 +27,9 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
   const restriction = (cls: string, r: Restriction, verb: 'create' | 'delete'): string => {
     const filler = r.filler ? c(r.filler) : r.literal !== undefined ? JSON.stringify(r.literal) : '?';
     // KGCL edges between classes denote existential restrictions (X SubClassOf p some Y).
-    if (r.kind === 'some') return `${verb} edge ${cls} ${c(r.property)} ${filler}`;
+    if (r.kind === 'some' && !r.strength) return `${verb} edge ${cls} ${c(r.property)} ${filler}`;
     const card = r.cardinality !== undefined ? ` ${r.cardinality}` : '';
-    return `# ${verb === 'create' ? 'add' : 'remove'} axiom (no KGCL form): ${cls} SubClassOf ${c(r.property)} ${r.kind}${card} ${filler}`;
+    return `# ${verb === 'create' ? 'add' : 'remove'} axiom (no KGCL form): ${cls} SubClassOf ${c(r.property)} ${r.kind}${card} ${filler}${r.strength ? ` (advice: ${r.strength})` : ''}`;
   };
   const out: string[] = [];
   for (const op of ops) {
@@ -127,6 +127,7 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
         break;
       }
       case 'setMetadata': out.push(`# set ontology metadata: ${Object.keys(op.set).join(', ')}`); break;
+      case 'setProfile': out.push(op.profile ? '# mark the ontology as a profile' : '# stop the ontology being a profile'); break;
       case 'addImport': out.push(`# add import <${op.iri}>`); break;
     }
   }

@@ -15,3 +15,9 @@ export function termNamespace(metadata: { iri: string; preferredNamespace?: stri
   for (const sep of ['#', '/']) if (Object.values(prefixes).includes(iri + sep)) return iri + sep;
   return iri + '#';
 }
+
+/**
+ * The two built-in properties a class rule may be about ("exactly one rdfs:label, a string"), although OWL only lets
+ * them annotate. They are never declared, so every term's own label stays an annotation.
+ */
+export const TEXT_ANNOTATIONS: ReadonlySet<string> = new Set(['label', 'comment'].map((n) => `http://www.w3.org/2000/01/rdf-schema#${n}`));

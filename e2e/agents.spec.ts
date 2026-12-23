@@ -35,7 +35,7 @@ test('a personal token lets an agent use every tool, and revoking it cuts the ag
   const client = await connect();
   try {
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['list_ontologies', 'create_ontology', 'get_ontology', 'search_terms', 'get_term', 'sparql_query', 'report_gap', 'propose_change', 'get_change_request']));
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['list_ontologies', 'create_ontology', 'release_ontology', 'get_ontology', 'search_terms', 'get_term', 'sparql_query', 'report_gap', 'propose_change', 'get_change_request']));
 
     const list = parse(await client.callTool({ name: 'list_ontologies', arguments: {} }));
     expect(JSON.stringify(list)).toContain('volunteering');
@@ -85,6 +85,24 @@ test('a personal token lets an agent use every tool, and revoking it cuts the ag
     const twice = await client.callTool({ name: 'create_ontology', arguments: { title: 'Again', description: 'Again.', prefix: 'again', namespace: ns } });
     expect((twice as Text).isError).toBe(true);
     expect((twice as Text).content[0].text).toContain('already uses');
+
+    // Its person owns it, so the agent can release it: first asking which version, then publishing that one only.
+    const release = async (args: object) => (await client.callTool({ name: 'release_ontology', arguments: { ontology: made.slug, ...args } })) as Text;
+    const next = JSON.parse((await release({})).content[0].text);
+    expect(next.status).toBe('not released');
+    expect((await release({ version: '9.0.0' })).content[0].text).toContain('Nothing was released');
+    const released = JSON.parse((await release({ version: next.version })).content[0].text);
+    expect(released).toMatchObject({ status: 'published', version: next.version });
+    await page.goto(`${new URL(released.url).pathname}`);
+    await settle(page);
+    await expect(page.getByRole('main').getByText(`v${next.version}`).first()).toBeVisible();
+    expect((await release({})).content[0].text).toContain('nothing to release');
+    // On an ontology where the person is only an editor, it can't.
+    const theirs = async (args: object) => (await client.callTool({ name: 'release_ontology', arguments: { ontology: 'volunteering', ...args } })) as Text;
+    const plan = JSON.parse((await theirs({})).content[0].text);
+    const refused = await theirs({ version: plan.version });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/steward|owner/i);
 
     // The token now shows when it was last used.
     await page.goto('/connect#tokens');
