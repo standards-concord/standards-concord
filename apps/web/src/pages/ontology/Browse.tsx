@@ -23,6 +23,9 @@ import { DiagramProposals, type ProposalRenderState } from '../../components/ont
 import { datatypeText } from '@concord/core/terms';
 import { formCovers } from '../../lib/datatypes';
 import { DatatypeForm, DefineTermPanel } from '../../components/DefineTerms';
+import { RemoveRuleForm, RuleForm } from '../../components/ClassRules';
+import type { Restriction } from '@concord/core/types';
+import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 
 function TermLink({ iri, label, onSelect }: { iri: string; label: Labeler; onSelect: (iri: string) => void }) {
   // Datatypes (xsd:boolean and friends) aren't terms of this ontology, so there's nothing to open.
@@ -96,6 +99,7 @@ function TermDetailPanel({
   const [bugOpen, setBugOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [limiting, setLimiting] = useState(false);
+  const [ruling, setRuling] = useState<'add' | Restriction>();
   const { session } = useSession();
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
   const editId = useId();
@@ -103,6 +107,7 @@ function TermDetailPanel({
   useEffect(() => {
     setEditing(false);
     setLimiting(false);
+    setRuling(undefined);
     setProposed(undefined);
   }, [id, iri]);
   useEffect(() => {
@@ -150,6 +155,10 @@ function TermDetailPanel({
         <DatatypeForm key={`${id}|${t.iri}`} term={t} onCancel={() => setLimiting(false)} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
       </Card>
     );
+  if (ruling && current && t.kind === 'class') {
+    const form = { cls: t, onCancel: () => setRuling(undefined), onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
+    return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : <RemoveRuleForm rule={ruling} {...form} />}</Card>;
+  }
   const isClass = t.kind === 'class' && model.classes.has(t.iri);
   const isProp = t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'annotationProperty';
   const slotCount = isClass ? model.allSlots(t.iri).reduce((n, g) => n + g.slots.length, 0) : 0;
@@ -260,6 +269,7 @@ function TermDetailPanel({
       {isClass && (
         <Section title="Properties" count={slotCount} defaultOpen>
           <PropertyTable iri={t.iri} model={model} label={label} onSelect={onSelect} compact={compact} />
+          {session?.user && <Button size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling('add')}>Add a rule</Button>}
         </Section>
       )}
 
@@ -271,9 +281,18 @@ function TermDetailPanel({
                 <ul className="space-y-1 font-mono text-[0.8rem]">
                   {t.restrictions.map((r, i) => (
                     <li key={i}>
-                      <button className="text-left hover:text-accent" onClick={() => onSelect(r.property)}>
-                        {restrictionText(r, label)}
-                      </button>
+                      {TEXT_ANNOTATIONS.has(r.property) ? (
+                        restrictionText(r, label)
+                      ) : (
+                        <button className="text-left hover:text-accent" onClick={() => onSelect(r.property)}>
+                          {restrictionText(r, label)}
+                        </button>
+                      )}
+                      {session?.user && !r.fillerExpression && (
+                        <button type="button" className="ml-2 align-middle text-muted hover:text-danger" aria-label={`Remove the rule ${restrictionText(r, label)}`} onClick={() => setRuling(r)}>
+                          <X className="inline size-3.5" aria-hidden />
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>

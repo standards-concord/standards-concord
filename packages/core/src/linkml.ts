@@ -16,7 +16,8 @@
  */
 import YAML from 'yaml';
 import type { Term } from 'n3';
-import type { ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, PropertyView } from './types.js';
+import type { ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, PropertyView, Restriction } from './types.js';
+import { TEXT_ANNOTATIONS } from './termRules.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
 import { DATATYPE_FACETS, OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
@@ -110,6 +111,9 @@ export function toLinkML(graph: OntologyGraph): string {
   // Properties and classes of other vocabularies come in where a restriction uses them, or the restriction would be lost.
   const restricted = new Set([...v.classes].flatMap((k) => k.restrictions.map((r) => r.property)));
   props.push(...[...v.objectProperties, ...v.datatypeProperties].filter((p) => !isLocal(p.iri) && restricted.has(p.iri)));
+  // rdfs:label and rdfs:comment are never declared, but a rule about them needs a slot.
+  const declared = new Set(props.map((p) => p.iri));
+  for (const iri of TEXT_ANNOTATIONS) if (restricted.has(iri) && !declared.has(iri)) props.push({ iri, kind: 'datatypeProperty', domain: [], range: [NS.xsd + 'string'], superProperties: [], characteristics: [] });
   const propByIri = new Map(props.map((p) => [p.iri, p]));
   const domainOf = (p: PropertyView): string[] => {
     const out = [...p.domain];
@@ -354,7 +358,20 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
       if (!slotUsers.has(sn)) slotUsers.set(sn, new Set());
       slotUsers.get(sn)!.add(iri);
     }
-    for (const [sn, u] of Object.entries((c.slot_usage ?? {}) as Record<string, Obj>)) {
+    const usages = (c.slot_usage ?? {}) as Record<string, Obj>;
+    for (const sn of new Set([...((c.slots as string[] | undefined) ?? []), ...Object.keys(usages)])) {
+      const property = slotIri(sn);
+      if (!TEXT_ANNOTATIONS.has(property)) continue;
+      // Built-in annotations are never declared, so what the slot says becomes the class's own rules.
+      const u: Obj = { ...slots[sn], ...usages[sn] };
+      const rule = (r: Omit<Restriction, 'property'>) => add(iri, P.subClassOf, writeRestriction(g, { property, ...r }));
+      if (u.range && !isClassRange(String(u.range))) rule({ kind: 'only', filler: xsdOf(String(u.range)) });
+      if (u.required && u.multivalued === false) rule({ kind: 'exactly', cardinality: 1 });
+      else if (u.required) rule({ kind: 'min', cardinality: 1 });
+      else if (u.multivalued === false) rule({ kind: 'max', cardinality: 1 });
+    }
+    for (const [sn, u] of Object.entries(usages)) {
+      if (TEXT_ANNOTATIONS.has(slotIri(sn))) continue;
       const slot = slots[sn] ?? {};
       const rangeName = (u.range ?? slot.range) as string | undefined;
       const filler = isClassRange(rangeName) ? classIri(rangeName!) : xsdOf(rangeName);
@@ -369,6 +386,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   }
   for (const [sn, sl] of Object.entries(slots)) {
     const iri = slotIri(sn);
+    if (TEXT_ANNOTATIONS.has(iri)) continue;
     const ranges = sl.any_of ? (sl.any_of as Obj[]).map((a) => a.range as string) : [sl.range as string | undefined];
     const isObj = ranges.some(isClassRange);
     add(iri, RDF_TYPE, nn(isObj ? T.ObjectProperty : T.DatatypeProperty));

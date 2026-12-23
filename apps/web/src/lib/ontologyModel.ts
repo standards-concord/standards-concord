@@ -1,5 +1,6 @@
 import type { OntologyView } from '@concord/shared';
 import type { ClassView, PropertyView, Restriction } from '@concord/core/types';
+import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { datatypeName } from './format';
 
 /**
@@ -147,6 +148,10 @@ const minOf = (a: Max, b: Max): Max => (a === '*' ? b : b === '*' ? a : Math.min
 export function buildModel(view: OntologyView): OntologyModel {
   const classes = new Map(view.classes.map((c) => [c.iri, c]));
   const properties = new Map<string, PropertyView>([...view.objectProperties, ...view.datatypeProperties].map((p) => [p.iri, p]));
+  // rdfs:label and rdfs:comment are never declared, but a class can have rules about them.
+  for (const c of view.classes) for (const { property: iri } of c.restrictions) {
+    if (TEXT_ANNOTATIONS.has(iri) && !properties.has(iri)) properties.set(iri, { iri, kind: 'datatypeProperty', domain: [], range: [], superProperties: [], characteristics: [] });
+  }
   const parents = new Map<string, string[]>();
   const children = new Map<string, string[]>();
   // Appends in place: building lists by spreading would make large hubs quadratic.

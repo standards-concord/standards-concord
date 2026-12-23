@@ -1,5 +1,6 @@
 import { datatypeText, expandIRI, localName as localNameOf, NS, type OntologyGraph } from '@concord/core';
 import type { ChangeOp, Restriction } from '@concord/core/types';
+import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import type { ProposedTerm } from '../llm/schemas.js';
 
 /** "volunteering opportunity" -> "VolunteeringOpportunity" / "volunteeringOpportunity" */
@@ -84,6 +85,10 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
   for (const t of terms) {
     if (t.action !== 'reuse') continue;
     const iri = r(t.existing ?? '', t.kind);
+    if (TEXT_ANNOTATIONS.has(iri)) {
+      resolver.warnings.push(`<${iri}> needs no reuse: name it in a class's restrictions directly.`);
+      continue;
+    }
     if (t.kind === 'individual' || t.kind === 'datatype') {
       resolver.warnings.push(`<${iri}> was not reused: only classes and properties of other vocabularies can be.`);
       continue;

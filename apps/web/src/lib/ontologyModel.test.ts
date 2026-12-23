@@ -35,6 +35,14 @@ const animals = [cls('Animal'), cls('Cat', { sup: ['Animal'] }), cls('Dog', { su
 const hasPet = prop('hasPet', { range: [I('Animal')] });
 
 describe('ontology model: cardinality semantics', () => {
+  it('shows rules about rdfs:label, which no ontology declares', () => {
+    const label = 'http://www.w3.org/2000/01/rdf-schema#label';
+    const room = cls('Room', { r: [{ property: label, kind: 'exactly', cardinality: 1 }, { property: label, kind: 'only', filler: 'http://www.w3.org/2001/XMLSchema#string' }] });
+    const m = model([room, cls('Hall', { sup: ['Room'] })], []);
+    for (const c of ['Room', 'Hall']) expect(m.allSlots(I(c)).flatMap((g) => g.slots).map((s) => [s.property.iri, s.min, s.max, s.range])).toEqual([[label, 1, 1, ['http://www.w3.org/2001/XMLSchema#string']]]);
+    expect(m.unsummarised(I('Room'))).toEqual([]);
+  });
+
   it('does not turn "max 1 Cat" plus "some Dog" into "exactly 1 Dog"', () => {
     const m = model([...animals, cls('Owner', { r: [r('hasPet', 'max', 'Cat', 1), r('hasPet', 'some', 'Dog')] })], [hasPet]);
     const s = slot(m, 'Owner', 'hasPet')!;

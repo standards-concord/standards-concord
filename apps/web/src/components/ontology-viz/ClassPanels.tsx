@@ -1,6 +1,7 @@
 import { Fragment, useMemo } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { OntologyView } from '@concord/shared';
+import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import type { Labeler } from '../../lib/ontology';
 import { cardWords, isDatatype, qualifiedText, type OntologyModel, type Slot } from '../../lib/ontologyModel';
 import { Badge } from '../ui';
@@ -14,7 +15,7 @@ type Go = (iri: string) => void;
 function Term({ iri, label, onSelect, model }: { iri: string; label: Labeler; onSelect: Go; model: OntologyModel }) {
   // A datatype reads as its plain name ("Boolean"); the exact type is in the tooltip.
   if (isDatatype(iri)) return <span title={compactIri(iri)}>{label(iri)}</span>;
-  const known = model.classes.has(iri) || model.properties.has(iri);
+  const known = !TEXT_ANNOTATIONS.has(iri) && (model.classes.has(iri) || model.properties.has(iri));
   if (!known) return <span title={iri}>{label(iri)}</span>;
   return (
     <button type="button" className="text-left text-accent hover:underline" onClick={() => onSelect(iri)}>

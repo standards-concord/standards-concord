@@ -10,9 +10,10 @@ import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
+import { TEXT_ANNOTATIONS } from './termRules.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
-  blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeBlankSubtree, subjects, typedLit, writeList,
+  blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
   RDF_FIRST, RDF_REST, hasType } from './rdf.js';
 import {
   CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
@@ -264,6 +265,16 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (t?.kind === 'concept') todo.push(...t.broader);
     }
   };
+  const newRestriction = (given: Restriction): Restriction => {
+    const r = normaliseRestriction(g, given, ex, requireKnown);
+    const text = TEXT_ANNOTATIONS.has(r.property);
+    if (!text && isBuiltinTerm(r.property) && !g.kindsOf(r.property).has('objectProperty') && !g.kindsOf(r.property).has('datatypeProperty')) {
+      fail(`<${r.property}> is part of OWL, RDF or XML Schema, so a class can't have a rule about it (only about rdfs:label and rdfs:comment)`);
+    }
+    if (text && (r.filler ? r.kind === 'value' || !isDatatype(g, r.filler) : r.kind === 'value' && r.literal === undefined)) fail(`<${r.property}> holds text, so its values need a datatype`);
+    listOnly(r);
+    return r;
+  };
   const listOnly = (r: Restriction) => {
     if (r.filler && r.kind !== 'only' && r.kind !== 'value' && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
   };
@@ -415,8 +426,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const supers = (op.subClassOf ?? []).map(ex).map(notRecorded).map(requireClass);
       const eqs = (op.equivalentTo ?? []).map(ex).map(notRecorded).map(requireClass);
       const disj = (op.disjointWith ?? []).map(ex).map(notRecorded).map(requireClass);
-      const restrictions = (op.restrictions ?? []).map((r) => normaliseRestriction(g, r, ex, requireKnown));
-      restrictions.forEach(listOnly);
+      const restrictions = (op.restrictions ?? []).map(newRestriction);
       const iri = newTerm(op.localName, 'class', T.Class, op);
       for (const sc of supers) add(iri, P.subClassOf, nn(sc));
       for (const e of eqs) add(iri, P.equivalentClass, nn(e));
@@ -473,7 +483,8 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       // Real parsers decide: one malformed address would make every published file unreadable to them.
       if (!looksLikeIRI(iri) || !isSafeNamespace(iri)) fail(`<${iri.slice(0, 200)}> is not an absolute http(s) or urn IRI`);
       if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new term instead`);
-      if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => iri.startsWith(n))) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
+      if (TEXT_ANNOTATIONS.has(iri)) fail(`<${iri}> is built into RDF Schema and needs no declaration; give a class a rule about it directly`);
+      if (isBuiltinTerm(iri)) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
       const kinds = g.kindsOf(iri);
       if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind !== 'class' && !iri.startsWith(NS.skos)) {
         // Declared because the ontology's own header or terms use it (dcterms:title): fine for data too, if the values so far fit.
@@ -558,8 +569,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     case 'addRestriction': {
       const iri = requireTerm(ex(op.classIri));
       if (!g.isClassIri(iri)) fail(`<${iri}> is not a class`);
-      const r = normaliseRestriction(g, op.restriction, ex, requireKnown);
-      listOnly(r);
+      const r = newRestriction(op.restriction);
       if (findRestriction(g, iri, r)) fail('the class already has this restriction');
       add(iri, P.subClassOf, writeRestriction(g, r));
       touched.add(iri);
@@ -703,6 +713,8 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
 function inImports(g: OntologyGraph, iri: string): boolean {
   return g.metadata().imports.some((imp) => iri.startsWith(imp));
 }
+
+const isBuiltinTerm = (iri: string) => [NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => iri.startsWith(n));
 
 export function isDatatype(g: OntologyGraph, iri: string): boolean {
   return isBuiltinDatatype(iri) || objects(g.store, iri, RDF_TYPE).some((t) => t.value === T.Datatype);
@@ -918,26 +930,14 @@ export function removeTerm(g: OntologyGraph, iri: string): { axioms: number } {
   const refs = [...s.getQuads(null, null, nn(iri), null), ...s.getQuads(null, nn(iri), null, null)];
   for (const q of refs) {
     if (!s.has(q)) continue;
-    let node = q.subject as Term;
+    const node = q.subject as Term;
     if (node.termType === 'NamedNode') {
       s.removeQuad(q);
       removeBlankSubtree(s, q.object as Term);
       axioms++;
       continue;
     }
-    // Climb to the root of the blank-node structure and remove it entirely.
-    const seen = new Set<string>();
-    for (;;) {
-      seen.add(node.value);
-      const parent = s.getQuads(null, null, node, null)[0];
-      if (!parent || seen.has(parent.subject.value)) break;
-      if (parent.subject.termType === 'NamedNode') {
-        s.removeQuad(parent);
-        break;
-      }
-      node = parent.subject as Term;
-    }
-    removeBlankSubtree(s, node);
+    removeAxiom(s, node);
     axioms++;
   }
   return { axioms };

@@ -345,9 +345,10 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
     return fallback(`the sparq reasoner could not load: ${(e as Error).message}`);
   }
   const names = (iris: string[]) => iris.map((d) => compactIRI(d, graph.prefixes)).join(', ');
-  const caveatOf = ({ replaced, leftOut, bigNumbers }: ReasonerCopy) => [
+  const caveatOf = ({ replaced, leftOut, annotationRules, bigNumbers }: ReasonerCopy) => [
     replaced.length ? `Datatypes outside the OWL 2 datatype map were treated as rdfs:Literal: ${names(replaced)}.` : undefined,
     leftOut.length ? `Left out of the reasoning, as only rdf:Property says what they are (OWL needs an object or data property): ${names(leftOut)}.` : undefined,
+    annotationRules.length ? `Class rules about ${names(annotationRules)} were left out of the logic check, as OWL's logic treats these only as notes. The SHACL shapes still check them.` : undefined,
     bigNumbers.length ? `Class rules with large numbers about ${names(bigNumbers)} were left out of the logic check or made weaker for it, so it can miss a contradiction with them. The SHACL shapes still check them in full.` : undefined,
   ].filter(Boolean).join('\n') || undefined;
   let r: SparqOwlDlResult;
@@ -575,7 +576,7 @@ export function directInferred(graph: OntologyGraph, entailed: [string, string][
 
 const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
 
-interface ReasonerCopy { store: Store; replaced: string[]; leftOut: string[]; bigNumbers: string[] }
+interface ReasonerCopy { store: Store; replaced: string[]; leftOut: string[]; annotationRules: string[]; bigNumbers: string[] }
 
 /**
  * Copy of the graph in which datatypes outside the OWL 2 datatype map (e.g. xsd:date)
@@ -585,7 +586,7 @@ interface ReasonerCopy { store: Store; replaced: string[]; leftOut: string[]; bi
  * else in Concord; without owl:Class the reasoner refuses the whole graph.
  * Annotation values are rewritten too (they never affect reasoning), but are not
  * reported, so that a dated ontology header doesn't add a caveat.
- * Numbers above `maxNumber` are left out or made weaker, never stronger.
+ * Rules about annotation properties, and numbers above `maxNumber`, are left out or made weaker, never stronger.
  */
 function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
   const store = cloneStore(graph.store);
@@ -628,7 +629,16 @@ function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
     else if (!is(NS.owl + 'FunctionalProperty')) plain.push(s);
   }
   for (const s of plain) store.addQuad(s as any, nn(RDF_TYPE), nn(T.AnnotationProperty));
+  // OWL DL has no rules about annotation properties, and sparq refuses the whole ontology for one.
+  const leftOut = new Set(plain.map((s) => s.value));
+  const annotationRules = new Set<string>();
   const bigNumbers = new Set<string>();
+  for (const q of store.getQuads(null, NS.owl + 'onProperty', null, null)) {
+    const p = q.object.value;
+    if (logicalProps.has(p) || !(BUILTIN_ANNOTATIONS.has(p) || annotationProps.has(p) || leftOut.has(p))) continue;
+    if (!leftOut.has(p)) annotationRules.add(p);
+    if (store.has(q) && q.subject.termType === 'BlankNode') removeAxiom(store, q.subject as Term);
+  }
   for (const p of NUMBERS) for (const q of store.getQuads(null, p, null, null)) {
     if (!store.has(q) || q.subject.termType !== 'BlankNode' || !(Number(q.object.value) > maxNumber)) continue;
     const on = objects(store, q.subject as Term, NS.owl + 'onProperty')[0];
@@ -641,8 +651,10 @@ function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
       store.addQuad(q.subject as any, nn(least), typedLit(String(Math.min(maxNumber + 1, MAX_NUMBER)), NS.xsd + 'nonNegativeInteger'));
     } else removeAxiom(store, q.subject as Term);
   }
-  return { store, replaced: [...replaced].sort(), leftOut: plain.map((s) => s.value).sort(), bigNumbers: [...bigNumbers].sort() };
+  return { store, replaced: [...replaced].sort(), leftOut: [...leftOut].sort(), annotationRules: [...annotationRules].sort(), bigNumbers: [...bigNumbers].sort() };
 }
 
 /** The properties that hold the number of a "how many" rule. */
 const NUMBERS = ['minCardinality', 'maxCardinality', 'cardinality', 'minQualifiedCardinality', 'maxQualifiedCardinality', 'qualifiedCardinality'].map((n) => NS.owl + n);
+/** Annotation properties OWL 2 itself declares. */
+const BUILTIN_ANNOTATIONS = new Set(['label', 'comment', 'seeAlso', 'isDefinedBy'].map((n) => NS.rdfs + n));

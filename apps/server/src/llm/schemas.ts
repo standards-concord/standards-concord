@@ -63,7 +63,7 @@ export const InterviewTurnSchema = z.object({
 export type InterviewTurn = z.infer<typeof InterviewTurnSchema>;
 
 export const RestrictionSchema = z.object({
-  property: str.describe('CURIE of an existing property, or localName of a property added in this proposal'),
+  property: str.describe('CURIE of an existing property, or localName of a property added in this proposal. rdfs:label and rdfs:comment need no declaration, and take a datatype as filler'),
   kind: z.enum(['some', 'only', 'min', 'max', 'exactly', 'value']),
   filler: opt(str).describe('CURIE/localName of a class, or an xsd datatype CURIE such as xsd:string'),
   cardinality: opt(z.number()),
