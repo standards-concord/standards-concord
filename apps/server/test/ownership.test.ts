@@ -6,7 +6,8 @@ import { accountForIdentity } from '../src/auth.js';
 import { clock, DAY_MS } from '../src/clock.js';
 import { get, openDb, put } from '../src/db.js';
 import { template } from '../src/services/governance.js';
-import { createProject, getProject, members, removeMember, rolesFor, setRoles, updateProject } from '../src/services/ontologies.js';
+import { addReview, createChangeRequest, getCR, tick } from '../src/services/changeRequests.js';
+import { createProject, ensureContributor, getProject, members, removeMember, rolesFor, setRoles, updateProject } from '../src/services/ontologies.js';
 import { advanceOwnershipTransfer, changeMemberRoles, leaveOrRemove, ownershipTick, transferOwnership, transferVoteRule, transferVoteResult } from '../src/services/ownership.js';
 import { defaultStartupTasks } from '../src/startup.js';
 import { createUser, listActivity } from '../src/services/users.js';
@@ -324,6 +325,39 @@ describe('simulated members leave when a real person comes to own the group', ()
     expect(await simulated(g.id)).toEqual([]);
   });
 
+  // In data from before the two were kept in step, a person can be named in ownerIds while a persona holds the role.
+  it('but not the only owner a group has, whoever ownerIds names', async () => {
+    const g = await withPersonas();
+    const real = await createUser({ name: 'Once An Owner', provider: 'github', subject: `once-${g.id}` });
+    await removeMember(g.id, g.owner.user.id);
+    await setRoles(g.id, real.id, ['member']);
+    await put('ontologies', { ...(await getProject(g.id)), ownerIds: [real.id] });
+    await (await defaultStartupTasks()).find((t) => t.name === 'simulated-members')!.run();
+    expect(await ownersOf(g.id)).toEqual([`sim-Owner-${g.id}`]);
+  });
+
+  it('and nor can they come back by taking part, though anyone else can', async () => {
+    const g = await withPersonas();
+    await accountForIdentity({ provider: 'github', subject: `closed-${g.id}`, name: 'Now Real' }, g.owner.user);
+    const persona = (await get<User>('users', `sim-Editor-${g.id}`))!;
+    await expect(ensureContributor(await getProject(g.id), persona)).rejects.toMatchObject({ status: 403 });
+    const passer = await person('Passer-by');
+    await ensureContributor(await getProject(g.id), passer.user);
+    expect(await rolesFor(g.id, passer.user.id)).toEqual(['contributor']);
+  });
+
+  // An objection or a request for changes outlasts its author's membership, and only they can lift it.
+  it('and what they said on open changes no longer holds them up', async () => {
+    const g = await withPersonas();
+    const persona = (await get<User>('users', `sim-Editor-${g.id}`))!;
+    const cr = await createChangeRequest(await getProject(g.id), g.owner.user, { title: 'Add Rota', description: '', kind: 'feature', origin: { type: 'direct' }, ops: [{ op: 'addClass', localName: 'Rota', label: 'Rota', definition: 'A list of who is on duty when.' }], submit: true });
+    await addReview(await getCR(cr.id), persona, 'request-changes', 'Not like this.', cr.round ?? 1);
+    expect((await getCR(cr.id)).status).toBe('needs-work');
+    await accountForIdentity({ provider: 'github', subject: `freed-${g.id}`, name: 'Now Real' }, g.owner.user);
+    await tick(g.id);
+    expect((await getCR(cr.id)).status).toBe('review');
+  });
+
   it('in groups handed over before this, when the server starts', async () => {
     const g = await withPersonas();
     await put('users', { ...(await get<User>('users', g.owner.user.id))!, providers: [{ provider: 'github', subject: `before-${g.id}` }] });
@@ -338,4 +372,11 @@ it('deleting an ontology’s row does not break the tick', async () => {
   await put('kv', { id: 'ownership-transfer:ont_missing', transferId: 'x', ontologyId: 'ont_missing', from: u.id, to: u.id, needs: 'member-vote', at: clock.iso(), closesAt: clock.iso(), votes: [], status: 'open' } as never, 'ownership-transfers');
   await expect(ownershipTick()).resolves.toBe(0);
   expect(await get('kv', 'ownership-transfer:ont_missing')).toBeTruthy();
+});
+
+// While the demo is being reset nothing has its address, and a group's ontology that took it stopped it being seeded.
+it('keeps the demo’s address for the demo', async () => {
+  const { user } = await person('Volunteer Lead');
+  const p = await createProject({ title: 'Volunteering', description: 'Ours.', prefix: 'mine', domain: 'tests' }, user);
+  expect(p.slug).not.toBe('volunteering');
 });

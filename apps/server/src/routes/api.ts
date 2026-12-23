@@ -64,6 +64,7 @@ import {
   summary,
   updateProject,
   workingValidation,
+  ensureContributor,
 } from '../services/ontologies.js';
 import { ontologyStore } from '../services/ontologyStore.js';
 import { admitQueryChat, boundedQueryChatRequest, queryChat } from '../services/queryChat.js';
@@ -859,7 +860,7 @@ export function apiRouter(): Router {
     const user = requireUser(req);
     const b = req.body ?? {};
     const kind: ChangeRequestKind = ['feature', 'bug', 'gap', 'editorial', 'deprecation'].includes(b.kind) ? b.kind : 'feature';
-    if (!(await rolesFor(p.id, user.id)).length) await setRoles(p.id, user.id, ['contributor']);
+    await ensureContributor(p, user);
     // Check cited use cases before creating anything: the same rule linking applies, so a draft,
     // archived or withdrawn use case is refused here rather than after the change request exists.
     const useCaseIds: string[] = Array.isArray(b.useCaseIds) ? b.useCaseIds.map(String) : [];
@@ -890,7 +891,7 @@ export function apiRouter(): Router {
   r.post('/ontologies/:id/bug-reports', async (req, res) => {
     const p = await project(req);
     const user = requireUser(req);
-    if (!(await rolesFor(p.id, user.id)).length) await setRoles(p.id, user.id, ['contributor']);
+    await ensureContributor(p, user);
     const title = str(req.body?.title, 'title', 300);
     const description = optStr(req.body?.description) ?? '';
     const termIri = optStr(req.body?.termIri);

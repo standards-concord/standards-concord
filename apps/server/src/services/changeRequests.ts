@@ -648,7 +648,7 @@ export const sayIsCurrent = (cr: ChangeRequest, x: Review | Vote) => ('decision'
  * votesOnEdits). Autopilot doesn't speak for them.
  */
 export async function peopleWhoSpoke(cr: ChangeRequest): Promise<Set<string>> {
-  const own = <T extends Review | Vote>(xs: T[]) => xs.filter((x) => !x.autopilot);
+  const own = <T extends Review | Vote>(xs: T[]) => xs.filter((x) => !x.autopilot && !x.withdrawnAt);
   const reviews = reviewsInRound(own(await reviewsFor(cr.id)), roundOf(cr), (r) => reviewRound(cr, r)).counted;
   const votes = votesOnEdits(own(await votesFor(cr.id)), editsVersionOf(cr), (v) => voteVersion(cr, v)).counted;
   return new Set([...reviews, ...votes].map((x) => x.userId));
@@ -663,7 +663,8 @@ export async function peopleWhoSpoke(cr: ChangeRequest): Promise<Set<string>> {
  * one never comes back into force.
  */
 async function effectiveSay<T extends Review | Vote>(cr: ChangeRequest, items: T[], counted: (own: T[]) => T[], revision: () => Promise<string>, spoke: Set<string>): Promise<T[]> {
-  const out = counted(items.filter((x) => !x.autopilot));
+  // A person's own is withdrawn only when they leave as a simulated member (retireSimulatedMembers).
+  const out = counted(items.filter((x) => !x.autopilot && !x.withdrawnAt));
   const latestAuto = new Map<string, T>();
   for (const x of items.filter((y) => y.autopilot && !('decision' in y && y.decision === 'comment')).sort(decisionOrder)) latestAuto.set(x.userId, x);
   for (const [userId, x] of latestAuto)
@@ -1332,7 +1333,7 @@ async function passedVote(cr: ChangeRequest): Promise<boolean> {
 async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people: Set<string>; autopilot: Set<string> }> {
   // Only people's own reviews and votes, as governance counts them: what a person said themselves wins over
   // autopilot whichever came later (effectiveSay), so a later autopilot record never hides their approval.
-  const own = <T extends Review | Vote>(xs: T[]) => xs.filter((x) => !x.autopilot);
+  const own = <T extends Review | Vote>(xs: T[]) => xs.filter((x) => !x.autopilot && !x.withdrawnAt);
   const counted = reviewsInRound(own(await reviewsFor(cr.id)), roundOf(cr), (r) => reviewRound(cr, r)).counted;
   const currentVotes = votesOnEdits(own(await votesFor(cr.id)), editsVersionOf(cr), (v) => voteVersion(cr, v)).counted;
   const latestOf = <T extends { userId: string; seq?: number; at: string }>(xs: T[]) => {
@@ -1447,7 +1448,10 @@ async function reviseNow(cr: ChangeRequest, actor: User, instruction: string) {
 /** Moves on every open request whose time has come: everywhere, or (seeding the demo, on a clock of its own) in one ontology. */
 export async function tick(ontologyId?: string): Promise<number> {
   let changed = 0;
-  for (const cr of (await list<ChangeRequest>('changeRequests', ontologyId)).filter((c) => ['review', 'voting', 'approved'].includes(c.status))) {
+  for (const cr of await list<ChangeRequest>('changeRequests', ontologyId)) {
+    // Sent back by someone whose say has since been withdrawn: nobody else will prompt it to move on.
+    const freed = cr.status === 'needs-work' && !cr.heldForPublication && (await reviewsFor(cr.id)).some((r) => r.withdrawnAt && !r.autopilot);
+    if (!freed && !['review', 'voting', 'approved'].includes(cr.status)) continue;
     const before = cr.status;
     const after = await advance(cr);
     if (after.status !== before) changed++;

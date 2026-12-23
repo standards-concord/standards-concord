@@ -237,6 +237,9 @@ Each fix has a test that fails without it.
 | An ownership transfer put to the members or oversight said a vote had opened, and none existed | The proposal is kept, shown and decided on Governance, with a deadline | ownership: "members vote on a new owner…", "oversight approves a new owner…" |
 | Resetting the demo put other groups' approved changes back in review, dated three weeks ago | The seed moves on only the demo's own changes | `demoSeed.test.ts` |
 | Simulated members kept their roles when a real person took a group over, so anyone trying the demo could review and vote in it | They leave when that happens, and once at start-up for groups already handed over | `ownership.test.ts` |
+| A simulated member who had left a real person's group could rejoin as a contributor by proposing something, and their objection to an open change could never be lifted | Refused, and what they said on open changes is withdrawn | `ownership.test.ts` |
+| Clearing simulated members at start-up could take away the only owner a group had | They leave only when a real person holds the owner role | `ownership.test.ts` |
+| Connect stayed up when another account signed in, still showing the last person's new token | The section belongs to the account | connect |
 | A vote on a release changed after the clock was put back was ignored | Release votes are numbered, as votes on changes are | `voting.test.ts` |
 | Anyone fast-forwarding the demo ended every group's reviews and votes, and dated their releases in the future | One clock for each ontology | clocks; `clock.test.ts` |
 | Members' email addresses and sign-in ids went to anyone signed in, with an ontology's details | Only their name, picture and organisation are sent | API: `memberPrivacy.test.ts` (demo accounts have no email address to see in a browser) |

@@ -426,7 +426,8 @@ export async function proposeUpstream(f: Federation, user: User | undefined, inp
     ...(plan.warnings.length ? ['', 'Not carried over:', ...plan.warnings.map((w) => `- ${w}`)] : []),
   ].join('\n');
   const { createChangeRequest } = await import('./changeRequests.js');
-  const { rolesFor: roles, setRoles } = await import('./ontologies.js');
+  const { ensureContributor, mayTakePart } = await import('./ontologies.js');
+  await mayTakePart(target, user);
   const cr = await createChangeRequest(target, user, {
     title: input.title?.trim() || `Adopt ${plan.ops.length === 1 ? 'a term' : `${plan.ops.length} terms`} from ${fed.title}`,
     description: [input.description?.trim(), evidence].filter(Boolean).join('\n\n'),
@@ -438,7 +439,7 @@ export async function proposeUpstream(f: Federation, user: User | undefined, inp
   // The same rule as any change request (POST /ontologies/:id/change-requests): whoever proposes a change
   // to an ontology they have no role in becomes a contributor, which lets them follow and discuss it. It
   // gives no say over the change; the ontology's own governance decides it. Only once the request exists.
-  if (!(await roles(target.id, user.id)).length) await setRoles(target.id, user.id, ['contributor']);
+  await ensureContributor(target, user);
   await transaction(async () => {
     const now = await findFederation(fed.id);
     await put('federations', { ...now, upstream: [...(now.upstream ?? []), { changeRequestId: cr.id, ontologyId: target.id, mapping: plan.mapping, by: user.id, at: clock.iso() }], updatedAt: clock.iso() });

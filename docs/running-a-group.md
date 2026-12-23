@@ -42,7 +42,7 @@ Under **Governance**, open **Members and roles**, then **Invite people**. Choose
 
 People don't need an invitation to contribute. Anyone signed in who describes a use case or proposes a change becomes a contributor. Contributors' approvals and votes don't count.
 
-If the owner signs in with an account of their own, simulated members can't be given roles in the group, because anyone trying the demo can act as them. Any who had roles before that leave the group when the owner signs in, or when ownership passes to someone who has.
+If the owner signs in with an account of their own, simulated members can't be given roles in the group, because anyone trying the demo can act as them. Any who had roles before that leave the group when the owner signs in, or when ownership passes to someone who has. They can no longer propose anything there, and what they said about changes still open is withdrawn, so it holds nothing up.
 
 ## 3. Agree the first terms
 

@@ -12,6 +12,7 @@ import type { ActivityItem, ChangeRequest, ChangeRequestDetail, Meeting, Ontolog
 import { roleWord, useCaseLabel } from '@concord/shared';
 import { filterAsync, someAsync } from '../asyncList.js';
 import { clock } from '../clock.js';
+import { decisionOrder } from './governance.js';
 import { get, HttpError, list } from '../db.js';
 import { isHeld } from '../public/holds.js';
 import { publishedReleases } from '../public/published.js';
@@ -164,8 +165,8 @@ const DECISIONS: Record<string, string> = { approve: 'approved', 'request-change
 export function decisionsMarkdown(project: OntologyProject, r: { changeRequests: ChangeRequestDetail[]; releases: ReleaseDetail[]; people: Map<string, string> }, asOf: string): string {
   const who = (id?: string) => (id ? (r.people.get(id) ?? 'someone') : 'someone');
   const names = (ids: string[]) => new Intl.ListFormat('en-GB').format(ids.map(who));
-  const tally = (votes: { userId: string; choice: string; withdrawnAt?: string }[]) => {
-    const latest = new Map(votes.filter((v) => !v.withdrawnAt).map((v) => [v.userId, v.choice]));
+  const tally = (votes: { userId: string; choice: string; at: string; seq?: number; withdrawnAt?: string }[]) => {
+    const latest = new Map([...votes].sort(decisionOrder).filter((v) => !v.withdrawnAt).map((v) => [v.userId, v.choice]));
     const n = (c: string) => [...latest.values()].filter((x) => x === c).length;
     return latest.size ? `${n('yes')} for, ${n('no')} against, ${n('abstain')} abstained` : undefined;
   };

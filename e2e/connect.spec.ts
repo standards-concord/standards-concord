@@ -284,6 +284,20 @@ test.describe('Connect page', () => {
     await expect(page).toHaveURL(/\/login\?next=%2Fsettings%23webid$/);
   });
 
+  // This page is open to everyone, so it stayed up when the account changed, with the last person's new token on it.
+  test('a new token goes when someone else takes over the page', async ({ page }) => {
+    await signIn(page, { name: 'First on the page' });
+    await page.goto('/connect#tokens');
+    await page.getByRole('textbox', { name: 'Token name' }).fill('Mine');
+    await page.getByRole('button', { name: 'Create token' }).click();
+    await expect(page.getByTestId('new-token')).toBeVisible();
+    // Another account signs in, in another tab; this one notices when it is looked at again.
+    await page.request.post('/api/auth/demo', { data: { name: 'Second on the page', role: 'contributor' } });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.getByRole('button', { name: /Second on the page/ }).first()).toBeVisible();
+    await expect(page.getByTestId('new-token')).toHaveCount(0);
+  });
+
   test('a new token is shown once, can be dismissed, and disappears when it is revoked', async ({ page }) => {
     await signIn(page, { name: 'Token tester' });
     await page.goto('/connect#tokens');

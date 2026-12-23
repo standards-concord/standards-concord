@@ -17,7 +17,7 @@ import { reportGap } from './agents.js';
 import { baselineRevision, createApp as createConnectedApp, finishFollowUps, reportAs, revisionOf, startRunAs } from './appChecks.js';
 import { addReview, addVote, createChangeRequest, getCR, governanceFor, hasRespondedThisRound, hasVotedOnTheseEdits, merge, submit, tick as crTick, validationUnderPolicy } from './changeRequests.js';
 import { canApprove, canVote } from './governance.js';
-import { createProject, getProject, hasRealOwner, rolesFor, setRoles, updateProject } from './ontologies.js';
+import { DEMO_SLUG, createProject, getProject, hasRealOwner, rolesFor, setRoles, updateProject } from './ontologies.js';
 import { createFork, editFork } from './forks.js';
 import { ontologyStore } from './ontologyStore.js';
 import { releasePageFiles } from '../public/routes.js';
@@ -35,7 +35,7 @@ import { withLease } from '../lease.js';
 
 const FIXTURE = path.join(config.repoRoot, 'packages/core/fixtures/volunteering.ttl');
 const VOL = 'https://w3id.org/odi/volunteering#';
-export const DEMO_SLUG = 'volunteering';
+export { DEMO_SLUG };
 
 async function ensurePersonas(): Promise<Map<string, User>> {
   const byKey = new Map<string, User>();

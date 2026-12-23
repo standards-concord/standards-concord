@@ -23,7 +23,7 @@ import { get, HttpError, list, mustGet, put, remove, transaction } from '../db.j
 import { newId } from '../ids.js';
 import { addReview, addVote, advance, changeCR, getCR, listCRs, mergeContext, peopleWhoSpoke, reviewsFor, sayIsCurrent, votesFor } from './changeRequests.js';
 import { canVote, effectiveRule } from './governance.js';
-import { getProject, rolesFor, setRoles } from './ontologies.js';
+import { ensureContributor, getProject, rolesFor } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { consumeRunProof, runAudience, verifyGithubRun, type VerifiedRun } from './ciIdentity.js';
 import { getUser, logActivity, publicUser } from './users.js';
@@ -163,7 +163,7 @@ function cleanName(name: unknown): string {
 
 export async function createApp(project: OntologyProject, owner: User, input: { name: unknown; repo?: unknown; autopilot?: unknown }): Promise<ConnectedApp> {
   // Anyone can connect an app; they join as a contributor if they weren't a member.
-  if (!(await rolesFor(project.id, owner.id)).length) await setRoles(project.id, owner.id, ['contributor']);
+  await ensureContributor(project, owner);
   const token = newAppToken();
   const doc: AppDoc = {
     id: newId('app'),

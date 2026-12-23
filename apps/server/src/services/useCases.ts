@@ -33,7 +33,7 @@ import { llm } from '../llm/provider.js';
 import { AnonymisedDraftSchema, InterviewTurnSchema, ProposalSchema, type InterviewTurn, type Proposal } from '../llm/schemas.js';
 import { createChangeRequest, validationUnderPolicy } from './changeRequests.js';
 import { drafted } from './aiDisclosure.js';
-import { getProject, isGroupMember, members, rolesFor, setRoles } from './ontologies.js';
+import { ensureContributor, getProject, isGroupMember, members, rolesFor } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { proposalToOps, toLocalName } from './proposals.js';
 import { solid, transcriptToTurtle } from './solid.js';
@@ -483,7 +483,7 @@ export async function createUseCase(
 ): Promise<UseCase> { return transaction(async () => {
   const now = clock.iso();
   // Anyone describing a use case becomes a contributor.
-  if (!(await rolesFor(project.id, author.id)).length) await setRoles(project.id, author.id, ['contributor']);
+  await ensureContributor(project, author);
   const source = init.source ?? 'chat';
   const visibility = init.visibility ?? defaultVisibility(source);
   return await saveUseCase({

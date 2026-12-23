@@ -157,7 +157,7 @@ export const APP_RELEASES: AppRelease[] = [
         id: 'simulated-members-real-groups',
         type: 'fix',
         title: 'Simulated members stay out of real groups',
-        detail: 'Anyone trying the demo can act as a simulated member, so a group whose owner signs in with their own account can no longer give one a role. Any already in such a group have left it.',
+        detail: 'Anyone trying the demo can act as a simulated member, so a group whose owner signs in with their own account can no longer give one a role. Any already in such a group have left it, and their say on changes still open is withdrawn.',
         roles: ['steward'],
         to: '{o}/governance#roles',
       },

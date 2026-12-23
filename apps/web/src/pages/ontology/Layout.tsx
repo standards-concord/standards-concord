@@ -231,11 +231,11 @@ export function OntologyLayout() {
   }, [state.data, reloadAll, view, id, session?.user?.id, session?.user?.isPlatformAdmin]);
 
   // The pages below, and the clock in the header, run on this ontology's own clock.
-  const { clockOffsetMs = 0, canFastForward = false, demo = false } = ctx?.ontology ?? {};
+  const { id: clockId = id, clockOffsetMs = 0, canFastForward = false, demo = false } = ctx?.ontology ?? {};
   useEffect(() => {
-    if (ctx) setOntologyClock({ id, offsetMs: clockOffsetMs, canMove: canFastForward, demo });
+    if (ctx) setOntologyClock({ id: clockId, offsetMs: clockOffsetMs, canMove: canFastForward, demo });
     return () => setOntologyClock(undefined);
-  }, [!ctx, id, clockOffsetMs, canFastForward, demo, setOntologyClock]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [!ctx, clockId, clockOffsetMs, canFastForward, demo, setOntologyClock]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once the ontology is open, the lists its main sections show are loaded in the background while
   // the browser is idle, so the first visit to each is instant too, not only going back. The keys
