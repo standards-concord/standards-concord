@@ -324,10 +324,12 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
   } catch (e) {
     return fallback(`the sparq reasoner could not load: ${(e as Error).message}`);
   }
-  const { store: dlStore, replaced } = owl2DatatypesOnly(graph);
-  const caveat = replaced.length
-    ? `Datatypes outside the OWL 2 datatype map were treated as rdfs:Literal: ${replaced.map((d) => compactIRI(d, graph.prefixes)).join(', ')}.`
-    : undefined;
+  const { store: dlStore, replaced, leftOut } = owl2DatatypesOnly(graph);
+  const names = (iris: string[]) => iris.map((d) => compactIRI(d, graph.prefixes)).join(', ');
+  const caveat = [
+    replaced.length ? `Datatypes outside the OWL 2 datatype map were treated as rdfs:Literal: ${names(replaced)}.` : undefined,
+    leftOut.length ? `Left out of the reasoning, as only rdf:Property says what they are (OWL needs an object or data property): ${names(leftOut)}.` : undefined,
+  ].filter(Boolean).join('\n') || undefined;
   let r: SparqOwlDlResult;
   const tCheck = now();
   try {
@@ -558,7 +560,7 @@ const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
  * Annotation values are rewritten too (they never affect reasoning), but are not
  * reported, so that a dated ontology header doesn't add a caveat.
  */
-function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: string[] } {
+function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: string[]; leftOut: string[] } {
   const store = cloneStore(graph.store);
   const replaced = new Set<string>();
   const view = graph.view();
@@ -589,5 +591,9 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
     }
   }
   for (const s of store.getSubjects(RDF_TYPE, T.RdfsClass, null)) if (s.termType === 'NamedNode' && store.countQuads(s, nn(RDF_TYPE), nn(T.Datatype), null) === 0) store.addQuad(s, nn(RDF_TYPE), nn(T.Class));
-  return { store, replaced: [...replaced].sort() };
+  // A property typed only rdf:Property has no place in OWL's logic, so it takes no part, and the caveat says so.
+  const plain = store.getSubjects(RDF_TYPE, NS.rdf + 'Property', null)
+    .filter((s) => ![T.ObjectProperty, T.DatatypeProperty, T.AnnotationProperty].some((t) => store.countQuads(s, nn(RDF_TYPE), nn(t), null)) && s.termType === 'NamedNode');
+  for (const s of plain) store.addQuad(s, nn(RDF_TYPE), nn(T.AnnotationProperty));
+  return { store, replaced: [...replaced].sort(), leftOut: plain.map((s) => s.value).sort() };
 }

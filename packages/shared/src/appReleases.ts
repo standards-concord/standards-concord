@@ -84,8 +84,8 @@ export const APP_RELEASES: AppRelease[] = [
       {
         id: 'rdfs-class-reasoning',
         type: 'fix',
-        title: 'Vocabularies that use rdfs:Class can be reasoned over',
-        detail: 'An ontology with even one class typed rdfs:Class and not owl:Class, as many published vocabularies have, could not be checked by the reasoner, so changes to it could not merge.',
+        title: 'Vocabularies written in RDFS can be reasoned over',
+        detail: 'An ontology with even one class typed only rdfs:Class or property typed only rdf:Property, as many published vocabularies have, could not be checked by the reasoner, so changes to it could not merge.',
         roles: ['steward', 'contributor'],
         to: '{o}/validate',
       },

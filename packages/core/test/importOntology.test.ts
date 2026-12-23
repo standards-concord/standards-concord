@@ -67,12 +67,14 @@ j:Entry a owl:Class .`, opts);
   });
 });
 
-// sparq refuses a graph with a class typed only rdfs:Class, so nothing in such an ontology could be checked or merged.
-it('an ontology with classes typed only rdfs:Class is reasoned over, and one contradiction among them is found', async () => {
-  const file = (more: string) => `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix x: <https://example.org/x#> .
-x:A a rdfs:Class . x:B a owl:Class ; rdfs:subClassOf x:A . x:T a rdfs:Class, rdfs:Datatype . ${more}`;
+// sparq refuses a graph with a class typed only rdfs:Class or a property typed only rdf:Property, so nothing in such an ontology could be checked or merged.
+it('an ontology with classes and properties typed only in RDFS is reasoned over, and one contradiction among them is found', async () => {
+  const file = (more: string) => `@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> . @prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix x: <https://example.org/x#> .
+x:A a rdfs:Class . x:B a owl:Class ; rdfs:subClassOf x:A . x:T a rdfs:Class, rdfs:Datatype .
+x:p a rdf:Property ; rdfs:range x:A . x:q a rdf:Property, owl:ObjectProperty . ${more}`;
   const ok = await owlReasoner(await OntologyGraph.fromTurtle(file('')));
   expect(ok).toMatchObject({ engine: 'sparq', checked: 'complete', consistent: true, unsatisfiable: [] });
+  expect(ok.explanation).toMatch(/rdf:Property .*: x:p\.$/);
   const bad = await owlReasoner(await OntologyGraph.fromTurtle(file('x:B owl:disjointWith x:A .')));
   expect(bad.unsatisfiable).toEqual(['https://example.org/x#B']);
   // Only the reasoner's copy says owl:Class.
