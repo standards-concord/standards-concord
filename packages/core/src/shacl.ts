@@ -372,20 +372,25 @@ export async function toShaclc(graph: OntologyGraph, opts: ShaclcOptions = {}): 
 /** shaclc-write's split of an IRI into namespace and local name. */
 const writerNamespace = (iri: string) => /^[^]*[#/]/.exec(iri)?.[0] ?? '';
 
+/** Properties whose SHACL values are part of the syntax: the type of a shape, and a node kind. */
+const SYNTAX = new Set([RDF_TYPE, SH + 'nodeKind']);
+
 /**
  * Swaps every IRI whose local name isn't safe to abbreviate for a placeholder
  * IRI with no namespace, which shaclc-write can only write in full. `restore`
- * puts the real IRIs back into the written text.
+ * puts the real IRIs back into the written text. So is a SHACL term used as a
+ * value (a property whose values are sh:NodeShapes): shaclc-write drops the
+ * `sh:`, and what is left is a keyword or nothing at all.
  */
 function shieldUnsafeIris(store: Store): { quads: Quad[]; restore: (text: string) => string } {
   const nonce = randomBytes(8).toString('hex');
   const swap = new Map<string, string>();
-  const shield = <T extends Term>(t: T): T => {
-    if (t.termType !== 'NamedNode' || SAFE_LOCAL.test(t.value.slice(writerNamespace(t.value).length))) return t;
+  const shield = <T extends Term>(t: T, asValue = false): T => {
+    if (t.termType !== 'NamedNode' || (!(asValue && t.value.startsWith(SH)) && SAFE_LOCAL.test(t.value.slice(writerNamespace(t.value).length)))) return t;
     if (!swap.has(t.value)) swap.set(t.value, `urn:x-concord-iri:${nonce}:${swap.size}`);
     return nn(swap.get(t.value)!) as unknown as T;
   };
-  const quads = store.getQuads(null, null, null, null).map((q) => DataFactory.quad(shield(q.subject), shield(q.predicate), shield(q.object), q.graph));
+  const quads = store.getQuads(null, null, null, null).map((q) => DataFactory.quad(shield(q.subject), shield(q.predicate), shield(q.object, !SYNTAX.has(q.predicate.value)), q.graph));
   const back = new Map([...swap].map(([iri, ph]) => [`<${ph}>`, `<${iri}>`]));
   const restore = (text: string) => (back.size ? text.replace(new RegExp(`<urn:x-concord-iri:${nonce}:\\d+>`, 'g'), (m) => back.get(m) ?? m) : text);
   return { quads, restore };

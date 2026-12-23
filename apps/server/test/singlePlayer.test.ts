@@ -134,3 +134,48 @@ x:has_part a owl:ObjectProperty ; rdfs:comment "No definition, and an underscore
   // A file that got lost on the way doesn't quietly make an empty ontology.
   for (const lost of ['', 3, null]) expect((await owner.agent.post('/api/ontologies').send({ title: 'Lost', description: 'Lost.', prefix: 'lost', turtle: lost })).status).toBe(400);
 });
+
+// Used to be refused with "There are no merged changes waiting to be released" until something was changed.
+it('an ontology started from a file can be released as it is, following on from the version in the file', async () => {
+  const owner = await person('steward');
+  const start = async (versionInfo: string) => {
+    const ns = `https://example.org/as-is${++n}#`;
+    const file = `${turtle(ns)}\n<${ns.slice(0, -1)}> a owl:Ontology ${versionInfo}.`;
+    const made = await owner.agent.post('/api/ontologies').send({ title: `As is ${n}`, description: 'As is.', prefix: `as${n}`, governanceTemplate: 'solo-maintainer', turtle: file, license: 'https://creativecommons.org/licenses/by/4.0/' });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    return made.body as { id: string; slug: string };
+  };
+  const release = async (id: string) => {
+    const plan = (await owner.agent.get(`/api/ontologies/${id}/releases/next`)).body;
+    const draft = await owner.agent.post(`/api/ontologies/${id}/releases`).send({});
+    expect(draft.status, JSON.stringify(draft.body)).toBe(201);
+    const published = await owner.agent.post(`/api/releases/${draft.body.id}/publish`).send({});
+    expect(published.status, JSON.stringify(published.body)).toBe(200);
+    return { plan, published: published.body };
+  };
+  const two = await start('; owl:versionInfo "2.0.0" ');
+  const a = await release(two.id);
+  expect(a.plan).toMatchObject({ asImported: true, version: '2.0.1', level: 'patch' });
+  expect(a.published).toMatchObject({ version: '2.0.1', status: 'published', changeRequestIds: [] });
+  expect(a.published.notes).toMatch(/as it was in the file it was started from, which said it was version 2\.0\.0/);
+  expect((await owner.agent.get(`/api/releases/${a.published.id}`)).body.approvalSource).toBe('recorded');
+  expect((await request(app).get(`/def/${two.slug}/2.0.1.ttl`)).text).toMatch(/Something a person writes in a journal/);
+  // Once: with that published and nothing merged since, there is nothing more to release.
+  expect((await owner.agent.get(`/api/ontologies/${two.id}/releases/next`)).body.asImported).toBeUndefined();
+  expect((await owner.agent.post(`/api/ontologies/${two.id}/releases`).send({})).status).toBe(409);
+
+  const b = await release((await start('')).id);
+  expect(b.published).toMatchObject({ version: '0.1.0', level: 'minor' });
+
+  // A change merged while the draft waits goes into it.
+  const three = await start('; owl:versionInfo "3.0.0" ');
+  const draft = (await owner.agent.post(`/api/ontologies/${three.id}/releases`).send({})).body;
+  await approve(owner.agent, await propose(owner.agent, three.id, [{ op: 'addClass', localName: 'Notebook', label: 'notebook', definition: 'A collection of entries.' }]));
+  const published = (await owner.agent.post(`/api/releases/${draft.id}/publish`).send({})).body;
+  expect(published).toMatchObject({ version: '3.1.0', level: 'minor' });
+  expect(published.changeRequestIds).toHaveLength(1);
+
+  // An empty ontology has nothing in it to release.
+  const empty = await owner.agent.post('/api/ontologies').send({ title: `Empty ${n}`, description: 'Empty.', prefix: `em${n}`, governanceTemplate: 'solo-maintainer' });
+  expect((await owner.agent.post(`/api/ontologies/${empty.body.id}/releases`).send({})).status).toBe(409);
+});

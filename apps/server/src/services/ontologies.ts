@@ -135,6 +135,7 @@ export async function createProject(
     // An imported file's version, where it says one: the first release follows on from it.
     seedVersionIRI: input.seedTurtle ? graph.metadata().versionIRI : importedVersionIRI,
     ...(importedVersion && { importedVersion }),
+    ...(input.turtle && { startedFromFile: true }),
     ownerIds: [owner.id],
     governance: template(input.governanceTemplate),
     createdAt: now,

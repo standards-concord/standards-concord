@@ -78,7 +78,7 @@ export function OverviewTab() {
     return verb ? [{ cr, verb }] : [];
   });
   const waitingReleases = canPublishRelease(myRoles, session?.user?.isPlatformAdmin)
-    ? (releases.data ?? []).filter((r) => r.status === 'draft' && r.changeRequestIds.length > 0)
+    ? (releases.data ?? []).filter((r) => r.status === 'draft' && (r.changeRequestIds.length > 0 || o.startedFromFile))
     : [];
   const waiting = asks.length + waitingReleases.length;
   const questionCount = useCases.data?.filter((u) => !u.withdrawnAt && u.status !== 'archived').reduce((n, u) => n + u.competencyQuestions.length, 0);
@@ -185,7 +185,7 @@ export function OverviewTab() {
               {waitingReleases.map((r) => (
                 <li key={r.id}>
                   <Link to={`/o/${id}/releases/${r.id}`} className="underline decoration-1 underline-offset-[0.2em] hover:decoration-2">
-                    Review draft release v{r.version} ({plural(r.changeRequestIds.length, 'change')})
+                    Review draft release v{r.version} ({r.changeRequestIds.length ? plural(r.changeRequestIds.length, 'change') : 'as imported'})
                   </Link>
                 </li>
               ))}

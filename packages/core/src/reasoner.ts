@@ -553,6 +553,8 @@ const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
  * Copy of the graph in which datatypes outside the OWL 2 datatype map (e.g. xsd:date)
  * are replaced by rdfs:Literal in axioms, and such literals in assertions become
  * plain strings, so that the DL reasoner decides the ontology instead of abstaining.
+ * A class typed only rdfs:Class, as many published vocabularies type theirs, is one here too, as it is everywhere
+ * else in Concord; without owl:Class the reasoner refuses the whole graph.
  * Annotation values are rewritten too (they never affect reasoning), but are not
  * reported, so that a dated ontology header doesn't add a caveat.
  */
@@ -586,5 +588,6 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
       }
     }
   }
+  for (const s of store.getSubjects(RDF_TYPE, T.RdfsClass, null)) if (s.termType === 'NamedNode' && store.countQuads(s, nn(RDF_TYPE), nn(T.Datatype), null) === 0) store.addQuad(s, nn(RDF_TYPE), nn(T.Class));
   return { store, replaced: [...replaced].sort() };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OntologyGraph, applyChangeOps, importOntology, validate } from '../src/index.js';
+import { OntologyGraph, applyChangeOps, importOntology, owlReasoner, toShaclc, validate } from '../src/index.js';
 
 const opts = { title: 'Journal', description: 'Entries a person writes.', prefix: 'journal', license: 'https://creativecommons.org/licenses/by/4.0/' };
 const head = `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix dcterms: <http://purl.org/dc/terms/> .
@@ -65,4 +65,26 @@ j:Entry a owl:Class .`, opts);
     await refuse(bare, /full address/, { namespace: 'x' });
     await refuse(bare, /Choose another prefix/, { prefix: 'schema' });
   });
+});
+
+// sparq refuses a graph with a class typed only rdfs:Class, so nothing in such an ontology could be checked or merged.
+it('an ontology with classes typed only rdfs:Class is reasoned over, and one contradiction among them is found', async () => {
+  const file = (more: string) => `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix x: <https://example.org/x#> .
+x:A a rdfs:Class . x:B a owl:Class ; rdfs:subClassOf x:A . x:T a rdfs:Class, rdfs:Datatype . ${more}`;
+  const ok = await owlReasoner(await OntologyGraph.fromTurtle(file('')));
+  expect(ok).toMatchObject({ engine: 'sparq', checked: 'complete', consistent: true, unsatisfiable: [] });
+  const bad = await owlReasoner(await OntologyGraph.fromTurtle(file('x:B owl:disjointWith x:A .')));
+  expect(bad.unsatisfiable).toEqual(['https://example.org/x#B']);
+  // Only the reasoner's copy says owl:Class.
+  const g = await OntologyGraph.fromTurtle(file(''));
+  await owlReasoner(g);
+  expect(await g.toTurtle()).toMatch(/x:A a rdfs:Class/);
+});
+
+// shaclc-write dropped the "sh:", and "NodeShape" alone couldn't be read back.
+it('shapes for a property whose values are SHACL terms can be written in compact syntax', async () => {
+  const g = await OntologyGraph.fromTurtle(`@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix sh: <http://www.w3.org/ns/shacl#> . @prefix x: <https://example.org/x#> .
+<https://example.org/x> a owl:Ontology . x:App a owl:Class . sh:NodeShape a owl:Class .
+x:shape a owl:ObjectProperty ; rdfs:domain x:App ; rdfs:range sh:NodeShape . x:any a owl:ObjectProperty ; rdfs:domain x:App .`);
+  expect(await toShaclc(g)).toContain('<http://www.w3.org/ns/shacl#NodeShape>');
 });

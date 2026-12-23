@@ -275,6 +275,8 @@ export interface OntologyProject {
   seedVersionIRI?: string;
   /** Version an imported ontology file said it was. Never published here, but the first release counts on from it. */
   importedVersion?: string;
+  /** Started from an ontology file, so its first release needs no merged change. */
+  startedFromFile?: boolean;
   ownerIds: string[];
   governance: GovernancePolicy;
   github?: { repo: string; branch: string; path: string };
@@ -1481,6 +1483,8 @@ export interface ReleasePlan {
   /** changesLevel, raised to major when the reasoner finds the changes together alter what the last release's classes entail. */
   level: ChangeLevel;
   version: string;
+  /** Nothing has merged, but the ontology was started from a file that has not been released yet: that can be. */
+  asImported?: true;
   /** As Release.entailments. */
   entailments?: ClassificationReason[];
 }
