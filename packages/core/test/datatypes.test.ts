@@ -126,6 +126,91 @@ describe('defining datatypes', () => {
 });
 
 describe('reusing terms of other vocabularies', () => {
+  const D = 'http://purl.org/dc/terms/';
+  it('reuses Dublin Core dates and titles that Concord also writes about the ontology itself', async () => {
+    // Used to be refused: dates as Concord's own records, titles as already declared for the header.
+    const first = applyChangeOps(empty(), [{ op: 'addClass', localName: 'Note', label: 'note', definition: 'Something written down.' }], { date: '2026-12-23' }).graph;
+    const g = await OntologyGraph.fromTurtle(await first.toTurtle());
+    expect([...g.kindsOf(`${D}created`)]).toEqual(['annotationProperty']);
+    const made = applyChangeOps(g, [
+      { op: 'reuseTerm', iri: `${D}created`, kind: 'datatypeProperty', label: 'date created' },
+      { op: 'reuseTerm', iri: `${D}title`, kind: 'datatypeProperty', label: 'title' },
+      { op: 'addRestriction', classIri: `${E}Note`, restriction: { property: `${D}created`, kind: 'only', filler: X + 'dateTime' } },
+      { op: 'addRestriction', classIri: `${E}Note`, restriction: { property: `${D}created`, kind: 'max', cardinality: 2 } },
+      { op: 'removeRestriction', classIri: `${E}Note`, restriction: { property: `${D}created`, kind: 'max', cardinality: 2 } },
+      { op: 'addRestriction', classIri: `${E}Note`, restriction: { property: `${D}created`, kind: 'exactly', cardinality: 1 } },
+      { op: 'addRestriction', classIri: `${E}Note`, restriction: { property: `${D}title`, kind: 'max', cardinality: 1 } },
+    ], { date: '2026-12-24' }).graph;
+    // New rules on an existing class are major, but reusing the terms is not: it used to read as a change of kind.
+    const rules = classifyChange(diffOntologies(g, made), g, made).reasons.map((r) => r.rule);
+    expect(rules).toContain('term-added');
+    expect(rules).not.toContain('term-kind-changed');
+    const back = await OntologyGraph.fromTurtle(await made.toTurtle());
+    expect([...back.kindsOf(`${D}created`)]).toEqual(['datatypeProperty']);
+    expect([...back.kindsOf(`${D}title`)]).toEqual(['datatypeProperty']);
+    expect(await back.toTurtle()).toMatch(/^journal:Note a owl:Class[\s\S]*?dcterms:created "2026-12-23"/m);
+    expect(back.metadata().title).toBe('Journal');
+    const checked = await validate(back);
+    expect(checked.lint.filter((i) => i.severity === 'error')).toEqual([]);
+    expect(checked.reasoner.consistent).toBe(true);
+    expect(await toShacl(back)).toMatch(/sh:maxCount 1 ;\s+sh:minCount 1 ;\s+sh:or \( \[ sh:datatype xsd:dateTime \][^;]*;\s+sh:path dcterms:created/);
+  });
+
+  it('keeps its records of when an individual was made out of the rules for its data', async () => {
+    // Concord's date on the individual used to count as data, and broke the ontology's rule that a note has a date and time.
+    const g = applyChangeOps(empty(), [
+      { op: 'addClass', localName: 'Note', label: 'note', definition: 'Something written down.' },
+      { op: 'reuseTerm', iri: `${D}created`, kind: 'datatypeProperty', label: 'date created' },
+      { op: 'addRestriction', classIri: `${E}Note`, restriction: { property: `${D}created`, kind: 'only', filler: X + 'dateTime' } },
+      { op: 'addIndividual', localName: 'firstNote', label: 'first note', types: [`${E}Note`] },
+    ], { date: '2026-12-23' }).graph;
+    expect(await g.toTurtle()).toMatch(/journal:firstNote a[^;]*;[\s\S]*?dcterms:created "2026-12-23"/);
+    expect((await validate(g)).reasoner.consistent).toBe(true);
+    // Only Concord's own dates are left out: data that breaks the rule is still found.
+    const wrong = await OntologyGraph.fromTurtle(`${await g.toTurtle()}\njournal:firstNote dcterms:created "soon" .`);
+    expect((await validate(wrong)).reasoner.consistent).toBe(false);
+  });
+
+  it('is major when individuals already use the term, because their values become facts', () => {
+    const g = applyChangeOps(empty(), [
+      { op: 'addClass', localName: 'Note', label: 'note', definition: 'Something written down.' },
+      { op: 'addIndividual', localName: 'firstNote', label: 'first note', types: [`${E}Note`] },
+    ]).graph;
+    g.store.addQuad(g.store.getQuads(`${E}firstNote`, null, null, null)[0].subject as never, { termType: 'NamedNode', value: `${D}title` } as never, { termType: 'Literal', value: 'Mine', language: '', datatype: { termType: 'NamedNode', value: X + 'string' } } as never);
+    const after = applyChangeOps(g, [{ op: 'reuseTerm', iri: `${D}title`, kind: 'datatypeProperty', label: 'title' }]).graph;
+    expect(classifyChange(diffOntologies(g, after), g, after).level).toBe('major');
+  });
+
+  it.each([
+    ['a SKOS annotation', [{ op: 'reuseTerm', iri: 'http://www.w3.org/2004/02/skos/core#definition', kind: 'datatypeProperty', label: 'definition' }], /already declared/],
+    ['provenance records', [{ op: 'reuseTerm', iri: `${D}provenance`, kind: 'datatypeProperty', label: 'provenance' }], /recorded by Concord/],
+    ['a date as an object property', [{ op: 'reuseTerm', iri: `${D}created`, kind: 'objectProperty', label: 'created' }], /recorded by Concord/],
+    ['a restriction on a date nobody reused', [{ op: 'addRestriction', classIri: `${E}Entry`, restriction: { property: `${D}created`, kind: 'exactly', cardinality: 1 } }], /recorded by Concord/],
+    ['a date’s own domain', [{ op: 'reuseTerm', iri: `${D}created`, kind: 'datatypeProperty', label: 'created' }, { op: 'setDomainRange', iri: `${D}created`, domain: [`${E}Entry`] }], /recorded by Concord/],
+    ['removing a reused date, which would erase the records', [{ op: 'reuseTerm', iri: `${D}created`, kind: 'datatypeProperty', label: 'created' }, { op: 'removeTerm', iri: `${D}created` }], /recorded by Concord/],
+    ['the licence as text', [{ op: 'reuseTerm', iri: `${D}license`, kind: 'datatypeProperty', label: 'licence' }], /with links/],
+  ] as [string, ChangeOp[], RegExp][])('refuses %s', async (_, ops, message) => {
+    const g = await OntologyGraph.fromTurtle(await applyChangeOps(empty(), [{ op: 'addClass', localName: 'Entry', label: 'entry', definition: 'Something written on a day.' }], { date: '2026-12-23' }).graph.toTurtle());
+    expect(() => applyChangeOps(g, ops)).toThrow(message);
+  });
+
+  it('writes a well-known vocabulary with its usual prefix, leaving prefixes in use alone', async () => {
+    // Used to write whole addresses unless the ontology already had the prefix.
+    const make = (prefixes: Record<string, string>, before: ChangeOp[] = []) => {
+      const g = OntologyGraph.empty({ iri: 'https://example.org/journal', namespace: E, prefix: 'journal', title: 'Journal', description: 'Private journals.' });
+      Object.assign(g.prefixes, prefixes);
+      return applyChangeOps(g, [...before, { op: 'reuseTerm', iri: `${S}Place`, kind: 'class', label: 'place' }, { op: 'reuseTerm', iri: 'http://xmlns.com/foaf/0.1/Person', kind: 'class', label: 'person' }]).graph;
+    };
+    const written = await make({}).toTurtle();
+    expect(written).toContain(`@prefix sdo: <${S}>`);
+    expect(written).toMatch(/^sdo:Place a owl:Class/m);
+    expect(written).toMatch(/^foaf:Person a owl:Class/m);
+    // schema: used to move to the http addresses, so a change request already open meant something else once this merged.
+    expect(make({}).prefixes.schema).toBe('https://schema.org/');
+    expect(make({ foaf: 'https://example.org/friends#' }).prefixes.foaf).toBe('https://example.org/friends#');
+    expect(await make({ s: S }).toTurtle()).toMatch(/^s:Place a owl:Class/m);
+  });
+
   it('declares the term without claiming it', () => {
     const g = model();
     expect(g.term(S + 'Place')).toMatchObject({ kind: 'class', label: 'place' });

@@ -324,10 +324,12 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
   } catch (e) {
     return fallback(`the sparq reasoner could not load: ${(e as Error).message}`);
   }
-  const { store: dlStore, replaced } = owl2DatatypesOnly(graph);
-  const caveat = replaced.length
-    ? `Datatypes outside the OWL 2 datatype map were treated as rdfs:Literal: ${replaced.map((d) => compactIRI(d, graph.prefixes)).join(', ')}.`
-    : undefined;
+  const { store: dlStore, replaced, leftOut } = owl2DatatypesOnly(graph);
+  const names = (iris: string[]) => iris.map((d) => compactIRI(d, graph.prefixes)).join(', ');
+  const caveat = [
+    replaced.length ? `Datatypes outside the OWL 2 datatype map were treated as rdfs:Literal: ${names(replaced)}.` : undefined,
+    leftOut.length ? `Left out of the reasoning, as only rdf:Property says what they are (OWL needs an object or data property): ${names(leftOut)}.` : undefined,
+  ].filter(Boolean).join('\n') || undefined;
   let r: SparqOwlDlResult;
   const tCheck = now();
   try {
@@ -547,14 +549,18 @@ export function directInferred(graph: OntologyGraph, entailed: [string, string][
   return out.sort((x, y) => x[0].localeCompare(y[0]) || x[1].localeCompare(y[1]));
 }
 
+const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
+
 /**
  * Copy of the graph in which datatypes outside the OWL 2 datatype map (e.g. xsd:date)
  * are replaced by rdfs:Literal in axioms, and such literals in assertions become
  * plain strings, so that the DL reasoner decides the ontology instead of abstaining.
+ * A class typed only rdfs:Class, as many published vocabularies type theirs, is one here too, as it is everywhere
+ * else in Concord; without owl:Class the reasoner refuses the whole graph.
  * Annotation values are rewritten too (they never affect reasoning), but are not
  * reported, so that a dated ontology header doesn't add a caveat.
  */
-function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: string[] } {
+function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: string[]; leftOut: string[] } {
   const store = cloneStore(graph.store);
   const replaced = new Set<string>();
   const view = graph.view();
@@ -565,6 +571,12 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
   for (const q of store.getQuads(null, null, null, null)) {
     const o = q.object as Term;
     const p = q.predicate.value;
+    if (RECORD_DATES.has(p) && q.subject.termType === 'NamedNode' && (o as any).datatype?.value === NS.xsd + 'date') {
+      // Concord's record of when the term was made, not data: read as data, it would break the ontology's own rule for
+      // dates that data carries (its individuals may hold a date where records must hold a date and time).
+      store.removeQuad(q);
+      continue;
+    }
     if (o.termType === 'NamedNode' && isBuiltinDatatype(o.value) && !OWL2_DATATYPES.has(o.value) && p !== RDF_TYPE) {
       store.removeQuad(q);
       store.addQuad(q.subject as any, q.predicate as any, nn(NS.rdfs + 'Literal'));
@@ -578,5 +590,16 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
       }
     }
   }
-  return { store, replaced: [...replaced].sort() };
+  for (const s of store.getSubjects(RDF_TYPE, T.RdfsClass, null)) if (s.termType === 'NamedNode' && store.countQuads(s, nn(RDF_TYPE), nn(T.Datatype), null) === 0) store.addQuad(s, nn(RDF_TYPE), nn(T.Class));
+  // rdf:Property alone, or with a type that says nothing of what kind it is (owl:DeprecatedProperty), has no place in
+  // OWL's logic, so it takes no part and the caveat says so. A characteristic only object properties have settles it.
+  const plain: Term[] = [];
+  for (const s of store.getSubjects(RDF_TYPE, NS.rdf + 'Property', null)) {
+    const is = (...types: string[]) => types.some((t) => store.countQuads(s, nn(RDF_TYPE), nn(t), null) > 0);
+    if (s.termType !== 'NamedNode' || is(T.ObjectProperty, T.DatatypeProperty, T.AnnotationProperty)) continue;
+    if (is(...['Transitive', 'Symmetric', 'Asymmetric', 'Reflexive', 'Irreflexive', 'InverseFunctional'].map((c) => `${NS.owl}${c}Property`))) store.addQuad(s, nn(RDF_TYPE), nn(T.ObjectProperty));
+    else if (!is(NS.owl + 'FunctionalProperty')) plain.push(s);
+  }
+  for (const s of plain) store.addQuad(s as any, nn(RDF_TYPE), nn(T.AnnotationProperty));
+  return { store, replaced: [...replaced].sort(), leftOut: plain.map((s) => s.value).sort() };
 }

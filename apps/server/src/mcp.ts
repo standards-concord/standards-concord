@@ -13,7 +13,7 @@ import { validateDataAgainst } from './services/dataValidation.js';
 import { latestVersion } from './public/routes.js';
 import { PUBLIC_BASE } from './public/w3id.js';
 import { createChangeRequest, detail, getCR } from './services/changeRequests.js';
-import { findProject } from './services/ontologies.js';
+import { createProject, findProject } from './services/ontologies.js';
 import { ontologyStore } from './services/ontologyStore.js';
 import { crForViewer, getUseCaseFor, listUseCases, setExpectedAnswer, withConsentLock } from './services/useCases.js';
 import { authenticateMcp, publicOrigin, refuseUnknownOrigin, resourceMetadataUrlFor } from './oauth.js';
@@ -90,6 +90,33 @@ function buildServer(user: User, agentName: string) {
         }),
       );
       return json(rows);
+    },
+  );
+
+  server.registerTool(
+    'create_ontology',
+    {
+      title: 'Start an ontology',
+      description:
+        'Start a new ontology that the signed-in person owns. Only when they ask for one: to change or extend an ontology that exists, use propose_change or a fork. Pass turtle to start from an OWL file (Turtle or RDF/XML, without SHACL shapes): its terms, addresses and metadata are kept. Every later change goes through a change request.',
+      inputSchema: {
+        title: z.string().trim().min(1).max(200),
+        description: z.string().trim().min(1),
+        prefix: z.string().trim().min(1).max(20),
+        namespace: z.string().url().optional().describe('Where its terms live, ending in # or /. Leave it out for an address Concord makes, or the one the file uses'),
+        turtle: z.string().min(1).optional().describe('The ontology file to start from'),
+        license: z.string().url().optional().describe('Licence address, for a file that names none'),
+        governance: z.enum(['solo-maintainer', 'steward-led']).default('steward-led').describe('solo-maintainer: the owner approves their own changes. steward-led: someone else has to'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ governance, ...input }) => {
+      try {
+        const p = await createProject({ ...input, governanceTemplate: governance }, user);
+        return json({ slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, url: link(`/o/${p.id}`) });
+      } catch (err) {
+        return fail((err as Error).message);
+      }
     },
   );
 

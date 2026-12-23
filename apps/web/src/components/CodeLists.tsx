@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Plus, X } from 'lucide-react';
-import type { ConceptView, ConceptSchemeView } from '@concord/core/types';
+import type { ConceptView, ConceptSchemeView, PropertyView } from '@concord/core/types';
 import { isValidLocalName } from '@concord/core/names';
 import type { ChangeRequestDetail, CodeListEditOp, ConceptAnnotations, OntologyView } from '@concord/shared';
 import { api, ApiError } from '../api';
@@ -18,9 +18,18 @@ import { ProposedEditNotice, useOpenRequestsFor } from './TermEdit';
 import { ChangedMark, DefinitionMeaning, ListEditor, useEditRefresh } from './TermEditShared';
 
 
-type Row = { key: number; label: string; definition: string; notation: string; localName?: string; parent: string; };
+type Row = { key: number; label: string; definition: string; notation: string; localName?: string; parent: string; /** The code is a term another vocabulary defines, at this address. */ existing?: boolean; iri?: string; };
 const blankRow = (key: number): Row => ({ key, label: '', definition: '', notation: '', parent: '' });
 const local = (row: Row) => row.localName ?? derivedCodeName(row.label);
+const addressOf = (row: Row, namespace: string) => row.existing ? (row.iri ?? '').trim() : namespace + local(row);
+function rowError(row: Row, rows: Row[], namespace: string, view: OntologyView, reserved: string[]) {
+  const others = rows.filter((x) => x.key !== row.key);
+  if (!row.existing) return localError(local(row), false, namespace, view, [...reserved, ...others.filter((x) => !x.existing).map(local)]);
+  const iri = (row.iri ?? '').trim();
+  if (!/^(https?:\/\/|urn:)[^\s<>"{}|\\^`]+$/i.test(iri)) return 'Use the full address, such as https://schema.org/EventCancelled.';
+  if (iri.startsWith(namespace)) return 'This address belongs to this ontology. Create a new code instead.';
+  if (allTerms(view).some((t) => t.iri === iri) || others.some((x) => addressOf(x, namespace) === iri)) return 'This ontology already uses this address. A term can be in only one of its code lists.';
+}
 export function localError(name: string, scheme: boolean, namespace: string, view: OntologyView, otherNames: string[]) {
   if (!isValidLocalName(name, scheme ? 'class' : 'individual')) return scheme ? 'Use UpperCamelCase letters and digits, starting with a capital letter.' : 'Use letters, digits and hyphens, starting with a letter or digit.';
   if (allTerms(view).some((t) => t.iri === namespace + name) || otherNames.includes(name)) return 'This IRI is already used. Choose another local name.';
@@ -39,7 +48,7 @@ function NewCodeRows({ rows, setRows, codes, namespace, view, reserved = [] }: {
   return <div className="space-y-4">
     {rows.map((r, i) => {
       const set = (v: Partial<Row>) => setRows(rows.map((x) => x.key === r.key ? { ...x, ...v } : x));
-      const error = localError(local(r), false, namespace, view, [...reserved, ...rows.filter((x) => x.key !== r.key).map(local)]);
+      const error = rowError(r, rows, namespace, view, reserved);
       const duplicate = !!r.notation.trim() && [...codes.map((c) => c.notation), ...rows.filter((x) => x.key !== r.key).map((x) => x.notation.trim())].includes(r.notation.trim());
       return <fieldset key={r.key} className="space-y-3 border-t border-line pt-3">
         <legend className="sr-only">New code {i + 1}</legend>
@@ -59,7 +68,14 @@ function NewCodeRows({ rows, setRows, codes, namespace, view, reserved = [] }: {
             {codes.map((c) => <option key={c.iri} value={c.iri}>{c.label ?? c.iri}</option>)}
             {rows.slice(0, i).map((x) => <option key={x.key} value={`new:${x.key}`}>{x.label || `New code ${rows.indexOf(x) + 1}`}</option>)}
           </Select></Field>
-          <div className="sm:pt-7"><LocalName name={local(r)} onChange={(localName) => set({ localName })} error={r.label ? error : undefined} namespace={namespace} /></div>
+          <div className={cx('space-y-1', !r.existing && 'sm:pt-7')}>
+            {r.existing ? <>
+              <Field label="Address of the term"><Input required value={r.iri ?? ''} aria-invalid={!!r.iri && !!error} aria-describedby={r.iri && error ? `code-address-error-${r.key}` : undefined} placeholder="https://schema.org/EventCancelled" onChange={(e) => set({ iri: e.target.value })} /></Field>
+              {r.iri && error && <p id={`code-address-error-${r.key}`} className="text-xs text-danger">{error}</p>}
+            </> : <LocalName name={local(r)} onChange={(localName) => set({ localName })} error={r.label ? error : undefined} namespace={namespace} />}
+            {/* One button for both ways, so it keeps the keyboard focus. */}
+            <button type="button" className="text-left text-xs text-accent hover:underline" onClick={() => set({ existing: !r.existing })}>{r.existing ? 'Create a new code instead' : 'Use a term another vocabulary defines'}</button>
+          </div>
         </div>
       </fieldset>;
     })}
@@ -87,6 +103,41 @@ export function useFormLifetime() {
   return { ref, alive };
 }
 
+/** Where a property takes its values from a list. A property of another vocabulary is limited on one class only: a rule on the property itself would be a claim about everyone's data. */
+type Use = { property: string; onClass: string; };
+const noUse: Use = { property: '', onClass: '' };
+const useReady = (u: Use, v: OntologyView) => !!u.property && (!!u.onClass || u.property.startsWith(codeListNamespace(v)));
+const useOp = (u: Use, scheme: string): CodeListEditOp => ({ op: 'setCodeList', property: u.property, scheme, onClass: u.onClass || undefined });
+function UseFields({ use, scheme, onChange, properties, propertyLabel, placeholder, hint }: { use: Use; scheme?: string; onChange: (u: Use) => void; properties: PropertyView[]; propertyLabel: string; placeholder: string; hint?: string; }) {
+  const { view, label } = useOntology();
+  const v = view.data!;
+  const foreign = !!use.property && !use.property.startsWith(codeListNamespace(v));
+  const classes = [...v.classes].filter((k) => !k.deprecated).sort((a, b) => label(a.iri).localeCompare(label(b.iri)));
+  const choose = (property: string) => {
+    // The class that already says something about this property is almost always the one meant.
+    const using = property.startsWith(codeListNamespace(v)) ? [] : classes.filter((k) => k.restrictions.some((r) => r.property === property));
+    onChange({ property, onClass: using.length === 1 ? using[0].iri : '' });
+  };
+  // What the choice would replace or combine with, so nobody drops another list without knowing.
+  const lists = new Set((v.conceptSchemes ?? []).map((s) => s.iri));
+  const everywhere = v.objectProperties.find((p) => p.iri === use.property)?.codeList;
+  const here = v.classes.find((k) => k.iri === use.onClass)?.restrictions.find((r) => r.kind === 'only' && r.property === use.property && r.filler && lists.has(r.filler))?.filler;
+  // Classes above it that have a list of their own for this property: their rules hold for it too.
+  const above = new Set(use.onClass ? [use.onClass] : []);
+  for (const c of above) for (const s of v.classes.find((k) => k.iri === c)?.superClasses ?? []) above.add(s);
+  const inherited = v.classes.filter((k) => k.iri !== use.onClass && above.has(k.iri)).flatMap((k) => k.restrictions).find((r) => r.kind === 'only' && r.property === use.property && r.filler && r.filler !== scheme && lists.has(r.filler))?.filler;
+  const typed = v.classes.filter((k) => above.has(k.iri)).flatMap((k) => k.restrictions).find((r) => r.kind === 'only' && r.property === use.property && r.filler && !lists.has(r.filler) && r.filler !== 'http://www.w3.org/2002/07/owl#Thing')?.filler;
+  const effect = !use.property ? '' : use.onClass
+    ? here && here === scheme ? 'It already uses this list there.' : here ? `This replaces “${label(here)}” there.` : everywhere ? `This property already uses “${label(everywhere)}” everywhere, so only codes in both lists would be allowed.` : inherited ? `A broader class already uses “${label(inherited)}” for it, so only codes in both lists would be allowed.` : ''
+    : everywhere ? `This replaces “${label(everywhere)}”.` : '';
+  return <>
+    <Field label={propertyLabel} hint={hint} className="min-w-56 flex-1"><Select value={use.property} onChange={(e) => choose(e.target.value)}><option value="">{placeholder}</option>{properties.map((p) => <option key={p.iri} value={p.iri}>{p.label ?? p.iri}</option>)}</Select></Field>
+    {use.property && <Field label="On" hint={foreign ? 'This property belongs to another vocabulary, so choose the class whose records use the list.' : undefined} className="min-w-56 flex-1"><Select required={foreign} value={use.onClass} onChange={(e) => onChange({ ...use, onClass: e.target.value })}><option value="">{foreign ? 'Choose a class' : 'Everything that has this property'}</option>{classes.map((k) => <option key={k.iri} value={k.iri}>{label(k.iri)}</option>)}</Select></Field>}
+    {effect && <p role="status" className="w-full text-sm">{effect}</p>}
+    {typed && <p className="w-full text-sm">That class already says these values are of the class “{label(typed)}”, so data would have to say that of each code as well.</p>}
+  </>;
+}
+
 export function ProposeCodesForm({ scheme, onCancel, onProposed }: { scheme?: ConceptSchemeView; onCancel: () => void; onProposed: (c: ChangeRequestDetail) => void; }) {
   const { id, view } = useOntology();
   const v = view.data!;
@@ -97,21 +148,22 @@ export function ProposeCodesForm({ scheme, onCancel, onProposed }: { scheme?: Co
   const schemeName = customName ?? derivedCodeName(name, true);
   const schemeIri = scheme?.iri ?? namespace + schemeName;
   const codes = (v.concepts ?? []).filter((c) => c.inScheme.includes(schemeIri));
-  const [property, setProperty] = useState('');
+  const [use, setUse] = useState<Use>(noUse);
   const [rows, setRows] = useState<Row[]>([blankRow(0)]);
   const [reason, setReason] = useState('');
   const { ref, alive } = useFormLifetime();
-  const error = !scheme ? localError(schemeName, true, namespace, v, rows.map(local)) : undefined;
+  const error = !scheme ? localError(schemeName, true, namespace, v, rows.filter((r) => !r.existing).map(local)) : undefined;
   const notations = [...codes.map((c) => c.notation), ...rows.map((r) => r.notation.trim())].filter(Boolean);
-  const valid = (scheme || (name.trim() && definition.trim() && !error)) && rows.length > 0 && rows.every((r) => r.label.trim() && r.definition.trim() && !localError(local(r), false, namespace, v, [...(!scheme ? [schemeName] : []), ...rows.filter((x) => x.key !== r.key).map(local)])) && new Set(notations).size === notations.length;
+  const valid = (!use.property || useReady(use, v)) && (scheme || (name.trim() && definition.trim() && !error)) && rows.length > 0 && rows.every((r) => r.label.trim() && r.definition.trim() && !rowError(r, rows, namespace, v, !scheme ? [schemeName] : [])) && new Set(notations).size === notations.length;
   const save = useAction(async (submit: boolean) => {
     const ops: CodeListEditOp[] = [];
     if (!scheme) ops.push({ op: 'addConceptScheme', localName: schemeName, label: name.trim(), definition: definition.trim() });
     for (const r of rows) {
-      const parent = r.parent.startsWith('new:') ? namespace + local(rows.find((x) => `new:${x.key}` === r.parent)!) : r.parent;
-      ops.push({ op: 'addConcept', localName: local(r), label: r.label.trim(), definition: r.definition.trim(), notation: r.notation.trim() || undefined, scheme: schemeIri, broader: parent || undefined });
+      const parent = r.parent.startsWith('new:') ? addressOf(rows.find((x) => `new:${x.key}` === r.parent)!, namespace) : r.parent;
+      const code = { label: r.label.trim(), definition: r.definition.trim(), notation: r.notation.trim() || undefined, scheme: schemeIri, broader: parent || undefined };
+      ops.push(r.existing ? { op: 'reuseConcept', iri: addressOf(r, namespace), ...code } : { op: 'addConcept', localName: local(r), ...code });
     }
-    if (property) ops.push({ op: 'setCodeList', property, scheme: schemeIri });
+    if (use.property) ops.push(useOp(use, schemeIri));
     const cr = await api.proposeCodeListEdit(id, { ops, reason: reason.trim() || undefined, submit });
     if (alive.current) onProposed(cr);
   });
@@ -122,7 +174,7 @@ export function ProposeCodesForm({ scheme, onCancel, onProposed }: { scheme?: Co
       <Field label="Name"><Input required value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Definition"><Textarea required rows={3} value={definition} onChange={(e) => setDefinition(e.target.value)} /></Field>
       <LocalName name={schemeName} onChange={setCustomName} error={name ? error : undefined} namespace={namespace} />
-      <Field label="Use for property" hint="Data that already uses this property with other values would stop passing the checks, so this makes the change major."><Select value={property} onChange={(e) => setProperty(e.target.value)}><option value="">Choose later</option>{v.objectProperties.map((p) => <option key={p.iri} value={p.iri}>{p.label ?? p.iri}</option>)}</Select></Field>
+      <UseFields use={use} onChange={setUse} properties={v.objectProperties} propertyLabel="Use for property" placeholder="Choose later" hint="Data that already uses this property with other values would stop passing the checks, so this makes the change major." />
     </>}
     <NewCodeRows rows={rows} setRows={setRows} codes={codes} namespace={namespace} view={v} reserved={!scheme ? [schemeName] : []} />
     {!rows.length && <p className="text-sm text-danger">Add at least one code.</p>}
@@ -145,13 +197,16 @@ export function CodeListContents({ scheme, onSelect, onProposed, refreshKey }: {
   const { alive } = useFormLifetime();
   const [adding, setAdding] = useState(false);
   const [using, setUsing] = useState(false);
-  const [property, setProperty] = useState('');
+  const [use, setUse] = useState<Use>(noUse);
   const [filter, setFilter] = useState('');
   const others = useOpenRequestsFor(id, scheme.iri, refreshKey);
   const codes = (view.data!.concepts ?? []).filter((c) => c.inScheme.includes(scheme.iri)).sort((a, b) => (a.notation ?? '').localeCompare(b.notation ?? '') || label(a.iri).localeCompare(label(b.iri)));
   const properties = view.data!.objectProperties.filter((p) => p.codeList === scheme.iri);
+  const onClasses = view.data!.classes.flatMap((k) => k.restrictions.filter((r) => r.kind === 'only' && r.filler === scheme.iri).map((r) => ({ property: r.property, onClass: k.iri })));
   const available = view.data!.objectProperties.filter((p) => p.codeList !== scheme.iri);
-  const saveUse = useAction(async () => { const cr = await api.proposeCodeListEdit(id, { ops: [{ op: 'setCodeList', property, scheme: scheme.iri }], submit: true }); if (alive.current) { setUsing(false); onProposed(cr); } });
+  const uses: Use[] = [...properties.map((p) => ({ property: p.iri, onClass: '' })), ...onClasses];
+  const link = (iri: string) => <button type="button" className="text-left text-accent hover:underline" onClick={() => onSelect(iri)}>{label(iri)}</button>;
+  const saveUse = useAction(async () => { const cr = await api.proposeCodeListEdit(id, { ops: [useOp(use, scheme.iri)], submit: true }); if (alive.current) { setUsing(false); setUse(noUse); onProposed(cr); } });
   const q = filter.trim().toLowerCase();
   const matches = new Set(codes.filter((c) => !q || `${c.label} ${c.notation ?? ''} ${c.definition ?? ''}`.toLowerCase().includes(q)).map((c) => c.iri));
   // Retain ancestors so filtering doesn't lose the hierarchy.
@@ -178,13 +233,13 @@ export function CodeListContents({ scheme, onSelect, onProposed, refreshKey }: {
         <dt className="text-xs font-medium text-muted">Values for</dt>
         <dd className="text-sm">
           <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            {properties.length ? properties.map((p, i) => <span key={p.iri}><button type="button" className="text-left text-accent hover:underline" onClick={() => onSelect(p.iri)}>{label(p.iri)}</button>{i < properties.length - 1 && <span className="text-muted">,</span>}</span>) : <span className="text-muted">No property uses this list yet.</span>}
+            {uses.length ? uses.map((u, i) => <span key={u.property + u.onClass}>{link(u.property)}{u.onClass && <span className="text-muted"> on {link(u.onClass)}</span>}{i < uses.length - 1 && <span className="text-muted">,</span>}</span>) : <span className="text-muted">No property uses this list yet.</span>}
             {session?.user && !using && available.length > 0 && <Button size="sm" variant="ghost" icon={Plus} onClick={() => setUsing(true)}>Use for a property</Button>}
           </span>
-          {using && <form aria-label="Use for a property" className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (property) void saveUse.run(); }}>
-            <Field label="Property" className="min-w-56 flex-1"><Select value={property} onChange={(e) => setProperty(e.target.value)}><option value="">Choose a property</option>{available.map((p) => <option key={p.iri} value={p.iri}>{label(p.iri)}</option>)}</Select></Field>
+          {using && <form aria-label="Use for a property" className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (useReady(use, view.data!)) void saveUse.run(); }}>
+            <UseFields use={use} scheme={scheme.iri} onChange={setUse} properties={available} propertyLabel="Property" placeholder="Choose a property" />
             <Button type="button" variant="ghost" onClick={() => setUsing(false)}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={!property} loading={saveUse.pending}>Propose change</Button>
+            <Button type="submit" variant="primary" disabled={!useReady(use, view.data!)} loading={saveUse.pending}>Propose change</Button>
             <p className="w-full text-xs text-muted">Data that already uses this property with other values would stop passing the checks, so this is reviewed as a major change.</p>
             <InlineError error={saveUse.error} />
           </form>}

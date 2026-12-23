@@ -46,6 +46,7 @@ describe('code list representation', () => {
 import { applyChangeOps, classifyChange, diffOntologies, allTerms, termDetail, NS, toShacl, toShaclc, deriveShapes, toLinkML, prepareOntology, checkData } from '../src/index.js';
 import type { ChangeOp, ConceptView } from '../src/types.js';
 import { nn, literal, langLit, objects, readList } from '../src/rdf.js';
+import { writeRestriction } from '../src/changes.js';
 import { P, T, SKOS_DECLARATIONS } from '../src/graph.js';
 import YAML from 'yaml';
 import { Store, DataFactory } from 'n3';
@@ -68,6 +69,38 @@ function rules(g: OntologyGraph, ...ops: ChangeOp[]) {
 }
 
 describe('governed code list operations', () => {
+  // Values such as schema:EventCancelled already have an address, and data already uses it.
+  it('lists terms of another vocabulary at their own addresses', async () => {
+    const cancelled = 'https://schema.org/EventCancelled';
+    const reuse = (extra = {}): ChangeOp => ({ op: 'reuseConcept', iri: cancelled, scheme: I('ActivityTypes'), label: 'cancelled', definition: 'The event will not happen.', ...extra });
+    const g = apply(governed(), reuse({ notation: 'CAN' }));
+    expect(g.term(cancelled)).toMatchObject({ kind: 'concept', label: 'cancelled', notation: 'CAN', inScheme: [I('ActivityTypes')], topConceptOf: [I('ActivityTypes')] });
+    // It is somebody else's: nothing here says this ontology defined or created it.
+    for (const p of [P.isDefinedBy, P.created, P.contributor]) expect(objects(g.store, cancelled, p)).toEqual([]);
+    expect(await toShacl(g)).toMatch(/sh:in \([^)]*(schema:EventCancelled|<https:\/\/schema.org\/EventCancelled>)/);
+    expect(rules(governed(), reuse())).toMatchObject({ level: 'minor' });
+
+    const event = (status: string) => `<https://example.org/e> a <${I('Event')}> ; <${I('activity')}> <${status}> .`;
+    const prepared = await prepareOntology(g, await toShacl(g));
+    const check = (status: string) => checkData(prepared, event(status), 'turtle', { baseIRI: 'https://data.example/', maxTriples: 100 });
+    expect((await check(cancelled)).valid).toBe(true);
+    expect((await check('https://schema.org/EventScheduled')).valid).toBe(false);
+
+    const renamed = apply(g, { op: 'updateConcept', iri: cancelled, set: { label: 'called off' } });
+    expect(renamed.term(cancelled)?.label).toBe('called off');
+    expect(() => apply(g, reuse())).toThrow(/already declared/);
+    expect(() => apply(governed(), reuse({ iri: I('new') }))).toThrow(/own namespace/);
+    expect(() => apply(governed(), reuse({ iri: 'EventCancelled' }))).toThrow(/not an absolute/);
+    // Published files with these in them can't be read by strict parsers.
+    for (const iri of ['https://a.example/#a#b', 'https://a.example/%zz', 'http://[::1']) {
+      expect(() => apply(governed(), reuse({ iri }))).toThrow(/not an absolute/);
+      expect(() => apply(governed(), { op: 'reuseTerm', iri, kind: 'class', label: 'odd' })).toThrow(/not an absolute/);
+    }
+    expect(() => apply(governed(), reuse({ iri: NS.owl + 'Thing' }))).toThrow(/can't be a code/);
+    expect(() => apply(governed(), reuse({ scheme: I('Event') }))).toThrow(/not a code list/);
+    expect(() => apply(g, codeOp('other', { notation: 'CAN' }))).toThrow(/already used/);
+  });
+
   // Notation checks used to rebuild every term's view for each added code.
   it('checks notation directly in the store without projecting the whole ontology', () => {
     const view = vi.spyOn(OntologyGraph.prototype, 'view');
@@ -185,6 +218,85 @@ describe('governed code list operations', () => {
     const two = apply(g, { ...schemeOp, localName: 'Statuses', label: 'statuses' }, codeOp('active', { scheme: I('Statuses') }));
     expect(() => apply(two, { op: 'deprecateConcept', iri: I('gardening'), reason: 'x', replacedBy: I('active') })).toThrow(/same scheme/);
   });
+
+  // A list set on another vocabulary's property became its range: a claim about every event status anywhere.
+  it('limits a property to a code list on one class only', async () => {
+    const status = 'https://schema.org/eventStatus';
+    const lists = (g: OntologyGraph, iri = I('Event')) => (g.term(iri) as import('../src/types.js').ClassView).restrictions.filter((r) => r.kind === 'only');
+    const base = apply(governed(), { op: 'reuseTerm', iri: status, kind: 'objectProperty', label: 'event status' }, { op: 'addClass', localName: 'Talk', label: 'talk', definition: 'A spoken event' },
+      { ...schemeOp, localName: 'Statuses', label: 'statuses' }, codeOp('active', { scheme: I('Statuses') }));
+    const g = apply(base, { op: 'setCodeList', property: status, scheme: I('Statuses'), onClass: I('Event') });
+    expect(lists(g)).toEqual([{ property: status, kind: 'only', filler: I('Statuses') }]);
+    expect(objects(g.store, status, P.range)).toEqual([]);
+    expect(rules(base, { op: 'setCodeList', property: status, scheme: I('Statuses'), onClass: I('Event') }).level).toBe('major');
+    expect(termDetail(g.view(), I('Statuses'))?.usedBy.map((u) => u.iri)).toContain(I('Event'));
+    expect(lint(g, { strict: true }).filter((x) => x.severity === 'error')).toEqual([]);
+
+    const shapes = deriveShapes(g).shapes;
+    const inOf = (cls: string) => shapes.find((s) => s.targetClass === I(cls))?.properties.find((p) => p.path === status)?.in;
+    expect(inOf('Event')).toEqual([I('active')]);
+    expect(inOf('Talk')).toBeUndefined();
+    expect(YAML.parse(await toLinkML(g)).classes.Event.slot_usage).toMatchObject({ event_status: { range: 'Statuses' } });
+    // The same restriction can be added and removed as any other is, and survives a round trip.
+    const back = await OntologyGraph.parse(await serialize(g, 'turtle'), 'turtle');
+    expect(lists(back)).toEqual(lists(g));
+    const restriction = { property: status, kind: 'only' as const, filler: I('Statuses') };
+    expect(apply(base, { op: 'addRestriction', classIri: I('Event'), restriction }).size).toBe(g.size);
+    expect(apply(g, { op: 'removeRestriction', classIri: I('Event'), restriction }).size).toBe(base.size);
+
+    const moved = apply(g, { op: 'setCodeList', property: status, scheme: I('ActivityTypes'), onClass: I('Event') });
+    expect(lists(moved).map((r) => r.filler)).toEqual([I('ActivityTypes')]);
+    const cleared = apply(g, { op: 'setCodeList', property: status, scheme: null, onClass: I('Event') });
+    expect(cleared.size).toBe(base.size);
+    expect(() => apply(base, { op: 'setCodeList', property: status, scheme: null, onClass: I('Event') })).toThrow(/has no code list/);
+    expect(() => apply(base, { op: 'setCodeList', property: status, scheme: I('Statuses'), onClass: I('activity') })).toThrow(/class/);
+    expect(() => apply(base, { op: 'addRestriction', classIri: I('Event'), restriction: { property: status, kind: 'some', filler: I('Statuses') } })).toThrow(/needs an "only" restriction/);
+    expect(applyChangeOps(base, [{ op: 'setCodeList', property: status, scheme: I('Statuses') }]).warnings.join()).toMatch(/another vocabulary/);
+  });
+
+  it('allows only the codes in both lists when a property and a class each have one', () => {
+    const { graph: g, warnings } = applyChangeOps(governed(), [{ ...schemeOp, localName: 'Statuses', label: 'statuses' }, codeOp('active', { scheme: I('Statuses') }), { op: 'setCodeList', property: I('activity'), scheme: I('Statuses'), onClass: I('Event') }]);
+    expect(warnings.join()).toMatch(/only codes in both lists/);
+    expect(deriveShapes(g).shapes.find((s) => s.targetClass === I('Event'))?.properties.find((p) => p.path === I('activity'))?.in).toEqual([]);
+  });
+
+  it('takes the codes of a class list whatever class the property otherwise links to', async () => {
+    const g = apply(governed(), { op: 'addClass', localName: 'Status', label: 'status', definition: 'How far an event has got' },
+      { op: 'addObjectProperty', localName: 'state', label: 'state', definition: 'The state of an event', domain: [I('Event')], range: [I('Status')] },
+      { op: 'setCodeList', property: I('state'), scheme: I('ActivityTypes'), onClass: I('Event') });
+    const data = (value: string) => `<https://example.org/e> a <${I('Event')}> ; <${I('state')}> <${value}> .`;
+    const prepared = await prepareOntology(g, await toShacl(g));
+    const check = async (value: string) => (await checkData(prepared, data(value), 'turtle', { baseIRI: 'https://data.example/', maxTriples: 100 })).valid;
+    expect(await check(I('indoor'))).toBe(true);
+    expect(await check(I('other'))).toBe(false);
+    // A class the records themselves are held to stays a rule of its own, so setting the list says what that means.
+    const typed = apply(governed(), { op: 'setCodeList', property: I('activity'), scheme: null }, { op: 'addClass', localName: 'Status', label: 'status', definition: 'How far an event has got' },
+      { op: 'addRestriction', classIri: I('Event'), restriction: { property: I('activity'), kind: 'only', filler: I('Status') } });
+    expect(applyChangeOps(typed, [{ op: 'setCodeList', property: I('activity'), scheme: I('ActivityTypes'), onClass: I('Event') }]).warnings.join()).toMatch(/say that of each code as well/);
+  });
+
+  it('says so when a broader class already has another list for the property', () => {
+    const base = apply(governed(), { ...schemeOp, localName: 'Statuses', label: 'statuses' }, { op: 'setCodeList', property: I('activity'), scheme: null }, { op: 'setCodeList', property: I('activity'), scheme: I('ActivityTypes'), onClass: I('Event') },
+      { op: 'addClass', localName: 'Talk', label: 'talk', definition: 'A spoken event', subClassOf: [I('Event')] });
+    const set = (scheme: string) => applyChangeOps(base, [{ op: 'setCodeList', property: I('activity'), scheme: I(scheme), onClass: I('Talk') }]).warnings.join();
+    expect(set('Statuses')).toMatch(/only codes in both lists/);
+    expect(set('ActivityTypes')).not.toMatch(/both lists/);
+    expect(() => apply(base, { op: 'addClass', localName: 'Walk', label: 'walk', definition: 'A walk', restrictions: [{ property: I('activity'), kind: 'some', filler: I('Statuses') }] })).toThrow(/needs an "only" restriction/);
+  });
+
+  it('can still remove a restriction that names a code list as if it were a class', () => {
+    const g = governed();
+    const before = g.size;
+    const old = { property: I('activity'), kind: 'some' as const, filler: I('ActivityTypes') };
+    g.store.addQuad(nn(I('Event')), nn(P.subClassOf), writeRestriction(g, old) as never);
+    expect(apply(g, { op: 'removeRestriction', classIri: I('Event'), restriction: old }).size).toBe(before);
+  });
+
+  it('is consistent for the reasoner when a list is set on a class', async () => {
+    const result = await owlReasoner(apply(governed(), { op: 'setCodeList', property: I('activity'), scheme: I('ActivityTypes'), onClass: I('Event') }));
+    expect(result.consistent).toBe(true);
+    expect(result.profile ?? []).toEqual([]);
+  }, 60000);
 
   it('sets and clears the single range encoding and refuses non-schemes or non-object properties', () => {
     const g = governed();
