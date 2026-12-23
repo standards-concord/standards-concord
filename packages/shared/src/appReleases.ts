@@ -88,7 +88,7 @@ export const APP_RELEASES: AppRelease[] = [
     title: 'Oversight is asked about every major release',
     changes: [
       {
-        id: 'oversight-major-release',
+        id: 'oversight-asked-on-majors',
         type: 'fix',
         title: 'Major releases no longer skip oversight',
         detail: 'Where oversight has the final say, a major release needs its approval. Under a policy with no vote on releases nobody asked for it, and a steward could publish. Now oversight gets a vote of its own, open for 7 days. It can also still approve a release after a call for consensus has ended.',
