@@ -75,6 +75,8 @@ import type {
   UseCaseVisibility,
   User,
   ValidationReport,
+  WaitingFeedStatus,
+  WaitingItem,
 } from '@concord/shared';
 import { setOffline } from './lib/offline';
 
@@ -97,6 +99,13 @@ const OFFLINE_MESSAGE =
   "Can't reach the Concord server. It may be starting up or offline — try again in a moment.";
 
 type Json = Record<string, unknown> | unknown[] | undefined;
+
+const writeListeners = new Set<() => void>();
+/** Calls `fn` after anything this tab saved, for what other actions change (lib/waiting.tsx). */
+export function onWrite(fn: () => void) {
+  writeListeners.add(fn);
+  return () => void writeListeners.delete(fn);
+}
 
 async function request<T>(method: string, path: string, body?: Json | BodyInit, opts: { raw?: boolean; headers?: Record<string, string>; onHeaders?: (h: Headers) => void } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: opts.raw ? '*/*' : 'application/json', ...opts.headers };
@@ -144,6 +153,7 @@ async function request<T>(method: string, path: string, body?: Json | BodyInit, 
     throw new ApiError(res.status, message, parsed);
   }
   opts.onHeaders?.(res.headers);
+  if (method !== 'GET') for (const fn of writeListeners) fn();
   if (opts.raw) return (await res.text()) as T;
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -315,6 +325,13 @@ export const api = {
   oauthUrl: (provider: 'google' | 'github', returnTo?: string) => `/auth/${provider}${qs({ returnTo })}`,
   /** Sign in with a WebID (or the address of a Solid provider). */
   solidLoginUrl: (webId: string, returnTo?: string) => `/auth/solid${qs({ webId, returnTo })}`,
+
+  // Waiting for you
+  waiting: (ontologyId?: string) => get<WaitingItem[]>(`/api/me/waiting${qs({ ontologyId })}`),
+  markSeen: (crId: string, entries: number) => post<void>(`/api/change-requests/${e(crId)}/seen`, { entries }),
+  waitingFeed: () => get<WaitingFeedStatus>('/api/me/feed'),
+  createWaitingFeed: () => post<WaitingFeedStatus>('/api/me/feed'),
+  removeWaitingFeed: () => del<void>('/api/me/feed'),
 
   // Ontologies
   ontologies: () => get<OntologySummary[]>('/api/ontologies'),

@@ -2,6 +2,7 @@ import { Component, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { SessionProvider, useSession } from './lib/session';
 import { OntologiesProvider } from './lib/ontologies';
+import { WaitingProvider } from './lib/waiting';
 import { WalkthroughProvider } from './lib/walkthrough';
 import { Page, Shell } from './components/Shell';
 import { Button, ErrorCard, Loading } from './components/ui';
@@ -178,13 +179,15 @@ export function App() {
   return (
     <SessionProvider>
       <OntologiesProvider>
-        <WalkthroughProvider>
-          <PagePending />
-          <NewcomerPrompt />
-          <Shell>
-            <Routed />
-          </Shell>
-        </WalkthroughProvider>
+        <WaitingProvider>
+          <WalkthroughProvider>
+            <PagePending />
+            <NewcomerPrompt />
+            <Shell>
+              <Routed />
+            </Shell>
+          </WalkthroughProvider>
+        </WaitingProvider>
       </OntologiesProvider>
     </SessionProvider>
   );

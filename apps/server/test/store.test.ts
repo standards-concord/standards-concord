@@ -124,6 +124,17 @@ describe.each(backends)('document store on $name', (backend) => {
     expect((await store.list<Doc>('votes')).map((d) => d.id)).toEqual(['tie-1', 'tie-3', 'late']);
   });
 
+  it('lists the documents whose field has a value, oldest first, in that collection only', async () => {
+    await store.put('changeRequests', { id: 'b', createdAt: '2026-02-01T00:00:00.000Z', authorId: "o'neil" }, 'o1');
+    await store.put('changeRequests', { id: 'a', createdAt: '2026-01-01T00:00:00.000Z', authorId: "o'neil" }, 'o2');
+    await store.put('changeRequests', { id: 'c', authorId: 'other' }, 'o1');
+    await store.put('changeRequests', { id: 'd' }, 'o1');
+    await store.put('reviews', { id: 'e', authorId: "o'neil" }, 'o1');
+    expect((await store.listWhere<Doc>('changeRequests', 'authorId', "o'neil")).map((d) => d.id)).toEqual(['a', 'b']);
+    expect(await store.listWhere('changeRequests', 'authorId', 'nobody')).toEqual([]);
+    await expect(store.listWhere('changeRequests', "x' OR '1", 'y')).rejects.toThrow(/Bad field/);
+  });
+
   it('take hands a document to exactly one of several racing callers', async () => {
     await store.put('oauthCodes', { id: 'code', grant: 'g' });
     const results = await Promise.all(Array.from({ length: 10 }, () => store.take<Doc>('oauthCodes', 'code')));

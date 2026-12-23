@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import type { GovernanceTemplateId } from '@concord/shared';
+import type { GovernanceTemplateId, OntologySummary } from '@concord/shared';
 import { BookOpen, Compass, Network, Plus } from 'lucide-react';
 import { api } from '../api';
 import { useAction, useAsync } from '../lib/hooks';
@@ -11,6 +11,7 @@ import { warmOntology } from '../lib/routeChunks';
 import { plural, relativeTime, titleCase } from '../lib/format';
 import { Page } from '../components/Shell';
 import { HealthChip } from '../components/Phase';
+import { WaitingSection } from '../components/Waiting';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { DemoAccountNotice } from '../components/DemoAccountNotice';
 import { OntologyDetailsFields } from '../components/OntologyDetails';
@@ -151,10 +152,73 @@ function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => vo
 /** "3 classes", or "— classes" when the count is withheld. */
 const count = (n: number | undefined, one: string, many = `${one}s`) => (n === undefined ? `— ${many}` : plural(n, one, many));
 
+function OntologyCard({ o, heading: Heading }: { o: OntologySummary; heading: 'h2' | 'h3' }) {
+  const { now } = useSession();
+  return (
+    <Link to={`/o/${o.id}`} className="group">
+      <Card className="flex h-full flex-col p-5 transition-shadow group-hover:border-line-strong group-hover:shadow-md">
+        <div className="flex items-start justify-between gap-2">
+          <Heading className="font-semibold group-hover:text-accent">{o.title}</Heading>
+          <div className="flex gap-1">
+            {o.demo && <Badge tone="warn">Demo</Badge>}
+            <Badge tone="outline">{titleCase(o.stage)}</Badge>
+          </div>
+        </div>
+        <p className="mt-2 line-clamp-3 flex-1 text-sm text-muted">{o.description || 'No description yet.'}</p>
+        <p className="mt-4 border-t border-line pt-3 text-sm text-muted">
+          {/* Counts are withheld while the working draft is reviewed before publishing: show a dash, never "undefined". */}
+          {count(o.stats.classes, 'class', 'classes')}, {count(o.stats.properties, 'property', 'properties')}, {count(o.stats.useCases, 'use case')} and{' '}
+          {count(o.stats.members, 'member')}.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <HealthChip o={o} />
+            <span>Version {o.currentVersion}</span>
+            {(o.stats.openChangeRequests ?? 0) > 0 && <span>{plural(o.stats.openChangeRequests!, 'open change')}</span>}
+          </span>
+          <span className="text-xs text-subtle">Updated {relativeTime(o.updatedAt, now())}</span>
+        </div>
+      </Card>
+    </Link>
+  );
+}
+
+/** The ontologies this person has a role in come first, under their own heading, then everyone else's. */
+function OntologyGroups({ all }: { all: OntologySummary[] }) {
+  const mine = all.filter((o) => o.myRoles?.length);
+  const grid = (list: OntologySummary[], heading: 'h2' | 'h3') => (
+    <div className="grid gap-4 sm:grid-cols-2">
+      {list.map((o) => (
+        <OntologyCard key={o.id} o={o} heading={heading} />
+      ))}
+    </div>
+  );
+  if (!mine.length) return grid(all, 'h2');
+  const others = all.filter((o) => !o.myRoles?.length);
+  return (
+    <div className="space-y-8">
+      <section aria-labelledby="your-ontologies">
+        <h2 id="your-ontologies" className="mb-3 text-lg font-semibold">
+          Your ontologies
+        </h2>
+        {grid(mine, 'h3')}
+      </section>
+      {others.length > 0 && (
+        <section aria-labelledby="other-ontologies">
+          <h2 id="other-ontologies" className="mb-3 text-lg font-semibold">
+            Others
+          </h2>
+          {grid(others, 'h3')}
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function HubPage() {
   useEffect(warmOntology, []);
   const ontologies = useOntologies();
-  const { now, isDemo } = useSession();
+  const { isDemo } = useSession();
   const [open, setOpen] = useState(false);
   const [advanced] = useAdvancedFeatures();
   return (
@@ -190,6 +254,7 @@ export function HubPage() {
             </LinkButton>
         </Card>
       )}
+      <WaitingSection />
       <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
         <div>
           {ontologies.error && !ontologies.data ? (
@@ -209,35 +274,7 @@ export function HubPage() {
               Start an ontology, then describe use cases to the interviewer or upload a meeting transcript — Concord drafts the terms for you.
             </EmptyState>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {ontologies.data.map((o) => (
-                <Link key={o.id} to={`/o/${o.id}`} className="group">
-                  <Card className="flex h-full flex-col p-5 transition-shadow group-hover:border-line-strong group-hover:shadow-md">
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="font-semibold group-hover:text-accent">{o.title}</h2>
-                      <div className="flex gap-1">
-                        {o.demo && <Badge tone="warn">Demo</Badge>}
-                        <Badge tone="outline">{titleCase(o.stage)}</Badge>
-                      </div>
-                    </div>
-                    <p className="mt-2 line-clamp-3 flex-1 text-sm text-muted">{o.description || 'No description yet.'}</p>
-                    <p className="mt-4 border-t border-line pt-3 text-sm text-muted">
-                      {/* Counts are withheld while the working draft is reviewed before publishing: show a dash, never "undefined". */}
-                      {count(o.stats.classes, 'class', 'classes')}, {count(o.stats.properties, 'property', 'properties')}, {count(o.stats.useCases, 'use case')} and{' '}
-                      {count(o.stats.members, 'member')}.
-                    </p>
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                        <HealthChip o={o} />
-                        <span>Version {o.currentVersion}</span>
-                        {(o.stats.openChangeRequests ?? 0) > 0 && <span>{plural(o.stats.openChangeRequests!, 'open change')}</span>}
-                      </span>
-                      <span className="text-xs text-subtle">Updated {relativeTime(o.updatedAt, now())}</span>
-                    </div>
-                  </Card>
-                </Link>
-              ))}
-            </div>
+            <OntologyGroups all={ontologies.data} />
           )}
         </div>
         <aside>

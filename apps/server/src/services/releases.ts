@@ -108,6 +108,12 @@ export async function releasePlan(project: OntologyProject): Promise<ReleasePlan
   return { changeRequestIds, changesLevel, level, version, ...(entailments ? { entailments } : {}) };
 }
 
+/** The number a release of these changes would take, if that is known without asking the reasoner. */
+export async function versionIfKnown(project: OntologyProject, changes: ChangeRequest[]): Promise<string | undefined> {
+  const { version, entailments } = await releaseContents(project, changes, { asking: 'known' });
+  return entailments?.some((r) => r.rule === 'entailment-unchecked') ? undefined : version;
+}
+
 /**
  * What a release's working draft is made of: the ontology, its last release and the changes merged since (the draft
  * only moves by merging or releasing). Their levels are in the key too: a request checked again keys anew.

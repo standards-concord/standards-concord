@@ -95,7 +95,7 @@ test('a W3C Working Group policy can be chosen when creating an ontology, with W
   await page.getByRole('button', { name: 'Ownership, oversight and automation' }).click();
   const autoDraft = page.getByRole('switch', { name: 'Draft a release automatically when approved changes accumulate' });
   await expect(autoDraft).toBeChecked();
-  await page.getByRole('switch', { name: 'Nudge reviewers and voters when actions are pending' }).click();
+  await page.getByRole('switch', { name: 'Remind people in their private feed before a review or vote closes' }).click();
   await page.getByRole('button', { name: 'Save policy' }).first().click();
   await expect(page.getByText('Saved', { exact: true })).toBeVisible();
   await page.reload();

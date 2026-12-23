@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Collection } from '../db.js';
-import { BUSY_TIMEOUT_MS, checkField, type DocStore, liveTransaction, Pending, StoreBusyError, type StoredRow, TransactionAbortedError, type TxState } from './types.js';
+import { BUSY_TIMEOUT_MS, checkCollection, checkField, type DocStore, liveTransaction, Pending, StoreBusyError, type StoredRow, TransactionAbortedError, type TxState } from './types.js';
 
 /** What the store needs from a connection: pg's `Pool`/`PoolClient` and PGlite (and its transactions) all fit. */
 export interface Queryable {
@@ -69,6 +69,7 @@ const SCHEMA = `
     PRIMARY KEY (collection, id)
   );
   CREATE INDEX IF NOT EXISTS docs_parent ON docs (collection, parent);
+  CREATE INDEX IF NOT EXISTS docs_change_author ON docs ((data ->> 'authorId')) WHERE collection = 'changeRequests';
 `;
 
 interface PgTx {
@@ -150,6 +151,16 @@ export class PostgresStore implements DocStore {
             'SELECT data::text AS data FROM docs WHERE collection = $1 AND parent = $2 ORDER BY created_at, seq',
             [collection, parent],
           );
+    return rows.map((r) => JSON.parse(r.data) as T);
+  }
+
+  /** The names are written into the statement (checked first), so the planner can use the partial index on them. */
+  async listWhere<T>(collection: Collection, field: string, value: string): Promise<T[]> {
+    checkField(field);
+    const { rows } = await this.reader().query<{ data: string }>(
+      `SELECT data::text AS data FROM docs WHERE collection = '${checkCollection(collection)}' AND data ->> '${field}' = $1 ORDER BY created_at, seq`,
+      [value],
+    );
     return rows.map((r) => JSON.parse(r.data) as T);
   }
 

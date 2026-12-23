@@ -104,6 +104,6 @@ If the only owner has gone, ask the site's administrator, who can transfer owner
 ## Limits
 
 - **Assume anything you write can be read.** Anyone signed in can read an ontology's change requests, discussions, votes, members and activity. The exceptions are use cases marked private (only their author) or shared with the group (members, but not contributors), changes that cite one the reader can't see, and calls (members and whoever recorded them). Published versions and the public use cases behind them are open to everyone.
-- **No email.** Concord sends none. The hub lists what is waiting for you across every ontology, and **Settings** gives you a private feed address of the same list for a feed reader, Slack or Teams. Tell your group to set one up.
+- **No email.** Concord sends none. The hub lists what is waiting for you across every ontology, and your **Profile** gives you a private feed address of the same list for a feed reader, Slack or Teams. Tell your group to set one up.
 - **It is an alpha.** Things change and can break. Keep a copy.
 - **AI drafts can be wrong.** People decide what merges.
