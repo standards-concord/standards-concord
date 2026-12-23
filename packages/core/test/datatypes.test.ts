@@ -54,11 +54,11 @@ async function check(g: OntologyGraph, data: string) {
 describe('defining datatypes', () => {
   it('shows what each datatype allows', () => {
     const g = model();
-    expect(datatype(g, 'MoodValue')).toMatchObject({ kind: 'datatype', base: X + 'string', values: ['bad', 'good'], label: 'mood value' });
+    expect(datatype(g, 'MoodValue')).toMatchObject({ kind: 'datatype', base: X + 'string', values: ['good', 'bad'], label: 'mood value' });
     expect(datatype(g, 'Latitude')).toMatchObject({ base: X + 'double', facets: { minInclusive: '-90', maxInclusive: '90' } });
     expect(g.view().datatypes?.map((d) => d.iri)).toEqual([E + 'Latitude', E + 'MoodValue', E + 'ShortText']);
     const text = (n: string) => datatypeText(datatype(g, n), (i) => compactIRI(i, g.prefixes));
-    expect(text('MoodValue')).toBe('xsd:string, one of "bad", "good"');
+    expect(text('MoodValue')).toBe('xsd:string, one of "good", "bad"');
     expect(text('Latitude')).toBe('xsd:double, at least -90, at most 90');
     expect(text('ShortText')).toBe('xsd:string, at most 20 characters, matching .*\\S.*');
   });
@@ -90,7 +90,7 @@ describe('defining datatypes', () => {
   it('replaces what a datatype allows, leaving nothing of the old definition behind', () => {
     const g = model();
     const wider = apply(g, { op: 'setDatatype', iri: 'journal:MoodValue', base: X + 'string', values: ['good', 'bad', 'mixed'] });
-    expect(datatype(wider, 'MoodValue').values).toEqual(['bad', 'good', 'mixed']);
+    expect(datatype(wider, 'MoodValue').values).toEqual(['good', 'bad', 'mixed']);
     const back = apply(wider, { op: 'setDatatype', iri: 'journal:MoodValue', base: X + 'string', values: ['good', 'bad'] });
     expect(diffOntologies(g, back)).toMatchObject({ addedTriples: 0, removedTriples: 0 });
     expect(() => apply(g, { op: 'setDatatype', iri: 'journal:Entry', base: X + 'string', values: ['x'] })).toThrow(/not a datatype/);

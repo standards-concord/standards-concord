@@ -517,7 +517,8 @@ export class OntologyGraph {
       const items = readList(s, oneOf) as Literal[] | undefined;
       const types = new Set(items?.map((t) => (t.termType === 'Literal' && !t.language ? t.datatype.value : '')));
       if (!items?.length || types.size !== 1 || types.has('')) return undefined;
-      return { base: [...types][0], values: [...new Set(items.map((t) => t.value))].sort() };
+      // In the order written, which people read meaning into (low, medium, high); comparisons ignore it.
+      return { base: [...types][0], values: [...new Set(items.map((t) => t.value))] };
     }
     const base = firstObject(s, node, NS.owl + 'onDatatype');
     if (base?.termType !== 'NamedNode' || !isBuiltinDatatype(base.value)) return undefined;

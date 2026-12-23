@@ -81,13 +81,13 @@ function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => vo
         <OntologyDetailsFields creating value={form} onChange={(field, value) => setForm((f) => ({ ...f, [field]: value, ...(field === 'title' && { prefix: f.prefix && f.prefix !== autoPrefix(f.title) ? f.prefix : autoPrefix(value) }) }))} afterTitle={<Field label={<>Prefix <span className="text-muted">(required)</span></>} hint="Short namespace prefix used in CURIEs, e.g. vol:Shift">
           <Input required aria-required="true" value={form.prefix} onChange={set('prefix')} placeholder="vol" pattern="[a-z][a-z0-9-]*" />
         </Field>} />
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1 size-4 accent-[var(--accent)]" checked={fromFile} onChange={(e) => setFromFile(e.target.checked)} />
-          <span>
+        <div className="text-sm">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" aria-describedby={`${hintId}-file`} checked={fromFile} onChange={(e) => setFromFile(e.target.checked)} />
             Start from an ontology I already have
-            <span className="block text-xs text-muted">Its terms, addresses and metadata are kept. The title, description and prefix above fill in what the file leaves out.</span>
-          </span>
-        </label>
+          </label>
+          <p id={`${hintId}-file`} className="ml-6 text-xs text-muted">Its terms, addresses and metadata are kept. The details above fill in what the file leaves out.</p>
+        </div>
         {fromFile && (
           <div className="space-y-4 border-l-2 border-line pl-4">
             <Field label="Choose a file">
