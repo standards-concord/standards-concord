@@ -1982,6 +1982,8 @@ export interface SessionInfo {
   /** Simulated clock offset in ms (demo mode lets testers fast-forward time). */
   clockOffsetMs: number;
   now: string;
+  /** Whether this person may reset the demo ontology (POST /api/simulation/reset). */
+  canResetDemo?: boolean;
 }
 
 /**
@@ -2001,6 +2003,7 @@ export interface SessionInfo {
  *  GET  /api/ontologies/:id                        -> OntologySummary & { members: (Membership & {user: User})[] }
  *  GET  /api/ontologies/:id/view?ref=working|<version> -> OntologyView
  *  GET  /api/ontologies/:id/terms/:iri(encoded)    -> TermView & { usedBy: {iri:string; label?:string; via:string}[] }
+ *  GET  /api/ontologies/:id/record.zip             -> application/zip: the ontology, its releases and the group's record, as this person may see them (people with a role here)
  *  GET  /api/ontologies/:id/search?q=              -> TermView[]
  *  GET  /api/ontologies/:id/source?format=turtle|...&ref=working|<version>  -> text (Content-Type by format); ?download=1 sets attachment
  *  GET  /api/ontologies/:id/examples/:version     -> {available:boolean} (signed in; release version or draft; false while held)
@@ -2121,7 +2124,7 @@ export interface SessionInfo {
  * Simulation (alpha walkthrough)
  *  POST /api/simulation/step {ontologyId}            -> { events: ActivityItem[] }  (simulated people act: comment, vote, add use case)
  *  POST /api/simulation/clock {advanceDays}          -> SessionInfo   (fast-forward the governance clock)
- *  POST /api/simulation/reset                        -> {}
+ *  POST /api/simulation/reset                        -> {ok}   (clears and re-seeds the demo ontology only; administrators, or SessionInfo.canResetDemo)
  *
  * Activity
  *  GET  /api/activity?ontologyId=                    -> ActivityItem[]

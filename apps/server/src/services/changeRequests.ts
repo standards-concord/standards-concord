@@ -407,6 +407,14 @@ function validationPassed(cr: Pick<ChangeRequest, 'status' | 'validation'>, poli
 }
 
 /**
+ * Whether an open request's last check found that its edits can't be applied to the working draft, or couldn't finish,
+ * so what it would do isn't known. Such a request never merges, even where the policy doesn't require validation.
+ */
+const UNCHECKED_CODES = ['change-not-applicable', 'triage-failed'];
+const couldNotCheck = (cr: Pick<ChangeRequest, 'status' | 'validation'>) =>
+  DECIDED.includes(cr.status) ? undefined : cr.validation?.lint.find((i) => UNCHECKED_CODES.includes(i.code))?.message;
+
+/**
  * Classifies and validates a request against the current working draft. It
  * computes on a snapshot and then, holding the lock, writes only its own
  * results onto the latest stored request, so a status change made meanwhile (a withdrawal, a merge) is kept;
@@ -685,6 +693,7 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
     validationOk: validationPassed(cr, project.governance),
     validationProblems: validationUnderPolicy(cr, project.governance)?.processFailures,
     checksPassed: validationUnderPolicy(cr, project.governance)?.checksPassed,
+    couldNotCheck: couldNotCheck(cr),
     now: clock.now(),
     voteClosed: opts.voteClosed,
     // A "no" standing from earlier edits, or autopilot's vote, can't settle the vote early: the voter hasn't been asked about these edits, or autopilot may take it back.
@@ -1342,7 +1351,10 @@ async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people
 }
 
 async function mergeBlocker(cr: ChangeRequest): Promise<{ status: ChangeRequestStatus; message: string } | undefined> {
-  if (!validationPassed(cr, (await getProject(cr.ontologyId)).governance))
+  // Only where the policy requires validation, as when the change was approved. Under a policy that doesn't, a change
+  // approved with failing checks used to be sent back here every time it was merged, so it could never land.
+  const policy = (await getProject(cr.ontologyId)).governance;
+  if (policy.requireValidation && !validationPassed(cr, policy))
     return { status: 'needs-work', message: 'needs work: combined with the changes merged since it was approved, it fails validation (see the validation panel)' };
   const g = await governanceFor(cr);
   if (cr.approvedAs && await approvalLost(cr, g.outcome))

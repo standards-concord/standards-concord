@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import express, { Router, type Request } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
@@ -75,7 +77,9 @@ import { releaseTrace, useCaseDetail, useCasesForCR } from '../services/useCaseD
 import { fairContext } from '../services/fairResolution.js';
 import { hostedImportClosure } from '../services/importClosure.js';
 import { advanceClock, DEMO_SLUG, resetAll, seedDemo, step } from '../services/simulation.js';
+import { recordEntries } from '../services/record.js';
 import * as useCases from '../services/useCases.js';
+import { zip } from '../zip.js';
 import { approveRequest, denyRequest, describeRequest, disconnect, listConnections } from '../oauth.js';
 import { createAgentToken, createUser, deleteAgentToken, destroySession, getUser, listActivity, logActivity, listAgentTokens, personas, publicReporter } from '../services/users.js';
 import { claimPublicReport, convertPublicReport, dismissPublicReport, getPublicReport, listPublicReports, releasePublicReport, removePublicReport } from '../public/report.js';
@@ -110,8 +114,12 @@ async function sessionInfo(user?: User, token?: unknown): Promise<SessionInfo> {
     meetBot: await meetBot.meetBotInfo(),
     clockOffsetMs: clock.offsetMs,
     now: clock.iso(),
+    ...(mayResetDemo(user) && { canResetDemo: true }),
   };
 }
+
+/** Administrators, or anyone signed in where the server says so (ALLOW_PUBLIC_RESET). */
+const mayResetDemo = (user?: User) => config.demoMode && !!user && (!!user.isPlatformAdmin || ['1', 'true'].includes(process.env.ALLOW_PUBLIC_RESET ?? ''));
 
 const demoOnly = () => {
   if (!config.demoMode) throw new HttpError(403, 'Only available in demo mode');
@@ -413,6 +421,30 @@ export function apiRouter(): Router {
     res.send(text);
   });
 
+  // The group's whole record as one zip, for people with a role here (services/record.ts). Sent as it is made, so
+  // neither this server's memory nor a serverless response limit has to hold it all.
+  const recordLimiter = rateLimit({
+    windowMs: 60_000, limit: 6,
+    ...(config.sharedLimits ? { store: new DbRateStore('record') } : {}),
+    standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req) => (req as Request).user?.id ?? ipKeyGenerator(clientIp(req as Request)),
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    message: { error: 'Too many downloads. Try again in a minute.' },
+  });
+  r.get('/ontologies/:id/record.zip', recordLimiter, async (req, res) => {
+    const user = requireUser(req);
+    const p = await project(req);
+    const entries = await recordEntries(p, user);
+    res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${p.slug}-record-${clock.iso().slice(0, 10)}.zip"` });
+    try {
+      // pipeline waits for a slow reader, and stops making the rest if they go away.
+      await pipeline(Readable.from(zip(entries)), res);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') console.warn(`[record] ${p.slug}: ${(err as Error).message}`);
+      // Part of it has gone out: ending the connection makes the browser report a failed download, not a short file.
+      res.destroy();
+    }
+  });
   r.get('/ontologies/:id/validation', async (req, res) => {
     const p = await project(req);
     const ref = optStr(req.query.ref);
@@ -1075,9 +1107,9 @@ export function apiRouter(): Router {
   });
   r.post('/simulation/reset', async (req, res) => {
     demoOnly();
-    if (!req.user?.isPlatformAdmin && !['1', 'true'].includes(process.env.ALLOW_PUBLIC_RESET ?? '')) throw new HttpError(403, 'Only an administrator can reset the shared demo');
+    if (!mayResetDemo(req.user)) throw new HttpError(403, 'Only an administrator can reset the shared demo');
     await resetAll();
-    res.clearCookie(SESSION_COOKIE, { path: '/' }).json({ ended: true });
+    res.json({ ok: true });
   });
 
   /* ------------------------------ activity --------------------------- */

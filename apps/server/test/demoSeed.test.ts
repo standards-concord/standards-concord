@@ -1,9 +1,14 @@
 import type { ActivityItem, OntologyProject, UseCase, User } from '@concord/shared';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { get, list, openDb, put, remove } from '../src/db.js';
-import { createProject } from '../src/services/ontologies.js';
-import { DEMO_SLUG, seedDemo } from '../src/services/simulation.js';
-import { createUser } from '../src/services/users.js';
+import { createChangeRequest } from '../src/services/changeRequests.js';
+import { createFederation, federationDetail, findFederation } from '../src/services/federations.js';
+import { createInvite, lookupInvite } from '../src/services/invites.js';
+import { createProject, setRoles } from '../src/services/ontologies.js';
+import { ontologyStore } from '../src/services/ontologyStore.js';
+import { DEMO_SLUG, resetAll, seedDemo } from '../src/services/simulation.js';
+import { createUseCase } from '../src/services/useCases.js';
+import { createSession, createUser, sessionUser } from '../src/services/users.js';
 import { clock } from '../src/clock.js';
 
 /**
@@ -76,5 +81,56 @@ describe('seeding the demo', () => {
     await expect(seedDemo()).rejects.toThrow(/cut short/);
     expect(await get('ontologies', mine.id)).toBeTruthy();
     expect(await demo()).toBeTruthy();
+  });
+
+  // Resetting the demo used to empty the whole database: every real group's ontology, history, record and account.
+  it('resetting the demo clears and seeds only the demo, and leaves other groups as they were', async () => {
+    const owner = await createUser({ name: 'Group Owner', provider: 'demo', subject: 'reset-owner' });
+    const mine = await createProject({ title: 'A real group’s ontology', description: 'Must survive.', prefix: 'real', domain: 'tests', governanceTemplate: 'steward-led' } as never, owner);
+    const source = await createUseCase(mine, owner, { source: 'form', status: 'triage', visibility: 'private', sections: { name: 'Ours' } });
+    const cr = await createChangeRequest(mine, owner, { title: 'Add a thing', description: 'We need it.', kind: 'feature', origin: { type: 'direct' }, ops: [{ op: 'addClass', localName: 'Thing', label: 'thing', definition: 'A thing the group describes.' }] });
+    const { link } = await createInvite(mine.id, owner, { roles: ['editor'] });
+    const history = await ontologyStore.log(mine);
+    const session = await createSession(owner.id, 'demo');
+    const old = (await demo())!;
+    await setRoles(old.id, owner.id, ['editor']);
+    const oldInvite = await createInvite(old.id, (await list<User>('users')).find((u) => u.name === 'Priya Shah')!, { roles: ['editor'] });
+    const stale = await createChangeRequest(old, owner, { title: 'Made in the demo', description: 'Goes with it.', kind: 'feature', origin: { type: 'direct' }, ops: [] });
+    const fed = await createFederation(owner, { title: 'Ours and the demo', members: [{ ontologyId: mine.id, version: 'draft' }, { ontologyId: old.id, version: '1.0.0' }] });
+    const snapshot = async () => ({
+      users: (await list<User>('users')).map((u) => u.id).sort(),
+      rows: await Promise.all((['ontologies', 'useCases', 'changeRequests', 'invites', 'memberships', 'activity'] as const).map(async (c) => JSON.stringify((await list<{ id: string; ontologyId?: string }>(c)).filter((d) => d.ontologyId === mine.id || d.id === mine.id)))),
+    });
+    const before = await snapshot();
+
+    const next = await resetAll();
+
+    expect(next?.slug).toBe(DEMO_SLUG);
+    expect(next?.id).not.toBe(old.id);
+    expect(await get('kv', 'demo-seed-state')).toEqual({ id: 'demo-seed-state', state: 'done' });
+    // Nothing of the old demo is left.
+    expect(await get('ontologies', old.id)).toBeUndefined();
+    expect(await get('changeRequests', stale.id)).toBeUndefined();
+    expect((await list<{ id: string }>('kv')).filter((d) => d.id.includes(old.id))).toEqual([]);
+    await expect(lookupInvite(oldInvite.link.split('/join/')[1])).rejects.toMatchObject({ status: 404 });
+    expect((await list<{ userId: string }>('memberships', next!.id)).some((m) => m.userId === owner.id)).toBe(false);
+    // The group's work is exactly as it was.
+    expect(await snapshot()).toEqual(before);
+    expect(await get('useCases', source.id)).toBeTruthy();
+    expect(await get('changeRequests', cr.id)).toBeTruthy();
+    expect(await ontologyStore.log(mine)).toEqual(history);
+    expect((await lookupInvite(link.split('/join/')[1])).status).toBe(200);
+    expect((await sessionUser(session))?.id).toBe(owner.id);
+    // A federation with the demo in it follows the new one, so its page still opens.
+    const now = await federationDetail(await findFederation(fed.id), owner);
+    expect(now.members.map((m) => [m.ontologyId, m.version])).toEqual([[mine.id, 'draft'], [next!.id, '1.0.0']]);
+  });
+
+  it('does not reset an ontology of someone else’s that has the demo’s address', async () => {
+    const now = (await demo())!;
+    await put('ontologies', { ...now, demo: undefined });
+    await expect(resetAll()).rejects.toMatchObject({ status: 409 });
+    expect(await get('ontologies', now.id)).toBeTruthy();
+    await put('ontologies', now);
   });
 });
