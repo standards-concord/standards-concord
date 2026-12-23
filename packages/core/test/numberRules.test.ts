@@ -1,6 +1,6 @@
-/** "How many" rules with numbers that say nothing (0). */
+/** "How many" rules with numbers that say nothing (0) or are very large. */
 import { describe, expect, it } from 'vitest';
-import { applyChangeOps, OntologyGraph, toShacl, toShaclc } from '../src/index.js';
+import { applyChangeOps, entailedHierarchy, OntologyGraph, owlReasoner, toShacl, toShaclc, validate } from '../src/index.js';
 import type { ChangeOp, Restriction } from '../src/index.js';
 
 const E = 'https://example.org/fleet#';
@@ -37,4 +37,34 @@ it('names with an underscore can be written in the compact syntax', async () => 
   const g = model([], 'fleet:seat', [{ op: 'reuseTerm', iri: 'http://qudt.org/vocab/unit/DEG_C', kind: 'objectProperty', label: 'degrees' }, { op: 'addRestriction', classIri: 'fleet:Bus', restriction: { property: 'http://qudt.org/vocab/unit/DEG_C', kind: 'max', cardinality: 1 } }]);
   g.prefixes.unit = 'http://qudt.org/vocab/unit/';
   expect(await toShaclc(g)).toContain('<http://qudt.org/vocab/unit/DEG_C>');
+});
+
+describe('large numbers', () => {
+  // sparq refuses any number above 64 and gave up on "exactly 30", so such an ontology could never be validated.
+  it.each([['min', 100], ['max', 100], ['exactly', 100], ['exactly', 30], ['max', 5_000_000]] as const)('%s %d is checked with a note, and kept in full in the shapes', async (kind, cardinality) => {
+    for (const property of ['fleet:seat', 'fleet:tag']) {
+      const g = model([{ kind, cardinality }], property);
+      const r = await owlReasoner(g);
+      expect(r).toMatchObject({ available: true, checked: 'complete', consistent: true, unsatisfiable: [] });
+      // "Exactly 30" is only too much for a relationship.
+      if (cardinality > 64 || property === 'fleet:seat') expect(r.explanation).toContain(`Class rules with large numbers about ${property}`);
+      expect((await validate(g)).passed).toBe(true);
+      expect((await entailedHierarchy(g)).status).toBe('complete');
+      expect(await toShacl(g)).toContain(`${kind === 'max' ? 'sh:maxCount' : 'sh:minCount'} ${cardinality}`);
+    }
+  }, 60_000);
+
+  it('a large minimum still clashes with a small maximum, and other contradictions are still found', async () => {
+    expect((await owlReasoner(model([{ kind: 'min', cardinality: 100 }, { kind: 'max', cardinality: 10 }]))).unsatisfiable).toEqual([E + 'Bus']);
+    expect((await owlReasoner(model([{ kind: 'exactly', cardinality: 100 }, { kind: 'max', cardinality: 1 }]))).unsatisfiable).toEqual([E + 'Bus']);
+    const other = model([{ kind: 'max', cardinality: 100 }], 'fleet:seat', [
+      { op: 'addClass', localName: 'Both', label: 'both', definition: 'A bus and a seat.', subClassOf: ['fleet:Bus', 'fleet:Seat'] },
+      { op: 'addDisjointness', classes: ['fleet:Bus', 'fleet:Seat'] },
+    ]);
+    expect((await owlReasoner(other)).unsatisfiable).toEqual([E + 'Both']);
+  });
+
+  it('numbers it can reason with are not left out', async () => {
+    expect((await owlReasoner(model([{ kind: 'max', cardinality: 64 }]))).explanation).toBeUndefined();
+  });
 });

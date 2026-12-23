@@ -17,7 +17,7 @@ import type { OwlProfileNote, ReasonerResult } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype } from './ns.js';
 import { P, T } from './graph.js';
 import type { OntologyGraph } from './graph.js';
-import { cloneStore, literal, nn, objects, readList } from './rdf.js';
+import { cloneStore, literal, nn, objects, readList, removeAxiom, typedLit } from './rdf.js';
 import type { Literal, Quad, Store, Term } from 'n3';
 import { writeNTriples } from './turtle.js';
 import { storeRevision } from './storeRevision.js';
@@ -271,6 +271,26 @@ export interface OwlReasonerOptions {
   budget?: { maxSteps?: number; maxNodes?: number };
 }
 
+/** The largest number sparq reasons with in a "how many" rule (its MAX_CARDINALITY). */
+const MAX_NUMBER = 64;
+/** Numbers above this can use up sparq's work budget ("exactly 30" does), so a check that ran out is tried again without them. */
+const EASY_NUMBER = 10;
+
+/** Runs sparq on its own copy of the ontology, leaving out what it can't reason about. Everything it then reports holds of the whole ontology; it may miss something. */
+async function checkCopy(graph: OntologyGraph, checkOwlDl: CheckOwlDl, budget: OwlReasonerOptions['budget'], withImports = true) {
+  const run = async (maxNumber: number) => {
+    const copy = reasonerCopy(graph, maxNumber);
+    if (!withImports) for (const q of copy.store.getQuads(null, NS.owl + 'imports', null, null)) copy.store.removeQuad(q);
+    return { copy, r: await checkOwlDl(writeNTriples(copy.store), undefined, { format: 'ntriples', ...(budget ? { budget } : {}) }) };
+  };
+  const first = await run(MAX_NUMBER);
+  const { r } = first;
+  const ranOut = (r.consistent === 'unknown' && r.reason?.kind === 'ResourceBudget') || (typeof r.classification === 'object' && r.classification?.unknown === 'ResourceBudget');
+  if (!ranOut || !NUMBERS.some((p) => first.copy.store.getQuads(null, p, null, null).some((q) => Number(q.object.value) > EASY_NUMBER))) return first;
+  const second = await run(EASY_NUMBER);
+  return second.r.consistent === false || second.r.classification === 'complete' ? second : first;
+}
+
 /** The parts of `@sparq-org/sparq`'s `checkOwlDl` result that Concord reads. */
 interface SparqOwlDlResult {
   consistent: boolean | 'unknown';
@@ -324,16 +344,19 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
   } catch (e) {
     return fallback(`the sparq reasoner could not load: ${(e as Error).message}`);
   }
-  const { store: dlStore, replaced, leftOut } = owl2DatatypesOnly(graph);
   const names = (iris: string[]) => iris.map((d) => compactIRI(d, graph.prefixes)).join(', ');
-  const caveat = [
+  const caveatOf = ({ replaced, leftOut, bigNumbers }: ReasonerCopy) => [
     replaced.length ? `Datatypes outside the OWL 2 datatype map were treated as rdfs:Literal: ${names(replaced)}.` : undefined,
     leftOut.length ? `Left out of the reasoning, as only rdf:Property says what they are (OWL needs an object or data property): ${names(leftOut)}.` : undefined,
+    bigNumbers.length ? `Class rules with large numbers about ${names(bigNumbers)} were left out of the logic check or made weaker for it, so it can miss a contradiction with them. The SHACL shapes still check them in full.` : undefined,
   ].filter(Boolean).join('\n') || undefined;
   let r: SparqOwlDlResult;
+  let caveat: string | undefined;
   const tCheck = now();
   try {
-    r = await checkOwlDl(writeNTriples(dlStore), undefined, { format: 'ntriples', ...(opts.budget ? { budget: opts.budget } : {}) });
+    const checked = await checkCopy(graph, checkOwlDl, opts.budget);
+    r = checked.r;
+    caveat = caveatOf(checked.copy);
   } catch (e) {
     return fallback(`sparq failed: ${(e as Error).message}`);
   }
@@ -412,12 +435,13 @@ export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerO
   } catch (e) {
     return none('unknown', `the sparq reasoner could not load: ${(e as Error).message}`);
   }
-  const { store } = owl2DatatypesOnly(graph);
-  for (const q of store.getQuads(null, NS.owl + 'imports', null, null)) store.removeQuad(q);
   let r: SparqOwlDlResult;
+  let store: Store;
   const t0 = now();
   try {
-    r = await checkOwlDl(writeNTriples(store), undefined, { format: 'ntriples', ...(opts.budget ? { budget: opts.budget } : {}) });
+    const checked = await checkCopy(graph, checkOwlDl, opts.budget, false);
+    r = checked.r;
+    store = checked.copy.store;
   } catch (e) {
     return none('unknown', `sparq failed: ${(e as Error).message}`);
   }
@@ -551,6 +575,8 @@ export function directInferred(graph: OntologyGraph, entailed: [string, string][
 
 const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
 
+interface ReasonerCopy { store: Store; replaced: string[]; leftOut: string[]; bigNumbers: string[] }
+
 /**
  * Copy of the graph in which datatypes outside the OWL 2 datatype map (e.g. xsd:date)
  * are replaced by rdfs:Literal in axioms, and such literals in assertions become
@@ -559,8 +585,9 @@ const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
  * else in Concord; without owl:Class the reasoner refuses the whole graph.
  * Annotation values are rewritten too (they never affect reasoning), but are not
  * reported, so that a dated ontology header doesn't add a caveat.
+ * Numbers above `maxNumber` are left out or made weaker, never stronger.
  */
-function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: string[]; leftOut: string[] } {
+function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
   const store = cloneStore(graph.store);
   const replaced = new Set<string>();
   const view = graph.view();
@@ -601,5 +628,21 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
     else if (!is(NS.owl + 'FunctionalProperty')) plain.push(s);
   }
   for (const s of plain) store.addQuad(s as any, nn(RDF_TYPE), nn(T.AnnotationProperty));
-  return { store, replaced: [...replaced].sort(), leftOut: plain.map((s) => s.value).sort() };
+  const bigNumbers = new Set<string>();
+  for (const p of NUMBERS) for (const q of store.getQuads(null, p, null, null)) {
+    if (!store.has(q) || q.subject.termType !== 'BlankNode' || !(Number(q.object.value) > maxNumber)) continue;
+    const on = objects(store, q.subject as Term, NS.owl + 'onProperty')[0];
+    if (on?.termType === 'NamedNode') bigNumbers.add(on.value);
+    const holders = store.getQuads(null, null, q.subject, null);
+    if (!/max/i.test(p) && holders.length === 1 && holders[0].predicate.value === P.subClassOf && holders[0].subject.termType === 'NamedNode') {
+      // "At least 100" and "exactly 100" imply "at least 11", which still clashes with a small maximum.
+      store.removeQuad(q);
+      const least = NS.owl + (/qualified/i.test(p) ? 'minQualifiedCardinality' : 'minCardinality');
+      store.addQuad(q.subject as any, nn(least), typedLit(String(Math.min(maxNumber + 1, MAX_NUMBER)), NS.xsd + 'nonNegativeInteger'));
+    } else removeAxiom(store, q.subject as Term);
+  }
+  return { store, replaced: [...replaced].sort(), leftOut: plain.map((s) => s.value).sort(), bigNumbers: [...bigNumbers].sort() };
 }
+
+/** The properties that hold the number of a "how many" rule. */
+const NUMBERS = ['minCardinality', 'maxCardinality', 'cardinality', 'minQualifiedCardinality', 'maxQualifiedCardinality', 'qualifiedCardinality'].map((n) => NS.owl + n);
