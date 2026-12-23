@@ -151,6 +151,24 @@ export async function requireRole(ontologyId: string, user: User | undefined, ro
   if (!have.some((r) => roles.includes(r))) throw new HttpError(403, `Only ${roles.map(roleWord).join(' / ')} can ${action}`);
 }
 
+/** An address without what makes no difference to whose it is: http or https, the case of its host, and the # or / at the end. */
+function bareAddress(address: string) {
+  const [, host = '', rest = address] = /^https?:\/\/([^/#?]+)(.*)$/is.exec(address) ?? [];
+  return host.toLowerCase() + rest.replace(/[#/]+$/, '');
+}
+const PUBLISHED = new Set(Object.values(STANDARD_PREFIXES).map(bareAddress));
+
+/** The namespace someone chose for an ontology started empty, checked as it will be stored: every term keeps it for good. */
+function ownNamespace(typed: string): string {
+  // Without a # or / at the end, a term's name would run on from the address: https://example.org/volShift.
+  const namespace = /^https?:/i.test(typed) && !/[#/]$/.test(typed) ? `${typed}#` : typed;
+  // Every page that lists ontologies writes this address, so one that can't be written would break them all.
+  if (!/^(https?:\/\/|urn:)[^/#?]/i.test(namespace) || !isSafeNamespace(namespace)) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
+  if (/\?|#./.test(namespace)) throw new HttpError(400, 'The namespace can’t have a ? in it, or a # anywhere but the end.');
+  if (PUBLISHED.has(bareAddress(namespace))) throw new HttpError(400, `${namespace} belongs to a published vocabulary. Choose an address of your own, and use its terms from there.`);
+  return namespace;
+}
+
 export async function createProject(
   input: {
     title: string;
@@ -189,11 +207,7 @@ export async function createProject(
     }
   } else if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
   else {
-    // Every page that lists ontologies writes this address, so one that can't be written would break them all.
-    if (input.namespace !== undefined && !(/^(https?:\/\/|urn:)[^/#?]/i.test(input.namespace) && isSafeNamespace(input.namespace))) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
-    // Without a # or / at the end, a term's name would run on from the address: https://example.org/volShift.
-    const namespace = input.namespace && /^https?:/i.test(input.namespace) && !/[#/]$/.test(input.namespace) ? `${input.namespace}#` : input.namespace;
-    if (namespace && Object.values(STANDARD_PREFIXES).includes(namespace)) throw new HttpError(400, `${namespace} belongs to a published vocabulary. Choose an address of your own, and use its terms from there.`);
+    const namespace = input.namespace === undefined ? undefined : ownNamespace(input.namespace);
     const iri = namespace ? namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
     graph = OntologyGraph.empty({
       iri,
@@ -208,7 +222,7 @@ export async function createProject(
   }
   if (!input.seedTurtle) {
     // Two ontologies on one server can't both answer for an address.
-    const clash = (await list<OntologyProject>('ontologies')).find((o) => o.ontologyIRI === graph.ontologyIRI || o.namespace === graph.namespace);
+    const clash = (await list<OntologyProject>('ontologies')).find((o) => bareAddress(o.ontologyIRI) === bareAddress(graph.ontologyIRI ?? '') || bareAddress(o.namespace) === bareAddress(graph.namespace));
     if (clash) throw new HttpError(409, `${clash.title} already uses this ontology’s address or namespace on Concord. Fork it, or propose changes to it, instead.`);
   }
   const now = clock.iso();
