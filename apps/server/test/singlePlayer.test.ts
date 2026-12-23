@@ -2,7 +2,7 @@ import request from 'supertest';
 import { beforeAll, expect, it } from 'vitest';
 import type { GovernanceTemplateId } from '@concord/shared';
 import { createApp } from '../src/app.js';
-import { openDb } from '../src/db.js';
+import { openDb, put, remove } from '../src/db.js';
 
 /** One person looking after an ontology: starting from a file they have, and approving their own changes. */
 
@@ -98,6 +98,19 @@ it.each(['https://example.org/my journal#', 'https://example.org/a"b#', 'javascr
   expect(made.status).toBe(400);
   expect((await owner.agent.get('/api/ontologies')).status).toBe(200);
   expect((await request(app).get('/def')).status).toBe(200);
+});
+
+// Looking for a free address read every ontology's namespace, so one incomplete record stopped anyone starting another.
+it('an ontology can be started when a stored one has no namespace', async () => {
+  const { agent } = await person('steward');
+  const incomplete = { id: `ont_incomplete${++n}`, slug: `incomplete${n}`, title: 'Incomplete' };
+  await put('ontologies', incomplete);
+  try {
+    const made = await agent.post('/api/ontologies').send({ title: `Solo ${++n}`, description: 'A journal.', prefix: `so${n}`, governanceTemplate: 'solo-maintainer' });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+  } finally {
+    await remove('ontologies', incomplete.id);
+  }
 });
 
 it('an imported file with mistakes in it can still be changed, keeps its own title and prefix, and its version is counted on from', async () => {

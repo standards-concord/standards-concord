@@ -53,21 +53,6 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.66.0',
-    date: '2026-12-23',
-    title: 'Code lists can hold terms other vocabularies define',
-    changes: [
-      {
-        id: 'reuse-codes',
-        type: 'feat',
-        title: 'Code lists can hold terms other vocabularies define',
-        detail: 'When you add a code, choose “Use a term another vocabulary defines” and give its address, such as https://schema.org/EventCancelled. Data that uses that address then passes the checks, and nothing new is minted.',
-        roles: ['steward', 'contributor'],
-        to: '{o}/browse?new=code-list',
-      },
-    ],
-  },
-  {
     version: '0.65.0',
     date: '2026-12-23',
     title: 'An agent can start an ontology for you',
@@ -79,6 +64,14 @@ export const APP_RELEASES: AppRelease[] = [
         detail: 'A connected coding agent can start an ontology that you own, empty or from an OWL file, and choose whether you approve your own changes. Later changes still go through change requests.',
         roles: ['agent', 'steward'],
         to: '/connect',
+      },
+      {
+        id: 'reuse-codes',
+        type: 'feat',
+        title: 'Code lists can hold terms other vocabularies define',
+        detail: 'When you add a code, choose “Use a term another vocabulary defines” and give its address, such as https://schema.org/EventCancelled. Data that uses that address then passes the checks, and nothing new is minted.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse?new=code-list',
       },
       {
         id: 'one-address-one-ontology',
