@@ -1408,6 +1408,8 @@ it('renders governed code lists with nested codes, escaped definitions, deprecat
     { op: 'addConcept', scheme: ns + 'PageActivities', localName: 'page-outdoor', label: 'page outdoor', definition: 'Outside' },
     { op: 'addConcept', scheme: ns + 'PageActivities', localName: 'page-gardening', label: 'page gardening', definition: '<Plants> & gardens', notation: 'GARD', broader: ns + 'page-outdoor' },
     { op: 'deprecateConcept', iri: ns + 'page-gardening', reason: 'Retired' },
+    { op: 'reuseConcept', iri: 'https://schema.org/ExerciseAction', scheme: ns + 'PageActivities', label: 'page exercise', definition: 'Moving about' },
+    { op: 'addConcept', scheme: ns + 'PageActivities', localName: 'page-yoga', label: 'page yoga', definition: 'Stretching', broader: 'https://schema.org/ExerciseAction' },
     { op: 'addObjectProperty', localName: 'pageActivity', label: 'page activity', definition: 'The activity undertaken', domain: [ns + 'Session'], codeList: ns + 'PageActivities' },
   ]).graph;
   const input = await pageInput(project, 'draft', 'https://concord.example', { graph });
@@ -1421,6 +1423,8 @@ it('renders governed code lists with nested codes, escaped definitions, deprecat
   expect(html).toMatch(/<article[^>]*id="PageActivities"[^]*?id="page-gardening"[^]*?<\/article>/);
   expect(html).toContain('aria-label="Codes in page activities"');
   expect(html).toContain('<code class="notation" title="Code">GARD</code>');
+  // Codes another vocabulary defines used to be left out, and the codes under them moved to the top.
+  expect(html).toMatch(/id="ExerciseAction"[^]*?from another vocabulary: <a href="https:\/\/schema.org\/ExerciseAction"[^]*?<ul><li id="page-yoga"/);
   const property = html.match(/id="pageActivity"[^]*?<\/article>/)![0];
   expect(property).toContain('Values from code list');
   expect(property).not.toContain('Any (unconstrained)');

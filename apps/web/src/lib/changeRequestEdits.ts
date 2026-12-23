@@ -95,10 +95,10 @@ export function renameDraftedTerm(ops: ChangeOp[], index: number, name: string, 
   });
 }
 
-/** The other edits that refer to the term this edit adds, or to the new name this edit gives a term. */
+/** The other edits that refer to the term this edit adds (or the code it takes from another vocabulary), or to the new name this edit gives a term. */
 export function dependentEdits(ops: ChangeOp[], index: number, namespace: string, prefixes: Record<string, string> = {}, view?: OntologyView): number[] {
   const op = ops[index];
-  const provided = !op ? undefined : isAddedOp(op) ? namespace + op.localName : op.op === 'renameTerm' ? namespace + op.newLocalName : undefined;
+  const provided = !op ? undefined : isAddedOp(op) ? namespace + op.localName : op.op === 'renameTerm' ? namespace + op.newLocalName : op.op === 'reuseConcept' ? expandIRI(op.iri, prefixes) : undefined;
   if (!provided) return [];
   const literal = literalFacts(ops, namespace, view, prefixes);
   return ops.flatMap((other, i) => i !== index && JSON.stringify(other) !== JSON.stringify(rewriteOpIris(other, provided, namespace + '__removed__', prefixes, literal(i))) ? [i] : []);

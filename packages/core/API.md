@@ -94,6 +94,8 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
 
 - `addConceptScheme { localName, label, definition, altLabels?, editorialNote?, source? }`
 - `addConcept { scheme, localName, label, definition, notation?, broader?, altLabels?, examples?, editorialNote?, source? }`
+- `reuseConcept { scheme, iri, label, definition?, notation?, broader? }`: a code another
+  vocabulary defines, kept at its own address.
 - `updateConcept { iri, set, expect? }`: codes or schemes; `set`/`expect` fields are
   `label`, `definition`, `notation`, `altLabels`, `examples`, `editorialNote`.
   Schemes have no notation or examples. Empty text/list clears a field, except

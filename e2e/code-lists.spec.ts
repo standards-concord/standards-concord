@@ -223,12 +223,17 @@ test('a code list holds terms another vocabulary defines, at their own addresses
   const second = await fillCode(form, 2, 'postponed');
   await second.getByRole('button', { name: 'Use a term another vocabulary defines' }).click();
   await second.getByLabel('Address of the term').fill('https://schema.org/EventCancelled');
-  await expect(second.getByText('This ontology already uses this address.')).toBeVisible();
-  await second.getByRole('button', { name: 'Create a new code instead' }).click();
+  await expect(second.getByText(/This ontology already uses this address/)).toBeVisible();
+  const toggle = second.getByRole('button', { name: 'Create a new code instead' });
+  await toggle.press('Enter');
+  await expect(second.getByRole('button', { name: 'Use a term another vocabulary defines' })).toBeFocused();
+  await second.getByLabel(/^Parent/).selectOption({ label: 'cancelled' });
   await form.getByRole('button', { name: 'Propose change' }).click();
   const change = await proposedId(page);
   await notice(page).getByRole('link', { name: /change request #/ }).click();
   await expect(page.getByText('https://schema.org/EventCancelled, defined by another vocabulary')).toBeVisible();
+  await expect(page.getByText(`In “${listName}”, under “cancelled”`, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Merge into working draft' })).toHaveCount(0);
 
   await become(page, owner);
   await approveAndMerge(page, change);
@@ -236,6 +241,11 @@ test('a code list holds terms another vocabulary defines, at their own addresses
   await expect(page.getByRole('heading', { name: 'cancelled', exact: true })).toBeVisible();
   const shapes = await (await page.request.get(`/def/${slug}/draft.shacl.ttl`)).text();
   expect(shapes).toMatch(/sh:in \([^)]*EventCancelled/);
+
+  await page.goto(`/def/${slug}/draft#EventCancelled`);
+  const codes = page.getByRole('list', { name: `Codes in ${listName}` });
+  await expect(codes.getByRole('link', { name: 'schema:EventCancelled' })).toHaveAttribute('href', 'https://schema.org/EventCancelled');
+  expect(await (await page.request.get(`/def/${slug}/draft/SKILL.md`)).text()).toContain('EventCancelled`');
 });
 
 test('code list forms validate IRIs, keep filtered ancestors, and recover conflicting edits', async ({ page, consoleGuard }) => {

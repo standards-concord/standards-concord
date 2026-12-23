@@ -1,13 +1,14 @@
 import { allTerms, localName } from '@concord/core';
 import type { OntologyView, TermView } from '@concord/core/types';
 
-/** A public reference includes only terms this ontology defines. RDF downloads keep every declaration. */
+/** A public reference includes only terms this ontology defines, and the codes in its lists. RDF downloads keep every declaration. */
 export function ownTerm(t: TermView, namespace: string, ontologyIRI: string): boolean {
   return (!!namespace && t.iri.startsWith(namespace)) || !!t.definedBy?.includes(ontologyIRI);
 }
 
 export function ownTermsView(view: OntologyView, namespace: string, ontologyIRI = view.metadata.iri): OntologyView {
   const own = (t: TermView) => ownTerm(t, namespace, ontologyIRI);
+  const ownLists = new Set(view.conceptSchemes?.filter(own).map((s) => s.iri));
   return {
     ...view,
     classes: view.classes.filter(own),
@@ -17,7 +18,8 @@ export function ownTermsView(view: OntologyView, namespace: string, ontologyIRI 
     datatypes: view.datatypes?.filter(own),
     individuals: view.individuals.filter(own),
     conceptSchemes: view.conceptSchemes?.filter(own),
-    concepts: view.concepts?.filter(own),
+    // A list means nothing without all its codes, including those another vocabulary defines.
+    concepts: view.concepts?.filter((c) => own(c) || c.inScheme.some((s) => ownLists.has(s))),
   };
 }
 
@@ -31,7 +33,7 @@ const UI_ID = /^(main|(tab|sec|uc|req)-.*)$/;
  * A term in the ontology's own namespace keeps everything after the namespace
  * exactly, so https://…/vocab#part:Child lands on id="part:Child" and
  * https://…/vocab#Café on id="Café". Those fragments are reserved: the page's
- * own ids move out of their way (see pageIds). Terms explicitly defined by this ontology in other namespaces get
+ * own ids move out of their way (see pageIds). Terms in other namespaces (explicitly defined by this ontology, or codes in its lists) get
  * their local name, prefixed or numbered when it would clash.
  */
 export function termAnchors(view: OntologyView, namespace: string, ontologyIRI = view.metadata.iri): Map<string, string> {

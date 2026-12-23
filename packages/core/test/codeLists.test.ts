@@ -90,6 +90,11 @@ describe('governed code list operations', () => {
     expect(() => apply(g, reuse())).toThrow(/already declared/);
     expect(() => apply(governed(), reuse({ iri: I('new') }))).toThrow(/own namespace/);
     expect(() => apply(governed(), reuse({ iri: 'EventCancelled' }))).toThrow(/not an absolute/);
+    // Published files with these in them can't be read by strict parsers.
+    for (const iri of ['https://a.example/#a#b', 'https://a.example/%zz', 'http://[::1']) {
+      expect(() => apply(governed(), reuse({ iri }))).toThrow(/not an absolute/);
+      expect(() => apply(governed(), { op: 'reuseTerm', iri, kind: 'class', label: 'odd' })).toThrow(/not an absolute/);
+    }
     expect(() => apply(governed(), reuse({ iri: NS.owl + 'Thing' }))).toThrow(/can't be a code/);
     expect(() => apply(governed(), reuse({ scheme: I('Event') }))).toThrow(/not a code list/);
     expect(() => apply(g, codeOp('other', { notation: 'CAN' }))).toThrow(/already used/);

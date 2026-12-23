@@ -6,7 +6,7 @@
  * throws `ChangeOpError` on the first invalid op.
  */
 import type { Store, Term } from 'n3';
-import { derivesFrom, safeIri } from './codemodel.js';
+import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
@@ -299,7 +299,8 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     }
     case 'reuseConcept': {
       const iri = ex(op.iri);
-      if (!looksLikeIRI(iri) || !safeIri(iri)) fail(`<${iri}> is not an absolute http(s) or urn IRI`);
+      // Real parsers decide: one malformed address would make every published file unreadable to them.
+      if (!looksLikeIRI(iri) || !isSafeNamespace(iri)) fail(`<${iri.slice(0, 200)}> is not an absolute http(s) or urn IRI`);
       if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new code instead`);
       if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd, NS.skos].some((n) => iri.startsWith(n))) fail(`<${iri}> is part of a language this ontology is written in, so it can't be a code`);
       if (g.isDeclared(iri)) fail(`<${iri}> is already declared in this ontology`);
@@ -441,7 +442,8 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const iri = ex(op.iri);
       const type = { class: T.Class, objectProperty: T.ObjectProperty, datatypeProperty: T.DatatypeProperty }[op.kind];
       if (!type) fail(`cannot reuse a ${op.kind}; reuse a class, an object property or a datatype property`);
-      if (!looksLikeIRI(iri) || !safeIri(iri)) fail(`<${iri}> is not an absolute http(s) or urn IRI`);
+      // Real parsers decide: one malformed address would make every published file unreadable to them.
+      if (!looksLikeIRI(iri) || !isSafeNamespace(iri)) fail(`<${iri.slice(0, 200)}> is not an absolute http(s) or urn IRI`);
       if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new term instead`);
       if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => iri.startsWith(n))) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
       const kinds = g.kindsOf(iri);

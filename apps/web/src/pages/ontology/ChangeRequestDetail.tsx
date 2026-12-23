@@ -13,6 +13,7 @@ import { PolicyGlance } from '../../components/PolicyRules';
 import { OpCards, TermChanges } from '../../components/OpsView';
 import { ChangeRequestEditDialog, type RequestEdit, type RequestPatch } from '../../components/ChangeRequestEdit';
 import { changeEditsBasis } from '../../lib/changeRequestEdits';
+import { expandIRI } from '@concord/core/names';
 import { termNamespace } from '@concord/core/term-rules';
 import { TurtleDiff } from '../../components/code/TurtleDiff';
 import { ValidationDetails, validationVerdict } from '../../components/Validation';
@@ -415,7 +416,10 @@ export function ChangeRequestPage() {
 
   const label = useMemo(() => {
     const extra: Record<string, string> = {};
-    for (const op of (state.data?.ops ?? []) as ChangeOp[]) if ('localName' in op && op.localName) extra[`${ontology.namespace}${op.localName}`] = op.label;
+    for (const op of (state.data?.ops ?? []) as ChangeOp[]) {
+      if ('localName' in op && op.localName) extra[`${ontology.namespace}${op.localName}`] = op.label;
+      if (op.op === 'reuseConcept') extra[expandIRI(op.iri, view.data?.prefixes ?? {})] = op.label;
+    }
     return makeLabeler(view.data, extra);
   }, [state.data?.ops, view.data, ontology.namespace]);
 

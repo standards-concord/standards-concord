@@ -67,6 +67,15 @@ describe('rewriting drafted term references', () => {
     expect(dependentEdits(ops, 0, ns, { ex: ns })).toEqual([1]);
     expect(ops[0]).toMatchObject({ localName: 'Before' });
   });
+  it('finds the codes placed under one taken from another vocabulary', () => {
+    const code = { label: 'code', definition: 'A code.', scheme: ns + 'Codes' };
+    const ops: ChangeOp[] = [
+      { op: 'reuseConcept', iri: 'x:Cancelled', ...code },
+      { op: 'addConcept', localName: 'rained-off', ...code, broader: 'https://other.example/Cancelled' },
+      { op: 'addConcept', localName: 'postponed', ...code },
+    ];
+    expect(dependentEdits(ops, 0, ns, { x: 'https://other.example/' })).toEqual([1]);
+  });
   it('leaves the values of datatype-property facts alone, whether the property is drafted or already in the ontology', () => {
     // Fact values under a datatype property are literal text. Renaming a drafted term used to rewrite a
     // literal that happened to spell the old IRI.
