@@ -168,8 +168,21 @@ export function canCastVote(roles: readonly Role[], voterRoles: readonly Role[])
  * counts in the tally if they hold a voting role too.
  */
 export function canVoteOnRelease(policy: Pick<GovernancePolicy, 'odiPrivilege'>, level: ChangeLevel, rule: Pick<ApprovalRule, 'vote'>, roles: readonly Role[]): boolean {
-  return !!rule.vote && (canCastVote(roles, rule.vote.voterRoles) || (policy.odiPrivilege === 'final-say' && level === 'major' && roles.includes('odi')));
+  return !!rule.vote && (canCastVote(roles, rule.vote.voterRoles) || (oversightMustApprove(policy, level) && roles.includes('odi')));
 }
+
+/**
+ * How oversight with the final say approves a major release when the policy holds no vote on one: a ballot of its own,
+ * which any one of them can pass, as they can a change. Whoever would stop it has the veto.
+ */
+const OVERSIGHT_BALLOT: NonNullable<ApprovalRule['vote']> = { voterRoles: ['odi'], quorum: 0, threshold: 0.01, durationDays: 7 };
+
+/** The vote a release needs: the policy's, or oversight's own where only oversight must approve. */
+export function releaseVote(policy: Pick<GovernancePolicy, 'odiPrivilege' | 'releases'>, level: ChangeLevel): ApprovalRule['vote'] {
+  return policy.releases[level].vote ?? (onlyOversightApproves(policy, level) ? OVERSIGHT_BALLOT : undefined);
+}
+export const oversightMustApprove = (policy: Pick<GovernancePolicy, 'odiPrivilege'>, level: ChangeLevel) => policy.odiPrivilege === 'final-say' && level === 'major';
+export const onlyOversightApproves = (policy: Pick<GovernancePolicy, 'odiPrivilege' | 'releases'>, level: ChangeLevel) => oversightMustApprove(policy, level) && !policy.releases[level].vote;
 
 export const ROLE_INFO: Record<Role, { label: string; description: string }> = {
   owner: { label: 'Owner', description: 'Accountable for the ontology. Can change governance and transfer ownership.' },

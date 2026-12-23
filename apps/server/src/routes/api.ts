@@ -527,7 +527,9 @@ export function apiRouter(): Router {
     const updated = await setGovernance(p, policy, user);
     // Turning autopilot off (or changing who approves and votes) changes what autopilot may say.
     await reconcileAutopilot(p.id);
-    res.json(await summary(updated, { viewer: user }));
+    // The policy is saved whatever becomes of the open release: the next tick tries again.
+    await releases.reconsiderRelease(p.id).catch((err) => console.warn(`[release] after a policy change: ${(err as Error).message}`));
+    res.json(await summary(await mustFindProject(p.id), { viewer: user }));
   });
 
   r.post('/ontologies/:id/ownership-transfer', async (req, res) => {
