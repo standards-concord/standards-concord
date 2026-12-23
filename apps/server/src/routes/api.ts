@@ -982,7 +982,7 @@ export function apiRouter(): Router {
   });
   r.post('/releases/:id/veto', async (req, res) => {
     const user = requireUser(req);
-    res.json(await relOut(req, await releases.vetoRelease(await releases.getRelease(String(req.params.id)), user, str(req.body?.reason, 'reason', 2000), optStr(req.body?.expectedVersion))));
+    res.json(await relOut(req, await releases.vetoRelease(await releases.getRelease(String(req.params.id)), user, str(req.body?.reason, 'reason', 2000), Array.isArray(req.body?.changeRequestIds) ? req.body.changeRequestIds.map(String) : undefined)));
   });
   r.delete('/releases/:id/veto', async (req, res) => {
     res.json(await relOut(req, await releases.liftVeto(await releases.getRelease(String(req.params.id)), requireUser(req))));

@@ -138,7 +138,7 @@ export function ReleaseDetailPage() {
               <Card className="p-5">
                 {r.veto ? (
                   <VetoNote veto={r.veto} name={userById(r.veto.userId)?.name ?? 'A former member'}>
-                    {r.veto.stands && r.veto.userId === session?.user?.id && (
+                    {!r.veto.ended && r.veto.userId === session?.user?.id && (
                       <Button size="sm" loading={act.pending} onClick={() => void act.run(() => api.liftVeto(r.id))}>
                         Lift the veto
                       </Button>
@@ -199,7 +199,7 @@ export function ReleaseDetailPage() {
                           A {policyRoleWord(ontology.governance, 'steward')} or {policyRoleWord(ontology.governance, 'owner')} publishes releases once approval conditions are met.
                         </p>
                       )}
-                      {canVeto && <VetoButton version={r.version} onVeto={(reason) => api.vetoRelease(r.id, reason, r.version).then((x) => { state.setData(x); void reload(); })} />}
+                      {canVeto && <VetoButton version={r.version} onVeto={(reason) => act.run(() => api.vetoRelease(r.id, reason, r.changeRequestIds))} error={act.error} />}
                       <InlineError error={act.error} />
                     </div>
                   }
@@ -215,7 +215,7 @@ export function ReleaseDetailPage() {
 }
 
 /** Stops the release, for someone the policy gives a veto. Asks for the reason, which everyone sees. */
-function VetoButton({ version, onVeto }: { version: string; onVeto: (reason: string) => Promise<void> }) {
+function VetoButton({ version, onVeto, error }: { version: string; onVeto: (reason: string) => Promise<unknown>; error?: unknown }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const act = useAction(async () => onVeto(reason.trim()));
@@ -242,7 +242,7 @@ function VetoButton({ version, onVeto }: { version: string; onVeto: (reason: str
           <Field label="Why?" hint="Everyone who can see the release sees this.">
             <Textarea value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
           </Field>
-          <InlineError error={act.error} />
+          <InlineError error={error} />
         </div>
       </Dialog>
     </>
@@ -257,9 +257,11 @@ function VetoNote({ veto, name, children }: { veto: NonNullable<ReleaseDetail['v
       </p>
       <blockquote className="border-l-2 border-line pl-3 whitespace-pre-wrap">{veto.reason}</blockquote>
       <p className="text-muted">
-        {veto.stands
+        {!veto.ended
           ? 'The same changes can’t be released while the veto stands. Merge a change that settles it, or ask them to lift it.'
-          : `${veto.liftedAt ? `The veto was lifted on ${formatDate(veto.liftedAt)}.` : 'They no longer hold a role with a veto.'} Draft a new release to try again.`}
+          : veto.ended === 'moved-on'
+            ? 'The ontology has moved on since, so this veto no longer holds anything back.'
+            : `${veto.liftedAt ? `The veto was lifted on ${formatDate(veto.liftedAt)}.` : 'They no longer hold a role with a veto.'} Draft a new release to try again.`}
       </p>
       {children}
     </div>

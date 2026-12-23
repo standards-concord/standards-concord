@@ -58,7 +58,8 @@ describe('a veto stops a release', () => {
     const r = (await g.draft()).body as ReleaseDetail;
     expect(r.status).toBe('draft');
     const out = (await veto(g.oversight, r.id).expect(200)).body as ReleaseDetail;
-    expect(out).toMatchObject({ status: 'rejected', approvalSource: 'recorded', veto: { userId: g.oversight.id, reason: 'The definition is wrong.', stands: true } });
+    expect(out).toMatchObject({ status: 'rejected', approvalSource: 'recorded', veto: { userId: g.oversight.id, reason: 'The definition is wrong.' } });
+    expect(out.veto!.ended).toBeUndefined();
     expect(out.governance).toMatchObject({ outcome: 'rejected', vetoedBy: [g.oversight.id] });
     expect(out.governance.unmet).toEqual(['Vetoed by a holder of a veto role (oversight).']);
     await g.steward.agent.post(`/api/releases/${r.id}/publish`).send({}).expect(409);
@@ -89,15 +90,29 @@ describe('a veto stops a release', () => {
     // Only whoever made it can lift it.
     await g.steward.agent.delete(`/api/releases/${r.id}/veto`).expect(409);
     const lifted = (await g.oversight.agent.delete(`/api/releases/${r.id}/veto`).expect(200)).body as ReleaseDetail;
-    expect(lifted).toMatchObject({ status: 'rejected', veto: { stands: false } });
+    expect(lifted).toMatchObject({ status: 'rejected', veto: { ended: 'lifted' } });
     expect((await g.draft()).status).toBe(201);
   });
 
   it('until something else merges', async () => {
     const g = await group();
-    await veto(g.oversight, (await g.draft()).body.id).expect(200);
+    const r = (await veto(g.oversight, (await g.draft()).body.id).expect(200)).body as ReleaseDetail;
     await g.merge('Rota');
     expect((await g.draft()).status).toBe(201);
+    expect((await g.oversight.agent.get(`/api/releases/${r.id}`)).body.veto.ended).toBe('moved-on');
+  });
+
+  it('covers what its holder saw, and records that', async () => {
+    const g = await group();
+    const r = (await g.draft()).body as ReleaseDetail;
+    await g.merge('Rota');
+    const send = (ids: string[]) => g.oversight.agent.post(`/api/releases/${r.id}/veto`).send({ reason: 'No.', changeRequestIds: ids });
+    await send(r.changeRequestIds).expect(409);
+    const now = (await g.oversight.agent.get(`/api/releases/${r.id}`)).body as ReleaseDetail;
+    expect(now.changeRequestIds).toHaveLength(2);
+    const out = (await send(now.changeRequestIds).expect(200)).body as ReleaseDetail;
+    expect(out).toMatchObject({ status: 'rejected', changeRequestIds: now.changeRequestIds });
+    expect(out.notes).toContain('Add Rota');
   });
 
   it('or its holder has no veto any more', async () => {

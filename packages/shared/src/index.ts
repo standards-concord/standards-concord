@@ -1617,8 +1617,8 @@ export interface ReleaseDetail extends ReleaseListItem {
   /** The release's use cases and requirements document, if one was generated. */
   requirements?: Pick<RequirementsDocument, 'id' | 'version' | 'status' | 'generatedAt' | 'title'>;
   votes: Vote[];
-  /** Who stopped it with a veto, and whether that still stops the same changes being drafted again. */
-  veto?: { userId: string; reason: string; at: string; liftedAt?: string; stands: boolean };
+  /** Who stopped it with a veto. Until something ended it, the same changes can't be drafted again. */
+  veto?: { userId: string; reason: string; at: string; liftedAt?: string; ended?: 'lifted' | 'moved-on' | 'role' };
   governance: GovernanceEvaluation;
   approvalSource: ReleaseApprovalSource;
   changeRequests: Pick<ChangeRequest, 'id' | 'number' | 'title' | 'classification'>[];

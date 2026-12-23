@@ -194,7 +194,7 @@ async function releaseEntailments(project: OntologyProject, changes: ChangeReque
   }
 }
 
-function sameChanges(r: Release, changes: ChangeRequest[]) {
+function sameChanges(r: Pick<Release, 'changeRequestIds'>, changes: ChangeRequest[]) {
   const ids = new Set(r.changeRequestIds);
   return ids.size === changes.length && changes.every((c) => ids.has(c.id));
 }
@@ -446,20 +446,22 @@ async function voteNow(stale: Release, actor: User, choice: Vote['choice'], comm
  * Stops a release that has not been published: someone in a veto role for its level objects to it, with a reason. It
  * is for drafts too, as a release with no vote rule has no other point where anyone but its publisher has a say.
  */
-export const vetoRelease = (stale: Release, actor: User, reason: string, expectedVersion?: string) => onOntologyClock(stale.ontologyId, () => vetoNow(stale, actor, reason, expectedVersion));
+export const vetoRelease = (stale: Release, actor: User, reason: string, seen?: string[]) => onOntologyClock(stale.ontologyId, () => vetoNow(stale, actor, reason, seen));
 
-async function vetoNow(stale: Release, actor: User, reason: string, expectedVersion?: string) {
+async function vetoNow(stale: Release, actor: User, reason: string, seen?: string[]) {
   const release = await transaction(async () => {
     const r = await mustGet<Release>('releases', stale.id);
     if (r.status !== 'draft' && r.status !== 'voting') throw new HttpError(409, `This release is already ${r.status}`);
     const pending = await pendingChanges(r.ontologyId);
+    // What merged while they were looking may be what settles their objection, so a veto never covers it unseen.
+    if (seen && !sameChanges({ changeRequestIds: seen }, pending)) throw new HttpError(409, 'More changes have merged since you opened this release. Check them before you veto it.');
     if (!sameChanges(r, pending)) {
       if (r.status === 'voting') throw new StaleReleaseVote(409, changedVote);
       // More merged since it was drafted: the veto is on what the release page shows, which is all of it.
       const project = await getProject(r.ontologyId);
       Object.assign(r, await releaseContents(project, pending, { asking: 'known' }));
+      if (!r.notesBy) r.notes = draftNotes(project, pending, r.level, r.version, undefined, r.entailments);
     }
-    if (expectedVersion && r.version !== expectedVersion) throw new HttpError(409, `The draft is now v${r.version}. Check the changes before you veto it.`);
     const { governance } = await getProject(r.ontologyId);
     const { vetoRoles } = (await releaseGovernance(r)).rule;
     const roles = await rolesFor(r.ontologyId, actor.id);
@@ -490,21 +492,27 @@ export const liftVeto = (stale: Release, actor: User) => onOntologyClock(stale.o
   return r;
 }));
 
-/** The veto on a release, and whether it still stops the same changes being released: its holder can lift it, and it ends with their role. */
-async function vetoOn(r: Release): Promise<ReleaseDetail['veto']> {
+/**
+ * The veto on a release, and what ended it, if anything has: its holder lifted it, they no longer hold a role with one,
+ * or something else has merged or been released since. Until then the same changes can't be released.
+ */
+async function vetoOn(r: Release, now?: { decided?: Release; pending: ChangeRequest[] }): Promise<ReleaseDetail['veto']> {
   const v = (await list<Vote>('votes', r.id)).find((x) => x.veto);
   if (!v) return undefined;
   const { governance } = await getProject(r.ontologyId);
   const roles = await rolesFor(r.ontologyId, v.userId);
-  return { userId: v.userId, reason: v.comment ?? '', at: v.at, ...(v.withdrawnAt && { liftedAt: v.withdrawnAt }), stands: !v.withdrawnAt && effectiveRule(governance, r.level, 'release').vetoRoles.some((role) => roles.includes(role)) };
+  const decided = now ? now.decided : lastDecided(await listReleases(r.ontologyId));
+  const pending = now ? now.pending : await pendingChanges(r.ontologyId);
+  const ended = v.withdrawnAt ? 'lifted' : decided?.id !== r.id || !sameChanges(r, pending) ? 'moved-on' : !effectiveRule(governance, r.level, 'release').vetoRoles.some((role) => roles.includes(role)) ? 'role' : undefined;
+  return { userId: v.userId, reason: v.comment ?? '', at: v.at, ...(v.withdrawnAt && { liftedAt: v.withdrawnAt }), ...(ended && { ended }) };
 }
+const lastDecided = (all: Release[]) => all.find((r) => r.status === 'published' || r.status === 'rejected');
 
 /** Otherwise whoever drafts releases could draft the vetoed one again and publish it straight away. */
 async function refuseVetoed(ontologyId: string, pending: ChangeRequest[]) {
-  const last = (await listReleases(ontologyId)).find((r) => r.status === 'published' || r.status === 'rejected');
-  if (last?.status !== 'rejected' || !sameChanges(last, pending)) return;
-  const veto = await vetoOn(last);
-  if (veto?.stands)
+  const last = lastDecided(await listReleases(ontologyId));
+  const veto = last && (await vetoOn(last, { decided: last, pending }));
+  if (veto && !veto.ended)
     throw new HttpError(409, `${(await getUser(veto.userId))?.name ?? 'A member'} vetoed release ${last.version}, which has the same changes: “${veto.reason}” Merge a change that settles it, or ask them to lift the veto.`);
 }
 

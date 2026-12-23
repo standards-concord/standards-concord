@@ -500,7 +500,7 @@ export const api = {
   draftRelease: (id: string, notes?: string) => post<ReleaseDetail>(`/api/ontologies/${e(id)}/releases`, { notes }),
   release: (id: string) => get<ReleaseDetail>(`/api/releases/${e(id)}`),
   voteRelease: (id: string, choice: VoteChoice, comment?: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/votes`, { choice, comment }),
-  vetoRelease: (id: string, reason: string, expectedVersion: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/veto`, { reason, expectedVersion }),
+  vetoRelease: (id: string, reason: string, changeRequestIds: string[]) => post<ReleaseDetail>(`/api/releases/${e(id)}/veto`, { reason, changeRequestIds }),
   liftVeto: (id: string) => del<ReleaseDetail>(`/api/releases/${e(id)}/veto`),
   publishRelease: (id: string, expectedVersion: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/publish`, { expectedVersion }),
 
