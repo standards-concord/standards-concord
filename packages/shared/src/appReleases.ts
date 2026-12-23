@@ -79,7 +79,7 @@ export const APP_RELEASES: AppRelease[] = [
         id: 'reuse-terms',
         type: 'feat',
         title: 'Reuse terms from other vocabularies',
-        detail: 'Reuse a term, on Browse, adds a class or property that another vocabulary defines, such as schema:Place, under its own address. Rules this ontology puts on a reused class now appear in the shapes, LinkML and agent skill it generates.',
+        detail: 'Reuse a term, on Browse, adds a class or property that another vocabulary defines, such as schema:Place, under its own address. Rules this ontology puts on a reused class now appear in the shapes, LinkML and agent skill it generates. The shapes also now refuse text or a number where a property links to another thing.',
         roles: ['steward', 'contributor'],
         to: '{o}/browse?new=reuse',
       },

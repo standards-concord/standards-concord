@@ -46,7 +46,7 @@ function size(p: string): number {
 
 /** Outside character classes and escapes: what the pattern asks for that isn't an ordinary character. */
 function bare(p: string): string {
-  return p.replace(/\\[^]/g, (e) => (/[0-9bBku]/.test(e[1]) ? e : '  ')).replace(/\[[^\]]*\]/g, (c) => ' '.repeat(c.length));
+  return p.replace(/\\[^]/g, (e) => (/[0-9bBku]/.test(e[1]) ? e : '  ')).replace(/\[[^\]]*(?:\]|$)/g, (c) => ' '.repeat(c.length));
 }
 
 /**

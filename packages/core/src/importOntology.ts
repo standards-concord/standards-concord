@@ -34,12 +34,16 @@ export class ImportOntologyError extends Error {}
 /** Everything up to and including the last # or /. */
 const namespaceOf = (iri: string) => /^[^]*[#/]/.exec(iri)?.[0] ?? '';
 
-/** "2.3.0", "v2.3" or "Version 2.3.0", or else the end of a version IRI, as x.y.z. A date is no version number. */
-function versionOf(info?: string, iri?: string): string | undefined {
-  const m = /^\s*(?:version|ver|v)?[\s.:]*(\d+(?:\.\d+)+|\d+(?=\s*$))/i.exec(info ?? '') ?? /[/#v](\d+(?:\.\d+)+)[/#]?$/i.exec(iri ?? '');
-  if (!m) return undefined;
-  const [major, minor = '0', patch = '0'] = m[1].split('.');
-  return [major, minor, patch].map(Number).join('.');
+/**
+ * "2.3.0", "v2.3" or "Version 2.3.0", or else the end of a version IRI, as x.y.z. A date is no version number, and
+ * neither is a part too long to count on from. Trimmed first: two runs of spaces in the pattern would take quadratic
+ * time over a long one, and the text is anyone's.
+ */
+function versionOf(info = '', iri = ''): string | undefined {
+  const m = /^(?:version|ver|v)?[\s.:]*(\d+(?:\.\d+)+|\d+$)/i.exec(info.trim().slice(0, 200)) ?? /[/#v](\d+(?:\.\d+)+)[/#]?$/i.exec(iri.slice(-200));
+  const parts = m?.[1].split('.').slice(0, 3) ?? [];
+  if (!parts.length || parts.some((x) => x.length > 9) || (parts.length === 1 && parts[0].length > 5)) return undefined;
+  return [parts[0], parts[1] ?? '0', parts[2] ?? '0'].map(Number).join('.');
 }
 
 export async function importOntology(text: string, opts: ImportOntologyOptions): Promise<ImportedOntology> {
@@ -84,16 +88,16 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   if (!meta.license && !looksLikeIRI(opts.license!)) fail(`The licence must be a full address, not “${opts.license!.slice(0, 60)}”.`);
   const prefix = meta.preferredPrefix && isSafePrefix(meta.preferredPrefix) ? meta.preferredPrefix : opts.prefix;
   if (!isSafePrefix(prefix)) fail(`“${prefix.slice(0, 40)}” can’t be used as a prefix.`);
+  const version = versionOf(meta.versionInfo, meta.versionIRI);
   setMetadata(g, {
     ...(meta.title ? {} : { title: opts.title }),
     ...(meta.description ? {} : { description: opts.description }),
     ...(meta.license ? {} : { license: opts.license }),
-    ...(meta.versionInfo ? {} : { versionInfo: '0.1.0' }),
+    ...(meta.versionInfo ? {} : { versionInfo: version ?? '0.1.0' }),
     preferredPrefix: prefix,
     preferredNamespace: namespace,
   });
   const o = nn(iri);
-  const version = versionOf(meta.versionInfo, meta.versionIRI);
   // Only for a file with no version at all: a made-up IRI for one that has would later pass for a published version.
   if (!meta.versionIRI && !meta.versionInfo) store.addQuad(o, nn(NS.owl + 'versionIRI'), nn(`${iri.replace(/[#/]$/, '')}/0.1.0`));
   if (!has(NS.dcterms + 'created')) store.addQuad(o, nn(NS.dcterms + 'created'), typedLit(today(), NS.xsd + 'date') as never);

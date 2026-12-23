@@ -55,4 +55,11 @@ p:T a rdfs:Datatype ; owl:equivalentClass [ a rdfs:Datatype ; owl:onDatatype xsd
   it('a lookahead in an ontology file is left out rather than seeming to check', () => {
     expect(patternUnrunnable('(?=a)b')).toMatch(/look ahead/);
   });
+
+  it('takes no time over a pattern written to stall it', () => {
+    // Every unclosed [ used to be searched for to the end: 80,000 of them took 7 seconds, on the server's one thread.
+    const from = performance.now();
+    patternUnrunnable('['.repeat(500_000));
+    expect(performance.now() - from).toBeLessThan(1000);
+  });
 });

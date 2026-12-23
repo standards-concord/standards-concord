@@ -33,11 +33,16 @@ j:Entry a owl:Class .`, opts);
     ['owl:versionInfo "1.2.3.4"', '1.2.3', undefined],
     ['owl:versionIRI <https://example.org/journal/2.3.0>', '2.3.0', 'https://example.org/journal/2.3.0'],
     ['owl:versionInfo "2020-01-01"', undefined, undefined],
+    ['owl:versionInfo "20200101"', undefined, undefined],
+    [`owl:versionInfo "${'9'.repeat(400)}.1"`, undefined, undefined],
+    // This one used to take minutes, on the server's one thread.
+    [`owl:versionInfo "${' '.repeat(500_000)}x"`, undefined, undefined],
     ['owl:versionInfo "1.0 of 2020"', '1.0.0', undefined],
   ])('reads the version from %s, and never makes up a version IRI for it', async (said, version, versionIRI) => {
     const read = await importOntology(`${head}<https://example.org/journal> a owl:Ontology ; ${said} . j:Entry a owl:Class .`, opts);
     expect(read).toMatchObject({ version, versionIRI });
     expect(read.graph.metadata().versionIRI).toBe(versionIRI);
+    if (versionIRI) expect(read.graph.metadata().versionInfo).toBe(version);
   });
 
   it('gives a graph that changes apply to', async () => {
