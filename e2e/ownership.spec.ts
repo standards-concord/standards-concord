@@ -182,9 +182,8 @@ test('a group of two is told which rules it cannot meet, on Governance and on th
   await expect(stuck).toHaveCount(0);
 });
 
-// Releases have no reviews, so nothing oversight could do ever approved one: under Independent oversight every major
-// release failed its vote, whoever held the role.
-test('oversight approves a major release by voting yes on it', async ({ page }) => {
+/** A group with Gareth as oversight, one version out, and a merged change that makes the next one major. */
+async function withMajorChange(page: Page) {
   const { id } = await group(page, 'solo-maintainer', { 'Gareth Lewis': ['odi'] });
   const merge = async (title: string, ops: object[]) => {
     const cr = await json(await page.request.post(`/api/ontologies/${id}/change-requests`, { data: { title, description: 'For the oversight test.', kind: 'feature', ops, submit: true } }));
@@ -196,6 +195,13 @@ test('oversight approves a major release by voting yes on it', async ({ page }) 
   const first = await json(await page.request.post(`/api/ontologies/${id}/releases`, { data: {} }));
   await json(await page.request.post(`/api/releases/${first.id}/publish`, { data: {} }));
   await merge('Remove shed', [{ op: 'removeTerm', iri: `${namespace}Shed` }]);
+  return id;
+}
+
+// Releases have no reviews, so nothing oversight could do ever approved one: under Independent oversight every major
+// release failed its vote, whoever held the role.
+test('oversight approves a major release by voting yes on it', async ({ page }) => {
+  const id = await withMajorChange(page);
   const templates = (await json(await page.request.get('/api/governance/templates'))) as { templateId: string }[];
   await json(await page.request.put(`/api/ontologies/${id}/governance`, { data: { policy: templates.find((t) => t.templateId === 'odi-stewarded') } }));
   const release = await json(await page.request.post(`/api/ontologies/${id}/releases`, { data: {} }));
@@ -209,6 +215,26 @@ test('oversight approves a major release by voting yes on it', async ({ page }) 
   await signInAsPersona(page, 'Gareth Lewis');
   await page.goto(`/o/${id}/releases/${release.id}`);
   await expect(page.getByText('Your Yes is also how oversight approves this release.')).toBeVisible();
+  await page.getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect(page.getByText(/^Published /)).toBeVisible();
+});
+
+// With no vote in the policy, a steward could publish a major release without oversight being asked at all.
+test('a major release waits for oversight even when the policy holds no vote on releases', async ({ page }) => {
+  const id = await withMajorChange(page);
+  const { governance } = await json(await page.request.get(`/api/ontologies/${id}`));
+  expect(governance.releases.major.vote).toBeUndefined();
+  await json(await page.request.put(`/api/ontologies/${id}/governance`, { data: { policy: { ...governance, odiPrivilege: 'final-say' } } }));
+  const release = await json(await page.request.post(`/api/ontologies/${id}/releases`, { data: {} }));
+
+  await page.goto(`/o/${id}/releases/${release.id}`);
+  await expect(page.getByText('Only Oversight can vote on releases at this level.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Yes', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: `Publish v${release.version}` })).toBeDisabled();
+
+  await signInAsPersona(page, 'Gareth Lewis');
+  await page.goto(`/o/${id}/releases/${release.id}`);
+  await expect(page.getByText('Your Yes approves this release.')).toBeVisible();
   await page.getByRole('button', { name: 'Yes', exact: true }).click();
   await expect(page.getByText(/^Published /)).toBeVisible();
 });

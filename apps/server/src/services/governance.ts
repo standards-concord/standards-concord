@@ -10,7 +10,7 @@ import type {
   Role,
   Vote,
 } from '@concord/shared';
-import { canCastVote, policyRoleWord } from '@concord/shared';
+import { canCastVote, onlyOversightApproves, oversightMustApprove, policyRoleWord, releaseVote } from '@concord/shared';
 import { addDays } from '../clock.js';
 
 /* ------------------------------------------------------------------------ */
@@ -256,6 +256,8 @@ export const voteOnlyIfOpposed = (rule: Pick<ApprovalRule, 'lazyConsensus' | 'vo
 export function effectiveRule(policy: GovernancePolicy, level: ChangeLevel, kind: 'change' | 'release'): ApprovalRule {
   const base = structuredClone(kind === 'change' ? policy.changes[level] : policy.releases[level]);
   if (policy.odiPrivilege !== 'none' && !base.vetoRoles.includes('odi')) base.vetoRoles.push('odi');
+  // A release has no reviews, so without a vote oversight would have nowhere to give the approval it must give.
+  if (kind === 'release') base.vote = structuredClone(releaseVote(policy, level));
   return base;
 }
 
@@ -350,7 +352,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   const approvedBy = latest.filter((rev) => rev.decision === 'approve' && counts(rev)).map((rev) => rev.userId);
   const approvals = approvedBy.length;
 
-  const odiFinalSay = policy.odiPrivilege === 'final-say' && level === 'major';
+  const odiFinalSay = oversightMustApprove(policy, level);
   // A release has no reviews, so oversight approves one by voting yes on it. Without this no major release could
   // ever pass under "final say", whoever held oversight.
   const odiApproved =
@@ -462,7 +464,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     const closed = input.voteClosed || (voteState.closesAt ? now.getTime() >= new Date(voteState.closesAt).getTime() : false);
     const everyoneVoted = voteState.cast >= voteState.eligible && voteState.eligible > 0;
     if (!voteState.quorumMet) unmet.push(`Quorum: ${voteState.cast}/${voteState.eligible} have voted, ${pct(r.vote!.quorum)} needed.`);
-    if (!voteState.thresholdMet) unmet.push(`Threshold: ${pct(r.vote!.threshold)} of yes/no votes must be yes.`);
+    if (!voteState.thresholdMet && kind === 'release' && onlyOversightApproves(policy, level)) unmet.push('Oversight must approve major releases.');
+    else if (!voteState.thresholdMet) unmet.push(`Threshold: ${pct(r.vote!.threshold)} of yes/no votes must be yes.`);
     // Everyone has voted for it but oversight hasn't approved yet: it stays open until its closing date for that.
     const awaitingOversight = !closed && odiFinalSay && !odiApproved && voteState.quorumMet && voteState.thresholdMet;
     if (everyoneVoted && awaitingOversight) {
@@ -471,7 +474,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       next = `Everyone has voted, and the vote would pass. Oversight has until ${voteState.closesAt} to approve it.`;
     } else if (closed || everyoneVoted) {
       outcome = voteState.quorumMet && voteState.thresholdMet && (!odiFinalSay || odiApproved) ? 'approved' : 'rejected';
-      if (odiFinalSay && !odiApproved) unmet.push(`Oversight must approve major ${kind === 'release' ? 'releases' : 'changes'}.`);
+      const wants = `Oversight must approve major ${kind === 'release' ? 'releases' : 'changes'}.`;
+      if (odiFinalSay && !odiApproved && !unmet.includes(wants)) unmet.push(wants);
       next = outcome === 'approved' ? 'The vote passed.' : 'The vote did not pass.';
     } else if (voteState.settled) {
       // The votes still to come can't change the result, so the vote closes now rather than at its closing date.
@@ -501,7 +505,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       }
     } else {
       outcome = 'review';
-      if (opposed && r.lazyConsensus) next = `${opposition}; it will go to a vote when the comment period ends.`;
+      if (reviewPeriodOver && approvals >= requiredApprovals) next = 'Waiting for oversight to approve it.';
+      else if (opposed && r.lazyConsensus) next = `${opposition}; it will go to a vote when the comment period ends.`;
       else if (approvals < requiredApprovals) next = `Needs ${requiredApprovals - approvals} more approval(s) from ${roleList(approverRoles)}.`;
       else if (r.lazyConsensus && !opposed && requiredApprovals === 0) next = `Accepted if nobody objects by ${reviewPeriodEndsAt}.`;
       else next = `Waiting for the review period to end (${reviewPeriodEndsAt}).`;

@@ -6,7 +6,7 @@ import { createApp } from '../src/app.js';
 import { openDb, put } from '../src/db.js';
 import { clock } from '../src/clock.js';
 import { newId } from '../src/ids.js';
-import { createProject, findProject } from '../src/services/ontologies.js';
+import { createProject, findProject, updateProject } from '../src/services/ontologies.js';
 import { ontologyStore } from '../src/services/ontologyStore.js';
 import { publishRelease } from '../src/services/releases.js';
 import { createUseCase, setVisibility, withdrawUseCase } from '../src/services/useCases.js';
@@ -42,6 +42,10 @@ async function setup() {
 }
 
 async function release(project: Awaited<ReturnType<typeof createProject>>) {
+  // These tests are not about approval: they store a draft and publish it, which a policy with a vote on it refuses.
+  project.governance.odiPrivilege = 'none';
+  project.governance.releases.major.vote = undefined;
+  await updateProject(project);
   const now = clock.iso();
   const r: Release = { id: newId('rel'), ontologyId: project.id, version: '1.0.0', level: 'major', status: 'draft', changeRequestIds: [], notes: 'First release.', notesBy: owner.id, versionIRI: `${project.ontologyIRI}/1.0.0`, createdBy: owner.id, createdAt: now, statusSince: now };
   await put('releases', r, project.id);

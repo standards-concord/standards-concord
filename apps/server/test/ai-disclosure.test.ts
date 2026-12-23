@@ -22,6 +22,9 @@ async function setup(rule: Record<string, unknown> = {}) {
   const reviewer = await person('Disclosure reviewer');
   const project = await createProject({ title: `AI disclosure ${randomUUID()}`, description: 'Say what the AI did.', prefix: 'disc' }, owner);
   project.governance.requireValidation = false;
+  // These tests are not about approval: they store a draft and publish it, which a policy with a vote on it refuses.
+  project.governance.odiPrivilege = 'none';
+  project.governance.releases.major.vote = undefined;
   project.governance.automation.autoDraftRelease = false;
   for (const r of Object.values(project.governance.changes)) Object.assign(r, { minApprovals: 1, reviewPeriodDays: 0, autoMerge: false, lazyConsensus: false, vote: undefined, ...rule });
   await updateProject(project);

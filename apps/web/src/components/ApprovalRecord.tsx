@@ -108,7 +108,7 @@ export function ApprovalRecord({
           <dt className="text-muted">Vote</dt>
           <dd>
             {rule.vote
-              ? `${rule.vote.voterRoles.map(roleLabel).join(', ')}; quorum ${pct(rule.vote.quorum)}, ${pct(rule.vote.threshold)} in favour, over ${plural(rule.vote.durationDays, 'day')}`
+              ? `${rule.vote.voterRoles.map(roleLabel).join(', ')}; quorum ${pct(rule.vote.quorum)}, ${rule.vote.threshold <= 0.01 ? 'one Yes is enough' : `${pct(rule.vote.threshold)} in favour`}, over ${plural(rule.vote.durationDays, 'day')}`
               : 'None needed at this level'}
           </dd>
         </dl>

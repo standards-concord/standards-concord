@@ -15,7 +15,7 @@ import type { OntologyGraph } from '@concord/core';
 import type { ChangeLevel, ClassificationReason, OutputFormat } from '@concord/core/types';
 import { hierarchyInWorker } from '../reasoner/pool.js';
 import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleasePlan, ReleaseDetail, ReleaseListItem, User, Vote } from '@concord/shared';
-import { canVoteOnRelease, policyRoleWord } from '@concord/shared';
+import { canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleWord, releaseVote } from '@concord/shared';
 import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, inTransaction, list, mustGet, put, transaction } from '../db.js';
@@ -255,13 +255,18 @@ export async function releaseForViewer(r: Release, viewer?: User): Promise<Relea
 const changedVote = 'The merged changes no longer match the release vote. Redraft the release for a fresh decision.';
 const changedNotes = 'More changes have merged. Redraft the release and review your release notes before publishing.';
 const voteNeeded = 'The merged changes now require a vote. Redraft the release to open it.';
+const endedVote = 'The policy no longer asks for a vote on this release, so its vote was closed. Draft the release again.';
+const policyVote = 'The policy now asks for a vote on this release. Redraft it to open one.';
 class StaleReleaseVote extends HttpError {}
 
 /** Preview the same version, changes and generated notes as publication, without rewriting a ballot or a steward's notes. */
 async function releasePreview(r: Release): Promise<ReleaseListItem> {
   if (r.status !== 'draft' && r.status !== 'voting') return r;
   const changes = await pendingChanges(r.ontologyId);
-  if (sameChanges(r, changes)) return r;
+  if (sameChanges(r, changes)) {
+    const { governance } = await getProject(r.ontologyId);
+    return r.status === 'draft' && releaseVote(governance, r.level) ? { ...r, redraftReason: policyVote } : r;
+  }
   if (r.status === 'voting') return { ...r, redraftReason: changedVote };
   if (r.notesBy) return { ...r, redraftReason: changedNotes };
   const project = await getProject(r.ontologyId);
@@ -269,7 +274,7 @@ async function releasePreview(r: Release): Promise<ReleaseListItem> {
   return {
     ...r, ...contents,
     notes: draftNotes(project, changes, contents.level, contents.version, undefined, contents.entailments),
-    redraftReason: project.governance.releases[contents.level].vote ? voteNeeded : undefined,
+    redraftReason: releaseVote(project.governance, contents.level) ? voteNeeded : undefined,
   };
 }
 
@@ -396,9 +401,12 @@ async function openVoteIfNeeded(r: Release): Promise<Release> { return transacti
     r.status = 'voting';
     r.statusSince = clock.iso();
     await save(r);
+    const { governance } = await getProject(r.ontologyId);
     // A Call for Consensus opens no vote: one opens only if someone votes No (voteOnRelease logs that).
     const message = voteOnlyIfOpposed(g.rule, r.level)
       ? `call for consensus opened on release ${r.version} (${g.rule.reviewPeriodDays} days; a No opens a vote)`
+      : onlyOversightApproves(governance, r.level)
+      ? `asked oversight to approve release ${r.version} (${g.rule.vote.durationDays} days)`
       : `vote opened on release ${r.version} (${g.rule.vote.durationDays} days, quorum ${Math.round(g.rule.vote.quorum * 100)}%)`;
     await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message, link: `/o/${r.ontologyId}/releases/${r.id}` });
   }
@@ -419,9 +427,10 @@ async function voteNow(stale: Release, actor: User, choice: Vote['choice'], comm
     // A passed ballot can stay in 'voting' until someone publishes it.
     const at = clock.iso();
     if (g.vote?.closesAt && at >= g.vote.closesAt) throw new HttpError(409, 'The ballot on this release has closed');
-    // An unopposed Call for Consensus is decided when its period ends, even before the tick publishes the release.
-    if (!g.vote && g.reviewPeriodOver) throw new HttpError(409, 'The call for consensus on this release has ended');
     const { governance } = await getProject(now.ontologyId);
+    // An unopposed Call for Consensus is decided when its period ends, even before the tick publishes the release.
+    // Only oversight's approval can still be missing, and it can still be given.
+    if (!g.vote && g.reviewPeriodOver && !(oversightMustApprove(governance, now.level) && roles.includes('odi'))) throw new HttpError(409, 'The call for consensus on this release has ended');
     if (!canVoteOnRelease(governance, now.level, g.rule, roles)) {
       const voters = g.rule.vote?.voterRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
       throw new HttpError(403, `Only ${voters || 'voters'} can vote on releases`);
@@ -517,6 +526,12 @@ async function refuseVetoed(ontologyId: string, pending: ChangeRequest[]) {
     throw new HttpError(409, `${(await getUser(veto.userId))?.name ?? 'A member'} vetoed release ${last.version}, which has the same changes: “${veto.reason}” Merge a change that settles it, or ask them to lift the veto.`);
 }
 
+/** After the policy changes: it may have settled, or done away with, the vote on the open release. */
+export async function reconsiderRelease(ontologyId: string) {
+  const open = (await listReleases(ontologyId)).find((r) => r.status === 'voting');
+  if (open) await advanceRelease(open);
+}
+
 export const advanceRelease = (stale: Release): Promise<Release> => onOntologyClock(stale.ontologyId, () => decideNow(stale));
 
 async function decideNow(stale: Release): Promise<Release> {
@@ -529,6 +544,11 @@ async function decideNow(stale: Release): Promise<Release> {
       // Keep the tally, even for a passed ballot. The release no longer matches what members voted on.
       g.outcome = 'rejected';
       g.next = changedVote;
+      g.unmet = [g.next];
+    } else if (!g.rule.vote && g.outcome !== 'rejected') {
+      // The policy has dropped the vote, so nothing could settle this one, and it would hold up merges for ever.
+      g.outcome = 'rejected';
+      g.next = endedVote;
       g.unmet = [g.next];
     }
     if (g.outcome !== 'rejected') return { release: now, autoPublish: g.outcome === 'approved' && g.rule.autoMerge };
@@ -567,7 +587,8 @@ const releaseSnapshot = (r: Release) => JSON.stringify([r.status, r.version, r.l
 async function publishable(r: Release, refreshed: boolean): Promise<{ ok: boolean; why: string; approval: GovernanceEvaluation }> {
   const approval = await transaction(() => releaseGovernance(r));
   if (refreshed && approval.rule.vote) return { ok: false, why: voteNeeded, approval };
-  if (r.status === 'draft') return { ok: true, why: '', approval };
+  // Drafted under a policy that asked for no vote, and the policy (or what it means) has changed since.
+  if (r.status === 'draft') return approval.rule.vote ? { ok: false, why: policyVote, approval } : { ok: true, why: '', approval };
   if (r.status !== 'voting') return { ok: false, why: `Release is ${r.status}`, approval };
   return approval.outcome === 'approved' ? { ok: true, why: '', approval } : { ok: false, why: approval.unmet.join('; ') || approval.next, approval };
 }
