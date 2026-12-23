@@ -1335,6 +1335,8 @@ async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people
   // Counted as approving, but not by their own review: autopilot approved for them.
   const autopilot = new Set(approvedBy.filter((id) => !people.has(id)));
   const writers = new Set([cr.authorId, ...(cr.revisedBy ?? [])]);
+  // Where a policy lets authors approve their own changes, that approval counts there but is nobody else's review.
+  for (const id of writers) people.delete(id);
   for (const v of latestOf(currentVotes).values()) if (v.choice === 'yes' && !writers.has(v.userId)) people.add(v.userId);
   return { people, autopilot };
 }

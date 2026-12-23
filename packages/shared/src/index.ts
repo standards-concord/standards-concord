@@ -187,6 +187,8 @@ export interface ApprovalRule {
   lazyConsensus: boolean;
   /** Roles whose single 'object' (or reject) blocks the change. */
   vetoRoles: Role[];
+  /** The author's own approval counts, if they hold an approver role. For groups of one: without it nobody could approve their changes. */
+  selfApproval?: boolean;
   /** Merge automatically when approved (otherwise an editor merges). */
   autoMerge: boolean;
 }
@@ -245,6 +247,7 @@ export interface GovernancePolicy {
 }
 
 export type GovernanceTemplateId =
+  | 'solo-maintainer'
   | 'steward-led'
   | 'lazy-consensus'
   | 'working-group'

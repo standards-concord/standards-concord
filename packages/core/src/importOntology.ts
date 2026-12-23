@@ -1,0 +1,91 @@
+/**
+ * Starting an ontology from one that already exists: an OWL file someone has, in Turtle or RDF/XML.
+ *
+ * The file's own statements are kept as they are. What Concord needs and the file leaves out (a header,
+ * title, description, version, preferred prefix and namespace) is filled in from what the person typed.
+ * A licence is never assumed: a file without one is refused until the person says which it is.
+ */
+import { NS, RDF_TYPE, isSafeNamespace, isSafePrefix, isWellKnown, today } from './ns.js';
+import { langLit, nn, objects, subjects, typedLit } from './rdf.js';
+import { OntologyGraph, T, declareAnnotationProperties, looksLikeIRI } from './graph.js';
+import { setMetadata } from './changes.js';
+
+export interface ImportOntologyOptions {
+  title: string;
+  description: string;
+  prefix: string;
+  /** Licence address, for a file that names none. */
+  license?: string;
+  /** Namespace of the ontology's own terms. Worked out from the file when missing. */
+  namespace?: string;
+}
+
+/** The file can't be started from; the message says why, for the person who gave it. */
+export class ImportOntologyError extends Error {}
+
+/** Everything up to and including the last # or /. */
+const namespaceOf = (iri: string) => /^[^]*[#/]/.exec(iri)?.[0] ?? '';
+
+export async function importOntology(text: string, opts: ImportOntologyOptions): Promise<OntologyGraph> {
+  const fail = (message: string): never => {
+    throw new ImportOntologyError(message);
+  };
+  let parsed: OntologyGraph;
+  try {
+    parsed = await OntologyGraph.fromTurtle(text);
+  } catch (err) {
+    return fail(`The file couldn't be read as Turtle or RDF/XML: ${(err as Error).message}`);
+  }
+  const { store, prefixes } = parsed;
+  const named = (type: string) => subjects(store, RDF_TYPE, type).filter((t) => t.termType === 'NamedNode').map((t) => t.value);
+  const declared = [T.Class, T.RdfsClass, T.ObjectProperty, T.DatatypeProperty, T.AnnotationProperty, T.Datatype, T.ConceptScheme, T.Concept].flatMap(named);
+  if (!declared.length) fail('The file has no classes, properties, datatypes or code lists, so there is no ontology in it to start from.');
+  if (store.countQuads(null, nn(RDF_TYPE), nn(NS.sh + 'NodeShape'), null) + store.countQuads(null, nn(RDF_TYPE), nn(NS.sh + 'PropertyShape'), null) > 0)
+    fail('The file has SHACL shapes in it. Concord writes the shapes itself, from the ontology’s restrictions, ranges and datatypes, so leave them out of the file.');
+  const headers = named(T.Ontology);
+  if (headers.length > 1) fail(`The file describes ${headers.length} ontologies (${headers.slice(0, 3).map((h) => `<${h}>`).join(', ')}). Give one ontology at a time.`);
+
+  if (opts.namespace !== undefined && !isSafeNamespace(opts.namespace)) fail(`The namespace must be a full address such as https://example.org/vol#, not “${opts.namespace.slice(0, 60)}”.`);
+  const own = declared.filter((iri) => !isWellKnown(iri));
+  let namespace = opts.namespace ?? (headers.length ? (objects(store, headers[0], NS.vann + 'preferredNamespaceUri')[0]?.value ?? '') : '');
+  if (!namespace) {
+    // The namespace most of the declared terms are in, preferring one that goes with the header's own IRI.
+    const count = new Map<string, number>();
+    for (const iri of own) count.set(namespaceOf(iri), (count.get(namespaceOf(iri)) ?? 0) + 1);
+    const withHeader = headers.length ? [headers[0], `${headers[0]}#`, `${headers[0]}/`].find((n) => count.has(n)) : undefined;
+    namespace = withHeader ?? [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? '';
+  }
+  if (!isSafeNamespace(namespace)) fail('Concord couldn’t tell which namespace the ontology’s own terms are in. Give the namespace.');
+  if (!own.some((iri) => iri.startsWith(namespace))) fail(`None of the file’s terms are in <${namespace}>. Give the namespace its own terms use.`);
+
+  const iri = headers[0] ?? namespace.replace(/[#/]$/, '');
+  if (!looksLikeIRI(iri)) fail(`The ontology’s own address <${iri.slice(0, 80)}> isn’t a full one.`);
+  if (!headers.length) store.addQuad(nn(iri), nn(RDF_TYPE), nn(T.Ontology));
+  const g = new OntologyGraph(store, prefixes);
+  const has = (p: string) => objects(store, iri, p).length > 0;
+  const meta = g.metadata();
+  if (!meta.license && !opts.license) fail('The file doesn’t say what licence it is under. Add the licence’s address, such as https://creativecommons.org/licenses/by/4.0/.');
+  if (!meta.license && !looksLikeIRI(opts.license!)) fail(`The licence must be a full address, not “${opts.license!.slice(0, 60)}”.`);
+  const prefix = meta.preferredPrefix && isSafePrefix(meta.preferredPrefix) ? meta.preferredPrefix : opts.prefix;
+  if (!isSafePrefix(prefix)) fail(`“${prefix.slice(0, 40)}” can’t be used as a prefix.`);
+  setMetadata(g, {
+    ...(meta.title ? {} : { title: opts.title }),
+    ...(meta.description ? {} : { description: opts.description }),
+    ...(meta.license ? {} : { license: opts.license }),
+    ...(meta.versionInfo ? {} : { versionInfo: '0.1.0' }),
+    preferredPrefix: prefix,
+    preferredNamespace: namespace,
+  });
+  const o = nn(iri);
+  if (!has(NS.owl + 'versionIRI')) store.addQuad(o, nn(NS.owl + 'versionIRI'), nn(`${iri.replace(/[#/]$/, '')}/${meta.versionInfo && /^[\w.+-]+$/.test(meta.versionInfo) ? meta.versionInfo : '0.1.0'}`));
+  if (!has(NS.dcterms + 'created')) store.addQuad(o, nn(NS.dcterms + 'created'), typedLit(today(), NS.xsd + 'date') as never);
+  if (!has(NS.dcterms + 'bibliographicCitation')) store.addQuad(o, nn(NS.dcterms + 'bibliographicCitation'), langLit(`${meta.title ?? opts.title}. ${iri}`) as never);
+  declareAnnotationProperties(store, [
+    ...['title', 'description', 'license', 'created', 'bibliographicCitation'].map((p) => NS.dcterms + p), NS.vann + 'preferredNamespacePrefix', NS.vann + 'preferredNamespaceUri', NS.skos + 'definition',
+  ]);
+  // The namespace goes by the ontology's prefix, whatever (or nothing) the file called it.
+  for (const [p, ns] of Object.entries(g.prefixes)) if (p === '' && ns === namespace) delete g.prefixes[p];
+  if (g.prefixes[prefix] !== undefined && g.prefixes[prefix] !== namespace) fail(`The file uses the prefix “${prefix}” for <${g.prefixes[prefix]}>. Choose another prefix for this ontology.`);
+  g.prefixes[prefix] = namespace;
+  return new OntologyGraph(g.store, g.prefixes);
+}

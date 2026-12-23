@@ -9,6 +9,9 @@ export { allTerms, datatypeText, findTerm, searchTerms, termDetail, usedBy, type
 export type { EmptyOntologyOptions } from './graph.js';
 export { serialize, FORMAT_INFO } from './serialize.js';
 
+export { importOntology, ImportOntologyError } from './importOntology.js';
+export type { ImportOntologyOptions } from './importOntology.js';
+
 // Changes
 export { applyChangeOps, ChangeOpError, sameAnnotationValue, setMetadata } from './changes.js';
 export { generatedProvenanceTitles, rewriteLiterals, scrubGeneratedProvenance } from './remediate.js';

@@ -21,11 +21,11 @@ import { ChangedMark, DefinitionMeaning, ListEditor, useEditRefresh } from './Te
 type Row = { key: number; label: string; definition: string; notation: string; localName?: string; parent: string; };
 const blankRow = (key: number): Row => ({ key, label: '', definition: '', notation: '', parent: '' });
 const local = (row: Row) => row.localName ?? derivedCodeName(row.label);
-function localError(name: string, scheme: boolean, namespace: string, view: OntologyView, otherNames: string[]) {
+export function localError(name: string, scheme: boolean, namespace: string, view: OntologyView, otherNames: string[]) {
   if (!isValidLocalName(name, scheme ? 'class' : 'individual')) return scheme ? 'Use UpperCamelCase letters and digits, starting with a capital letter.' : 'Use letters, digits and hyphens, starting with a letter or digit.';
   if (allTerms(view).some((t) => t.iri === namespace + name) || otherNames.includes(name)) return 'This IRI is already used. Choose another local name.';
 }
-function LocalName({ name, onChange, error, namespace }: { name: string; onChange: (s: string) => void; error?: string; namespace: string; }) {
+export function LocalName({ name, onChange, error, namespace }: { name: string; onChange: (s: string) => void; error?: string; namespace: string; }) {
   const { view } = useOntology();
   const [editing, setEditing] = useState(false);
   return <div className="space-y-1 text-xs text-muted">
@@ -66,17 +66,17 @@ function NewCodeRows({ rows, setRows, codes, namespace, view, reserved = [] }: {
     <Button type="button" size="sm" variant="ghost" icon={Plus} disabled={rows.length >= 48} onClick={() => setRows([...rows, blankRow(counter.current++)])}>Add another code</Button>
   </div>;
 }
-function SaveButtons({ cancel, save, pending, disabled }: { cancel: () => void; save: () => void; pending: boolean; disabled: boolean; }) {
+export function SaveButtons({ cancel, save, pending, disabled }: { cancel: () => void; save: () => void; pending: boolean; disabled: boolean; }) {
   return <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
     <Button type="button" variant="ghost" onClick={cancel} disabled={pending}>Cancel</Button>
     <Button type="button" variant="secondary" onClick={save} disabled={disabled || pending}>Save as draft</Button>
     <Button type="submit" variant="primary" loading={pending} disabled={disabled}>Propose change</Button>
   </div>;
 }
-function Reason({ value, onChange }: { value: string; onChange: (v: string) => void; }) {
+export function Reason({ value, onChange }: { value: string; onChange: (v: string) => void; }) {
   return <Field label="Why this change? (optional)" hint="Shown to reviewers with the change request."><Textarea rows={2} value={value} onChange={(e) => onChange(e.target.value)} /></Field>;
 }
-function useFormLifetime() {
+export function useFormLifetime() {
   const ref = useRef<HTMLFormElement>(null);
   const alive = useRef(true);
   useEffect(() => {

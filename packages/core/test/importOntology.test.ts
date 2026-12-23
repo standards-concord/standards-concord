@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { OntologyGraph, applyChangeOps, importOntology, validate } from '../src/index.js';
+
+const opts = { title: 'Journal', description: 'Entries a person writes.', prefix: 'journal', license: 'https://creativecommons.org/licenses/by/4.0/' };
+const head = `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix schema: <https://schema.org/> . @prefix j: <https://example.org/journal#> .\n`;
+const bare = `${head}j:Entry a owl:Class ; rdfs:label "Entry"@en . j:mood a owl:DatatypeProperty ; rdfs:label "mood"@en .
+schema:Place a owl:Class . schema:name a owl:DatatypeProperty . schema:text a owl:DatatypeProperty . schema:image a owl:ObjectProperty .`;
+
+describe('starting from an ontology file', () => {
+  it('adds the header a file leaves out, in the namespace of its own terms, not the vocabulary it reuses most', async () => {
+    const g = await importOntology(bare, opts);
+    expect(g.ontologyIRI).toBe('https://example.org/journal');
+    expect(g.namespace).toBe('https://example.org/journal#');
+    expect(g.metadata()).toMatchObject({ title: 'Journal', description: 'Entries a person writes.', versionInfo: '0.1.0', preferredPrefix: 'journal' });
+    expect(g.metadata().license).toBe(opts.license);
+    const again = await OntologyGraph.fromTurtle(await g.toTurtle());
+    expect(again.namespace).toBe(g.namespace);
+    expect(again.view().classes.map((c) => c.iri).sort()).toEqual(['https://example.org/journal#Entry', 'https://schema.org/Place']);
+  });
+
+  it('keeps the header, licence and IRIs the file has', async () => {
+    const g = await importOntology(
+      `${head}<https://example.org/journal> a owl:Ontology ; dcterms:title "Their title"@en ; dcterms:description "Theirs."@en ; owl:versionInfo "2.3.0" ; dcterms:license <https://example.org/licence> .
+j:Entry a owl:Class .`, opts);
+    expect(g.metadata()).toMatchObject({ title: 'Their title', description: 'Theirs.', versionInfo: '2.3.0', license: 'https://example.org/licence', versionIRI: 'https://example.org/journal/2.3.0' });
+  });
+
+  it('gives a graph that changes apply to', async () => {
+    const { graph } = applyChangeOps(await importOntology(bare, opts), [{ op: 'addClass', localName: 'Notebook', label: 'notebook', definition: 'A collection of entries.' }]);
+    expect(graph.term('https://example.org/journal#Notebook')?.kind).toBe('class');
+    expect((await validate(graph)).lint.filter((l) => l.severity === 'error' && l.code.startsWith('header'))).toEqual([]);
+  });
+
+  it('refuses what it cannot start from, and says why', async () => {
+    const refuse = async (text: string, message: RegExp, extra = {}) => expect(importOntology(text, { ...opts, ...extra })).rejects.toThrow(message);
+    await refuse('this is not turtle', /couldn't be read/);
+    await refuse(`${head}j:a j:b j:c .`, /no classes, properties/);
+    await refuse(`${bare} <https://example.org/s> a <http://www.w3.org/ns/shacl#NodeShape> .`, /SHACL shapes/);
+    await refuse(`${head}<https://a.org/> a owl:Ontology . <https://b.org/> a owl:Ontology . j:Entry a owl:Class .`, /2 ontologies/);
+    await refuse(`${head}schema:Place a owl:Class .`, /Give the namespace/);
+    await refuse(bare, /None of the file’s terms/, { namespace: 'https://other.org/x#' });
+    // A licence is a person's to give: never assumed.
+    await refuse(bare, /what licence/, { license: undefined });
+    await refuse(bare, /licence must be/, { license: 'MIT' });
+    await refuse(bare, /full address/, { namespace: 'x' });
+    await refuse(bare, /Choose another prefix/, { prefix: 'schema' });
+  });
+});
