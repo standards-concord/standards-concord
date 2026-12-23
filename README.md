@@ -11,6 +11,7 @@ Concord, from the Open Data Institute, is where working groups design open data 
 ## Learn more
 
 - [What Concord does](docs/features.md)
+- [Run a working group](docs/running-a-group.md), from choosing a policy to handing over
 - [Run, test and deploy it](docs/development.md)
 - [Connect a coding agent, use development forks and test apps against changes](docs/agents.md)
 - [Working on Concord](CLAUDE.md)

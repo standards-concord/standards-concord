@@ -46,6 +46,9 @@ describe('simulated members and groups with a real owner', () => {
   it('allows real people in a real group, and simulated members in a demo one', async () => {
     expect((await setMember(realGroup, real, demo, ['reviewer'])).status).toBe(200);
     expect((await setMember(demoGroup, demo, persona, ['reviewer'])).status).toBe(200);
+    const theDemo = { ...await group('A demo to play', real), demo: true };
+    await put('ontologies', theDemo);
+    expect((await setMember(theDemo, real, persona, ['reviewer'])).status).toBe(200);
   });
 
   it('tells the page which kind of group it is', async () => {

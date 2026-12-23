@@ -70,4 +70,4 @@ with the WebIDs listed underneath.
 
 ## Resetting
 
-An administrator can reset the shared demo (`POST /api/simulation/reset`). Each tester's changes are visible to other testers until then, which is useful when several people try it together.
+An administrator can reset the shared demo with **Reset the demo**, on the walkthrough's fourth step (`POST /api/simulation/reset`). It asks first, then clears and starts again only the demo ontology; other ontologies, accounts and sessions stay, and testers pick a role in the new demo again. Each tester's changes are visible to other testers until then, which is useful when several people try it together.

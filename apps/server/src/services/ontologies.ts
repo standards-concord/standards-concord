@@ -51,8 +51,9 @@ export async function setRoles(ontologyId: string, userId: string, roles: Role[]
   await put('memberships', m, ontologyId);
   return m;
 }); }
-/** Whether an owner signs in with an account of their own (Google, GitHub or Solid) rather than a demo one. */
+/** Whether an owner signs in with an account of their own (Google, GitHub or Solid) rather than a demo one. The demo itself never counts: it is there to be played. */
 export async function hasRealOwner(p: OntologyProject): Promise<boolean> {
+  if (p.demo) return false;
   const owners = new Set([...p.ownerIds, ...(await members(p.id)).filter((m) => m.roles.includes('owner')).map((m) => m.userId)]);
   for (const id of owners) if ((await getUser(id))?.providers?.some((x) => x.provider !== 'demo')) return true;
   return false;

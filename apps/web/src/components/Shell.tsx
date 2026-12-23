@@ -108,10 +108,12 @@ function UserMenu() {
     await refresh();
   };
   // A demo account can't be signed in to again, so one that a group relies on is only left on purpose. If the
-  // server can't say, signing out goes ahead: it must always work.
+  // server can't say, or takes too long, signing out goes ahead: it must always work.
   const askThenSignOut = async () => {
-    const info = mayLoseDemoAccount(session) ? await api.demoAccount().catch(() => undefined) : undefined;
-    if (info?.ontologies.length) return setLosing(info);
+    const info = mayLoseDemoAccount(session)
+      ? await Promise.race([api.demoAccount().catch(() => undefined), new Promise<undefined>((done) => setTimeout(done, 3000))])
+      : undefined;
+    if (info?.ontologies?.length) return setLosing(info);
     await logout();
   };
   return (

@@ -1,0 +1,107 @@
+# Running a working group in Concord
+
+This is for the person starting a standard: from choosing how decisions are made to handing the group on. The app shows the same path as **First steps** on a new ontology's Overview.
+
+Before you start, sign in with Google, GitHub or a Solid WebID if the site offers it. A demo account lives only in one browser. Once it is signed out, nobody can sign in to it again, and a group it owns is left without an owner.
+
+## 1. Create the ontology and choose a policy
+
+On the home page, choose **New ontology**. It needs a title, a prefix and a description. You can start from an OWL file in Turtle or RDF/XML. Whoever creates an ontology is its owner, steward, editor and a voting member.
+
+The policy says who must agree before something changes. Changes and releases each have three levels: patch (wording), minor (additions) and major (anything that can break existing data). Concord works out the level of each change.
+
+| Policy | Good for | How a new term is agreed |
+| --- | --- | --- |
+| Solo maintainer | One person | The owner approves, their own changes included |
+| Steward-led (the default) | A small team with early drafts | Two sign-offs, open for 2 days |
+| Lazy consensus | A group that trusts silence | Accepted after 3 days unless someone objects |
+| Working group (formal vote) | Several organisations | Two sign-offs, open for 7 days; breaking changes need a two-thirds vote |
+| W3C Working Group | People used to the W3C Process | Accepted after 7 days unless someone objects, with a vote on objections |
+| Membership vote | Groups where every member decides | One sign-off, open for 3 days, then a vote |
+| Independent oversight | Standards an outside body watches | Two sign-offs, open for 3 days; oversight can veto |
+
+Under every policy but Solo maintainer, your own approval of your own change doesn't count. So a group of one on Steward-led can't merge anything. Working alone, start with Solo maintainer and move when others join.
+
+Owners can switch template or change any rule later under **Governance**, **Edit policy**.
+
+## 2. Invite people
+
+Under **Governance**, open **Members and roles**, then **Invite people**. Choose the roles, how many days the link works (up to 30) and how many people can use it (up to 50). Copy the link and send it yourself: Concord sends no email. Links can be revoked.
+
+| Role | What it is for |
+| --- | --- |
+| Owner | Changes the policy and transfers ownership |
+| Steward | Runs the process: members, roles, releases |
+| Editor | Writes changes and merges approved ones |
+| Reviewer | Signs off changes |
+| Voting member | Votes when the policy asks for one |
+| Contributor | Describes use cases and proposes changes |
+| Oversight | An outside view, with the powers the policy gives it |
+
+People don't need an invitation to contribute. Anyone signed in who describes a use case or proposes a change becomes a contributor. Contributors' approvals and votes don't count.
+
+If the owner signs in with an account of their own, simulated members can't be given roles in the group, because anyone trying the demo can act as them.
+
+## 3. Agree the first terms
+
+1. **Describe a use case** under **Requirements**. An interviewer asks what the data has to do and which questions it must answer. A use case you describe this way starts private to you, and you choose who sees it. Change requests are open to read, so they can only be drafted from public use cases. You can publish an anonymised version of a private one instead.
+2. **Draft changes** turns the use cases you pick into a change request. You can also choose **New change request** under **Changes** and describe a change in plain language, or use **Propose changes** on the diagram.
+3. Read the edits before you submit. AI may have drafted them, and the change says so when it did.
+
+Every change is checked: that the edits apply, that the ontology is still consistent, that terms have definitions, and that the questions from the use cases still have answers.
+
+## 4. Review and vote
+
+Open a change to **Approve**, **Request changes** or **Object**, or to comment. The change says what it still needs. An objection from a role with a veto stops it.
+
+- New edits start a new round. Earlier approvals stop counting, and objections stand.
+- A vote closes once the remaining votes can't alter the result, or on its closing date.
+- Approved changes merge into the working draft by themselves, unless the policy says otherwise.
+- By default a change that fails its checks can't be approved. An owner can switch that off. A change that can't be applied, or couldn't be checked, never merges.
+
+## 5. Release
+
+Merged changes collect in the working draft. By default Concord drafts a release from them. An owner or steward can also choose **Draft release** under **Changes**, **Releases**. The version number follows from the biggest change in it. The policy for releases is separate from the policy for changes.
+
+A published release can't be edited. To correct one, publish another. Merges wait while a release is being voted on, unless the policy says otherwise.
+
+## 6. Use what you published
+
+Each ontology has a public page at `/def/<slug>`, open to anyone without signing in. Each version has its own address, `/def/<slug>/<version>`, and `latest` and `draft` work in place of a version.
+
+| You want | Where |
+| --- | --- |
+| The ontology as RDF | `/def/<slug>/<version>.ttl`, or ask the page's address for Turtle, JSON-LD, RDF/XML or N-Triples |
+| A JavaScript package with types | `npm install https://<site>/def/<slug>/<version>.tgz` |
+| SHACL shapes | `/def/<slug>/<version>.shacl.ttl` |
+| Instructions for a coding agent | `/def/<slug>/<version>/SKILL.md` |
+| To check some data | **Validate data** in the app, or `curl -X POST https://<site>/def/<slug>/<version> -H 'Content-Type: text/turtle' --data-binary @data.ttl` |
+
+**Source & export** has the other formats. To have your own app tested against each proposed change, see [connecting a coding agent and app checks](agents.md).
+
+## Keep a copy
+
+**Download everything**, on **Source & export**, gives one zip with:
+
+- the working draft and every release as published, which any RDF or OWL tool can open;
+- `decisions.md`, a readable account of what was decided, by whom and why;
+- `record/`, the same as data: the policy, members, change requests with their reviews and votes, releases, use cases, requirement documents, invitations and activity.
+
+Anyone with a role in the ontology can download it. It holds only what that person can already see, so a contributor's copy leaves out group-only use cases. An owner's or steward's copy is the fullest, but nobody's includes another person's private use cases. It has no email addresses, sign-ins or invitation links. It does have people's names, so think before passing it on.
+
+A new ontology can be started from `ontology.ttl`. The rest of the record can be read, but not loaded back into Concord. Take a copy after each release: during the alpha, don't let Concord hold the only one.
+
+## Hand over
+
+The safest way is to have two owners before you need them. An owner can give another member the owner role under **Members and roles**, **Edit roles**.
+
+To step back completely, use **Transfer ownership** in the same place. When the policy says the owner decides, it happens at once. Under a policy that asks for a vote or for oversight's approval, Concord records the request but has no page yet for deciding it. Agree it with the group, then have the owner set **Ownership transfer** to **The owner decides** and transfer.
+
+If the only owner has gone, ask the site's administrator, who can transfer ownership.
+
+## Limits
+
+- **Assume anything you write can be read.** Anyone signed in can read an ontology's change requests, discussions, votes, members and activity. The exceptions are use cases marked private (only their author) or shared with the group (members, but not contributors), changes that cite one the reader can't see, and calls (members and whoever recorded them). Published versions and the public use cases behind them are open to everyone.
+- **No email.** Concord sends none, so people learn about a review or a vote by opening it. Tell your group when something needs them.
+- **It is an alpha.** Things change and can break. Keep a copy.
+- **AI drafts can be wrong.** People decide what merges.
