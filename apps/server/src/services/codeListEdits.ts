@@ -6,7 +6,7 @@ import { HttpError } from '../db.js';
 import { withTriageBudget } from './budget.js';
 import * as crs from './changeRequests.js';
 import { ontologyStore } from './ontologyStore.js';
-import { rolesFor, setRoles } from './ontologies.js';
+import { ensureContributor } from './ontologies.js';
 
 const text = z.string().trim().max(4000);
 const required = text.min(1);
@@ -117,7 +117,7 @@ export async function proposeCodeListEdit(project: OntologyProject, user: User, 
         ? `Edit the ${firstTerm?.kind === 'conceptScheme' ? 'code list' : 'code'} “${firstTerm?.label ?? first.iri}”`
         : `Edit the code list “${name}”`;
   return withTriageBudget(user, async () => {
-    if (!(await rolesFor(project.id, user.id)).length) await setRoles(project.id, user.id, ['contributor']);
+    await ensureContributor(project, user);
     return crs.createChangeRequest(project, user, {
       title, description: input.reason ?? '', kind: 'editorial',
       origin: { type: 'code-list-edit', scheme }, ops, submit: input.submit ?? false,

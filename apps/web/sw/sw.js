@@ -26,7 +26,7 @@ async function keepRecentBuilds() {
   await Promise.all(present.filter((k) => !keep.includes(k)).map((k) => caches.delete(k)));
   await record.put('/order', new Response(JSON.stringify(keep)));
 }
-const SERVER = /^\/(api|auth|mcp|people|def|healthz|\.well-known|authorize|token|register|revoke)(\/|$)|^\/def\.(jsonld|ttl)$/;
+const SERVER = /^\/(api|auth|mcp|people|feeds|def|healthz|\.well-known|authorize|token|register|revoke)(\/|$)|^\/def\.(jsonld|ttl)$/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

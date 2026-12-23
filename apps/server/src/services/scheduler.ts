@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type express from 'express';
-import { syncClock } from '../clock.js';
+import { onRealTime, syncClock } from '../clock.js';
 import { config } from '../config.js';
 import { get, put, transaction } from '../db.js';
 import { keepAlive } from '../keepAlive.js';
@@ -100,7 +100,7 @@ export async function runDue(opts: { force?: boolean; now?: () => number; renewE
   // write to the database, which would refuse.
   if (config.readOnly) return { ran: [], failed: [] };
   const now = opts.now ?? Date.now;
-  // The demo's governance clock, as another instance may have moved it.
+  // The ontologies' clocks, as another instance may have moved them.
   if (config.demoMode) await syncClock();
   const list = await jobs();
   const isDue = (s: SchedulerState | undefined, j: ScheduledJob) => opts.force || now() - (s?.lastRun[j.name] ?? 0) >= j.every - 1000;
@@ -190,7 +190,8 @@ export const resetKick = () => (checkAfter = 0);
 
 /** Middleware: after each response, looks for due work ('requests' scheduling only). */
 export const scheduleAfterRequests: express.RequestHandler = (_req, res, next) => {
-  res.once('finish', () => kickScheduled());
+  // Outside the request's ontology clock, which the jobs (other ontologies', and the calendar's) would run on.
+  res.once('finish', () => onRealTime(() => kickScheduled()));
   next();
 };
 

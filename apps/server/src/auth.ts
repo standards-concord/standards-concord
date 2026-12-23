@@ -6,6 +6,7 @@ import { config } from './config.js';
 import { get, HttpError, put, remove, removeWhereAtMost, transaction } from './db.js';
 import { seal, sealingAvailable, unseal } from './sealed.js';
 import type { AuthProvider } from '@concord/shared';
+import { retireSimulatedMembersFor } from './services/ontologies.js';
 import { allUsers, setPodUrl, createSession, createUser, destroySession, findByProvider, linkFederatedIdentity, sessionOf, type FederatedIdentity } from './services/users.js';
 import { clientIdDocument, exportLogin, finishLogin, importLogin, resolveIssuer, sessionKey, shareLogins, SolidLoginError, startLogin, type SolidLogin, type StoredLogin } from './solidOidc.js';
 import { keepAlive } from './keepAlive.js';
@@ -244,6 +245,7 @@ export async function accountForIdentity(identity: FederatedIdentity, demoTester
     }
     const user = await linkFederatedIdentity(identity, demoTester);
     if (user && demoTester && user.id !== demoTester.id) await moveTesterRecord(demoTester, user);
+    if (user && user.id === demoTester?.id) await retireSimulatedMembersFor(user);
     return user;
   });
   if (found) {

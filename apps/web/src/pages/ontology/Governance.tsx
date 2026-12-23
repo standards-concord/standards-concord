@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ApprovalRule, ChangeLevel, GovernancePolicy, Role } from '@concord/shared';
-import { policyRoleLabel, ROLE_INFO } from '@concord/shared';
-import { Crown, EyeOff, GitPullRequest, Package, Pencil, Save, UserPlus, Users, Scale, Trash2 } from 'lucide-react';
+import type { ApprovalRule, ChangeLevel, GovernancePolicy, OwnershipTransferView, Role } from '@concord/shared';
+import { policyGaps, policyRoleLabel, ROLE_INFO } from '@concord/shared';
+import { Crown, EyeOff, GitPullRequest, LogOut, Package, Pencil, Save, UserPlus, Users, Scale, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { plural, ringRoles } from '../../lib/format';
@@ -9,10 +9,12 @@ import { LevelBadge, RoleChips } from '../../components/badges';
 import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { Avatar, Badge, Button, Card, CardHeader, Chip, ErrorCard, InlineError, Input, Loading, Select, Toggle, cx } from '../../components/ui';
 import { useOntology } from './Layout';
+import { PolicyGaps } from '../../components/PolicyGaps';
 import { alwaysRules, RuleList, ruleSummary } from '../../components/PolicyRules';
 import { scrollBehavior } from '../../lib/motion';
 import { useSession } from '../../lib/session';
 import { InvitationLinks } from './InvitationLinks';
+import { LastOwnershipTransfer, OpenOwnershipTransfer } from './OwnershipTransfer';
 
 const LEVELS: ChangeLevel[] = ['patch', 'minor', 'major'];
 const ALL_ROLES = Object.keys(ROLE_INFO) as Role[];
@@ -124,25 +126,45 @@ function RulesTable({
   );
 }
 
-function Members() {
+function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: OwnershipTransferView | null; onTransfer: () => Promise<unknown>; /** A new one opens the section at its invitation form. */ inviteKey?: number }) {
   const { id, ontology, hasRole, reload } = useOntology();
   const { session } = useSession();
-  const demo = !!session?.providers.demo;
+  // Anyone trying the demo can act as a simulated member, so a group run by a real person can't add one.
+  const demo = !!session?.providers.demo && !ontology.realOwner;
   const personas = useAsync(() => demo ? api.personas() : Promise.resolve([]), [demo]);
   const [adding, setAdding] = useState('');
   const [transferTo, setTransferTo] = useState('');
   const [transferResult, setTransferResult] = useState<string>();
   const [editing, setEditing] = useState<string>();
   const [memberSearch, setMemberSearch] = useState('');
+  const [left, setLeft] = useState(false);
   const canManage = hasRole('owner', 'steward');
+  const isOwner = hasRole('owner');
+  const { ownership } = ontology.governance;
+  const me = ontology.members.find((m) => m.userId === session?.user?.id);
+  const owners = ontology.members.filter((m) => m.roles.includes('owner'));
+  const onlyOwner = !!me?.roles.includes('owner') && owners.length === 1;
+  // The server checks the same: only an owner makes owners, one at a time under a single owner, and by whatever a transfer needs.
+  const canAddOwner = isOwner && ownership.model === 'group' && (ownership.transfer === 'owner-decides' || !!session?.user?.isPlatformAdmin);
+  const ownerChipLocked = (roles: Role[]) => (roles.includes('owner') ? owners.length === 1 : !canAddOwner);
   const act = useAction(async (fn: () => Promise<unknown>) => {
     await fn();
-    await reload();
+    // A change of members can end an open proposal.
+    await Promise.all([reload(), onTransfer()]);
+  });
+  const leave = useAction(async (userId: string) => {
+    await api.removeMember(id, userId);
+    setLeft(true);
+    await Promise.all([reload(), onTransfer()]);
   });
   const transfer = useAction(async () => {
+    const name = ontology.members.find((m) => m.userId === transferTo)?.user?.name ?? 'They';
     const r = await api.transferOwnership(id, transferTo);
-    setTransferResult(r.status === 'pending-vote' || r.voteId ? 'A vote on the ownership transfer has been opened.' : `Ownership transfer: ${r.status}.`);
-    await reload();
+    setTransferResult(
+      r.status === 'transferred' ? `${name} is now ${ownership.model === 'single' ? 'the owner' : 'an owner'}.` : r.status === 'vote-opened' ? `A vote on making ${name} an owner is open, at the top of this page.` : `Oversight has been asked to approve ${name}. The proposal is at the top of this page.`,
+    );
+    setTransferTo('');
+    await Promise.all([reload(), onTransfer()]);
   });
   const memberIds = new Set(ontology.members.map((m) => m.userId));
   const candidates = (personas.data ?? []).filter((p) => !memberIds.has(p.id));
@@ -153,7 +175,7 @@ function Members() {
   // Small groups have no search box, so nothing typed into it earlier may go on filtering them.
   const searchable = ontology.members.length > 12;
   const query = searchable ? memberSearch.trim().toLocaleLowerCase() : '';
-  const shown = ontology.members.filter((m) => !query || [m.user?.name, m.user?.organisation, m.user?.email].some((v) => v?.toLocaleLowerCase().includes(query)));
+  const shown = ontology.members.filter((m) => !query || [m.user?.name, m.user?.organisation].some((v) => v?.toLocaleLowerCase().includes(query)));
 
   return (
     <CollapsibleCard
@@ -163,6 +185,7 @@ function Members() {
       subtitle="A person can hold several roles. Roles decide whose approvals and votes count."
       summary={summary}
       defaultOpen={window.location.hash === '#roles'}
+      openKey={inviteKey}
     >
       {searchable && <div className="px-5 pb-3"><Input type="search" aria-label="Find a member" placeholder="Find a member" value={memberSearch} onChange={(e) => setMemberSearch(e.target.value)} /></div>}
       {!shown.length && <p className="px-5 pb-3 text-sm text-muted">No members match.</p>}
@@ -174,7 +197,7 @@ function Members() {
               <div className="text-sm font-medium">
                 {m.user?.name ?? m.userId} {ontology.ownerIds.includes(m.userId) && <Crown className="inline size-3.5 text-warn" />}
               </div>
-              <div className="text-xs text-muted">{m.user?.organisation ?? m.user?.email}</div>
+              <div className="text-xs text-muted">{m.user?.organisation}</div>
             </div>
             <div className="flex flex-[2] flex-wrap items-center gap-1">
               {editing === m.userId ? (
@@ -182,7 +205,7 @@ function Members() {
                   <Chip
                     key={r}
                     active={m.roles.includes(r)}
-                    disabled={!canManage || act.pending}
+                    disabled={!canManage || act.pending || (r === 'owner' && ownerChipLocked(m.roles))}
                     onClick={() => void act.run(() => api.setMemberRoles(id, m.userId, m.roles.includes(r) ? m.roles.filter((x) => x !== r) : [...m.roles, r]))}
                   >
                     {policyRoleLabel(ontology.governance, r)}
@@ -191,13 +214,16 @@ function Members() {
               ) : (
                 <RoleChips roles={m.roles} labels={ontology.governance.roleLabels} />
               )}
-              {canManage && (
+              {canManage && (isOwner || !m.roles.includes('owner')) && (
                 <button className="ml-1 text-xs font-medium text-accent hover:underline" onClick={() => setEditing(editing === m.userId ? undefined : m.userId)}>
                   {editing === m.userId ? 'Done' : 'Edit roles'}
                 </button>
               )}
+              {editing === m.userId && isOwner && ownerChipLocked(m.roles) && (
+                <p className="w-full text-xs text-muted">{m.roles.includes('owner') ? 'An ontology always has an owner. Use Transfer ownership below to hand it over.' : ownership.model === 'single' ? 'This policy has one owner at a time. Transfer ownership, below, puts them in the present owner’s place. To have several, change Ownership in the policy first.' : 'To make someone an owner, use Transfer ownership below.'}</p>
+              )}
             </div>
-            {canManage && !ontology.ownerIds.includes(m.userId) && (
+            {canManage && m.userId !== me?.userId && (!m.roles.includes('owner') || (isOwner && owners.length > 1)) && (
               <button className="p-1 text-muted hover:text-danger" title="Remove member" onClick={() => confirm(`Remove ${m.user?.name}?`) && void act.run(() => api.removeMember(id, m.userId))}>
                 <Trash2 className="size-4" />
               </button>
@@ -206,7 +232,7 @@ function Members() {
         ))}
       </div>
       {canManage && (
-        <InvitationLinks>
+        <InvitationLinks openKey={inviteKey}>
           {demo && (
             <Disclosure className="mt-5" title="Add a simulated member">
               <div className="flex flex-wrap items-center gap-2">
@@ -240,27 +266,45 @@ function Members() {
       <InlineError error={act.error || personas.error} />
       <Disclosure className="border-t border-line px-5 py-4" title="Transfer ownership">
         <p className="mb-3 text-xs text-muted">
-          Under this policy: {ontology.governance.ownership.transfer === 'owner-decides' ? 'the owner decides' : ontology.governance.ownership.transfer === 'member-vote' ? 'voting members decide by vote' : 'oversight must approve the transfer'}.
+          Under this policy: {ownership.transfer === 'owner-decides' ? 'the owner decides' : ownership.transfer === 'member-vote' ? 'members decide by vote' : 'oversight must approve the transfer'}.{' '}
+          {ownership.model === 'single' ? 'The new owner takes over from the present one, who keeps their other roles.' : 'The new owner joins the present ones.'}
         </p>
         <div className="flex flex-wrap gap-2">
-          <Select aria-label="New owner" value={transferTo} onChange={(e) => setTransferTo(e.target.value)} className="w-auto min-w-56" disabled={!hasRole('owner')}>
+          <Select aria-label="New owner" value={transferTo} onChange={(e) => setTransferTo(e.target.value)} className="w-auto min-w-56" disabled={!isOwner || latest?.status === 'open'}>
             <option value="">Choose the new owner…</option>
             {ontology.members
-              .filter((m) => !ontology.ownerIds.includes(m.userId))
+              .filter((m) => !m.roles.includes('owner'))
               .map((m) => (
                 <option key={m.userId} value={m.userId}>
                   {m.user?.name}
                 </option>
               ))}
           </Select>
-          <Button icon={Crown} disabled={!transferTo || !hasRole('owner')} loading={transfer.pending} onClick={() => void transfer.run()}>
-            Transfer
+          <Button icon={Crown} disabled={!transferTo || !isOwner} loading={transfer.pending} onClick={() => void transfer.run()}>
+            {ownership.transfer === 'owner-decides' || session?.user?.isPlatformAdmin ? 'Transfer' : 'Propose'}
           </Button>
         </div>
-        {!hasRole('owner') && <p className="mt-2 text-xs text-muted">Only an owner can start a transfer.</p>}
-        {transferResult && <p className="mt-2 text-sm text-ok">{transferResult}</p>}
+        {!isOwner && <p className="mt-2 text-xs text-muted">Only an owner can start a transfer.</p>}
+        {isOwner && latest?.status === 'open' && <p className="mt-2 text-xs text-muted">A proposal is open at the top of this page. Only one can be open at a time.</p>}
+        {transferResult && <p role="status" className="mt-2 text-sm text-ok">{transferResult}</p>}
         <InlineError error={transfer.error} />
+        {latest && <LastOwnershipTransfer transfer={latest} />}
       </Disclosure>
+      {me && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-4">
+          <Button
+            icon={LogOut}
+            disabled={onlyOwner}
+            loading={leave.pending}
+            onClick={() => confirm(`Leave ${ontology.title}? You lose your roles here${me.roles.some((r) => r !== 'contributor') ? ', and need an invitation to get them back' : ''}. What you contributed stays.`) && void leave.run(me.userId)}
+          >
+            Leave this group
+          </Button>
+          {onlyOwner && <p className="text-xs text-muted">You are the only owner. Transfer ownership before you leave.</p>}
+        </div>
+      )}
+      {left && !me && <p role="status" className="border-t border-line px-5 py-4 text-sm text-ok">You have left this group.</p>}
+      <InlineError error={leave.error} />
     </CollapsibleCard>
   );
 }
@@ -478,6 +522,17 @@ export function GovernanceTab() {
   const dirty = useMemo(() => JSON.stringify(policy) !== savedPolicy, [policy, savedPolicy]);
   // Only owners can save a policy (the server checks the same), so only they get the edit controls.
   const canEdit = hasRole('owner');
+  const transfer = useAsync(() => api.ownershipTransfer(id), [id], { keep: `ownership|${id}` });
+  const [inviteKey, setInviteKey] = useState<number>();
+  // Of the policy as edited, so an owner sees what nobody could meet before saving it.
+  const gaps = useMemo(() => policyGaps(policy, ontology.members), [policy, ontology.members]);
+  const alone = ontology.members.filter((m) => m.roles.some((r) => !['contributor', 'agent'].includes(r))).length === 1;
+  const invite = () => {
+    setInviteKey((k) => (k ?? 0) + 1);
+    const section = document.getElementById('roles');
+    section?.scrollIntoView({ behavior: scrollBehavior() });
+    section?.querySelector<HTMLElement>('button[aria-expanded]')?.focus({ preventScroll: true });
+  };
   const save = useAction(async () => {
     await api.setGovernance(id, policy);
     await reload();
@@ -535,8 +590,29 @@ export function GovernanceTab() {
       {editing && <p className="rounded-lg bg-accent-soft px-4 py-2.5 text-sm">Editing the policy. Nothing changes for anyone until you save; the summary below previews your edits.</p>}
       <InlineError error={save.error} />
       <HeldVersions />
+      {transfer.data?.status === 'open' && <OpenOwnershipTransfer transfer={transfer.data} onChange={transfer.setData} />}
 
       <PolicySummary policy={policy} preview={editing && dirty} />
+      <PolicyGaps
+        title="Rules nobody here can meet"
+        intro={`With the present members, some changes or releases could never be approved under ${editing && dirty ? 'this policy' : 'these rules'}.`}
+        gaps={gaps}
+        policy={policy}
+        canFix={hasRole('owner', 'steward')}
+      >
+        {hasRole('owner', 'steward') && (
+          <Button size="sm" icon={UserPlus} onClick={invite}>
+            Invite someone
+          </Button>
+        )}
+        {canEdit && !editing && (
+          <Button size="sm" icon={Pencil} onClick={() => setEditing(true)}>
+            Change the rules
+          </Button>
+        )}
+        {canEdit && alone && policy.templateId !== 'solo-maintainer' && <span className="text-xs text-muted">Working alone? The Solo maintainer template lets the owner approve their own changes.</span>}
+        {!canEdit && hasRole('steward') && <span className="text-xs text-muted">Only an owner can change the rules.</span>}
+      </PolicyGaps>
 
       {/* Only while editing: to read the policy, "In short" above already names it and says what it means. */}
       {editing && (
@@ -603,7 +679,7 @@ export function GovernanceTab() {
                 <li>{policy.automation.autoTriage ? 'On' : 'Off'}: AI triage of every request on arrival</li>
                 <li>{policy.automation.autoDraftRelease ? 'On' : 'Off'}: draft a release when approved changes accumulate</li>
                 <li>{holdMerges ? 'On' : 'Off'}: hold merges during a release vote</li>
-                <li>{policy.automation.reminders ? 'On' : 'Off'}: nudge reviewers and voters</li>
+                <li>{policy.automation.reminders ? 'On' : 'Off'}: remind people in their private feed before a review or vote closes</li>
                 <li>{policy.automation.appAutopilot !== false ? 'On' : 'Off'}: autopilot, so members can have Concord approve or vote yes for them when their apps pass a change</li>
                 <li>{policy.automation.autoDraftChanges ? 'On' : 'Off'}: draft change requests from new public use cases</li>
                 <li>{policy.requireValidation ? 'On' : 'Off'}: changes that fail validation can never be approved</li>
@@ -656,7 +732,13 @@ export function GovernanceTab() {
                   <Toggle checked={holdMerges} onChange={(v) => edit({ automation: { ...policy.automation, holdMergesDuringReleaseVote: v } })} label="Hold merges during a release vote" />
                   <p className="mt-1 text-xs text-muted">Turn this off to keep merging, but each new merge means you must redraft the release for a fresh decision.</p>
                 </div>
-                <Toggle checked={policy.automation.reminders} onChange={(v) => edit({ automation: { ...policy.automation, reminders: v } })} label="Nudge reviewers and voters when actions are pending" />
+                <div>
+                  <Toggle checked={policy.automation.reminders} onChange={(v) => edit({ automation: { ...policy.automation, reminders: v } })} label="Remind people in their private feed before a review or vote closes" />
+                  <p className="mt-1 pl-11 text-xs text-muted">
+                    A day before it closes, or in the last quarter of a shorter period. It reaches people who turned on the feed in their profile. Concord sends no email, and everyone always
+                    sees what is waiting for them on their home page.
+                  </p>
+                </div>
                 <Toggle
                   checked={policy.automation.appAutopilot !== false}
                   onChange={(v) => edit({ automation: { ...policy.automation, appAutopilot: v } })}
@@ -699,7 +781,7 @@ export function GovernanceTab() {
 
       {editing && <div className="flex justify-end">{saveBar}</div>}
 
-      <Members />
+      <Members transfer={transfer.data} onTransfer={transfer.reload} inviteKey={inviteKey} />
     </div>
   );
 }

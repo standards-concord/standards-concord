@@ -18,6 +18,7 @@ import type {
   OAuthConnection,
   OAuthRequestInfo,
   ChangeOp,
+  DemoAccountInfo,
   CodeListEditInput,
   ChangeRequest,
   ChangeRequestDetail,
@@ -43,8 +44,10 @@ import type {
   InterviewSession,
   MeetBotInfo,
   Meeting,
+  MemberProfile,
   Membership,
   OntologySummary,
+  OwnershipTransferView,
   OntologyView,
   OutputFormat,
   PublicReport,
@@ -58,6 +61,7 @@ import type {
   Invite,
   InviteInput,
   InviteLookup,
+  OntologyClock,
   SessionInfo,
   TermEditInput,
   TermView,
@@ -73,6 +77,8 @@ import type {
   UseCaseVisibility,
   User,
   ValidationReport,
+  WaitingFeedStatus,
+  WaitingItem,
 } from '@concord/shared';
 import { setOffline } from './lib/offline';
 
@@ -95,6 +101,13 @@ const OFFLINE_MESSAGE =
   "Can't reach the Concord server. It may be starting up or offline — try again in a moment.";
 
 type Json = Record<string, unknown> | unknown[] | undefined;
+
+const writeListeners = new Set<() => void>();
+/** Calls `fn` after anything this tab saved, for what other actions change (lib/waiting.tsx). */
+export function onWrite(fn: () => void) {
+  writeListeners.add(fn);
+  return () => void writeListeners.delete(fn);
+}
 
 async function request<T>(method: string, path: string, body?: Json | BodyInit, opts: { raw?: boolean; headers?: Record<string, string>; onHeaders?: (h: Headers) => void } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: opts.raw ? '*/*' : 'application/json', ...opts.headers };
@@ -142,6 +155,7 @@ async function request<T>(method: string, path: string, body?: Json | BodyInit, 
     throw new ApiError(res.status, message, parsed);
   }
   opts.onHeaders?.(res.headers);
+  if (method !== 'GET') for (const fn of writeListeners) fn();
   if (opts.raw) return (await res.text()) as T;
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -169,8 +183,8 @@ function qs(params: Record<string, string | number | undefined | null>) {
 
 /* ---------------------------------------------------------------- types */
 
-export type MemberWithUser = Membership & { user: User; lastActiveAt?: string };
-export type OntologyDetail = OntologySummary & { members: MemberWithUser[] };
+export type MemberWithUser = Membership & { user: MemberProfile; lastActiveAt?: string };
+export type OntologyDetail = OntologySummary & { members: MemberWithUser[]; /** An owner signs in with an account of their own, so simulated members can't be added. */ realOwner?: boolean };
 export type UsedBy = { iri: string; label?: string; via: string };
 export type TermDetail = TermView & { usedBy: UsedBy[] };
 export type InterviewDetail = InterviewSession & { useCase: UseCaseDetail };
@@ -308,9 +322,18 @@ export const api = {
   /** The feature clips' playlist, when the release has one. */
   mediaClips: () => get<ClipManifest>('/api/media/concord-clips.json'),
   personas: () => get<(User & { roles?: Role[] })[]>('/api/personas'),
+  /** What signing out of this browser's demo account would lose. */
+  demoAccount: () => get<DemoAccountInfo>('/api/session/demo-account'),
   oauthUrl: (provider: 'google' | 'github', returnTo?: string) => `/auth/${provider}${qs({ returnTo })}`,
   /** Sign in with a WebID (or the address of a Solid provider). */
   solidLoginUrl: (webId: string, returnTo?: string) => `/auth/solid${qs({ webId, returnTo })}`,
+
+  // Waiting for you
+  waiting: (ontologyId?: string) => get<WaitingItem[]>(`/api/me/waiting${qs({ ontologyId })}`),
+  markSeen: (crId: string, entries: number) => post<void>(`/api/change-requests/${e(crId)}/seen`, { entries }),
+  waitingFeed: () => get<WaitingFeedStatus>('/api/me/feed'),
+  createWaitingFeed: () => post<WaitingFeedStatus>('/api/me/feed'),
+  removeWaitingFeed: () => del<void>('/api/me/feed'),
 
   // Ontologies
   ontologies: () => get<OntologySummary[]>('/api/ontologies'),
@@ -322,6 +345,8 @@ export const api = {
   examples: (id: string, version: string) => get<{ available: boolean }>(`/api/ontologies/${e(id)}/examples/${e(version)}`),
   term: (id: string, iri: string) => get<TermDetail>(`/api/ontologies/${e(id)}/terms/${e(iri)}`),
   search: (id: string, q: string) => get<TermView[]>(`/api/ontologies/${e(id)}/search${qs({ q })}`),
+  /** Everything the person downloading may see, as one zip (members only). */
+  recordUrl: (id: string) => `/api/ontologies/${e(id)}/record.zip`,
   sourceUrl: (id: string, format: OutputFormat, ref = 'working', download = false) =>
     `/api/ontologies/${e(id)}/source${qs({ format, ref, download: download ? 1 : undefined })}`,
   source: (id: string, format: OutputFormat, ref = 'working') =>
@@ -350,7 +375,11 @@ export const api = {
   governanceTemplates: () => get<GovernancePolicy[]>('/api/governance/templates'),
   setGovernance: (id: string, policy: GovernancePolicy) => put<OntologySummary>(`/api/ontologies/${e(id)}/governance`, { policy }),
   transferOwnership: (id: string, toUserId: string) =>
-    post<{ status: string; voteId?: string }>(`/api/ontologies/${e(id)}/ownership-transfer`, { toUserId }),
+    post<{ status: 'transferred' | 'vote-opened' | 'awaiting-odi-approval'; voteId?: string }>(`/api/ontologies/${e(id)}/ownership-transfer`, { toUserId }),
+  ownershipTransfer: (id: string) => get<OwnershipTransferView | null>(`/api/ontologies/${e(id)}/ownership-transfer`),
+  voteOnTransfer: (id: string, transferId: string, choice: VoteChoice) => post<OwnershipTransferView>(`/api/ontologies/${e(id)}/ownership-transfer/${e(transferId)}/votes`, { choice }),
+  decideTransfer: (id: string, transferId: string, approve: boolean) => post<OwnershipTransferView>(`/api/ontologies/${e(id)}/ownership-transfer/${e(transferId)}/decision`, { approve }),
+  cancelTransfer: (id: string, transferId: string) => del<OwnershipTransferView>(`/api/ontologies/${e(id)}/ownership-transfer/${e(transferId)}`),
 
   // Use cases & interviews
   useCases: (id: string) => get<UseCase[]>(`/api/ontologies/${e(id)}/use-cases`),
@@ -501,8 +530,8 @@ export const api = {
 
   // Simulation
   simulationStep: (ontologyId: string) => post<{ events: ActivityItem[] }>('/api/simulation/step', { ontologyId }),
-  advanceClock: (advanceDays: number) => post<SessionInfo>('/api/simulation/clock', { advanceDays }),
-  resetSimulation: () => post<Record<string, never>>('/api/simulation/reset'),
+  advanceClock: (advanceDays: number, ontologyId: string) => post<OntologyClock>('/api/simulation/clock', { advanceDays, ontologyId }),
+  resetSimulation: () => post<{ ok: true }>('/api/simulation/reset'),
 
   // Activity
   activity: (ontologyId?: string) => get<ActivityItem[]>(`/api/activity${qs({ ontologyId })}`),

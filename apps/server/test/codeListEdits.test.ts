@@ -5,7 +5,11 @@ import type { CodeListEditInput, OntologyProject, User } from '@concord/shared';
 const mocks = vi.hoisted(() => ({ working: vi.fn(), create: vi.fn(), roles: vi.fn(), setRoles: vi.fn() }));
 vi.mock('../src/services/ontologyStore.js', () => ({ ontologyStore: { working: mocks.working } }));
 vi.mock('../src/services/changeRequests.js', () => ({ createChangeRequest: mocks.create }));
-vi.mock('../src/services/ontologies.js', () => ({ rolesFor: mocks.roles, setRoles: mocks.setRoles }));
+vi.mock('../src/services/ontologies.js', () => ({
+  ensureContributor: async (p: { id: string }, u: { id: string }) => {
+    if (!(await mocks.roles(p.id, u.id)).length) await mocks.setRoles(p.id, u.id, ['contributor']);
+  },
+}));
 vi.mock('../src/services/budget.js', () => ({ withTriageBudget: (_user: unknown, f: () => Promise<unknown>) => f() }));
 import { proposeCodeListEdit } from '../src/services/codeListEdits.js';
 

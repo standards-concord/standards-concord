@@ -56,7 +56,7 @@ export function AgentHub({ example }: { example?: ReactNode }) {
         </Card>
       </div>
       {signedIn ? (
-        <section aria-labelledby="your-agents" className="space-y-6">
+        <section key={session.user!.id} aria-labelledby="your-agents" className="space-y-6">
           <h2 id="your-agents" className="text-base font-semibold">
             Your agents
           </h2>

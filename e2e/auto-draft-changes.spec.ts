@@ -7,8 +7,8 @@ import type { APIResponse, Cookie, Page } from '@playwright/test';
  * request from it, which nobody can publish until an editor, steward or owner approves what it publishes. A member
  * who isn't an owner can read the setting but not change it.
  *
- * It uses its own ontology so the demo data, shared with the other specs, isn't changed. It moves the shared clock
- * forward by about a quarter of an hour (the quiet period before drafting).
+ * It uses its own ontology so the demo data, shared with the other specs, isn't changed. It moves that ontology's
+ * clock forward by about a quarter of an hour (the quiet period before drafting).
  */
 
 test.describe.configure({ mode: 'serial' });
@@ -75,7 +75,7 @@ test('an owner turns on drafting from new use cases, and a new public use case g
   // Nothing is drafted straight away: Concord waits until no more use cases arrive for a while.
   await become(page, owner);
   expect((await json(await page.request.get(`/api/ontologies/${id}/change-requests`))).length).toBe(0);
-  await json(await page.request.post('/api/simulation/clock', { data: { advanceDays: 0.01 } }));
+  await json(await page.request.post('/api/simulation/clock', { data: { advanceDays: 0.01, ontologyId: id } }));
 
   await page.goto(`/o/${id}/changes`);
   await settle(page);

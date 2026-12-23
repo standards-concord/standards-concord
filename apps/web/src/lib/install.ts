@@ -38,3 +38,6 @@ export const cursorLink = (url: string) => `cursor://anysphere.cursor-deeplink/m
 
 /** VS Code's documented MCP install link. */
 export const vscodeLink = (url: string) => `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: SERVER_NAME, type: 'http', url }))}`;
+
+/** docs/running-a-group.md, for people running a working group. */
+export const RUNNING_A_GROUP = `https://github.com/${MARKETPLACE_REPO}/blob/main/docs/running-a-group.md`;

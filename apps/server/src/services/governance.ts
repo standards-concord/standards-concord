@@ -226,6 +226,8 @@ export interface EvalInput {
   validationProblems?: string[];
   /** Whether the change's own checks pass, before the process's import rules. */
   checksPassed?: boolean;
+  /** Why the change's check couldn't be made (its edits don't apply, or it stopped): whatever the policy says, such a change is never approved. */
+  couldNotCheck?: string;
   now: Date;
   /** Treat an open vote as closed (re-checking an approval that came from a vote). */
   voteClosed?: boolean;
@@ -347,7 +349,11 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   const approvals = approvedBy.length;
 
   const odiFinalSay = policy.odiPrivilege === 'final-say' && level === 'major';
-  const odiApproved = latest.some((rev) => rev.decision === 'approve' && rolesOf(members, rev.userId).includes('odi'));
+  // A release has no reviews, so oversight approves one by voting yes on it. Without this no major release could
+  // ever pass under "final say", whoever held oversight.
+  const odiApproved =
+    latest.some((rev) => rev.decision === 'approve' && rolesOf(members, rev.userId).includes('odi')) ||
+    (kind === 'release' && [...new Map([...input.votes].sort(decisionOrder).map((v) => [v.userId, v])).values()].some((v) => v.choice === 'yes' && rolesOf(members, v.userId).includes('odi')));
 
   const vetoedBy = latest
     .filter((rev) => (rev.decision === 'object' || rev.decision === 'request-changes') && rolesOf(members, rev.userId).some((role) => r.vetoRoles.includes(role)))
@@ -367,7 +373,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   const reviewPeriodOver = now.getTime() >= new Date(reviewPeriodEndsAt).getTime();
   const policyApprovals = r.lazyConsensus && !opposed ? Math.min(r.minApprovals, level === 'major' ? r.minApprovals : 0) : r.minApprovals;
   const requiredApprovals = input.independentConfirmation ? Math.max(policyApprovals, 1) : policyApprovals;
-  const validationOk = !policy.requireValidation || input.validationOk;
+  const validationOk = !input.couldNotCheck && (!policy.requireValidation || input.validationOk);
 
   // Votes
   let voteState: GovernanceEvaluation['vote'];
@@ -439,7 +445,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     outcome = 'needs-work';
     // When the process's import rules fail, say which, after the usual sentence if the change's own checks fail too.
     const own = 'Validation must pass: the ontology must stay consistent with no lint errors.';
-    unmet.push(!input.validationProblems?.length ? own : `${input.checksPassed ? 'Validation must pass.' : own} ${input.validationProblems.join(' ')}`);
+    if (input.couldNotCheck && !policy.requireValidation) unmet.push(`The change could not be checked against the working draft: ${input.couldNotCheck}`);
+    else unmet.push(!input.validationProblems?.length ? own : `${input.checksPassed ? 'Validation must pass.' : own} ${input.validationProblems.join(' ')}`);
     next = 'Fix the validation errors (or ask the AI to revise the change).';
   } else if (changesRequested.length) {
     outcome = 'needs-work';
@@ -450,9 +457,15 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     const everyoneVoted = voteState.cast >= voteState.eligible && voteState.eligible > 0;
     if (!voteState.quorumMet) unmet.push(`Quorum: ${voteState.cast}/${voteState.eligible} have voted, ${pct(r.vote!.quorum)} needed.`);
     if (!voteState.thresholdMet) unmet.push(`Threshold: ${pct(r.vote!.threshold)} of yes/no votes must be yes.`);
-    if (closed || everyoneVoted) {
+    // Everyone has voted for it but oversight hasn't approved yet: it stays open until its closing date for that.
+    const awaitingOversight = !closed && odiFinalSay && !odiApproved && voteState.quorumMet && voteState.thresholdMet;
+    if (everyoneVoted && awaitingOversight) {
+      outcome = 'voting';
+      unmet.push(`Oversight must approve major ${kind === 'release' ? 'releases' : 'changes'}.`);
+      next = `Everyone has voted, and the vote would pass. Oversight has until ${voteState.closesAt} to approve it.`;
+    } else if (closed || everyoneVoted) {
       outcome = voteState.quorumMet && voteState.thresholdMet && (!odiFinalSay || odiApproved) ? 'approved' : 'rejected';
-      if (odiFinalSay && !odiApproved) unmet.push('Oversight must approve major changes.');
+      if (odiFinalSay && !odiApproved) unmet.push(`Oversight must approve major ${kind === 'release' ? 'releases' : 'changes'}.`);
       next = outcome === 'approved' ? 'The vote passed.' : 'The vote did not pass.';
     } else if (voteState.settled) {
       // The votes still to come can't change the result, so the vote closes now rather than at its closing date.
@@ -470,7 +483,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       unmet.push(
         `Approvals: ${approvals}/${requiredApprovals} from ${roleList(approverRoles)}${r.selfApproval ? '' : ' (not the author or anyone who rewrote the edits)'}.${requiredApprovals > policyApprovals && input.independentConfirmation ? ` ${input.independentConfirmation}` : ''}`,
       );
-    if (odiFinalSay && !odiApproved) unmet.push('Oversight must approve major changes.');
+    if (odiFinalSay && !odiApproved) unmet.push(`Oversight must approve major ${kind === 'release' ? 'releases' : 'changes'}.`);
     const reviewDone = reviewPeriodOver && approvals >= requiredApprovals && (!odiFinalSay || odiApproved || voteNeeded);
     if (reviewDone) {
       if (voteNeeded) {

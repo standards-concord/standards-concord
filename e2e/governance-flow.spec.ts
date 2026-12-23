@@ -447,7 +447,7 @@ test('the owner transfers ownership to another member', async ({ page }) => {
   await section.getByRole('button', { name: 'Transfer ownership' }).click();
   await section.getByRole('combobox', { name: 'New owner' }).selectOption({ label: 'Tom Okafor' });
   await section.getByRole('button', { name: 'Transfer', exact: true }).click();
-  await expect(section.getByText(/Ownership transfer: |A vote on the ownership transfer has been opened/)).toBeVisible();
+  await expect(section.getByText('Tom Okafor is now the owner.')).toBeVisible();
   // Under the steward-led policy the owner decides, so Tom is an owner straight away.
   const summary = await (await page.request.get(`/api/ontologies/${ontologyId}`)).json();
   const tom = (await (await page.request.get('/api/personas')).json()).find((p: { name: string }) => p.name === 'Tom Okafor');

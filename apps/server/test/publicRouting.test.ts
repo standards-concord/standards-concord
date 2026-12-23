@@ -25,6 +25,17 @@ describe('public catalogue routing', () => {
     expect(middlewareConfig.matcher).toContain('/def.ttl');
   });
 
+  it('sends private feeds to the server everywhere: Vite, the middleware, and both kinds of Vercel deployment', async () => {
+    const url = '/feeds/secret.atom';
+    expect(Object.keys(viteConfig.server!.proxy!).some((key) => key.startsWith('^') && new RegExp(key).test(url))).toBe(true);
+    expect(middlewareConfig.matcher).toContain('/feeds/:path*');
+    const rewrite = JSON.parse(fs.readFileSync(new URL('../../../vercel.json', import.meta.url), 'utf8')).rewrites[0].source as string;
+    expect(new RegExp(`^${rewrite}$`).test(url)).toBe(false);
+    expect(new RegExp(`^${rewrite}$`).test('/o/feeds')).toBe(true);
+    const { API_PATHS } = await import(new URL('../../../scripts/vercel-output.mjs', import.meta.url).href);
+    expect(new RegExp(API_PATHS).test(url)).toBe(true);
+  });
+
   it('always leaves catalogue navigations to the network instead of the offline app shell', () => {
     const callbacks = new Map<string, (event: unknown) => void>();
     const origin = 'https://concord.example';
@@ -34,7 +45,7 @@ describe('public catalogue routing', () => {
       URL,
       fetch: () => Promise.resolve({ ok: true }),
     });
-    for (const url of [...serverPaths, '/definitions']) {
+    for (const url of [...serverPaths, '/feeds/secret.atom', '/definitions']) {
       const respondWith = vi.fn();
       callbacks.get('fetch')!({ request: { method: 'GET', mode: 'navigate', url: origin + url }, respondWith });
       expect(respondWith.mock.calls.length, url).toBe(url === '/definitions' ? 1 : 0);

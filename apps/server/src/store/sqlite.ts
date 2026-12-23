@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Collection } from '../db.js';
 import { FifoLock } from './lock.js';
-import { BUSY_TIMEOUT_MS, checkField, type DocStore, liveTransaction, StoreBusyError, type StoredRow, TransactionAbortedError, TransactionEndedError, type TxState } from './types.js';
+import { BUSY_TIMEOUT_MS, checkCollection, checkField, type DocStore, liveTransaction, StoreBusyError, type StoredRow, TransactionAbortedError, TransactionEndedError, type TxState } from './types.js';
 
 interface SqliteTx {
   state: TxState;
@@ -50,6 +50,7 @@ export class SqliteStore implements DocStore {
         PRIMARY KEY (collection, id)
       );
       CREATE INDEX IF NOT EXISTS docs_parent ON docs (collection, parent);
+      CREATE INDEX IF NOT EXISTS docs_change_author ON docs (json_extract(data, '$.authorId')) WHERE collection = 'changeRequests';
     `);
     return new SqliteStore(db);
   }
@@ -111,6 +112,14 @@ export class SqliteStore implements DocStore {
       parent === undefined
         ? this.db.prepare('SELECT data FROM docs WHERE collection = ? ORDER BY created_at, rowid').all(collection)
         : this.db.prepare('SELECT data FROM docs WHERE collection = ? AND parent = ? ORDER BY created_at, rowid').all(collection, parent),
+    )) as { data: string }[];
+    return rows.map((r) => JSON.parse(r.data) as T);
+  }
+
+  async listWhere<T>(collection: Collection, field: string, value: string): Promise<T[]> {
+    checkField(field);
+    const rows = (await this.run(() =>
+      this.db.prepare(`SELECT data FROM docs WHERE collection = '${checkCollection(collection)}' AND json_extract(data, '$.${field}') = ? ORDER BY created_at, rowid`).all(value),
     )) as { data: string }[];
     return rows.map((r) => JSON.parse(r.data) as T);
   }
