@@ -45,6 +45,7 @@ import type {
   Meeting,
   Membership,
   OntologySummary,
+  OwnershipTransferView,
   OntologyView,
   OutputFormat,
   PublicReport,
@@ -350,7 +351,11 @@ export const api = {
   governanceTemplates: () => get<GovernancePolicy[]>('/api/governance/templates'),
   setGovernance: (id: string, policy: GovernancePolicy) => put<OntologySummary>(`/api/ontologies/${e(id)}/governance`, { policy }),
   transferOwnership: (id: string, toUserId: string) =>
-    post<{ status: string; voteId?: string }>(`/api/ontologies/${e(id)}/ownership-transfer`, { toUserId }),
+    post<{ status: 'transferred' | 'vote-opened' | 'awaiting-odi-approval'; voteId?: string }>(`/api/ontologies/${e(id)}/ownership-transfer`, { toUserId }),
+  ownershipTransfer: (id: string) => get<OwnershipTransferView | null>(`/api/ontologies/${e(id)}/ownership-transfer`),
+  voteOnTransfer: (id: string, transferId: string, choice: VoteChoice) => post<OwnershipTransferView>(`/api/ontologies/${e(id)}/ownership-transfer/${e(transferId)}/votes`, { choice }),
+  decideTransfer: (id: string, transferId: string, approve: boolean) => post<OwnershipTransferView>(`/api/ontologies/${e(id)}/ownership-transfer/${e(transferId)}/decision`, { approve }),
+  cancelTransfer: (id: string, transferId: string) => del<OwnershipTransferView>(`/api/ontologies/${e(id)}/ownership-transfer/${e(transferId)}`),
 
   // Use cases & interviews
   useCases: (id: string) => get<UseCase[]>(`/api/ontologies/${e(id)}/use-cases`),

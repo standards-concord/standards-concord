@@ -4,6 +4,7 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { clientIp } from '../oauth.js';
 import { DbRateStore } from '../rateLimitStore.js';
 import * as invites from '../services/invites.js';
+import * as ownership from '../services/ownership.js';
 import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, usedBy, validate } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
 import type { ChangeRequestKind, GovernancePolicy, Meeting, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
@@ -53,11 +54,9 @@ import {
   createProject,
   membersWithUsers,
   mustFindProject,
-  removeMember,
   requireRole,
   rolesFor,
   setGovernance,
-  transferOwnership,
   setRoles,
   summary,
   updateProject,
@@ -442,11 +441,10 @@ export function apiRouter(): Router {
   });
   r.put('/ontologies/:id/members/:userId', async (req, res) => {
     const p = await project(req);
-    await requireRole(p.id, req.user, ['owner', 'steward'], 'manage members');
+    const user = requireUser(req);
     const roles = (Array.isArray(req.body?.roles) ? req.body.roles : []).filter((x: Role) => ROLES.includes(x)) as Role[];
-    if (roles.includes('owner') && !(await rolesFor(p.id, req.user!.id)).includes('owner') && !req.user!.isPlatformAdmin) throw new HttpError(403, 'Only an owner can make someone an owner; use ownership transfer');
-    if (!await getUser(String(req.params.userId))) throw new HttpError(404, 'No such user');
-    const m = await setRoles(p.id, String(req.params.userId), roles);
+    const m = await ownership.changeMemberRoles(p.id, user, String(req.params.userId), roles);
+    await ownership.advanceOwnershipTransfer(p.id);
     // What autopilot may say for them depends on their roles.
     await reconcileAutopilot(p.id, [String(req.params.userId)]);
     res.json(m);
@@ -454,8 +452,9 @@ export function apiRouter(): Router {
 
   r.delete('/ontologies/:id/members/:userId', async (req, res) => {
     const p = await project(req);
-    await requireRole(p.id, req.user, ['owner', 'steward'], 'manage members');
-    await removeMember(p.id, String(req.params.userId));
+    // Anyone may take themselves out of a group; owners and stewards remove others.
+    await ownership.leaveOrRemove(p.id, requireUser(req), String(req.params.userId));
+    await ownership.advanceOwnershipTransfer(p.id);
     // Their apps stop working (see appForToken), and autopilot no longer speaks for them.
     await reconcileAutopilot(p.id, [String(req.params.userId)]);
     res.status(204).end();
@@ -476,7 +475,29 @@ export function apiRouter(): Router {
   });
 
   r.post('/ontologies/:id/ownership-transfer', async (req, res) => {
-    res.json(await transferOwnership((await project(req)).id, requireUser(req), str(req.body?.toUserId, 'toUserId')));
+    res.json(await ownership.transferOwnership((await project(req)).id, requireUser(req), str(req.body?.toUserId, 'toUserId')));
+  });
+  // The latest new owner put to the members or to oversight, open or decided (null: none).
+  r.get('/ontologies/:id/ownership-transfer', async (req, res) => {
+    res.json(await ownership.transferForViewer((await project(req)).id, requireUser(req)));
+  });
+  r.post('/ontologies/:id/ownership-transfer/:transferId/votes', async (req, res) => {
+    const { id } = await project(req);
+    const choice = req.body?.choice;
+    if (!['yes', 'no', 'abstain'].includes(choice)) throw new HttpError(400, 'choice must be yes, no or abstain');
+    await ownership.voteOnTransfer(id, String(req.params.transferId), requireUser(req), choice);
+    res.json(await ownership.transferForViewer(id, requireUser(req)));
+  });
+  r.post('/ontologies/:id/ownership-transfer/:transferId/decision', async (req, res) => {
+    const { id } = await project(req);
+    if (typeof req.body?.approve !== 'boolean') throw new HttpError(400, 'approve must be true or false');
+    await ownership.decideTransfer(id, String(req.params.transferId), requireUser(req), req.body.approve);
+    res.json(await ownership.transferForViewer(id, requireUser(req)));
+  });
+  r.delete('/ontologies/:id/ownership-transfer/:transferId', async (req, res) => {
+    const { id } = await project(req);
+    await ownership.cancelTransfer(id, String(req.params.transferId), requireUser(req));
+    res.json(await ownership.transferForViewer(id, requireUser(req)));
   });
 
   /* ------------------------- use cases & interviews ------------------ */

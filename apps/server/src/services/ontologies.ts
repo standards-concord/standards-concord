@@ -49,10 +49,29 @@ export async function setRoles(ontologyId: string, userId: string, roles: Role[]
   const existing = await get<Membership & { id: string }>('memberships', id);
   const m = { id, ontologyId, userId, roles: [...new Set(roles)], addedAt: existing?.addedAt ?? clock.iso() };
   await put('memberships', m, ontologyId);
+  if (roles.includes('owner') !== !!existing?.roles.includes('owner')) await syncOwners(ontologyId);
   return m;
 }); }
-export async function removeMember(ontologyId: string, userId: string) {
+/** Takes someone out of a group, whoever they are: services/ownership.ts checks who may, and keeps the last owner. */
+export async function removeMember(ontologyId: string, userId: string) { return transaction(async () => {
   await remove('memberships', `${ontologyId}:${userId}`);
+  await syncOwners(ontologyId);
+}); }
+
+/**
+ * `ownerIds` lists exactly the members who hold the 'owner' role, which is what every permission check reads. They
+ * used to be written separately, so removing an owner left them named here. With no owner at all (which only data
+ * from before the last owner was protected can have) the names are left as they were.
+ */
+async function ownersOf(ontologyId: string, named: string[] = []): Promise<string[]> {
+  const holders = (await members(ontologyId)).filter((m) => m.roles.includes('owner')).map((m) => m.userId);
+  return holders.length ? [...named.filter((id) => holders.includes(id)), ...holders.filter((id) => !named.includes(id))] : named;
+}
+async function syncOwners(ontologyId: string) {
+  const p = await get<OntologyProject>('ontologies', ontologyId);
+  if (!p) return;
+  const ownerIds = await ownersOf(ontologyId, p.ownerIds);
+  if (!isDeepStrictEqual(ownerIds, p.ownerIds)) await put('ontologies', { ...p, ownerIds });
 }
 
 export async function requireRole(ontologyId: string, user: User | undefined, roles: Role[], action: string) {
@@ -162,10 +181,12 @@ async function uniqueSlug(base: string) {
   return s;
 }
 
-export async function updateProject(p: OntologyProject): Promise<OntologyProject> {
+export async function updateProject(p: OntologyProject): Promise<OntologyProject> { return transaction(async () => {
   p.updatedAt = clock.iso();
+  // The caller may have read it before ownership changed: who owns it is always read from the roles.
+  p.ownerIds = await ownersOf(p.id, p.ownerIds);
   return await put('ontologies', p);
-}
+}); }
 
 /**
  * The independent-oversight template was called "ODI stewarded" (with an ODI-worded description) until 0.55.0, and
@@ -217,34 +238,6 @@ export async function retireTemplateWording(): Promise<number> {
   }
   return changed;
 }
-
-/**
- * Hand ownership to another person, or open the vote or oversight approval the policy asks for. The check and every
- * update happen in one transaction, reading the project afresh: two transfers started at once by the same owner
- * could otherwise both pass the check and leave two owners in a single-owner project.
- */
-export async function transferOwnership(ontologyId: string, user: User, toUserId: string) { return transaction(async () => {
-  const p = await mustGet<OntologyProject>('ontologies', ontologyId);
-  await requireRole(p.id, user, ['owner'], 'transfer ownership');
-  const to = await getUser(toUserId);
-  if (!to) throw new HttpError(404, 'No such user');
-  const transfer = p.governance.ownership.transfer;
-  if (transfer === 'owner-decides' || user.isPlatformAdmin) {
-    const keepGroup = p.governance.ownership.model === 'group';
-    p.ownerIds = keepGroup ? [...new Set([...p.ownerIds, to.id])] : [to.id];
-    // A single owner: demote whoever holds ownership now, not just the caller. A platform admin can transfer
-    // without being an owner, and two such transfers at once would otherwise each leave their recipient an owner.
-    if (!keepGroup)
-      for (const m of await members(p.id))
-        if (m.userId !== to.id && m.roles.includes('owner')) await setRoles(p.id, m.userId, m.roles.filter((x) => x !== 'owner'));
-    await setRoles(p.id, to.id, [...await rolesFor(p.id, to.id), 'owner']);
-    await updateProject(p);
-    return { status: 'transferred' as const };
-  }
-  const id = newId('xfer');
-  await put('kv', { id, kind: 'ownership-transfer', ontologyId: p.id, from: user.id, to: to.id, needs: transfer, at: clock.iso() });
-  return { status: transfer === 'member-vote' ? ('vote-opened' as const) : ('awaiting-odi-approval' as const), voteId: id };
-}); }
 
 export async function setGovernance(p: OntologyProject, policy: GovernancePolicy, actor: User) { return transaction(async () => {
   const labels: GovernancePolicy['roleLabels'] = {};

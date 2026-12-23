@@ -4,6 +4,7 @@ import path from 'node:path';
 import { FORMAT_INFO, serialize, stampRelease, XSD } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
 import type { ActivityItem, ChangeRequest, Meeting, OntologyProject, Release, TranscriptLine, UseCase, User } from '@concord/shared';
+import { canVoteOnRelease } from '@concord/shared';
 import { clock, DAY_MS, saveClock, syncClock } from '../clock.js';
 import { config } from '../config.js';
 import { clearAll, get, HttpError, list, put, remove, transaction, type Collection } from '../db.js';
@@ -18,12 +19,13 @@ import { baselineRevision, createApp as createConnectedApp, finishFollowUps, rep
 import { addReview, addVote, createChangeRequest, getCR, governanceFor, hasRespondedThisRound, hasVotedOnTheseEdits, merge, submit, tick as crTick, validationUnderPolicy } from './changeRequests.js';
 import { canApprove, canVote } from './governance.js';
 import { snapshotKeptMedia } from './media.js';
-import { createProject, rolesFor, setRoles, updateProject } from './ontologies.js';
+import { createProject, getProject, rolesFor, setRoles, updateProject } from './ontologies.js';
 import { createFork, editFork } from './forks.js';
 import { ontologyStore } from './ontologyStore.js';
 import { releasePageFiles } from '../public/routes.js';
 import { PERSONAS, type PersonaSpec } from './personas.js';
 import { describeOp } from './proposals.js';
+import { ownershipTick } from './ownership.js';
 import { releaseGovernance, releaseTick, voteOnRelease } from './releases.js';
 import { autoDraftTick } from './autoDraft.js';
 import { sourceLinesFor } from './meetings.js';
@@ -598,7 +600,7 @@ export async function step(ontologyId: string, testerId?: string, maxActions = 3
     for (const u of actors) {
       if (actions >= maxActions) break;
       if ((await list<{ userId: string }>('votes', r.id)).some((v) => v.userId === u.id)) continue;
-      if (!canVote((await releaseGovernance(r)).rule, await rolesFor(ontologyId, u.id))) continue;
+      if (!canVoteOnRelease((await getProject(ontologyId)).governance, r.level, (await releaseGovernance(r)).rule, await rolesFor(ontologyId, u.id))) continue;
       try {
         await voteOnRelease(r, u, personaFor(u)?.key === 'gareth' && r.level === 'major' ? 'no' : 'yes');
         actions++;
@@ -619,7 +621,7 @@ export async function advanceClock(days: number) {
 }
 
 export async function runTick() {
-  const changed = (await crTick()) + (await releaseTick());
+  const changed = (await crTick()) + (await releaseTick()) + (await ownershipTick());
   // Finish what any app result that failed part way still had to do (its note, autopilot).
   await finishFollowUps();
   // Drafting from new use cases comes last (one ontology per tick), so nothing above is ever held up by a model.

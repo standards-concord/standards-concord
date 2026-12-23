@@ -32,6 +32,7 @@ export function GovernancePanel({
   detailsOpen,
   subject = 'change',
   outcome,
+  notice,
 }: {
   g: GovernanceEvaluation;
   roleLabels?: GovernancePolicy['roleLabels'];
@@ -43,6 +44,8 @@ export function GovernancePanel({
   subject?: 'change' | 'release';
   /** A terminal decision replaces the next step, with approval details still available below. */
   outcome?: string;
+  /** Shown straight after the next step: something that step can't get past. */
+  notice?: ReactNode;
 }) {
   const { now } = useSession();
   useTick(30_000);
@@ -118,6 +121,8 @@ export function GovernancePanel({
           {humaniseDates(g.next)}
         </span>
       </p>}
+
+      {!outcome && notice}
 
       {/* Vetoes */}
       {!outcome && g.vetoedBy.length > 0 && (

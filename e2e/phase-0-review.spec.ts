@@ -16,6 +16,8 @@ async function project(page: Page) {
   expect(response.status()).toBe(201);
   const o = await response.json() as OntologyProject;
   o.governance.requireValidation = false;
+  // Some of these tests make a second owner.
+  o.governance.ownership = { model: 'group', transfer: 'owner-decides' };
   o.governance.automation.autoDraftRelease = false;
   for (const rule of Object.values(o.governance.changes)) Object.assign(rule, {
     minApprovals: 1, reviewPeriodDays: 0, autoMerge: false, lazyConsensus: false,

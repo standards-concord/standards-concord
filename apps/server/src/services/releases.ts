@@ -15,7 +15,7 @@ import type { OntologyGraph } from '@concord/core';
 import type { ChangeLevel, ClassificationReason, OutputFormat } from '@concord/core/types';
 import { hierarchyInWorker } from '../reasoner/pool.js';
 import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleasePlan, ReleaseDetail, ReleaseListItem, User, Vote } from '@concord/shared';
-import { canCastVote, policyRoleWord } from '@concord/shared';
+import { canVoteOnRelease, policyRoleWord } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, inTransaction, list, mustGet, put, transaction } from '../db.js';
@@ -408,8 +408,8 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
     if (g.vote?.closesAt && at >= g.vote.closesAt) throw new HttpError(409, 'The ballot on this release has closed');
     // An unopposed Call for Consensus is decided when its period ends, even before the tick publishes the release.
     if (!g.vote && g.reviewPeriodOver) throw new HttpError(409, 'The call for consensus on this release has ended');
-    if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles)) {
-      const { governance } = await getProject(now.ontologyId);
+    const { governance } = await getProject(now.ontologyId);
+    if (!canVoteOnRelease(governance, now.level, g.rule, roles)) {
       const voters = g.rule.vote?.voterRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
       throw new HttpError(403, `Only ${voters || 'voters'} can vote on releases`);
     }

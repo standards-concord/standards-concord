@@ -85,7 +85,7 @@ Unit and API tests (`pnpm test`, in `apps/server/test` and `apps/web/src/lib`) c
 | `/o/:id/forks` | Your forks and others', new fork, empty state | ✅ | forks |
 | `/o/:id/forks/:fork` | Terms, history (who and when, no commit hashes), what to do next (worded without MCP tool names), use it in your application (URL, version, Turtle and JSON-LD up front, More formats), propose upstream, close | ✅ | forks, fewer-details |
 | `/o/:id/apps` | Connect an app (name, repo), copy its token and its highlighted workflow, turn on autopilot, refresh results, disconnect (owners and stewards); empty state; phone layout. Connect with GitHub (install and back, the installer check's error for several repositories), open the workflow pull request, start a run (and the refusal before the workflow exists), the merge webhook starting a run, a run signing in with GitHub's proof, other members seeing it's connected but unable to change it, the uninstall webhook disconnecting it | ✅ | app-checks, app-checks-github |
-| `/o/:id/governance` | Summary (rules start in one column; "In short" names the policy), edit and save the policy (owners only); an edit made while the page refreshes from its kept copy is not dropped, templates (only while editing), members and roles, transfer ownership, the autopilot switch, the switch to draft changes from new use cases (off unless an owner turns it on; others can read it, PUT is 403), and the merge hold during release votes (steward-owner can change it, contributor can only read it), the Imports switches that make an import that can’t be loaded, or an unsatisfiable class in an imported ontology, fail validation (off unless an owner turns them on; others can read them, PUT is 403) | ✅ | governance-flow, ia, roles, app-checks, alignment, auto-draft-changes, versioning, import-checks |
+| `/o/:id/governance` | Summary (rules start in one column; "In short" names the policy), edit and save the policy (owners only); an edit made while the page refreshes from its kept copy is not dropped, templates (only while editing), members and roles, transfer ownership, the autopilot switch, the switch to draft changes from new use cases (off unless an owner turns it on; others can read it, PUT is 403), and the merge hold during release votes (steward-owner can change it, contributor can only read it), the Imports switches that make an import that can’t be loaded, or an unsatisfiable class in an imported ontology, fail validation (off unless an owner turns them on; others can read them, PUT is 403); only owners edit or remove an owner, the only owner can't leave, others can; a proposed new owner is voted on or approved here; “Rules nobody here can meet” follows the policy being edited | ✅ | ownership, governance-flow, ia, roles, app-checks, alignment, auto-draft-changes, versioning, import-checks |
 | Solo maintainer template | Chosen at creation; the owner approves their own changes and they merge; a contributor's own approval doesn't count and their change waits for the owner; the rules say authors can approve their own | ✅ | single-player; reworded definitions, releases and the unchanged Steward-led rule in `apps/server/test/singlePlayer.test.ts` |
 | W3C Working Group template | Chosen at creation; "In short" shows W3C role names and links to the W3C Process and the DXWG charter; a customised copy keeps them; the template picker and New ontology dialog name W3C Working Group as one of several examples | ✅ | w3c-process |
 | `/o/:id/governance#roles` invitation controls | Create and copy a complete web URL with reviewer and member roles; uses, revoke confirmation and inactive state; contributor form hidden and POST refused; simulated member picker retained in demo mode; 390 px and axe | ✅ | invites, governance-flow, ia; API permissions and concurrency in `apps/server/test/invites.test.ts` |
@@ -131,7 +131,9 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Chair / Team Contact (creator, W3C template) | Give W3C-named roles, approve to call a vote after an objection, vote on a release; publish after a ballot on a customised copy that doesn't publish automatically | Publish before the ballot passes (409) | w3c-process |
 | Commenter (Aisha, W3C template) | Object to a change and record an approval | Vote, satisfy the Chair sign-off requirement, or object to a release (403) | w3c-process |
 | Participant (Gareth, Mei, W3C template) | Vote when the Chair calls one; vote No on a release's Call for Consensus, turning it into a Working Group vote; vote in it | | w3c-process |
-| Steward without ownership | Sees Governance and Manage members | Edit policy hidden; policy PUT is 403 | roles |
+| Steward without ownership | Sees Governance and Manage members | Edit policy hidden; policy PUT is 403; changing or removing an owner, or making one, is 403 | roles, ownership (API: `ownership.test.ts`) |
+| Any member | Leave the group after confirming | The only owner can't leave (409, pointed at Transfer ownership); removing someone else is 403 | ownership (API, with two owners leaving at once: `ownership.test.ts`) |
+| Oversight | Approve or decline a proposed owner; approve a major release by voting yes on it | Deciding a transfer they proposed or that is about them | ownership (API: `ownership.test.ts`; evaluator: `policyGaps.test.ts`) |
 | Invitation steward / owner | Create, list and revoke links; stewardship may be granted; oversight grants require oversight or platform authority | Ownership and agent roles cannot be invited | invites; `apps/server/test/invites.test.ts` |
 | Invitation contributor / signed-out visitor | Public invitation lookup; a real signed-in account can accept JSON requests; inactive retries succeed without changes only when every granted role is already held | Contributor cannot create/list/revoke; signed-out JSON acceptance is 401; simulated personas and agents are 403; form acceptance is 415; inactive links cannot restore removed roles | invites; `apps/server/test/invites.test.ts` |
 | Oversight (Daniel) | Sees Governance in the nav | | ❌ no flow yet exercises oversight veto or final say through the UI (policy summary only, in ia); nav in roles |
@@ -179,7 +181,8 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Authors can't request changes to or object to their own edits | ✅ | API: `review-rounds.test.ts` |
 | A vote against stands when the edits change (the voter is told, and can change it); votes for are asked again | ✅ | governance-flow (API: `review-rounds.test.ts`, `governance.test.ts`) |
 | Ownership transfer (owner decides) | ✅ | governance-flow |
-| Ownership transfer by member vote or oversight approval | ❌ | |
+| Ownership transfer by member vote or oversight approval: opened, decided on Governance, refused where nobody could decide it, cancelled | ✅ | ownership (deadlines, one at a time, people leaving meanwhile and the governance tick: `ownership.test.ts`) |
+| Rules the present members can't meet are listed on Governance and explained on the change they hold up | ✅ | ownership (checked against the evaluator for a thousand random policies: `policyGaps.test.ts`) |
 | Simulated participants and clock | ✅ | alpha, ia, account |
 | Reset the simulation | ❌ | Deliberately untested in the shared run: it wipes every other spec's data |
 
@@ -214,10 +217,9 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 ## Known gaps, in priority order
 
 1. Oversight veto and final say through the UI.
-2. Ownership transfer by member vote.
-3. Admin feedback page with a real admin session (needs a test-only way to sign in as an admin).
-4. Google and GitHub sign-in round trips (need real OAuth apps; covered on the live site by hand).
-5. Resetting the simulation (wipes the shared data, so it needs its own server).
+2. Admin feedback page with a real admin session (needs a test-only way to sign in as an admin).
+3. Google and GitHub sign-in round trips (need real OAuth apps; covered on the live site by hand).
+4. Resetting the simulation (wipes the shared data, so it needs its own server).
 
 ## Bugs this audit found
 
@@ -225,6 +227,11 @@ Each fix has a test that fails without it.
 
 | Bug | Fix | Test |
 | --- | --- | --- |
+| A steward could demote or remove the owner, after which nobody could change the policy and `ownerIds` still named them | Only owners (or a platform admin) change an owner; the last one can't be demoted, removed or leave; `ownerIds` follows the roles on every write | ownership: "a steward cannot change or remove the owner…"; `ownership.test.ts` |
+| An ownership transfer put to the members or oversight said a vote had opened, and none existed | The proposal is kept, shown and decided on Governance, with a deadline | ownership: "members vote on a new owner…", "oversight approves a new owner…" |
+| Nobody could leave a group | “Leave this group” in Members and roles | ownership: "a member leaves a group after confirming" |
+| Rules a small group can't meet (two sign-offs from others in a group of two) left changes waiting with no explanation | Governance and the change say which rule and what to do | ownership: "a group of two is told…" |
+| Under Independent oversight no major release could pass, because releases have no reviews for oversight to approve with; a vote everyone had joined closed before oversight could approve | Oversight's yes vote approves a release; such a vote stays open for them until its closing date | ownership: "oversight approves a major release…"; `policyGaps.test.ts` |
 | Modal dialogs had no accessible name, so screen readers announced just "dialog" | Dialogs are labelled by their title | every `getByRole('dialog', { name })` in change-requests, governance-flow, meeting-transcripts, browse-basics |
 | The hourly feedback triage sent `"possibleDuplicateOf": null` for "no duplicate" and the server refused it with a 400; the routine never retries with different content, so the summary would never be triaged (found checking the live site) | null means no duplicate; other non-numbers are still refused | API test (the triage routine has no UI): `feedbackIssues.test.ts` "takes a null possibleDuplicateOf to mean no duplicate" |
 | Feedback's choice buttons enabled for a moment while a signed-in tester's data was still loading, then disabled again; a click in that moment did nothing, so the tester stayed on the choice of pathway (and feedback, feedback-issues and alignment failed now and then) | A loader whose inputs just changed reports itself as loading until the new load starts (`useAsync`) | feedback: "the ways to give feedback enable once, and stay enabled" |

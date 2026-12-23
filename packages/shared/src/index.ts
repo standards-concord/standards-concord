@@ -129,6 +129,15 @@ export function canCastVote(roles: readonly Role[], voterRoles: readonly Role[])
   return roles.some((r) => voterRoles.includes(r)) && !roles.every((r) => r === 'agent');
 }
 
+/**
+ * Whether someone may vote on a release under its rule: its voters, and under oversight's final say also whoever
+ * holds oversight on a major release. A release has no reviews, so their yes is how oversight approves it; it only
+ * counts in the tally if they hold a voting role too.
+ */
+export function canVoteOnRelease(policy: Pick<GovernancePolicy, 'odiPrivilege'>, level: ChangeLevel, rule: Pick<ApprovalRule, 'vote'>, roles: readonly Role[]): boolean {
+  return !!rule.vote && (canCastVote(roles, rule.vote.voterRoles) || (policy.odiPrivilege === 'final-say' && level === 'major' && roles.includes('odi')));
+}
+
 export const ROLE_INFO: Record<Role, { label: string; description: string }> = {
   owner: { label: 'Owner', description: 'Accountable for the ontology. Can change governance and transfer ownership.' },
   steward: { label: 'Steward', description: 'Runs the process day to day: triages requests, chairs votes, cuts releases.' },
@@ -244,6 +253,31 @@ export interface GovernancePolicy {
     /** A class of an imported ontology that is unsatisfiable, with everything loaded together, fails validation. */
     failOnImportedUnsatisfiable?: boolean;
   };
+}
+
+/**
+ * A new owner the policy puts to a members vote or to oversight, open or decided. Counts only: it never says who
+ * voted which way.
+ */
+export interface OwnershipTransferView {
+  id: string;
+  /** The owner who proposed it. */
+  from: { id: string; name: string };
+  /** The member it would make an owner. */
+  to: { id: string; name: string };
+  needs: 'member-vote' | 'odi-approval';
+  at: string;
+  closesAt: string;
+  status: 'open' | 'completed' | 'declined' | 'cancelled' | 'expired';
+  /** How it ended, in words. */
+  reason?: string;
+  decidedAt?: string;
+  rule?: { voterRoles: Role[]; threshold: number; quorum: number; durationDays: number };
+  tally?: { eligible: number; cast: number; yes: number; no: number; abstain: number; quorumMet: boolean; thresholdMet: boolean };
+  myVote?: Vote['choice'];
+  canVote: boolean;
+  canDecide: boolean;
+  canCancel: boolean;
 }
 
 export type GovernanceTemplateId =
@@ -2182,3 +2216,4 @@ export interface QueryChatResponse {
   offlineState?: unknown;
 }
 export * from './workflowYaml.js';
+export * from './policyGaps.js';
