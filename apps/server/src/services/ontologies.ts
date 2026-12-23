@@ -89,9 +89,10 @@ export async function createProject(
   let graph: Graph;
   let importedVersion: string | undefined;
   let importedVersionIRI: string | undefined;
+  let retracts = false;
   if (input.turtle) {
     try {
-      ({ graph, version: importedVersion, versionIRI: importedVersionIRI } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license, profile: input.profile }));
+      ({ graph, version: importedVersion, versionIRI: importedVersionIRI, retracts } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license, profile: input.profile }));
       if (input.creditCreator === true && !graph.metadata().creators.length) setMetadata(graph, { creators: [owner.name] });
     } catch (err) {
       if (err instanceof ImportOntologyError) throw new HttpError(400, err.message);
@@ -138,6 +139,7 @@ export async function createProject(
     // An imported file's version, where it says one: the first release follows on from it.
     seedVersionIRI: input.seedTurtle ? graph.metadata().versionIRI : importedVersionIRI,
     ...(importedVersion && { importedVersion }),
+    ...(importedVersion && retracts && { importedAsProfile: true }),
     ...(input.turtle && { startedFromFile: true }),
     ownerIds: [owner.id],
     governance: template(input.governanceTemplate),

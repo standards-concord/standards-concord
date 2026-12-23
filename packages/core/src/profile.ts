@@ -6,7 +6,7 @@
 import type { Term } from 'n3';
 import type { RuleStrength } from './types.js';
 import { NS, RDF_TYPE, localName } from './ns.js';
-import { langLit, nn, removeBlankSubtree } from './rdf.js';
+import { langLit, literal, nn, removeBlankSubtree } from './rdf.js';
 import { OntologyGraph, P, PROFILE, RULES_FOR, RULE_SEVERITY, SEVERITY_IRI, T, declareAnnotationProperties } from './graph.js';
 
 const WORDS: Record<RuleStrength | 'rules', [label: string, comment: string]> = {
@@ -74,20 +74,35 @@ export function rehomeRules(g: OntologyGraph, cls: string, which: 'all' | 'musts
   for (const n of nodes) g.store.addQuad(nn(ruleHolder(g, cls, n.strength)), nn(P.subClassOf), n.node as never);
 }
 
+/**
+ * Writes the profile mark in the form its property takes in this ontology: an address, or its text where the ontology
+ * uses dcterms:type as a datatype property (a message's kind, say), since an address there would be malformed.
+ */
+export function writeMark(g: OntologyGraph): void {
+  const [ont, p] = [nn(g.ontologyIRI), nn(PROFILE.p)];
+  const mark = g.kindsOf(PROFILE.p).has('datatypeProperty') ? literal(PROFILE.o) : nn(PROFILE.o);
+  for (const q of g.store.getQuads(ont, p, null, null)) if (q.object.value === PROFILE.o) g.store.removeQuad(q);
+  g.store.addQuad(ont, p, mark);
+  declareAnnotationProperties(g.store, [PROFILE.p]);
+}
+
+/** The borrowed classes that plain claims are made about. */
+export function claimedClasses(g: OntologyGraph): string[] {
+  const claimed = g.store.getQuads(null, nn(P.subClassOf), null, null)
+    .filter((q) => q.subject.termType === 'NamedNode' && q.object.termType === 'BlankNode' && !q.subject.value.startsWith(g.namespace) && !g.ruleClassOf(q.subject.value));
+  return [...new Set(claimed.map((q) => q.subject.value))];
+}
+
 /** Marks or unmarks the ontology as a profile. Returns the borrowed classes whose rules moved. */
 export function setProfile(g: OntologyGraph, on: boolean): string[] {
-  const mark = [nn(g.ontologyIRI), nn(PROFILE.p), nn(PROFILE.o)] as const;
   if (on) {
-    g.store.addQuad(...mark);
-    declareAnnotationProperties(g.store, [PROFILE.p]);
+    writeMark(g);
   } else {
-    g.store.removeQuad(...mark);
+    for (const q of g.store.getQuads(nn(g.ontologyIRI), nn(PROFILE.p), null, null)) if (q.object.value === PROFILE.o) g.store.removeQuad(q);
     undeclareUnused(g, PROFILE.p);
   }
   const held = new Set(g.ruleClasses().filter((r) => !r.strength).map((r) => r.target));
-  for (const q of g.store.getQuads(null, nn(P.subClassOf), null, null)) {
-    if (on && q.subject.termType === 'NamedNode' && q.object.termType === 'BlankNode' && !q.subject.value.startsWith(g.namespace) && !g.ruleClassOf(q.subject.value)) held.add(q.subject.value);
-  }
+  if (on) for (const cls of claimedClasses(g)) held.add(cls);
   for (const cls of held) rehomeRules(g, cls, 'musts');
   return [...held].sort();
 }

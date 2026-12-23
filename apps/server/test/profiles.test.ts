@@ -57,6 +57,17 @@ it('an ontology can start as a profile, from a file or empty, and other ontologi
   expect((await owner.get(`/api/ontologies/${made.body.id}/view`)).body.metadata.profile).toBe(true);
 }, 60_000);
 
+it('making a released version a profile on the way in is a major release, as it is once here', async () => {
+  // It used to be a minor release that said it was compatible with the version that claimed those rules of everyone.
+  const owner = await person('steward');
+  const ns = `https://example.org/visits${++n}${Date.now()}#`;
+  const iri = ns.slice(0, -1);
+  const turtle = `${file(ns)}\n<${iri}> a owl:Ontology ; owl:versionInfo "0.1.0" ; owl:versionIRI <${iri}/0.1.0> .`;
+  const plan = async (extra: object) => (await owner.get(`/api/ontologies/${(await make(owner, { turtle: turtle.replaceAll(iri, `${iri}${n}`), ...extra })).id}/releases/next`)).body;
+  expect(await plan({})).toMatchObject({ version: '0.2.0', level: 'minor' });
+  expect(await plan({ profile: true })).toMatchObject({ version: '1.0.0', level: 'major' });
+}, 60_000);
+
 it('marking is a major change request that a contributor can propose but not merge', async () => {
   const owner = await person('steward');
   const { id } = await make(owner);

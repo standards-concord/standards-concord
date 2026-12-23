@@ -16,7 +16,7 @@ v:Place-rules a owl:Class ;                     # v:Place-should and v:Place-may
     sh:targetClass schema:Place .               # advice adds sh:severity sh:Warning, or sh:Info for "may"
 ```
 
-The OWL is ordinary OWL 2 DL and says something true: places described as this profile asks have one name. Nothing says that every Place is one. `sh:targetClass` and `sh:severity` are declared annotation properties, so reasoners ignore them. The header of a profile has `dcterms:type prof:Profile`.
+The OWL is ordinary OWL 2 DL and says something true: places described as this profile asks have one name. Nothing says that every Place is one. `sh:targetClass` and `sh:severity` are declared annotation properties, so reasoners ignore them. The header of a profile has `dcterms:type prof:Profile` (the same address as text, where the ontology itself uses `dcterms:type` for text).
 
 - **Everywhere else a rule belongs to the class it is about.** `view()` folds rule classes away, so shapes, LinkML, code, comparisons and Browse show the rule on `schema:Place`. Marking an ontology changes no shape. Advice changes only `sh:severity`.
 - **Musts about the ontology's own classes stay plain claims**, and so do all musts in an ontology that isn't a profile. Files change only when someone marks the ontology or adds advice.

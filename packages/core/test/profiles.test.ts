@@ -201,6 +201,21 @@ describe('a class in someone else’s file that has a sh:targetClass', () => {
   });
 });
 
+describe('a profile that uses dcterms:type itself', () => {
+  // The mark used to be an address on a datatype property, which is malformed, so the change could not be merged.
+  it('is marked in the form that property takes, whichever comes first', async () => {
+    const type: ChangeOp = { op: 'reuseTerm', iri: NS.dcterms + 'type', kind: 'datatypeProperty', label: 'type' };
+    for (const g of [apply(base(), type, PROFILE), apply(base(), PROFILE, type)]) {
+      expect(g.isProfile).toBe(true);
+      expect((await owlReasoner(g)).error).toBeUndefined();
+      expect((await reload(g)).isProfile).toBe(true);
+      const off = apply(g, UNPROFILE);
+      expect(off.isProfile).toBe(false);
+      same(off, apply(base(), type));
+    }
+  });
+});
+
 describe('advice', () => {
   const visit = (strength?: 'should' | 'may'): Restriction => ({ property: 'v:note', kind: 'min', cardinality: 1, ...(strength && { strength }) });
   const must = () => apply(base(), rule('v:Visit', visit()));

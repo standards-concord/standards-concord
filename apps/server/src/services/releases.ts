@@ -90,11 +90,11 @@ async function releaseContents(project: OntologyProject, changes: ChangeRequest[
 /**
  * An ontology started from a file, before its first release, has something to release with no change merged: the file.
  * That release is at least minor, with or without changes, whatever version the file says it was: all its terms are new here, so it needs the approval
- * that new terms need.
+ * that new terms need. It is major if the ontology was made a profile on the way in, as making it one here would be.
  */
 const releasableAsImported = (project: OntologyProject) => (!!project.startedFromFile || !!project.importedVersion) && project.currentVersion === '0.0.0';
 const changesLevelOf = (project: OntologyProject, changes: ChangeRequest[]): ChangeLevel =>
-  maxLevel([...(releasableAsImported(project) ? ['minor' as const] : []), ...changes.map((c) => c.classification?.level ?? 'minor')]);
+  maxLevel([...(releasableAsImported(project) ? [project.importedAsProfile ? 'major' as const : 'minor' as const] : []), ...changes.map((c) => c.classification?.level ?? 'minor')]);
 
 /** The version the next release counts on from: the last one here or, before any, the one an imported file said it was. */
 const countsFrom = (project: OntologyProject) => (project.currentVersion !== '0.0.0' ? project.currentVersion : project.importedVersion ?? project.currentVersion);
@@ -300,7 +300,7 @@ function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: Chang
   const by = (l: ChangeLevel) => crs.filter((c) => (c.classification?.level ?? 'minor') === l);
   const section = (title: string, items: ChangeRequest[]) =>
     items.length ? `### ${title}\n\n${items.map((c) => `- #${c.number} ${published(c, c.title)}${publishedEdits(c).length ? `\n${publishedEdits(c).slice(0, 6).map((k) => `  - \`${k}\``).join('\n')}` : ''}`).join('\n')}\n` : '';
-  const header = prior === '0.0.0' && !crs.length ? `${version} is the first release here: the ontology as it was in the file it was started from${project.importedVersion ? `, which said it was version ${project.importedVersion}` : ''}.`
+  const header = prior === '0.0.0' && !crs.length ? `${version} is the first release here: the ontology as it was in the file it was started from${project.importedAsProfile ? ', made a profile' : ''}${project.importedVersion ? `, which said it was version ${project.importedVersion}` : ''}.`
     : prior === '0.0.0' ? `${version} is the first release.`
     : level === 'major'
       ? `**Breaking release.** ${version} is not backward compatible with ${prior}. Existing data may need migrating; a SPARQL migration script is included as \`migration.rq\`.`

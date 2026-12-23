@@ -9,7 +9,7 @@ import { NS, RDF_TYPE, isSafeNamespace, isSafePrefix, isWellKnown, today } from 
 import { langLit, nn, objects, subjects, typedLit } from './rdf.js';
 import { OntologyGraph, T, declareAnnotationProperties, looksLikeIRI } from './graph.js';
 import { setMetadata } from './changes.js';
-import { setProfile } from './profile.js';
+import { claimedClasses, setProfile } from './profile.js';
 
 export interface ImportOntologyOptions {
   title: string;
@@ -29,6 +29,8 @@ export interface ImportedOntology {
   version?: string;
   /** The version IRI the file gives, if it does. */
   versionIRI?: string;
+  /** Making it a profile took back claims the file makes about borrowed classes. */
+  retracts: boolean;
 }
 
 /** The file can't be started from; the message says why, for the person who gave it. */
@@ -121,6 +123,8 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   g.prefixes[prefix] = namespace;
   const graph = new OntologyGraph(g.store, g.prefixes);
   // Also for a file that says it is a profile but states some of its rules as plain claims.
-  if (opts.profile || graph.isProfile) setProfile(graph, true);
-  return { graph, version, versionIRI: meta.versionIRI };
+  const asProfile = opts.profile || graph.isProfile;
+  const retracts = asProfile && claimedClasses(graph).length > 0;
+  if (asProfile) setProfile(graph, true);
+  return { graph, version, versionIRI: meta.versionIRI, retracts };
 }

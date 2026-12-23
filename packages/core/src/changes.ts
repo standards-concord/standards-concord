@@ -11,13 +11,13 @@ import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
-import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses } from './profile.js';
+import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, writeMark } from './profile.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
   RDF_FIRST, RDF_REST, hasType } from './rdf.js';
 import {
-  CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, type RuleClass, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
+  CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, PROFILE, type RuleClass, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
 } from './graph.js';
 
 export class ChangeOpError extends Error {
@@ -63,6 +63,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       applyOne(g, op, ctx, warnings, touched);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
+      if (g.isProfile) writeMark(g); // An edit can declare or remove the mark's property.
       // A link to a rule class (a source, a mapping, a fact) would make it an ordinary class, and switch its rules off.
       for (const r of ruleClasses.values()) if (g.isClassIri(r.iri)) {
         const now = g.ruleClassOf(r.iri);
@@ -509,8 +510,9 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const kinds = g.kindsOf(iri);
       if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind !== 'class' && !iri.startsWith(NS.skos)) {
         // Declared because the ontology's own header or terms use it (dcterms:title): fine for data too, if the values so far fit.
+        // The profile mark is rewritten to fit.
         const wrong = op.kind === 'datatypeProperty' ? 'NamedNode' : 'Literal';
-        if (s.getQuads(null, nn(iri), null, null).some((q) => q.object.termType === wrong)) fail(`this ontology already uses <${iri}> with ${wrong === 'Literal' ? 'text' : 'links'} in its own description, so its data can't use it as ${op.kind === 'datatypeProperty' ? 'a datatype property' : 'an object property'}`);
+        if (s.getQuads(null, nn(iri), null, null).some((q) => q.object.termType === wrong && !(iri === PROFILE.p && q.object.value === PROFILE.o))) fail(`this ontology already uses <${iri}> with ${wrong === 'Literal' ? 'text' : 'links'} in its own description, so its data can't use it as ${op.kind === 'datatypeProperty' ? 'a datatype property' : 'an object property'}`);
         // Annotation properties can't be beside a data property in one hierarchy (OWL 2 DL).
         if (s.getQuads(nn(iri), nn(P.subPropertyOf), null, null).length || s.getQuads(null, nn(P.subPropertyOf), nn(iri), null).length) fail(`<${iri}> is a sub-property or super-property of another annotation property here, so its data can't use it`);
         removeAll(iri, RDF_TYPE);

@@ -261,7 +261,7 @@ export class OntologyGraph {
 
   /** Whether this is a profile: its rules about borrowed classes hold only for data that follows it. */
   get isProfile(): boolean {
-    return !!this.ontologyIRI && this.store.countQuads(nn(this.ontologyIRI), nn(PROFILE.p), nn(PROFILE.o), null) > 0;
+    return !!this.ontologyIRI && objects(this.store, this.ontologyIRI, PROFILE.p).some((o) => o.value === PROFILE.o);
   }
 
   /**
