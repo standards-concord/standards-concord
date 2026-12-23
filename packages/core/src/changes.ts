@@ -11,6 +11,7 @@ import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
+import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses } from './profile.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
@@ -54,7 +55,10 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
   ops.forEach((op, i) => {
     try {
       const before = aboutRecorded(g);
+      const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r.target]));
       applyOne(g, op, ctx, warnings, touched);
+      for (const t of touched) if (ruleClasses.has(t)) fail(`<${t}> only holds rules about <${ruleClasses.get(t)}>; change the rules of <${ruleClasses.get(t)}> instead`);
+      tidyRuleClasses(g);
       // Whatever an edit names or builds (a new term, a rename's destination, every class in a
       // disjointness), it may not end up changing the recorded provenance properties.
       const data = (iri: string) => RECORD_DATES.has(iri) && hasType(g.store, iri, T.DatatypeProperty);
@@ -164,8 +168,13 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
   if ('iri' in op && typeof op.iri === 'string' && !(op.op === 'reuseTerm' && op.kind === 'datatypeProperty' && RECORD_DATES.has(ex(op.iri)))) notRecorded(ex(op.iri));
   // (The ontology header's created, contributors and modified are ordinary metadata people edit:
   // forks compare them field by field, and refuse only the fields they stamp themselves.)
+  const notRuleClass = (iri: IRI) => {
+    const r = g.ruleClassOf(iri);
+    if (r) fail(`<${iri}> only holds rules about <${r.target}>; use <${r.target}> instead`);
+  };
   const known = (iri: IRI) => g.isDeclared(iri) || isWellKnown(iri) || isBuiltinDatatype(iri) || inImports(g, iri);
   const requireKnown = (iri: IRI, what: string) => {
+    notRuleClass(iri);
     if (!known(iri)) fail(`unknown ${what} <${iri}>: declare it first (or use a well-known vocabulary term)`);
     return iri;
   };
@@ -174,6 +183,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     return iri;
   };
   const requireClass = (iri: IRI) => {
+    notRuleClass(iri);
     if (!g.isClassIri(iri) && !(isWellKnown(iri) && !isBuiltinDatatype(iri)) && !inImports(g, iri)) fail(`<${iri}> is not a declared class`);
     return iri;
   };
@@ -283,20 +293,20 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     if (scheme !== null) requireScheme(scheme);
     if (onClass !== undefined) {
       requireClass(onClass);
-      const lists = objects(s, onClass, P.subClassOf).filter((o) => {
-        const r = o.termType === 'BlankNode' ? g.restrictionOf(o) : undefined;
-        return r?.kind === 'only' && r.property === property && (g.term(r.filler ?? '')?.kind === 'conceptScheme' || !!listNamedBy(g, o));
+      const lists = g.ruleNodes(onClass).filter(({ node, strength }) => {
+        const r = strength ? undefined : g.restrictionOf(node);
+        return r?.kind === 'only' && r.property === property && (g.term(r.filler ?? '')?.kind === 'conceptScheme' || !!listNamedBy(g, node));
       });
       if (scheme === null && !lists.length) fail(`<${onClass}> has no code list for <${property}>`);
-      for (const node of lists) {
-        s.removeQuad(nn(onClass), nn(P.subClassOf), node as any, defaultGraph());
+      for (const { holder, node } of lists) {
+        s.removeQuad(nn(holder), nn(P.subClassOf), node as any, defaultGraph());
         removeBlankSubtree(s, node);
       }
       // Rules of the classes above it hold here too.
       const above = new Set<string>([onClass]);
       for (const c of above) for (const o of objects(s, c, P.subClassOf)) if (o.termType === 'NamedNode') above.add(o.value);
-      if (scheme !== null) for (const c of above) for (const o of objects(s, c, P.subClassOf)) {
-        const r = o.termType === 'BlankNode' ? g.restrictionOf(o) : undefined;
+      if (scheme !== null) for (const c of above) for (const { node, strength } of g.ruleNodes(c)) {
+        const r = strength ? undefined : g.restrictionOf(node);
         if (r?.kind !== 'only' || r.property !== property || !r.filler || r.filler === scheme || r.filler === T.Thing) continue;
         if (g.term(r.filler)?.kind !== 'conceptScheme') warnings.push(`<${c}> already says the values of <${property}> are of the class <${r.filler}>, so data has to say that of each code as well. Remove that restriction if the list is enough`);
         else warnings.push(`<${property}> takes its values from <${r.filler}> on <${c}>, which <${onClass}> is a kind of, so on <${onClass}> only codes in both lists are allowed`);
@@ -304,7 +314,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const everywhere = g.term(property);
       const outer = everywhere && 'codeList' in everywhere ? everywhere.codeList : undefined;
       if (scheme !== null && outer && outer !== scheme) warnings.push(`<${property}> already takes its values from <${outer}> everywhere, so on <${onClass}> only codes in both lists are allowed`);
-      if (scheme !== null) add(onClass, P.subClassOf, writeRestriction(g, { property, kind: 'only', filler: scheme }));
+      if (scheme !== null) add(ruleHolder(g, onClass), P.subClassOf, writeRestriction(g, { property, kind: 'only', filler: scheme }));
       touched.add(onClass);
       return;
     }
@@ -431,7 +441,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       for (const sc of supers) add(iri, P.subClassOf, nn(sc));
       for (const e of eqs) add(iri, P.equivalentClass, nn(e));
       for (const d of disj) add(iri, P.disjointWith, nn(d));
-      for (const r of restrictions) add(iri, P.subClassOf, writeRestriction(g, r));
+      for (const r of restrictions) add(ruleHolder(g, iri, r.strength), P.subClassOf, writeRestriction(g, r));
       break;
     }
     case 'addObjectProperty':
@@ -571,17 +581,20 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (!g.isClassIri(iri)) fail(`<${iri}> is not a class`);
       const r = newRestriction(op.restriction);
       if (findRestriction(g, iri, r)) fail('the class already has this restriction');
-      add(iri, P.subClassOf, writeRestriction(g, r));
+      for (const strength of [undefined, 'should', 'may'] as const) {
+        if (findRestriction(g, iri, { ...r, strength })) fail(`the class already has this restriction as ${strength ? `advice ("${strength}")` : 'a must'}; remove that one first`);
+      }
+      add(ruleHolder(g, iri, r.strength), P.subClassOf, writeRestriction(g, r));
       touched.add(iri);
       break;
     }
     case 'removeRestriction': {
       const iri = requireTerm(ex(op.classIri));
       const r = normaliseRestriction(g, op.restriction, ex, (iri) => iri);
-      const node = findRestriction(g, iri, r);
-      if (!node) fail('restriction not found on class');
-      s.removeQuad(nn(iri), nn(P.subClassOf), node as any, defaultGraph());
-      removeBlankSubtree(s, node!);
+      const found = findRestriction(g, iri, r);
+      if (!found) return void fail('restriction not found on class');
+      s.removeQuad(nn(found.holder), nn(P.subClassOf), found.node as any, defaultGraph());
+      removeBlankSubtree(s, found.node);
       touched.add(iri);
       break;
     }
@@ -688,6 +701,14 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (!o) fail('ontology has no owl:Ontology header');
       setMetadata(g, op.set);
       touched.add(o);
+      break;
+    }
+    case 'setProfile': {
+      const o = g.ontologyIRI;
+      if (!o) fail('ontology has no owl:Ontology header');
+      if (typeof op.profile !== 'boolean') fail('profile must be true or false');
+      if (op.profile === g.isProfile) fail(op.profile ? 'the ontology is already a profile' : 'the ontology is not a profile');
+      for (const t of [o, ...setProfile(g, op.profile)]) touched.add(t);
       break;
     }
     case 'addImport': {
@@ -820,6 +841,10 @@ function normaliseRestriction(
   if (!['some', 'only', 'min', 'max', 'exactly', 'value'].includes(r.kind)) fail(`unknown restriction kind "${r.kind}"`);
   if (r.filler) out.filler = requireKnown(ex(r.filler), 'restriction filler');
   if (r.literal !== undefined) out.literal = r.literal;
+  if (r.strength !== undefined) {
+    if (r.strength !== 'should' && r.strength !== 'may') fail(`unknown strength "${String(r.strength)}": leave it out for a must, or use "should" or "may" for advice`);
+    out.strength = r.strength;
+  }
   if (['min', 'max', 'exactly'].includes(r.kind)) {
     if (r.cardinality === undefined || !Number.isInteger(r.cardinality) || r.cardinality < 0) {
       fail(`${r.kind} restriction needs a non-negative integer cardinality`);
@@ -880,13 +905,13 @@ function listNamedBy(g: OntologyGraph, node: Term): string | undefined {
   return values?.termType === 'BlankNode' ? g.codeListOf(values) : undefined;
 }
 
-function findRestriction(g: OntologyGraph, cls: string, r: Restriction): Term | undefined {
+function findRestriction(g: OntologyGraph, cls: string, r: Restriction): { holder: string; node: Term } | undefined {
   const want = restrictionKey(r);
-  return objects(g.store, cls, P.subClassOf).find((o) => {
-    if (o.termType !== 'BlankNode') return false;
-    const read = g.restrictionOf(o);
-    if (!read) return false;
-    const list = read.fillerExpression ? listNamedBy(g, o) : undefined;
+  return g.ruleNodes(cls).find(({ node, strength }) => {
+    const simple = g.restrictionOf(node);
+    if (!simple) return false;
+    const read = { ...simple, ...(strength && { strength }) };
+    const list = read.fillerExpression ? listNamedBy(g, node) : undefined;
     const have = list ? { ...read, filler: list, fillerExpression: undefined } : read;
     // Unqualified "min 1" equals "min 1 owl:Thing".
     const norm = (x: Restriction) => restrictionKey(x.filler === T.Thing ? { ...x, filler: undefined } : x);
@@ -922,6 +947,7 @@ export function deprecate(g: OntologyGraph, iri: string, reason: string, replace
  */
 export function removeTerm(g: OntologyGraph, iri: string): { axioms: number } {
   const s = g.store;
+  for (const r of g.ruleClasses(iri)) removeRuleClass(g, r.iri);
   for (const q of s.getQuads(nn(iri), null, null, null)) {
     s.removeQuad(q);
     removeBlankSubtree(s, q.object as Term);
@@ -961,6 +987,7 @@ function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: stri
     s.removeQuad(q);
     s.addQuad(q.subject as any, nn(newIri), q.object as any);
   }
+  if (g.isClassIri(newIri)) rehomeRules(g, newIri);
   // The new term is created today; drop any copied created/historyNote/deprecation from the old one.
   for (const p of [P.created, P.deprecated, P.replacedBy, P.historyNote]) {
     for (const o of objects(s, newIri, p)) s.removeQuad(nn(newIri), nn(p), o as any, defaultGraph());

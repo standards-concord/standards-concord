@@ -14,6 +14,7 @@ export type { ImportedOntology, ImportOntologyOptions } from './importOntology.j
 
 // Changes
 export { applyChangeOps, ChangeOpError, sameAnnotationValue, setMetadata } from './changes.js';
+export { setProfile } from './profile.js';
 export { generatedProvenanceTitles, rewriteLiterals, scrubGeneratedProvenance } from './remediate.js';
 export type { ChangeContext, ApplyResult } from './changes.js';
 export { canonicalTriples, diffOntologies, termDescription } from './diff.js';

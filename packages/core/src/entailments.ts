@@ -31,8 +31,9 @@ export interface EntailmentOptions {
 /** Named classes the graph declares (owl:Class or rdfs:Class). */
 function declaredClasses(g: OntologyGraph): Set<string> {
   const out = new Set<string>();
+  const rules = new Set(g.ruleClasses().map((r) => r.iri));
   for (const type of [NS.owl + 'Class', NS.rdfs + 'Class']) {
-    for (const s of g.store.getSubjects(RDF_TYPE, type, null)) if (s.termType === 'NamedNode') out.add(s.value);
+    for (const s of g.store.getSubjects(RDF_TYPE, type, null)) if (s.termType === 'NamedNode' && !rules.has(s.value)) out.add(s.value);
   }
   return out;
 }

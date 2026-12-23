@@ -5,16 +5,17 @@
  */
 import type { Store, Term } from 'n3';
 import type {
-  ClassView, DatatypeView, FieldChange, IndividualView, OntologyDiff, OntologyMetadata, PropertyView, Restriction, TermChange, TermView,
+  ClassView, DatatypeView, FieldChange, IndividualView, OntologyDiff, OntologyMetadata, PropertyView, Restriction, RuleStrength, TermChange, TermView,
 } from './types.js';
 import { compactIRI } from './ns.js';
 import { canonical } from './rdf.js';
+import { P } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 
 /** Stable string for a restriction, using full IRIs (also used by classification). */
 export function restrictionString(r: Restriction): string {
   const filler = r.filler ? `<${r.filler}>` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
-  return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '']
+  return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '', r.strength ? `(${r.strength})` : '']
     .filter((x) => x !== '').join(' ');
 }
 
@@ -127,7 +128,7 @@ function describe(fields: FieldChange[], prefixes: Record<string, string>): stri
 const METADATA_FIELDS: (keyof OntologyMetadata)[] = [
   'iri', 'versionIRI', 'versionInfo', 'priorVersion', 'backwardCompatibleWith', 'incompatibleWith', 'title',
   'description', 'license', 'creators', 'contributors', 'publisher', 'created', 'modified', 'issued',
-  'preferredPrefix', 'preferredNamespace', 'imports',
+  'preferredPrefix', 'preferredNamespace', 'profile', 'imports',
 ];
 
 function metadataChange(before: OntologyGraph, after: OntologyGraph): TermChange | undefined {
@@ -135,9 +136,10 @@ function metadataChange(before: OntologyGraph, after: OntologyGraph): TermChange
   const b = after.metadata();
   const fields: FieldChange[] = [];
   const details: string[] = [];
+  const values = (v: OntologyMetadata[keyof OntologyMetadata]) => (v === undefined ? [] : [v].flat().map(String));
   for (const k of METADATA_FIELDS) {
-    const av = ([] as string[]).concat((a[k] as string | string[] | undefined) ?? []);
-    const bv = ([] as string[]).concat((b[k] as string | string[] | undefined) ?? []);
+    const av = values(a[k]);
+    const bv = values(b[k]);
     const added = bv.filter((x) => !av.includes(x)).map((x) => `${k}: ${x}`);
     const removed = av.filter((x) => !bv.includes(x)).map((x) => `${k}: ${x}`);
     if (added.length || removed.length) {
@@ -164,6 +166,11 @@ export function canonicalTriples(store: Store): Set<string> {
   return lines;
 }
 
+/** Rules about a term that are held on its rule classes (docs/profiles.md): what each says, and how it is meant. */
+export function heldRules(g: OntologyGraph, iri: string): { line: string; strength?: RuleStrength }[] {
+  return g.ruleNodes(iri).filter((n) => n.holder !== iri).map((n) => ({ line: `<${P.subClassOf}> ${canonical(g.store, n.node)}`, strength: n.strength }));
+}
+
 /** Provenance the change engine stamps on edited terms; not part of what a term means. dcterms:source is an annotation people ask for, so it is compared. */
 const PROVENANCE = new Set(['http://purl.org/dc/terms/created', 'http://purl.org/dc/terms/modified', 'http://purl.org/dc/terms/contributor', 'http://purl.org/dc/terms/provenance']);
 
@@ -181,6 +188,7 @@ export function termDescription(g: OntologyGraph, iri: string): string {
     if (PROVENANCE.has(q.predicate.value)) continue;
     lines.push(`<${q.predicate.value}> ${canonical(store, q.object as Term)}`);
   }
+  for (const r of heldRules(g, iri)) lines.push(`(${r.strength ?? 'profile'}) ${r.line}`);
   const referenced = new Set<string>();
   for (const q of store.getQuads(null, null, null, null)) if (q.object.termType === 'BlankNode') referenced.add(q.object.value);
   const needle = `<${iri}>`;

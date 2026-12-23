@@ -34,6 +34,9 @@ export type PropertyCharacteristic =
 
 export type RestrictionKind = 'some' | 'only' | 'min' | 'max' | 'exactly' | 'value';
 
+/** How strongly a rule is meant when it isn't a must: advice that data should follow, or something worth mentioning. */
+export type RuleStrength = 'should' | 'may';
+
 export interface Restriction {
   property: IRI;
   kind: RestrictionKind;
@@ -42,6 +45,8 @@ export interface Restriction {
   /** For `value` restrictions on datatype properties. */
   literal?: string;
   cardinality?: number;
+  /** Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms. */
+  strength?: RuleStrength;
   /** Addition: Manchester rendering of a complex (anonymous) filler, e.g. "(vol:A or vol:B)". */
   fillerExpression?: string;
 }
@@ -185,6 +190,8 @@ export interface OntologyMetadata {
   issued?: string;
   preferredPrefix?: string;
   preferredNamespace?: string;
+  /** Its rules about other vocabularies' classes hold only for data that follows it (docs/profiles.md). */
+  profile?: boolean;
   imports: IRI[];
 }
 
@@ -284,7 +291,9 @@ export type ChangeOp =
   | { op: 'deprecateTerm'; iri: IRI; reason: string; replacedBy?: IRI }
   | { op: 'removeTerm'; iri: IRI }
   | { op: 'renameTerm'; iri: IRI; newLocalName: string }
-  | { op: 'setMetadata'; set: Partial<Omit<OntologyMetadata, 'iri' | 'imports'>> }
+  | { op: 'setMetadata'; set: Partial<Omit<OntologyMetadata, 'iri' | 'imports' | 'profile'>> }
+  /** Marks the ontology as a profile, or stops it being one, moving its rules about borrowed classes to match. */
+  | { op: 'setProfile'; profile: boolean }
   | { op: 'addImport'; iri: IRI };
 
 export type ChangeOpName = ChangeOp['op'];

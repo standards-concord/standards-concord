@@ -9,6 +9,8 @@
  *    domain, inverse, is_a); properties whose domain includes a class are listed in its `slots`
  *  - `some` / min ≥ 1 / exactly ≥ 1 restrictions → slot_usage required: true;
  *    max 1 / exactly 1 / functional → multivalued: false; `only` → slot_usage range
+ *  - advice → `recommended: true` where it says a value should be there, and in full in the `owl_advice` annotation;
+ *    a profile → the schema's `owl_profile` annotation
  *  - classes equivalent to owl:oneOf → enums
  *  - datatypes listing their values → enums; datatypes with bounds, lengths or a pattern → types
  *    (what LinkML has no slot for goes in the `owl_facets` annotation, so importing gives the same datatype)
@@ -16,12 +18,13 @@
  */
 import YAML from 'yaml';
 import type { Term } from 'n3';
-import type { ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, PropertyView, Restriction } from './types.js';
+import type { ChangeOp, ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, PropertyView, Restriction } from './types.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
 import { DATATYPE_FACETS, OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
-import { writeDatatype, writeRestriction } from './changes.js';
+import { applyChangeOps, writeDatatype, writeRestriction } from './changes.js';
+import { setProfile } from './profile.js';
 
 const XSD_TO_LINKML: Record<string, string> = {
   string: 'string', normalizedString: 'string', token: 'string', language: 'string',
@@ -155,6 +158,10 @@ export function toLinkML(graph: OntologyGraph): string {
       slots.add(sn);
       const u = (usage[sn] ??= {});
       const n = r.cardinality ?? 0;
+      if (r.strength) {
+        if (r.strength === 'should' && (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && n >= 1))) u.recommended = true;
+        continue;
+      }
       if (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && n >= 1)) u.required = true;
       if ((r.kind === 'max' || r.kind === 'exactly') && n <= 1) u.multivalued = false;
       if (r.kind === 'only' && r.filler && (schemes.has(r.filler) || graph.term(r.filler)?.kind !== 'conceptScheme')) u.range = schemes.has(r.filler) ? name(r.filler) : rangeOf(r.filler).range;
@@ -164,6 +171,8 @@ export function toLinkML(graph: OntologyGraph): string {
       if (r.kind === 'value') u.equals_string = r.literal ?? curie(r.filler!);
     }
     const annotations: Obj = {};
+    const advice = k.restrictions.filter((r) => r.strength && !r.fillerExpression);
+    if (advice.length) annotations.owl_advice = JSON.stringify(advice.map((r) => ({ ...r, property: curie(r.property), ...(r.filler && { filler: curie(r.filler) }) })));
     if (local.length > 1) annotations.additional_superclasses = local.slice(1).map(curie).join(' ');
     if (k.superClassExpressions?.length || k.equivalentExpressions?.length) {
       annotations.owl_axioms = [...(k.equivalentExpressions ?? []).map((e) => `EquivalentTo: ${e}`), ...(k.superClassExpressions ?? []).map((e) => `SubClassOf: ${e}`)].join('; ');
@@ -269,6 +278,7 @@ export function toLinkML(graph: OntologyGraph): string {
     prefixes,
     default_prefix: pref,
     default_range: 'string',
+    annotations: m.profile ? { owl_profile: true } : undefined,
     imports: ['linkml:types'],
     classes: sortObj(classes),
     slots: sortObj(slots),
@@ -446,7 +456,15 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     }
   }
   declareAnnotationProperties(s, [P.definition, P.altLabel, P.historyNote, ...Object.keys(MAPPING_KEYS).filter((k) => k.startsWith(NS.skos))]);
-  return g;
+  // Advice in full where Concord wrote it; a plain `recommended` is "should have at least one".
+  const advice = Object.entries(classes).flatMap(([cn, c]) => {
+    const note = annotationOf(c, 'owl_advice');
+    const recommended = Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => u?.recommended).map(([sn]): Restriction => ({ property: slotIri(sn), kind: 'min', cardinality: 1, strength: 'should' }));
+    return (note ? (JSON.parse(note) as Restriction[]) : recommended).map((restriction): ChangeOp => ({ op: 'addRestriction', classIri: classIri(cn), restriction }));
+  });
+  const out = applyChangeOps(g, advice).graph;
+  if (annotationOf(doc, 'owl_profile') === 'true') setProfile(out, true);
+  return out;
 }
 
 /* ------------------------------------------------------------------------ */

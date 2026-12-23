@@ -9,6 +9,7 @@ import { NS, RDF_TYPE, isSafeNamespace, isSafePrefix, isWellKnown, today } from 
 import { langLit, nn, objects, subjects, typedLit } from './rdf.js';
 import { OntologyGraph, T, declareAnnotationProperties, looksLikeIRI } from './graph.js';
 import { setMetadata } from './changes.js';
+import { setProfile } from './profile.js';
 
 export interface ImportOntologyOptions {
   title: string;
@@ -18,6 +19,8 @@ export interface ImportOntologyOptions {
   license?: string;
   /** Namespace of the ontology's own terms. Worked out from the file when missing. */
   namespace?: string;
+  /** Make it a profile: the file's rules about borrowed classes then hold only for data that follows it. */
+  profile?: boolean;
 }
 
 export interface ImportedOntology {
@@ -116,5 +119,8 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   for (const [p, ns] of Object.entries(g.prefixes)) if (p === '' && ns === namespace) delete g.prefixes[p];
   if (g.prefixes[prefix] !== undefined && g.prefixes[prefix] !== namespace) fail(`The file uses the prefix “${prefix}” for <${g.prefixes[prefix]}>. Choose another prefix for this ontology.`);
   g.prefixes[prefix] = namespace;
-  return { graph: new OntologyGraph(g.store, g.prefixes), version, versionIRI: meta.versionIRI };
+  const graph = new OntologyGraph(g.store, g.prefixes);
+  // Also for a file that says it is a profile but states some of its rules as plain claims.
+  if (opts.profile || graph.isProfile) setProfile(graph, true);
+  return { graph, version, versionIRI: meta.versionIRI };
 }

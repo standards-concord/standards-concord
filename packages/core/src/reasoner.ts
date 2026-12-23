@@ -20,6 +20,7 @@ import type { OntologyGraph } from './graph.js';
 import { cloneStore, literal, nn, objects, readList, removeAxiom, typedLit } from './rdf.js';
 import type { Literal, Quad, Store, Term } from 'n3';
 import { writeNTriples } from './turtle.js';
+import { assumeProfile } from './profile.js';
 import { storeRevision } from './storeRevision.js';
 
 /** The ontology-only half of the structural reasoner: its classes, hierarchy, disjointness and unsatisfiable classes. */
@@ -71,6 +72,7 @@ function analyseTBox(graph: OntologyGraph): TBoxAnalysis {
   const existentials: { cls: string; prop: string; filler?: string }[] = [];
   for (const k of v.classes) {
     for (const r of k.restrictions) {
+      if (r.strength) continue; // advice makes no claim
       const forces = r.kind === 'some' || r.kind === 'value' || ((r.kind === 'min' || r.kind === 'exactly') && (r.cardinality ?? 0) >= 1);
       if (!forces) continue;
       existentials.push({ cls: k.iri, prop: r.property, filler: r.kind === 'value' ? undefined : r.filler });
@@ -277,7 +279,8 @@ const MAX_NUMBER = 64;
 const EASY_NUMBER = 10;
 
 /** Runs sparq on its own copy of the ontology, leaving out what it can't reason about. Everything it then reports holds of the whole ontology; it may miss something. */
-async function checkCopy(graph: OntologyGraph, checkOwlDl: CheckOwlDl, budget: OwlReasonerOptions['budget'], withImports = true) {
+async function checkCopy(given: OntologyGraph, checkOwlDl: CheckOwlDl, budget: OwlReasonerOptions['budget'], withImports = true) {
+  const graph = assumeProfile(given);
   const run = async (maxNumber: number) => {
     const copy = reasonerCopy(graph, maxNumber);
     if (!withImports) for (const q of copy.store.getQuads(null, NS.owl + 'imports', null, null)) copy.store.removeQuad(q);
@@ -345,11 +348,14 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
     return fallback(`the sparq reasoner could not load: ${(e as Error).message}`);
   }
   const names = (iris: string[]) => iris.map((d) => compactIRI(d, graph.prefixes)).join(', ');
+  const advice = new Map(graph.ruleClasses().filter((r) => r.strength).map((r) => [r.iri, r.target]));
+  const profileRules = graph.ruleClasses().filter((r) => !r.strength).map((r) => r.target);
   const caveatOf = ({ replaced, leftOut, annotationRules, bigNumbers }: ReasonerCopy) => [
     replaced.length ? `Datatypes outside the OWL 2 datatype map were treated as rdfs:Literal: ${names(replaced)}.` : undefined,
     leftOut.length ? `Left out of the reasoning, as only rdf:Property says what they are (OWL needs an object or data property): ${names(leftOut)}.` : undefined,
     annotationRules.length ? `Class rules about ${names(annotationRules)} were left out of the logic check, as OWL's logic treats these only as notes. The SHACL shapes still check them.` : undefined,
     bigNumbers.length ? `Class rules with large numbers about ${names(bigNumbers)} were left out of the logic check or made weaker for it, so it can miss a contradiction with them. The SHACL shapes still check them in full.` : undefined,
+    profileRules.length ? `This profile's rules about ${names(profileRules)} were taken as true, as they are in data that follows the profile. The published file doesn't claim them of other data.` : undefined,
   ].filter(Boolean).join('\n') || undefined;
   let r: SparqOwlDlResult;
   let caveat: string | undefined;
@@ -387,15 +393,19 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
       profile,
     });
   }
-  const unsat = [...r.unsatisfiable].filter((c) => c !== T.Nothing).sort();
+  const impossible = new Set(r.unsatisfiable);
+  const unsat = [...impossible].filter((c) => c !== T.Nothing && !advice.has(c)).sort();
+  // Advice can't make an ontology wrong, but advice nobody can follow is worth knowing about.
+  const clashing = [...new Set([...advice].filter(([c, target]) => impossible.has(c) && !impossible.has(target)).map(([, target]) => target))].sort();
   const s = unsat.length ? structural() : undefined;
   return {
     engine: 'sparq', available: true, checked: 'complete', consistent: true,
     unsatisfiable: unsat,
-    inferredSubClassOf: directInferred(graph, r.inferredSubClassOf, new Set(unsat)),
+    inferredSubClassOf: directInferred(graph, r.inferredSubClassOf.filter(([a]) => !advice.has(a)), new Set(unsat)),
     explanation: [
       unsat.length ? `${unsat.length} class(es) are unsatisfiable (equivalent to owl:Nothing), typically because they are subclasses of disjoint classes or carry contradictory restrictions.` : undefined,
       ...(s?.explanation?.split('\n').filter((l) => unsat.some((u) => l.startsWith(compactIRI(u, graph.prefixes) + ' '))) ?? []),
+      clashing.length ? `The advice about ${names(clashing)} can't all be followed: it contradicts itself or the rules that are musts.` : undefined,
       caveat,
     ].filter(Boolean).join('\n') || undefined,
     profile, durationMs: Math.round(now() - t0), checkMs,
@@ -476,7 +486,8 @@ export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerO
   }
   for (const [a, b] of r.inferredSubClassOf) link(a, b);
   const out: [string, string][] = [];
-  const skip = (x: string) => x === T.Thing || x === T.Nothing;
+  const ruleClasses = new Set(graph.ruleClasses().map((x) => x.iri));
+  const skip = (x: string) => x === T.Thing || x === T.Nothing || ruleClasses.has(x);
   for (const a of [...parents.keys()].sort()) {
     if (skip(a) || unsat.has(a)) continue;
     const seen = new Set<string>([a]);
@@ -486,7 +497,7 @@ export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerO
     for (const b of [...seen].sort()) if (!skip(b)) out.push([a, b]);
     if (out.length > MAX_SUBSUMPTIONS) return { ...none('unknown', `the ontology entails more than ${MAX_SUBSUMPTIONS.toLocaleString('en')} subsumptions, too many to compare`), checkMs };
   }
-  return { status: 'complete', unsatisfiable: [...unsat].sort(), subsumptions: out, checkMs };
+  return { status: 'complete', unsatisfiable: [...unsat].filter((x) => !ruleClasses.has(x)).sort(), subsumptions: out, checkMs };
 }
 
 /** OWL 2 DL profile violations sparq reported, other than ones caused by our datatype rewrite. */
