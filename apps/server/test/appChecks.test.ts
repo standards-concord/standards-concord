@@ -1293,9 +1293,10 @@ describe('autopilot', () => {
           `const { lockTiming } = await import('${src}repoLock.ts');
            lockTiming.leaseMs = 1000;
            lockTiming.heartbeatMs = 200;
-           // The demo's governance clock lives in each process; run on the same one.
-           const { clock } = await import('${src}../clock.ts');
+           // Each process keeps its own copy of the ontologies' clocks; run on the same ones.
+           const { clock, syncClock } = await import('${src}../clock.ts');
            clock.offsetMs = ${clock.offsetMs};
+           await syncClock();
            const { ontologyStore } = await import('${src}ontologyStore.ts');
            const { getCR, merge } = await import('${src}changeRequests.ts');
            ${body}`,

@@ -220,7 +220,7 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
                 </button>
               )}
               {editing === m.userId && isOwner && ownerChipLocked(m.roles) && (
-                <p className="w-full text-xs text-muted">{m.roles.includes('owner') ? 'An ontology always has an owner. Use Transfer ownership below to hand it over.' : 'To make someone an owner, use Transfer ownership below.'}</p>
+                <p className="w-full text-xs text-muted">{m.roles.includes('owner') ? 'An ontology always has an owner. Use Transfer ownership below to hand it over.' : ownership.model === 'single' ? 'This policy has one owner at a time. Transfer ownership, below, puts them in the present owner’s place. To have several, change Ownership in the policy first.' : 'To make someone an owner, use Transfer ownership below.'}</p>
               )}
             </div>
             {canManage && m.userId !== me?.userId && (!m.roles.includes('owner') || (isOwner && owners.length > 1)) && (

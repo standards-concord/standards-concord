@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Page } from '@playwright/test';
 import type { GovernancePolicy, Role } from '@concord/shared';
-import { test, expect, expectNoCrash, settle, signIn, uniq } from './fixtures';
+import { test, expect, expectNoCrash, settle, signIn, signInAsPersona, uniq } from './fixtures';
 
 /**
  * What is waiting for someone, wherever they are in Concord. It used to be shown only on each ontology's own
@@ -116,6 +116,64 @@ test('the Overview asks members to vote on an open release, and stops once they 
   await page.goto(`/o/${g.id}`);
   await settle(page);
   await expect(asks).toHaveCount(0);
+});
+
+test('the home page says when it could not check what is waiting, and tries again', async ({ page }) => {
+  // A failed request used to look the same as nothing waiting.
+  const { member, propose } = await group(page);
+  await propose();
+  await back(page, member);
+  let fail = true;
+  await page.route('**/api/me/waiting', (route) => (fail ? route.fulfill({ status: 200, contentType: 'application/json', body: 'not json' }) : route.fallback()));
+  await page.goto('/');
+  await expect(page.getByText('Concord couldn’t check what is waiting for you.')).toBeVisible();
+  fail = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByTestId('waiting')).toContainText('Review #');
+});
+
+test('someone who can decide on a new owner is told, and the link goes to the proposal', async ({ page }) => {
+  // A vote on a new owner used to be only on the Governance page, so it could close before anyone saw it.
+  const { id, title, author, member, owner } = await group(page);
+  await back(page, owner);
+  const { governance } = await (await page.request.get(`/api/ontologies/${id}`)).json();
+  expect((await page.request.put(`/api/ontologies/${id}/governance`, { data: { policy: { ...governance, ownership: { model: 'group', transfer: 'member-vote' } } } })).ok()).toBeTruthy();
+  await post(page, `/api/ontologies/${id}/ownership-transfer`, { toUserId: author.id });
+  await back(page, member);
+  await page.goto('/');
+  const item = page.getByTestId('waiting').getByRole('listitem').filter({ hasText: title });
+  await expect(item).toContainText('Closes');
+  await item.getByRole('link', { name: `Vote on making ${author.name} an owner` }).click();
+  await expect(page.getByRole('region', { name: 'Proposed new owner' })).toBeVisible();
+  await expectNoCrash(page);
+});
+
+test('switching role in the guide leaves nothing of the last person on the page', async ({ page }) => {
+  // Pages stayed up with the last person's data until they had loaded again: their controls, what was waiting for
+  // them, and even the private feed address they had just made.
+  await signInAsPersona(page, 'Tom Okafor');
+  await page.request.delete('/api/me/feed');
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Create feed address' }).click();
+  await expect(page.getByTestId('new-feed')).toBeVisible();
+  // Nothing the next person's page asks for is answered yet.
+  let answer!: () => void;
+  const held = new Promise<void>((r) => (answer = r));
+  await page.route('**/api/me/waiting*', async (route) => { await held; await route.fallback(); });
+  await page.getByRole('button', { name: /^Walkthrough, step/ }).click();
+  await page.getByRole('button', { name: 'All walkthrough steps' }).click();
+  await page.getByRole('button', { name: /Pick your role/ }).click();
+  // Tom's own role is open to start with, and Aisha has the same one.
+  await page.getByRole('button', { name: /^Aisha Rahman/ }).click();
+  await expect(page.getByTestId('demo-persona')).toContainText('Aisha Rahman');
+  await expect(page.getByTestId('new-feed')).toHaveCount(0);
+  await expect(page.getByTestId('waiting-count')).toHaveCount(0);
+  answer();
+  await expect(page.getByTestId('waiting-feed')).toBeVisible();
+  await expect(page.getByTestId('new-feed')).toHaveCount(0);
+  // The server keeps one feed a person, so this leaves the shared persona as it was.
+  await signInAsPersona(page, 'Tom Okafor');
+  await page.request.delete('/api/me/feed');
 });
 
 test('the home page lists your ontologies before everyone else’s', async ({ page }) => {

@@ -2,11 +2,13 @@ import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { GovernancePolicy, OwnershipTransferView, Role, User } from '@concord/shared';
 import { createApp } from '../src/app.js';
+import { accountForIdentity } from '../src/auth.js';
 import { clock, DAY_MS } from '../src/clock.js';
 import { get, openDb, put } from '../src/db.js';
 import { template } from '../src/services/governance.js';
 import { createProject, getProject, members, removeMember, rolesFor, setRoles, updateProject } from '../src/services/ontologies.js';
 import { advanceOwnershipTransfer, changeMemberRoles, leaveOrRemove, ownershipTick, transferOwnership, transferVoteRule, transferVoteResult } from '../src/services/ownership.js';
+import { defaultStartupTasks } from '../src/startup.js';
 import { createUser, listActivity } from '../src/services/users.js';
 
 const app = createApp();
@@ -284,6 +286,50 @@ describe('transfers oversight approves', () => {
     // A single owner: the one before gives way.
     expect(await ownersOf(id)).toEqual([a.user.id]);
     await inStep(id);
+  });
+});
+
+// Anyone trying the demo can act as a simulated member. One given a role while the group was a demo account's used to
+// keep it after a real person took over, so a stranger could review, vote and merge there.
+describe('simulated members leave when a real person comes to own the group', () => {
+  const simulated = async (id: string) => (await members(id)).filter((m) => m.userId.startsWith('sim-'));
+  const withPersonas = async () => {
+    const g = await group(policy({ model: 'group', transfer: 'owner-decides' }), ['editor']);
+    for (const [who, roles] of [['Editor', ['editor', 'reviewer']], ['Owner', ['owner']]] as [string, Role[]][]) {
+      const u = { id: `sim-${who}-${g.id}`, name: `Persona ${who}`, simulated: true, providers: [], createdAt: clock.iso() } as unknown as User;
+      await put('users', u);
+      await setRoles(g.id, u.id, roles);
+    }
+    expect(await simulated(g.id)).toHaveLength(2);
+    return g;
+  };
+
+  it('by being handed it, once, with a note in the history', async () => {
+    const g = await withPersonas();
+    // Passed between demo accounts, they stay: it is still a demo group.
+    await g.owner.agent.post(`${g.url}/ownership-transfer`).send({ toUserId: g.rest[0].user.id }).expect(200);
+    expect(await simulated(g.id)).toHaveLength(2);
+    const real = await createUser({ name: 'Real Person', provider: 'github', subject: `real-${g.id}` });
+    await setRoles(g.id, real.id, ['member']);
+    await g.owner.agent.post(`${g.url}/ownership-transfer`).send({ toUserId: real.id }).expect(200);
+    expect(await simulated(g.id)).toEqual([]);
+    await inStep(g.id);
+    expect((await listActivity(g.id)).filter((a) => a.message.startsWith('simulated members left')).map((a) => a.message)).toEqual([expect.stringContaining('Persona Editor')]);
+  });
+
+  it('by signing in for real with the demo account that owns it', async () => {
+    const g = await withPersonas();
+    const user = await accountForIdentity({ provider: 'github', subject: `linked-${g.id}`, name: 'Now Real' }, g.owner.user);
+    expect(user.id).toBe(g.owner.user.id);
+    expect(await simulated(g.id)).toEqual([]);
+  });
+
+  it('in groups handed over before this, when the server starts', async () => {
+    const g = await withPersonas();
+    await put('users', { ...(await get<User>('users', g.owner.user.id))!, providers: [{ provider: 'github', subject: `before-${g.id}` }] });
+    await (await defaultStartupTasks()).find((t) => t.name === 'simulated-members')!.run();
+    expect(await simulated(g.id)).toEqual([]);
+    expect((await members(g.id)).map((m) => m.userId).sort()).toEqual([g.owner.user.id, g.rest[0].user.id].sort());
   });
 });
 

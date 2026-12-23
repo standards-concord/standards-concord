@@ -193,12 +193,11 @@ const SEEDED: Collection[] = ['memberships', 'invites', 'useCases', 'interviews'
 const CHILDREN: Partial<Record<Collection, Collection[]>> = { changeRequests: ['reviews', 'votes', 'appChecks'], releases: ['votes'] };
 
 /**
- * Clears what a seed cut short left behind. Only in demo mode, and only if the unfinished demo is the only ontology:
- * otherwise nothing is cleared and the start-up task fails, so it is tried again and an administrator can reset the demo.
+ * Clears what a seed (or a reset) cut short left behind: only in demo mode, and only the demo. Other groups' ontologies
+ * may be there by then, and are left as they are. An ontology of someone else's at the demo's address is never cleared.
  */
 async function clearUnfinishedSeed(partial: OntologyProject) {
-  const others = (await list<OntologyProject>('ontologies')).filter((o) => o.id !== partial.id);
-  if (!config.demoMode || !partial.demo || others.length) throw new Error('The demo seed was cut short part way, and other data has been added since, so it was not cleared. Reset the demo to seed it again.');
+  if (!config.demoMode || !partial.demo) throw new Error('The demo seed was cut short part way, but what is at its address is not the demo, so it was not cleared.');
   console.warn('[seed] the demo seed was cut short part way; clearing it and seeding again');
   await clearDemo(partial);
 }
@@ -316,7 +315,8 @@ async function seedHistory() {
   await submit(patch, mei);
   await addReview(await getCR(patch.id), tom, 'approve', 'Clearer, thanks. Annotation-only, so a patch.');
   clock.advance(2 * DAY_MS);
-  await crTick();
+  // Only the demo's: on this clock, three weeks back, another group's approved change would look unapproved.
+  await crTick(project.id);
   const patchNow = await getCR(patch.id);
   if (patchNow.status === 'approved') await merge(patchNow, priya);
   clock.advance(8 * DAY_MS);

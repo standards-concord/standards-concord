@@ -1444,9 +1444,10 @@ async function reviseNow(cr: ChangeRequest, actor: User, instruction: string) {
 }
 
 /** Periodic sweep: time-based transitions (review periods ending, votes closing). */
-export async function tick(): Promise<number> {
+/** Moves on every open request whose time has come: everywhere, or (seeding the demo, on a clock of its own) in one ontology. */
+export async function tick(ontologyId?: string): Promise<number> {
   let changed = 0;
-  for (const cr of (await list<ChangeRequest>('changeRequests')).filter((c) => ['review', 'voting', 'approved'].includes(c.status))) {
+  for (const cr of (await list<ChangeRequest>('changeRequests', ontologyId)).filter((c) => ['review', 'voting', 'approved'].includes(c.status))) {
     const before = cr.status;
     const after = await advance(cr);
     if (after.status !== before) changed++;

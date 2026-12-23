@@ -426,7 +426,9 @@ async function voteNow(stale: Release, actor: User, choice: Vote['choice'], comm
     // A ballot that has passed (its result settled, or everyone voted) is closed too, though the release waits in
     // 'voting' to be published: nobody can change a vote that decided it.
     if (g.outcome === 'approved') throw new HttpError(409, 'The ballot on this release has closed: it passed');
-    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at } satisfies Vote, now.id);
+    // Numbered, as a change request's are: the ontology's clock can have been put back since an earlier vote.
+    const seq = Math.max(0, ...(await list<Vote>('votes', now.id)).map((v) => v.seq ?? 0)) + 1;
+    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at, seq } satisfies Vote, now.id);
     return { release: now, objected: !g.vote && !!(await releaseGovernance(now)).vote };
   });
   const { release: r, objected } = decided;

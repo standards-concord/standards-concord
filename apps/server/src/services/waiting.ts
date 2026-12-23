@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type ApprovalRule, canCastVote, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, type Release, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
+import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, type Release, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
 import { addDays, clock, DAY_MS, onOntologyClock, ontologyOffset } from '../clock.js';
 import { get, list, listWhere, put, transaction } from '../db.js';
 import { listCRs, roundState, sayIsCurrent } from './changeRequests.js';
 import { effectiveRule, voteOnlyIfOpposed } from './governance.js';
 import { rolesFor } from './ontologies.js';
+import { transferForViewer } from './ownership.js';
 import { listReleases, releaseGovernance, versionIfKnown } from './releases.js';
 import { crWithheld, WITHHELD_TITLE } from './useCases.js';
 import { getUser } from './users.js';
@@ -240,6 +241,19 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     // No vote counts once the merged changes differ from the ones voted on.
     if (upToDate) await releaseAsk(r, link);
   }
+
+  const transfer = roles.length ? await transferForViewer(project.id, user) : null;
+  if (transfer && ((transfer.canVote && !transfer.myVote) || transfer.canDecide))
+    add({
+      id: `${transfer.id}:ownership`,
+      kind: 'ownership',
+      action: transfer.canVote ? 'Vote on' : 'Decide',
+      subject: `making ${transfer.to.name} an owner`,
+      why: transfer.canVote ? `${transfer.from.name} proposed it, and members decide` : `${transfer.from.name} proposed it, and it needs oversight’s approval`,
+      link: `/o/${project.id}/governance`,
+      since: transfer.at,
+      deadline: transfer.closesAt,
+    });
   return out;
 
   async function releaseAsk(r: Release, link: string) {
@@ -249,7 +263,8 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
       return;
     }
     if (g.outcome !== 'voting' && g.outcome !== 'review') return;
-    if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles)) return;
+    // Oversight with the final say is asked too: a major release can't pass without its yes.
+    if (!canVoteOnRelease(project.governance, r.level, g.rule, roles)) return;
     if ((await list<Vote>('votes', r.id)).some((v) => v.userId === user.id && !v.withdrawnAt)) return;
     const silence = !g.vote && voteOnlyIfOpposed(g.rule, r.level);
     const deadline = g.vote?.closesAt ?? g.reviewPeriodEndsAt;

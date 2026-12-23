@@ -87,7 +87,36 @@ async function syncOwners(ontologyId: string) {
   const p = await get<OntologyProject>('ontologies', ontologyId);
   if (!p) return;
   const ownerIds = await ownersOf(ontologyId, p.ownerIds);
-  if (!isDeepStrictEqual(ownerIds, p.ownerIds)) await put('ontologies', { ...p, ownerIds });
+  if (isDeepStrictEqual(ownerIds, p.ownerIds)) return;
+  await put('ontologies', { ...p, ownerIds });
+  await retireSimulatedMembers(ontologyId);
+}
+
+/**
+ * Takes simulated members out of a group once a real person owns it. It could have been a demo account's until now,
+ * and whoever picks one of those personas next would go on reviewing, voting and merging in it. What they said stays
+ * on the record, but no longer counts. Returns how many left.
+ */
+export async function retireSimulatedMembers(ontologyId: string): Promise<number> { return transaction(async () => {
+  const p = await get<OntologyProject>('ontologies', ontologyId);
+  if (!p || !(await hasRealOwner(p))) return 0;
+  const gone: string[] = [];
+  for (const m of await members(ontologyId)) {
+    const user = await getUser(m.userId);
+    if (!user?.simulated) continue;
+    await remove('memberships', `${ontologyId}:${m.userId}`);
+    gone.push(user.name);
+  }
+  if (!gone.length) return 0;
+  await syncOwners(ontologyId);
+  await logActivity({ ontologyId, type: 'member.left', message: `simulated members left, as a signed-in person now owns the group: ${gone.join(', ')}`, link: `/o/${ontologyId}/governance#roles` });
+  return gone.length;
+}); }
+/** The same for every group this person owns (their demo account has just become a real one), or for every group. */
+export async function retireSimulatedMembersFor(user?: User): Promise<number> {
+  let gone = 0;
+  for (const p of await list<OntologyProject>('ontologies')) if (!user || p.ownerIds.includes(user.id)) gone += await retireSimulatedMembers(p.id);
+  return gone;
 }
 
 export async function requireRole(ontologyId: string, user: User | undefined, roles: Role[], action: string) {

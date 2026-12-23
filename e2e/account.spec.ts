@@ -310,6 +310,7 @@ test.describe('account and hub', () => {
 
   test('the demo’s simulated clock fast-forwards within limits', async ({ page }) => {
     await signInAsPersona(page, 'Mei Chen');
+    const demo = await demoOntology(page.request);
     const before = Date.now() + ((await (await page.request.get(`/api/ontologies/${demo.id}`)).json()).clockOffsetMs ?? 0);
     const r = await page.request.post('/api/simulation/clock', { data: { advanceDays: 1 } });
     expect(r.ok()).toBeTruthy();

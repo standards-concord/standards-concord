@@ -42,7 +42,7 @@ Under **Governance**, open **Members and roles**, then **Invite people**. Choose
 
 People don't need an invitation to contribute. Anyone signed in who describes a use case or proposes a change becomes a contributor. Contributors' approvals and votes don't count.
 
-If the owner signs in with an account of their own, simulated members can't be given roles in the group, because anyone trying the demo can act as them.
+If the owner signs in with an account of their own, simulated members can't be given roles in the group, because anyone trying the demo can act as them. Any who had roles before that leave the group when the owner signs in, or when ownership passes to someone who has.
 
 ## 3. Agree the first terms
 
@@ -95,9 +95,13 @@ A new ontology can be started from `ontology.ttl`. The rest of the record can be
 
 ## Hand over
 
-The safest way is to have two owners before you need them. An owner can give another member the owner role under **Members and roles**, **Edit roles**.
+The safest way is to have two owners before you need them. How you add one depends on **Ownership** in the policy:
 
-To step back completely, use **Transfer ownership** in the same place. When the policy says the owner decides, it happens at once. Under a policy that asks for a vote or for oversight's approval, the proposal opens at the top of **Governance** for the group to decide, with a deadline. The person must already be a member. Concord won't let the only owner leave or step down first.
+- One owner (Solo maintainer, Steward-led, Independent oversight): change **Ownership model** to a group first, under **Edit policy**.
+- A group of owners, where an owner decides: give the member the owner role under **Members and roles**, **Edit roles**.
+- A group of owners, where members vote or oversight approves: use **Transfer ownership** in the same place to propose them. In a group, the present owners stay.
+
+To step back completely, use **Transfer ownership**, then leave the group. When the policy says the owner decides, it happens at once. Under a policy that asks for a vote or for oversight's approval, the proposal opens at the top of **Governance** for the group to decide, with a deadline, and those who can decide see it under **Waiting for you**. The person must already be a member. Concord won't let the only owner leave or step down first.
 
 If the only owner has gone, ask the site's administrator, who can transfer ownership.
 

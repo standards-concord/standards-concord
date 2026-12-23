@@ -70,6 +70,15 @@ test('starting an ontology with a demo account warns that the group depends on t
   await expect(dialog.getByRole('button', { name: 'Create ontology' })).toBeVisible();
 });
 
+test('starting an ontology as a simulated member warns that anyone can act as them', async ({ page }) => {
+  // Nothing was said, though whoever picks the same person next runs the group.
+  await signInAsPersona(page, 'Tom Okafor');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New ontology' }).first().click();
+  const note = page.getByRole('dialog', { name: 'New ontology' }).getByRole('note', { name: 'Demo account' });
+  await expect(note).toContainText('You’re acting as Tom Okafor, a simulated member. Anyone trying the demo can act as them');
+});
+
 test('signing out of a demo account that owns an ontology asks first', async ({ page }) => {
   // One click used to end the only account that could run the group, with nothing said.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -85,6 +94,8 @@ test('signing out of a demo account that owns an ontology asks first', async ({ 
   await expect(dialog).toContainText(`It owns ${o.title}.`);
   await expect(dialog.getByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute('href', '/auth/github?returnTo=%2Fsettings');
   await accessible(page, '[role=dialog]');
+  // With no field to start in, focus used to stay on the page behind.
+  await expect(dialog).toBeFocused();
   await dialog.getByRole('button', { name: 'Stay signed in' }).click();
   await expect(dialog).toHaveCount(0);
   expect(((await (await page.request.get('/api/session')).json()) as SessionInfo).user?.name).toBe(name);

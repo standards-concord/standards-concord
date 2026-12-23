@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { ApprovalRule, ChangeRequest, GovernancePolicy, Role, UseCase, WaitingItem } from '@concord/shared';
+import type { ApprovalRule, ChangeRequest, GovernancePolicy, Release, Role, UseCase, WaitingItem } from '@concord/shared';
 import { createApp } from '../src/app.js';
 import { clock, DAY_MS } from '../src/clock.js';
 import * as db from '../src/db.js';
+import { setRoles } from '../src/services/ontologies.js';
 import { seedDemo } from '../src/services/simulation.js';
 import { askOf, remindAt } from '../src/services/waiting.js';
 import { entriesFor } from '../src/services/waitingFeed.js';
@@ -224,6 +225,47 @@ describe('GET /api/me/waiting', () => {
     // Once it has passed, a steward publishes it.
     await t.reviewer.agent.post(`/api/releases/${r.id}/votes`).send({ choice: 'yes' }).expect(200);
     expect(said(await waiting(t.owner, t.id))).toEqual([`Publish release v${r.version}`]);
+  });
+
+  // Oversight used to be left out, so a major release waited for a yes that nobody had asked for.
+  it('asks oversight with the final say to vote on a major release, and not on a minor one', async () => {
+    for (const level of ['major', 'minor'] as const) {
+      const t = await setUp({}, { vote: { voterRoles: ['member'], quorum: 0.5, threshold: 0.5, durationDays: 5 } });
+      await t.govern({ ...t.policy, odiPrivilege: 'final-say', releases: { ...t.policy.releases, major: t.policy.releases.minor } });
+      const oversight = await person();
+      await setRoles(t.id, oversight.id, ['odi']);
+      const c = await t.propose();
+      await review(t.reviewer, c, 'approve');
+      await t.owner.agent.post(`/api/change-requests/${c.id}/merge`).expect(200);
+      const r = (await t.owner.agent.post(`/api/ontologies/${t.id}/releases`).send({}).expect(201)).body as Release;
+      await db.put('releases', { ...(await db.mustGet<Release>('releases', r.id)), level }, t.id);
+      expect(said(await waiting(oversight, t.id))).toEqual(level === 'major' ? [`Vote on release v${r.version}`] : []);
+      expect((await oversight.agent.post(`/api/releases/${r.id}/votes`).send({ choice: 'yes' })).status).toBe(level === 'major' ? 200 : 403);
+      expect(await waiting(oversight, t.id)).toEqual([]);
+    }
+  });
+
+  it('asks members to vote on a proposed owner until they do, or oversight to decide', async () => {
+    const t = await setUp();
+    await t.govern({ ...t.policy, ownership: { model: 'group', transfer: 'member-vote' } });
+    await t.owner.agent.post(`/api/ontologies/${t.id}/ownership-transfer`).send({ toUserId: t.reviewer.id }).expect(200);
+    const [ask] = await waiting(t.voter, t.id);
+    expect(ask).toMatchObject({ kind: 'ownership', action: 'Vote on', subject: `making ${t.reviewer.name} an owner`, link: `/o/${t.id}/governance` });
+    expect(ask.deadline).toBeTruthy();
+    // A contributor has no vote, so isn't asked.
+    expect(await waiting(t.author, t.id)).toEqual([]);
+    const { body } = await t.voter.agent.get(`/api/ontologies/${t.id}/ownership-transfer`);
+    await t.voter.agent.post(`/api/ontologies/${t.id}/ownership-transfer/${body.id}/votes`).send({ choice: 'yes' }).expect(200);
+    expect(await waiting(t.voter, t.id)).toEqual([]);
+    await t.owner.agent.delete(`/api/ontologies/${t.id}/ownership-transfer/${body.id}`);
+
+    const o = await setUp();
+    await o.govern({ ...o.policy, ownership: { model: 'group', transfer: 'odi-approval' } });
+    const oversight = await person();
+    await setRoles(o.id, oversight.id, ['odi']);
+    await o.owner.agent.post(`/api/ontologies/${o.id}/ownership-transfer`).send({ toUserId: o.reviewer.id }).expect(200);
+    expect(said(await waiting(oversight, o.id))).toEqual([`Decide making ${o.reviewer.name} an owner`]);
+    expect(await waiting(o.voter, o.id)).toEqual([]);
   });
 
   it('tells an author what others said about their change until they open it, even after they leave the group', async () => {

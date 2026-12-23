@@ -1,12 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
-import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import type { WaitingItem } from '@concord/shared';
 import { api, onWrite } from '../api';
 import { useAsync, type AsyncState } from './hooks';
 import { useSession } from './session';
 
-const Ctx = createContext<AsyncState<WaitingItem[]> | null>(null);
+const Ctx = createContext<Waiting | null>(null);
+interface Waiting extends Pick<AsyncState<unknown>, 'error' | 'reload'> {
+  /** Undefined until this person's have loaded: never the last person's. */
+  data?: WaitingItem[];
+}
 /** Moving between pages asks again only when the last answer is older than this. */
 const STALE_MS = 30_000;
 
@@ -18,7 +22,7 @@ export function WaitingProvider({ children }: { children: ReactNode }) {
   const state = useAsync(
     async () => {
       asked.current = Date.now();
-      return userId ? api.waiting() : [];
+      return { userId, items: userId ? await api.waiting() : [] };
     },
     [userId],
     { keep: 'waiting|' },
@@ -43,7 +47,9 @@ export function WaitingProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (userId && asked.current && Date.now() - asked.current > STALE_MS) void reload();
   }, [pathname, userId, reload]);
-  return <Ctx.Provider value={state}>{children}</Ctx.Provider>;
+  const { data: loaded, error } = state;
+  const value = useMemo(() => ({ data: loaded?.userId === userId ? loaded?.items : undefined, error, reload }), [loaded, userId, error, reload]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 export function useWaiting() {

@@ -81,7 +81,7 @@ function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => vo
       }
     >
       <div className="space-y-4">
-        <DemoAccountNotice returnTo="/">If you create an ontology with it, nobody can run the group once you sign out or clear this browser’s data.</DemoAccountNotice>
+        <DemoAccountNotice returnTo="/" shared="Anyone trying the demo can act as them, so anyone could run the group of an ontology you create now. Sign in as yourself first to run it yourself.">If you create an ontology with it, nobody can run the group once you sign out or clear this browser’s data.</DemoAccountNotice>
         <OntologyDetailsFields creating value={form} onChange={(field, value) => setForm((f) => ({ ...f, [field]: value, ...(field === 'title' && { prefix: f.prefix && f.prefix !== autoPrefix(f.title) ? f.prefix : autoPrefix(value) }) }))} afterTitle={<Field label={<>Prefix <span className="text-muted">(required)</span></>} hint="Short namespace prefix used in CURIEs, e.g. vol:Shift">
           <Input required aria-required="true" value={form.prefix} onChange={set('prefix')} placeholder="vol" pattern="[a-z][a-z0-9-]*" />
         </Field>} />

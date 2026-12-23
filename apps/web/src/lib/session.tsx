@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { SessionInfo } from '@concord/shared';
 import { api, ApiError, whileSigningOut } from '../api';
 import { clearDiagramProposalStorage } from './diagramProposalStorage';
@@ -13,7 +13,7 @@ interface SessionCtx {
   now: () => number;
   /** The clock of the ontology whose pages are open (OntologyLayout sets it). */
   ontologyClock?: OntologyClockHere;
-  setOntologyClock: (c: OntologyClockHere | undefined) => void;
+  setOntologyClock: Dispatch<SetStateAction<OntologyClockHere | undefined>>;
   isDemo: boolean;
 }
 

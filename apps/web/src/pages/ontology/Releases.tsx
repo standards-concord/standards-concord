@@ -79,7 +79,7 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
           <div className="flex items-center gap-3 rounded-lg bg-surface-2 p-3 text-sm">
             <span className="font-mono text-muted">v{(asImported && ontology.importedVersion) || ontology.currentVersion}</span> → <span className="font-mono font-semibold">v{next}</span>
             <LevelBadge level={level} />
-            <span className="text-xs text-muted">{raised ? 'raised by the reasoner, see below' : asImported ? 'the ontology as it was in the file' : 'level = the highest of the included changes'}</span>
+            <span className="text-xs text-muted">{raised ? 'raised by the reasoner, see below' : asImported ? 'the ontology as it was in the file' : level !== changesLevel ? 'a first release is at least minor' : 'level = the highest of the included changes'}</span>
           </div>
           {plan.error ? (
             level !== 'major' && <p className="text-xs text-muted" role="note">The reasoner could not be asked what these changes entail just now. Drafting compares them, and may make the release major.</p>

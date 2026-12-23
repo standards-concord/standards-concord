@@ -9,7 +9,7 @@ import { test, expect, demoOntology, settle, signIn, signInAsPersona, uniq } fro
 const chip = /^Simulated clock/;
 
 test('fast-forwarding the demo moves the demo only, and a group’s own clock moves only that group', async ({ page, browser }) => {
-  const demo = await demoOntology(page);
+  const demo = await demoOntology(page.request);
   await signIn(page, { name: `Clock owner ${uniq()}`, role: 'steward' });
   const made = await page.request.post('/api/ontologies', { data: { title: `Own clock ${uniq()}`, description: 'A group with its own clock.', prefix: `oc${uniq()}` } });
   const mine = (await made.json()) as OntologyProject;
@@ -33,7 +33,7 @@ test('fast-forwarding the demo moves the demo only, and a group’s own clock mo
   // This group's review period is untouched, and its clock still shows today.
   await page.goto(change);
   await settle(page);
-  await expect(page.getByText(/left · ends /)).toBeVisible();
+  await expect(page.getByText(/Review period: open for comment until/)).toBeVisible();
   const clock = page.getByRole('button', { name: chip });
   await expect(clock).toBeVisible();
   await expect(clock).not.toContainText('+');
@@ -45,7 +45,7 @@ test('fast-forwarding the demo moves the demo only, and a group’s own clock mo
   await page.reload();
   await settle(page);
   await expect(clock).toContainText('(+7d)');
-  await expect(page.getByText(/left · ends /)).toHaveCount(0);
+  await expect(page.getByText(/Review period: open for comment until/)).toHaveCount(0);
 
   // Someone who doesn't run the group sees that it was moved, and can't move it.
   await other.goto(change);
@@ -54,6 +54,18 @@ test('fast-forwarding the demo moves the demo only, and a group’s own clock mo
   await expect(other.getByText(/Its owner or a steward has fast-forwarded it/)).toBeVisible();
   await expect(other.getByRole('button', { name: '7 days', exact: true })).toHaveCount(0);
   expect((await other.request.post('/api/simulation/clock', { data: { advanceDays: 1, ontologyId: mine.id } })).status()).toBe(403);
+
+  // The guide moves the demo's clock from any page, and shows the time it now says there.
+  await other.goto('/alpha');
+  await settle(other);
+  const simulated = other.getByText(/^Simulated time: .*, in the demo$/);
+  if (!(await simulated.isVisible())) await other.getByTitle('Simulate the others').click();
+  const shown = await simulated.innerText();
+  await other.getByRole('button', { name: '+1 day', exact: true }).click();
+  await expect(simulated).not.toHaveText(shown);
+  const { clockOffsetMs } = await (await other.request.get(`/api/ontologies/${demo.id}`)).json();
+  const day = new Date(Date.now() + clockOffsetMs).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  await expect(simulated).toContainText(day);
 
   // Pages about no single ontology have no clock to show.
   await other.goto('/');

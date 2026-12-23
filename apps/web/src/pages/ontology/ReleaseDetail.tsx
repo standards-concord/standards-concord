@@ -42,7 +42,8 @@ export function ReleaseDetailPage() {
   const canVote = canVoteOnRelease(ontology.governance, r.level, g.rule, myRoles);
   // Oversight approves a major release by voting yes on it; without a voting role too, that yes isn't in the count.
   const oversees = canVote && ontology.governance.odiPrivilege === 'final-say' && r.level === 'major' && myRoles.includes('odi');
-  const myVote = r.votes.find((v) => v.userId === session?.user?.id);
+  // Their latest: an earlier vote they changed is still on the record.
+  const myVote = r.votes.filter((v) => v.userId === session?.user?.id).sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || b.at.localeCompare(a.at))[0];
   const vote = (c: VoteChoice) => act.run(() => api.voteRelease(r.id, c));
   const canPublish = canPublishRelease(myRoles, session?.user?.isPlatformAdmin);
   const canWrite = hasRole('editor', 'steward', 'owner');

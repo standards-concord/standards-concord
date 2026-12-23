@@ -289,7 +289,7 @@ test.describe('Connect page', () => {
     await page.goto('/connect#tokens');
     const tokens = page.locator('#tokens');
     await expect(tokens).toBeFocused();
-    await expect(tokens).toContainText('acts as you, with everything your account can do, and doesn’t expire');
+    await expect(tokens).toContainText('acts as you: it can read everything you can see here');
     await tokens.getByRole('textbox', { name: 'Token name' }).fill('First');
     await tokens.getByRole('button', { name: 'Create token' }).click();
     await expect(page.getByTestId('new-token')).toContainText('Copy “First” now');

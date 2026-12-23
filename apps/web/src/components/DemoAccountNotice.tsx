@@ -23,8 +23,14 @@ function SignInFirst({ returnTo }: { returnTo: string }) {
  * Says that a demo account lives only in this browser, wherever someone is about to attach something to it that
  * others rely on (joining a group, starting an ontology), and offers to sign in properly first. Nothing for others.
  */
-export function DemoAccountNotice({ returnTo, children, className }: { returnTo: string; /** What would be lost, as a sentence. */ children: ReactNode; className?: string }) {
+export function DemoAccountNotice({ returnTo, children, shared, className }: { returnTo: string; /** What it means for a simulated member, whom anyone can act as; nothing is said to them without it. */ shared?: ReactNode; /** What would be lost, as a sentence. */ children: ReactNode; className?: string }) {
   const { session } = useSession();
+  if (shared && session?.user?.simulated)
+    return (
+      <p role="note" aria-label="Demo account" className={cx('rounded-lg border border-warn/30 bg-warn-soft px-4 py-3 text-sm', className)}>
+        <strong>You’re acting as {session.user.name}, a simulated member.</strong> {shared}
+      </p>
+    );
   if (!isDemoOnly(session)) return null;
   const real = realSignIn(session);
   return (

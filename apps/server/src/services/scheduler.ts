@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type express from 'express';
-import { syncClock } from '../clock.js';
+import { onRealTime, syncClock } from '../clock.js';
 import { config } from '../config.js';
 import { get, put, transaction } from '../db.js';
 import { keepAlive } from '../keepAlive.js';
@@ -190,7 +190,8 @@ export const resetKick = () => (checkAfter = 0);
 
 /** Middleware: after each response, looks for due work ('requests' scheduling only). */
 export const scheduleAfterRequests: express.RequestHandler = (_req, res, next) => {
-  res.once('finish', () => kickScheduled());
+  // Outside the request's ontology clock, which the jobs (other ontologies', and the calendar's) would run on.
+  res.once('finish', () => onRealTime(() => kickScheduled()));
   next();
 };
 

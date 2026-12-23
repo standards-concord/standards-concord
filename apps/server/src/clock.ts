@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { OntologyProject } from '@concord/shared';
+import { config } from './config.js';
 
 /**
  * The governance clock. Review periods and vote windows are measured against this, so alpha testers can
@@ -58,6 +59,8 @@ export const clock = {
 export function onOntologyClock<T>(ontologyId: string, fn: () => T): T {
   return scopes.run({ ...scopes.getStore(), ontologyMs: ontologyOffset(ontologyId) }, fn);
 }
+/** Runs `fn` on real time, whatever clock the caller is on. */
+export const onRealTime = <T>(fn: () => T): T => scopes.exit(fn);
 /** How far ahead of real time an ontology is. */
 export const ontologyOffset = (ontologyId: string): number => offsets.get(ontologyId) ?? 0;
 /** This ontology's present, whatever clock the caller is on. */
@@ -114,7 +117,9 @@ async function splitSharedClock(sharedMs: number): Promise<ClockRow> {
     if (row?.offsets) return row;
     const split: Record<string, number> = {};
     for (const p of await list<OntologyProject>('ontologies')) if (!(await hasRealOwner(p))) split[p.id] = sharedMs;
-    return await put('kv', { id: CLOCK_ROW, offsets: split });
+    const next = { id: CLOCK_ROW, offsets: split };
+    // Read-only (the cutover): used, but left for the server that may write to save.
+    return config.readOnly ? next : await put('kv', next);
   });
 }
 

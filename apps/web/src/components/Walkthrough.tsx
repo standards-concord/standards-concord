@@ -282,7 +282,7 @@ function SimulateStep() {
   const demo = useDemoOntology();
   const ontologies = useOntologies();
   const { session, now, ontologyClock, setOntologyClock } = useSession();
-  const [moved, setMoved] = useState<number>();
+  const [moved, setMoved] = useState<{ id: string; ms: number }>();
   const [events, setEvents] = useState<ActivityItem[]>([]);
   const step = useAction(async () => {
     if (!demo) return;
@@ -291,12 +291,17 @@ function SimulateStep() {
   });
   // Only the demo's clock moves, wherever the guide is open. On the demo's own pages, theirs moves with it.
   const demoOpen = !!demo && ontologyClock?.id === demo.id;
-  const demoMs = (demoOpen ? ontologyClock?.offsetMs : moved) ?? demo?.clockOffsetMs ?? 0;
+  const demoMs = (demoOpen ? ontologyClock?.offsetMs : moved && moved.id === demo?.id ? moved.ms : undefined) ?? demo?.clockOffsetMs ?? 0;
+  const demoNow = () => now() - (ontologyClock?.offsetMs ?? 0) + demoMs;
   const clock = useAction(async (days: number) => {
     if (!demo) return;
     const { clockOffsetMs } = await api.advanceClock(days, demo.id);
-    setMoved(clockOffsetMs);
-    if (demoOpen) setOntologyClock({ ...ontologyClock!, offsetMs: clockOffsetMs });
+    setMoved({ id: demo.id, ms: clockOffsetMs });
+    // Whatever page is open by now: only the demo's own is on this clock.
+    setOntologyClock((c) => (c?.id === demo.id ? { ...c, offsetMs: clockOffsetMs } : c));
+    // Once the list has it, the list is what is kept up to date.
+    await ontologies.reload();
+    setMoved(undefined);
   });
   const [confirmingReset, setConfirmingReset] = useState(false);
   const reset = useAction(async () => {
@@ -321,11 +326,11 @@ function SimulateStep() {
           +7 days
         </Button>
       </div>
-      <p className="text-xs text-muted">Simulated time: {formatDate(new Date(now() - (ontologyClock?.offsetMs ?? 0) + demoMs).toISOString(), true)}, in the demo</p>
+      <p className="text-xs text-muted">Simulated time: {formatDate(new Date(demoNow()).toISOString(), true)}, in the demo</p>
       <InlineError error={step.error || clock.error} />
       {events.length > 0 && (
         <div className="max-h-72 overflow-y-auto rounded-lg border border-line bg-surface p-1">
-          <ActivityList items={events} compact />
+          <ActivityList items={events} compact now={demoNow} />
         </div>
       )}
       <div className="flex flex-wrap gap-2">

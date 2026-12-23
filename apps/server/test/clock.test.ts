@@ -1,15 +1,18 @@
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { ActivityItem, OntologyProject, User } from '@concord/shared';
 import { createApp } from '../src/app.js';
 import { ontologyOf } from '../src/clockScope.js';
 import { advanceOntologyClock, clock, DAY_MS, nowFor, onOntologyClock, ontologyOffset, syncClock } from '../src/clock.js';
+import { config } from '../src/config.js';
 import { get, openDb, put, remove } from '../src/db.js';
 import { addReview, createChangeRequest, getCR } from '../src/services/changeRequests.js';
 import { createProject, setRoles } from '../src/services/ontologies.js';
 import { listReleases } from '../src/services/releases.js';
 import { advanceClock, DEMO_SLUG, seedDemo } from '../src/services/simulation.js';
+import { resetKick, scheduleAfterRequests, scheduledIdle, useJobs } from '../src/services/scheduler.js';
 import { createSession, createUser, listActivity, logActivity } from '../src/services/users.js';
 import { waitingFor } from '../src/services/waiting.js';
 
@@ -181,6 +184,39 @@ describe('the clocks across server instances', () => {
     // Saved, so it happens once: a group that is taken over by a real person later isn't moved again.
     expect(await get('kv', 'governance-clock')).toMatchObject({ offsets: { [demo.id]: 9 * DAY_MS } });
     expect(await get('kv', 'governance-clock')).not.toHaveProperty('offsetMs');
+  });
+
+  it('reads a shared clock on a read-only server without writing', async () => {
+    const [tried, real] = [await group(await person('Demo Only')), await group(await person('Real', 'github'))];
+    await put('kv', { id: 'governance-clock', offsetMs: 9 * DAY_MS });
+    config.readOnly = true;
+    try {
+      await syncClock();
+    } finally {
+      config.readOnly = false;
+    }
+    expect([tried, real].map((p) => ontologyOffset(p.id) / DAY_MS)).toEqual([9, 0]);
+    expect(await get('kv', 'governance-clock')).toEqual({ id: 'governance-clock', offsetMs: 9 * DAY_MS });
+  });
+
+  // Work due is looked for after a request, and ran on the clock of whichever ontology that request was about.
+  it('runs scheduled work on real time, whatever the request before it was about', async () => {
+    const p = await group(await person('Ahead'));
+    await put('kv', { id: 'governance-clock', offsets: { [p.id]: 9 * DAY_MS } });
+    await syncClock();
+    const seen: number[] = [];
+    const restore = useJobs([{ name: 'look', every: 0, run: async () => void seen.push(clock.now().getTime()) }]);
+    try {
+      resetKick();
+      const res = new EventEmitter();
+      onOntologyClock(p.id, () => scheduleAfterRequests({} as never, res as never, () => {}));
+      onOntologyClock(p.id, () => res.emit('finish'));
+      await scheduledIdle();
+    } finally {
+      restore();
+    }
+    expect(seen).toHaveLength(1);
+    expect(near(new Date(seen[0]), Date.now())).toBe(true);
   });
 
   it('seeds on a clock of its own, which nothing else sees', async () => {

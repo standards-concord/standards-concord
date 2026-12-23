@@ -196,18 +196,25 @@ function OfflineBanner() {
 function DemoBanner() {
   const { session, now, isDemo, ontologyClock: at, setOntologyClock } = useSession();
   const w = useWalkthrough();
+  const ontologies = useOntologies();
   const nav = useNavigate();
   useTick(30_000);
   const clock = useAction(async (days: number) => {
-    if (at) setOntologyClock({ ...at, offsetMs: (await api.advanceClock(days, at.id)).clockOffsetMs });
+    if (!at) return;
+    const { clockOffsetMs } = await api.advanceClock(days, at.id);
+    // Another ontology's page may be open by the time it answers.
+    setOntologyClock((c) => (c?.id === at.id ? { ...c, offsetMs: clockOffsetMs } : c));
+    // The guide reads the demo's clock from the list.
+    void ontologies.reload();
   });
-  if (!isDemo || !session?.user) return null;
-  const roles = w.myRoles.length ? w.myRoles.map(roleLabel).join(', ') : 'participant';
   const offsetDays = Math.round((at?.offsetMs ?? 0) / 86400e3);
+  // Someone with a sign-in of their own sees it only where the time isn't today's.
+  if (!session?.user || (!isDemo && offsetDays <= 0)) return null;
+  const roles = w.myRoles.length ? w.myRoles.map(roleLabel).join(', ') : 'participant';
   return (
     <div className="border-b border-accent/20 bg-accent-soft text-sm">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-1.5 sm:px-6">
-        <div className="flex min-w-0 max-w-full items-baseline gap-1 whitespace-nowrap" data-testid="demo-persona">
+        {!isDemo ? <span className="text-muted">Time here has been fast-forwarded.</span> : <div className="flex min-w-0 max-w-full items-baseline gap-1 whitespace-nowrap" data-testid="demo-persona">
           <span className="min-w-0 truncate">Viewing as <strong>{session.user.name}</strong><span className="hidden text-muted sm:inline"> ({roles})</span></span><span className="sm:hidden"> · </span><span className="hidden sm:inline"> — </span>
           <button
             className="shrink-0 font-medium text-accent hover:underline"
@@ -219,7 +226,7 @@ function DemoBanner() {
           >
             switch role
           </button>
-        </div>
+        </div>}
         {/* Each ontology has its own clock, so there is one to show only on an ontology's pages. */}
         {at && (at.canMove || offsetDays > 0) && <Popover
           label={at.canMove ? 'Simulated clock. Show fast-forward controls' : 'Simulated clock'}
