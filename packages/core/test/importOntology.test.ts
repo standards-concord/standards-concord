@@ -52,6 +52,14 @@ j:Entry a owl:Class .`, opts);
     expect((await validate(graph)).lint.filter((l) => l.severity === 'error' && l.code.startsWith('header'))).toEqual([]);
   });
 
+  // Concord releases profiles like this (one started empty, with only rules for reused terms), and used to refuse them as a file.
+  it('takes a profile that defines no terms of its own, when its header gives the namespace', async () => {
+    const profile = `${head}@prefix vann: <http://purl.org/vocab/vann/> . @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+<https://example.org/profile> a owl:Ontology ; vann:preferredNamespaceUri "https://example.org/profile#"^^xsd:anyURI . schema:Place a owl:Class .`;
+    expect((await importOntology(profile, { ...opts, prefix: 'profile' })).graph.namespace).toBe('https://example.org/profile#');
+    await expect(importOntology(profile, { ...opts, prefix: 'profile', namespace: 'https://other.org/x#' })).rejects.toThrow(/None of the file’s terms/);
+  });
+
   it('refuses what it cannot start from, and says why', async () => {
     const refuse = async (text: string, message: RegExp, extra = {}) => expect(importOntology(text, { ...opts, ...extra })).rejects.toThrow(message);
     await refuse('this is not turtle', /couldn't be read/);

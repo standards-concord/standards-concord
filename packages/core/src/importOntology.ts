@@ -76,7 +76,10 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
     namespace = withHeader ?? [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? '';
   }
   if (!isSafeNamespace(namespace)) fail('Concord couldn’t tell which namespace the ontology’s own terms are in. Give the namespace.');
-  if (!own.some((iri) => iri.startsWith(namespace))) fail(`None of the file’s terms are in <${namespace}>. Give the namespace its own terms use.`);
+  // A profile can define nothing of its own, only rules for other vocabularies' terms (one started empty here can be
+  // released that way), so a namespace the file's own header states needs no terms in it.
+  const stated = headers.length ? objects(store, headers[0], NS.vann + 'preferredNamespaceUri')[0]?.value : undefined;
+  if (namespace !== stated && !own.some((iri) => iri.startsWith(namespace))) fail(`None of the file’s terms are in <${namespace}>. Give the namespace its own terms use.`);
 
   const iri = headers[0] ?? namespace.replace(/[#/]$/, '');
   if (!looksLikeIRI(iri)) fail(`The ontology’s own address <${iri.slice(0, 80)}> isn’t a full one.`);

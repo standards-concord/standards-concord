@@ -164,6 +164,7 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Report a problem from the public page (anonymously, or by signing in as a member), held for editors to open as a bug report or dismiss | ✅ | public-page; server side (tokens, limits, claims, versions) in `apps/server/test/report.test.ts` |
 | Changes from agents (`propose_change`, `report_gap`) | ✅ | agents |
 | An agent starts an ontology from a file (`create_ontology`), and can't claim an address already in use | ✅ | agents |
+| An agent releases an ontology its person owns (`release_ontology`), only the version it was told, and can't release one they only edit; votes: `apps/server/test/singlePlayer.test.ts` | ✅ | agents |
 | Changes from use cases and meetings | ✅ | requirements, meeting-transcripts |
 | Draft release → publish → current version, change requests released | ✅ | governance-flow, versioning |
 | Release vote holds Merge by default. The request and release explain why and link owners to Governance. Publication approval still succeeds. Contributors cannot merge, publish or lift the hold. After a failed vote, waiting changes merge before the next automatic draft. | ✅ | versioning |

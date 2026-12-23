@@ -14,6 +14,7 @@ import { latestVersion } from './public/routes.js';
 import { PUBLIC_BASE } from './public/w3id.js';
 import { createChangeRequest, detail, getCR } from './services/changeRequests.js';
 import { createProject, findProject } from './services/ontologies.js';
+import { draftRelease, listReleases, publishRelease, releasePlan } from './services/releases.js';
 import { ontologyStore } from './services/ontologyStore.js';
 import { crForViewer, getUseCaseFor, listUseCases, setExpectedAnswer, withConsentLock } from './services/useCases.js';
 import { authenticateMcp, publicOrigin, refuseUnknownOrigin, resourceMetadataUrlFor } from './oauth.js';
@@ -199,6 +200,36 @@ function buildServer(user: User, agentName: string) {
         } finally {
           place.release();
         }
+      }),
+  );
+
+  server.registerTool(
+    'release_ontology',
+    {
+      title: 'Release an ontology',
+      description:
+        'Publish the changes merged since the last release as a new version, at a permanent address. Call it without a version first: it says what the next release would be and changes nothing. Then ask your user, and call it again with that version. Only an owner or steward may, and if the policy asks for a vote this opens the vote instead of publishing.',
+      inputSchema: {
+        ontology: ontologyArg,
+        version: z.string().optional().describe('The version to release, as the first call gave it. If something else was merged meanwhile and the number changed, nothing is released.'),
+        notes: z.string().max(5000).optional().describe('Release notes. Left out, Concord writes them from the changes.'),
+      },
+      // A published version can't be taken back.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    },
+    ({ ontology, version, notes }) =>
+      withProject(ontology, async (p) => {
+        const plan = await releasePlan(p);
+        if (!plan.changeRequestIds.length && !plan.asImported) return fail(`Nothing has been merged since version ${p.currentVersion}, so there is nothing to release.`);
+        if (!version) return json({ status: 'not released', version: plan.version, level: plan.level, changeRequests: plan.changeRequestIds, current: p.currentVersion });
+        if (version !== plan.version) return fail(`The next release would be ${plan.version}, not ${version}. Nothing was released.`);
+        // One already drafted or voted on for these same changes is published as it stands, with the notes people gave it.
+        const drafted = (await listReleases(p.id)).find((r) => ['draft', 'voting'].includes(r.status) && r.version === version && r.changeRequestIds.join() === plan.changeRequestIds.join());
+        const draft = drafted && (drafted.status === 'voting' || notes === undefined) ? drafted : await draftRelease(p, user, notes);
+        const url = link(`/o/${p.id}/releases`);
+        if (draft !== drafted && draft.status === 'voting') return json({ status: 'voting', version: draft.version, next: 'The working group votes on this release. Concord publishes it when the vote passes.', url });
+        const r = await publishRelease(draft, user, version);
+        return json({ status: r.status, version: r.version, turtle: link(`/def/${p.slug}/${r.version}.ttl`), url });
       }),
   );
 
