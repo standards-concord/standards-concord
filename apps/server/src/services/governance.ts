@@ -50,6 +50,26 @@ const releaseCfc = { voterRoles: wgVoters, threshold: 0.51, quorum: 0, durationD
 const wgReleaseVote = { voterRoles: wgVoters, threshold: 0.51, quorum: 0, durationDays: 14 };
 
 export const GOVERNANCE_TEMPLATES: Record<GovernanceTemplateId, GovernancePolicy> = {
+  'solo-maintainer': {
+    templateId: 'solo-maintainer',
+    name: 'Solo maintainer',
+    description:
+      'For an ontology one person looks after. The owner approves every change, their own included, and publishes releases. Checks still have to pass, and anyone else’s change still waits for the owner. Move to another policy when others join.',
+    changes: {
+      patch: rule({ approverRoles: ['owner'], selfApproval: true }),
+      minor: rule({ approverRoles: ['owner'], selfApproval: true }),
+      major: rule({ approverRoles: ['owner'], selfApproval: true }),
+    },
+    releases: {
+      patch: rule({ approverRoles: ['owner', 'steward'] }),
+      minor: rule({ approverRoles: ['owner', 'steward'] }),
+      major: rule({ approverRoles: ['owner', 'steward'] }),
+    },
+    ownership: { model: 'single', transfer: 'owner-decides' },
+    odiPrivilege: 'none',
+    automation,
+    requireValidation: true,
+  },
   'steward-led': {
     templateId: 'steward-led',
     name: 'Steward-led',
@@ -322,7 +342,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   const latest = latestReviews(input.reviews);
   const approverRoles: Role[] = r.approverRoles.length ? r.approverRoles : ['owner', 'steward', 'editor', 'reviewer'];
   const writers = new Set([input.authorId, ...(input.coAuthorIds ?? [])]);
-  const counts = (rev: Review) => !writers.has(rev.userId) && rolesOf(members, rev.userId).some((role) => approverRoles.includes(role));
+  const counts = (rev: Review) => (r.selfApproval || !writers.has(rev.userId)) && rolesOf(members, rev.userId).some((role) => approverRoles.includes(role));
   const approvedBy = latest.filter((rev) => rev.decision === 'approve' && counts(rev)).map((rev) => rev.userId);
   const approvals = approvedBy.length;
 
@@ -448,7 +468,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     if (!reviewPeriodOver) unmet.push(`Review period: open for comment until ${reviewPeriodEndsAt}.`);
     if (approvals < requiredApprovals)
       unmet.push(
-        `Approvals: ${approvals}/${requiredApprovals} from ${roleList(approverRoles)} (not the author or anyone who rewrote the edits).${requiredApprovals > policyApprovals && input.independentConfirmation ? ` ${input.independentConfirmation}` : ''}`,
+        `Approvals: ${approvals}/${requiredApprovals} from ${roleList(approverRoles)}${r.selfApproval ? '' : ' (not the author or anyone who rewrote the edits)'}.${requiredApprovals > policyApprovals && input.independentConfirmation ? ` ${input.independentConfirmation}` : ''}`,
       );
     if (odiFinalSay && !odiApproved) unmet.push('Oversight must approve major changes.');
     const reviewDone = reviewPeriodOver && approvals >= requiredApprovals && (!odiFinalSay || odiApproved || voteNeeded);

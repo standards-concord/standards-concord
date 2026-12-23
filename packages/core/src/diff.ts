@@ -5,7 +5,7 @@
  */
 import type { Store, Term } from 'n3';
 import type {
-  ClassView, FieldChange, IndividualView, OntologyDiff, OntologyMetadata, PropertyView, Restriction, TermChange, TermView,
+  ClassView, DatatypeView, FieldChange, IndividualView, OntologyDiff, OntologyMetadata, PropertyView, Restriction, TermChange, TermView,
 } from './types.js';
 import { compactIRI } from './ns.js';
 import { canonical } from './rdf.js';
@@ -16,6 +16,16 @@ export function restrictionString(r: Restriction): string {
   const filler = r.filler ? `<${r.filler}>` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
   return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '']
     .filter((x) => x !== '').join(' ');
+}
+
+/** What a datatype allows, one readable statement each ("base <xsd:double>", "maxInclusive 90", "value \"home\""). */
+export function datatypeFacts(t: DatatypeView): string[] {
+  return [
+    ...(t.base ? [`base <${t.base}>`] : []),
+    ...(t.values ?? []).map((v) => `value ${JSON.stringify(v)}`),
+    ...Object.entries(t.facets ?? {}).map(([k, v]) => `${k} ${v}`),
+    ...(t.expressions ?? []).map((e) => `{${e}}`),
+  ];
 }
 
 type FieldName = FieldChange['field'];
@@ -52,6 +62,8 @@ function fieldValues(t: TermView): Partial<Record<FieldName, string[]>> {
     });
   } else if (t.kind === 'concept') {
     Object.assign(base, { notation: one(t.notation), inScheme: t.inScheme, broader: t.broader, topConceptOf: t.topConceptOf });
+  } else if (t.kind === 'datatype') {
+    Object.assign(base, { datatype: datatypeFacts(t) });
   } else if (t.kind !== 'conceptScheme') {
     const p = t as PropertyView;
     Object.assign(base, {
@@ -69,7 +81,7 @@ function fieldValues(t: TermView): Partial<Record<FieldName, string[]>> {
 function allTerms(g: OntologyGraph): Map<string, TermView> {
   const v = g.view();
   const m = new Map<string, TermView>();
-  for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
+  for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;

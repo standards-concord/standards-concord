@@ -5,6 +5,7 @@
  *  - `migrationSparql` produces a SPARQL UPDATE that rewrites instance data from
  *    deprecated/renamed terms to their replacements (gist-style migration queries).
  */
+import { datatypeText } from './termIndex.js';
 import type { ChangeOp, OntologyDiff, Restriction } from './types.js';
 import { compactIRI, expandIRI } from './ns.js';
 import type { OntologyGraph } from './graph.js';
@@ -38,6 +39,16 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
         break;
       case 'addConcept':
         out.push(`# create code ${mint(op.localName)} “${op.label}”${op.notation ? ` (${op.notation})` : ''}`, `create edge ${mint(op.localName)} skos:inScheme ${c(op.scheme)}`, `create edge ${mint(op.localName)} ${op.broader ? 'skos:broader' : 'skos:topConceptOf'} ${c(op.broader ?? op.scheme)}`);
+        break;
+      case 'addDatatype':
+      case 'setDatatype': {
+        const id = op.op === 'addDatatype' ? mint(op.localName) : c(op.iri);
+        out.push(`# ${op.op === 'addDatatype' ? 'create' : 'redefine'} datatype ${id}: ${datatypeText(op, c)}`);
+        if (op.op === 'addDatatype') out.push(`add definition ${q(op.definition)} to ${id}`);
+        break;
+      }
+      case 'reuseTerm':
+        out.push(`# reuse ${op.kind} ${c(op.iri)} ${q(op.label)}`);
         break;
       case 'moveConcept':
         out.push(`# move code ${c(op.iri)} ${op.broader ? `under ${c(op.broader)}` : 'to top level'}`);

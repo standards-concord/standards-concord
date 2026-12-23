@@ -44,6 +44,7 @@ function RulesTable({
   onChange,
   disabled,
   levels = LEVELS,
+  kind,
 }: {
   policy: GovernancePolicy;
   rules: Record<ChangeLevel, ApprovalRule>;
@@ -51,6 +52,7 @@ function RulesTable({
   disabled?: boolean;
   /** Which levels to show as columns; one level at a time while editing, all three to compare. */
   levels?: ChangeLevel[];
+  kind: 'change' | 'release';
 }) {
   const set = (level: ChangeLevel, patch: Partial<ApprovalRule>) => onChange({ ...rules, [level]: { ...rules[level], ...patch } });
   const setVote = (level: ChangeLevel, patch: Partial<NonNullable<ApprovalRule['vote']>>) => {
@@ -86,6 +88,7 @@ function RulesTable({
         <tbody>
           {row('Approver roles', 'Whose approvals count', (l, r) => <RolePicker policy={policy} value={r.approverRoles} onChange={(v) => set(l, { approverRoles: v })} disabled={disabled} />)}
           {row('Minimum approvals', '0 = none needed', (l, r) => <NumberInput value={r.minApprovals} onChange={(n) => set(l, { minApprovals: n })} disabled={disabled} />)}
+          {kind === 'change' && row('Own changes', 'An approver can approve what they wrote', (l, r) => <Toggle checked={!!r.selfApproval} onChange={(v) => set(l, { selfApproval: v || undefined })} disabled={disabled} ariaLabel={`Own changes (${l})`} />)}
           {row('Review period', 'Open for comment before approval', (l, r) => <NumberInput value={r.reviewPeriodDays} onChange={(n) => set(l, { reviewPeriodDays: n })} suffix="days" disabled={disabled} />)}
           {row('Lazy consensus', 'Approved automatically if no objections by the end of the review period', (l, r) => <Toggle checked={r.lazyConsensus} onChange={(v) => set(l, { lazyConsensus: v })} disabled={disabled} ariaLabel={`Lazy consensus (${l})`} />)}
           {row('Vote', 'Also require a vote', (l, r) => (
@@ -334,7 +337,7 @@ function RulesSection({
       <div className="space-y-4 p-5">
         <RuleList rules={rules} policy={policy} label={label} kind={kind} />
         <Disclosure tone="muted" title="Compare all levels" summary="every setting, side by side">
-          <RulesTable policy={policy} rules={rules} onChange={onChange} disabled />
+          <RulesTable policy={policy} rules={rules} onChange={onChange} disabled kind={kind} />
         </Disclosure>
       </div>
     );
@@ -350,7 +353,7 @@ function RulesSection({
           Compare all
         </Chip>
       </div>
-      <RulesTable policy={policy} rules={rules} onChange={onChange} levels={level === 'all' ? LEVELS : [level]} />
+      <RulesTable policy={policy} rules={rules} onChange={onChange} levels={level === 'all' ? LEVELS : [level]} kind={kind} />
       {level !== 'all' && <p className="mt-3 text-xs text-muted">In short: {ruleSummary(rules[level], level, policy, kind)}</p>}
     </div>
   );

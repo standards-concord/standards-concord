@@ -5,16 +5,33 @@
  * asking the server on every click. The server's routes use the same code.
  */
 import { compactIRI, localName } from './ns.js';
-import type { OntologyView, TermView } from './types.js';
+import type { DatatypeDefinition, OntologyView, TermView } from './types.js';
 
 /** Every term in the view, in the order OntologyGraph.term() prefers a kind for a punned IRI. */
 export function allTerms(v: OntologyView): TermView[] {
-  return [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...v.individuals, ...(v.conceptSchemes ?? []), ...(v.concepts ?? [])];
+  return [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...(v.conceptSchemes ?? []), ...(v.concepts ?? [])];
 }
 
 /** The term with this IRI, as OntologyGraph.term() would give it (a class before a property before an individual). */
 export function findTerm(v: OntologyView, iri: string): TermView | undefined {
   return allTerms(v).find((t) => t.iri === iri);
+}
+
+const FACET_TEXT: Record<string, string> = { minInclusive: 'at least', minExclusive: 'more than', maxInclusive: 'at most', maxExclusive: 'less than' };
+
+/** What a datatype allows, in words: 'xsd:string, one of "low", "high"' or 'xsd:decimal, at least -90, at most 90'. */
+export function datatypeText(d: Partial<DatatypeDefinition>, compact: (iri: string) => string): string {
+  const base = compact(d.base ?? '');
+  if (d.values) return `${base}, one of ${d.values.map((v) => JSON.stringify(v)).join(', ')}`;
+  const { minLength, maxLength, pattern, ...bounds } = d.facets ?? {};
+  const parts = Object.keys(FACET_TEXT).flatMap((k) => { const v = bounds[k as keyof typeof bounds]; return v === undefined ? [] : [`${FACET_TEXT[k]} ${v}`]; });
+  if (minLength !== undefined && minLength === maxLength) parts.push(`${minLength} characters long`);
+  else {
+    if (minLength !== undefined) parts.push(`at least ${minLength} ${minLength === 1 ? 'character' : 'characters'}`);
+    if (maxLength !== undefined) parts.push(`at most ${maxLength} ${maxLength === 1 ? 'character' : 'characters'}`);
+  }
+  if (pattern !== undefined) parts.push(`matching ${pattern}`);
+  return [base, ...parts].join(', ');
 }
 
 export interface UsedBy {

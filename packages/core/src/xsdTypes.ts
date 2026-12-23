@@ -31,3 +31,19 @@ export function primitiveOf(dt: string): string {
   while (x.startsWith(XSD) && XSD_BASE[x.slice(XSD.length)]) x = XSD + XSD_BASE[x.slice(XSD.length)];
   return x;
 }
+
+/** Bounds of the built-in integer types (each also has its base's). */
+export const INTEGER_BOUNDS: Record<string, [string | undefined, string | undefined]> = {
+  nonPositiveInteger: [undefined, '0'],
+  negativeInteger: [undefined, '-1'],
+  long: ['-9223372036854775808', '9223372036854775807'],
+  int: ['-2147483648', '2147483647'],
+  short: ['-32768', '32767'],
+  byte: ['-128', '127'],
+  nonNegativeInteger: ['0', undefined],
+  unsignedLong: ['0', '18446744073709551615'],
+  unsignedInt: ['0', '4294967295'],
+  unsignedShort: ['0', '65535'],
+  unsignedByte: ['0', '255'],
+  positiveInteger: ['1', undefined],
+};

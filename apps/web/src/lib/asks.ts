@@ -68,7 +68,10 @@ export function askOf(cr: ChangeRequest, policy: GovernancePolicy, { roles, me, 
     if (needsOdiApproval(policy, cr) && !odiApproved && has(['odi'])) return 'Approve';
     return rule.vote && canCastVote(roles, rule.vote.voterRoles) ? 'Vote on' : undefined;
   }
-  if (cr.status === 'review') return cr.authorId !== me && roles.length > 0 ? 'Review' : undefined;
+  if (cr.status === 'review') {
+    if (cr.authorId === me) return rule.selfApproval && has(rule.approverRoles) ? 'Approve' : undefined;
+    return roles.length > 0 ? 'Review' : undefined;
+  }
   if (cr.status === 'approved') return !rule.autoMerge && canEdit ? 'Merge' : undefined;
   if (cr.status === 'needs-work') return cr.authorId === me || canEdit ? 'Revise' : undefined;
   return undefined;

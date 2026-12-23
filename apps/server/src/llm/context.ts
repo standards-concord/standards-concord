@@ -1,4 +1,4 @@
-import { compactIRI, type OntologyGraph } from '@concord/core';
+import { compactIRI, datatypeText, type OntologyGraph } from '@concord/core';
 import type { Restriction, TermView } from '@concord/core/types';
 import type { ChangeRequest, UseCase } from '@concord/shared';
 
@@ -17,10 +17,11 @@ export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
     if (t.kind === 'individual') return `Individual ${c(t.iri)} "${t.label ?? ''}" : ${t.types.map(c).join(', ')}${dep}`;
     if (t.kind === 'conceptScheme') return `Code list ${c(t.iri)} “${t.label ?? ''}”${dep}${def}`;
     if (t.kind === 'concept') return `Code ${c(t.iri)} “${t.label ?? ''}”${t.notation ? ` (${t.notation})` : ''} in ${t.inScheme.map(c).join(', ')}${t.broader.length ? ` under ${t.broader.map(c).join(', ')}` : ''}${dep}${def}`;
+    if (t.kind === 'datatype') return `Datatype ${c(t.iri)} "${t.label ?? ''}" = ${t.base ? datatypeText(t, c) : (t.expressions ?? []).join(' and ') || 'undefined'}${dep}${def}`;
     const kind = t.kind === 'objectProperty' ? 'ObjectProperty' : t.kind === 'datatypeProperty' ? 'DataProperty' : 'AnnotationProperty';
     return `${kind} ${c(t.iri)} "${t.label ?? ''}" ${t.domain.map(c).join('|') || '⊤'} → ${t.codeList ? `code list ${c(t.codeList)}` : t.range.map(c).join('|') || '⊤'}${t.characteristics.length ? ` (${t.characteristics.join(',')})` : ''}${dep}${def}`;
   };
-  const terms: TermView[] = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.individuals, ...v.concepts, ...v.conceptSchemes];
+  const terms: TermView[] = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes];
   const prefixes = Object.entries(v.prefixes)
     .map(([p, ns]) => `@prefix ${p}: <${ns}> .`)
     .join('\n');

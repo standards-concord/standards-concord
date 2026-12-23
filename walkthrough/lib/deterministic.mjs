@@ -5,10 +5,17 @@
  *   WALKTHROUGH_EPOCH  the server's clock starts at this moment and runs normally from it
  *   WALKTHROUGH_SEED   crypto.randomUUID() returns a seeded sequence instead of random ids
  *
+ * With the clock moved, a cookie's Expires date is the server's (moved) time plus its lifetime, which
+ * the browser compares with the real time: once the epoch is more than a cookie's lifetime ago (30
+ * days for the sign-in cookie), it arrives already expired and is dropped. So Set-Cookie headers that
+ * also carry a relative Max-Age lose their Expires date (the browser then uses the Max-Age). A cookie
+ * that is being cleared has no Max-Age and keeps its past Expires date.
+ *
  * Only ever used for the throwaway local server a recording runs against. Tokens and
  * other secrets use randomBytes, which this leaves alone.
  */
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 
 const epoch = Date.parse(process.env.WALKTHROUGH_EPOCH ?? '');
@@ -25,6 +32,13 @@ if (Number.isFinite(epoch)) {
     }
   }
   globalThis.Date = WalkthroughDate;
+
+  const withoutExpires = (cookie) => (typeof cookie === 'string' && /;\s*max-age=/i.test(cookie) ? cookie.replace(/;\s*expires=[^;]*/i, '') : cookie);
+  const setHeader = http.ServerResponse.prototype.setHeader;
+  http.ServerResponse.prototype.setHeader = function (name, value) {
+    if (String(name).toLowerCase() === 'set-cookie') value = Array.isArray(value) ? value.map(withoutExpires) : withoutExpires(value);
+    return setHeader.call(this, name, value);
+  };
 }
 
 const seed = process.env.WALKTHROUGH_SEED;

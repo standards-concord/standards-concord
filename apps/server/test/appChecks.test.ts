@@ -1522,6 +1522,19 @@ describe('autopilot', () => {
     expect(after!.revision).not.toBe(before.revision);
     expect((await detail(crId)).appChecks!.find((c) => c.appId === a.id)!.current).toBe(false);
   });
+
+  it('never approves for someone who rewrote the edits', async () => {
+    // It did, and under a policy that counts authors' approvals that would have merged their own rewrite on an app's word.
+    const crId = await freshCR('Autopilot and a co-writer');
+    const ed = await login('editor', 'Editor Co-writer');
+    const cr = await detail(crId);
+    const ops = [...cr.ops, { op: 'updateAnnotations', iri: `${VOL}${(cr.ops[0] as { localName: string }).localName}`, set: { comment: 'Rewritten.' } }];
+    expect((await ed.patch(`/api/change-requests/${crId}`).send({ ops })).status).toBe(200);
+    const a = await connect(ed, 'Co-writer’s app', { enabled: true });
+    const res = await ci(a.token!, { [crId]: 'passed' });
+    expect(res.autopilot?.action).not.toBe('approved');
+    expect((await detail(crId)).reviews.filter((r) => r.decision === 'approve')).toEqual([]);
+  });
 });
 
 describe('the GitHub Action script', () => {

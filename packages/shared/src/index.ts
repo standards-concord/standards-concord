@@ -187,6 +187,8 @@ export interface ApprovalRule {
   lazyConsensus: boolean;
   /** Roles whose single 'object' (or reject) blocks the change. */
   vetoRoles: Role[];
+  /** The author's own approval counts, if they hold an approver role. For groups of one: without it nobody could approve their changes. */
+  selfApproval?: boolean;
   /** Merge automatically when approved (otherwise an editor merges). */
   autoMerge: boolean;
 }
@@ -245,6 +247,7 @@ export interface GovernancePolicy {
 }
 
 export type GovernanceTemplateId =
+  | 'solo-maintainer'
   | 'steward-led'
   | 'lazy-consensus'
   | 'working-group'
@@ -270,6 +273,8 @@ export interface OntologyProject {
   currentVersion: string; // latest released version, '0.0.0' if never released
   /** Upstream version declared by the original Turtle seed, if supplied. */
   seedVersionIRI?: string;
+  /** Version an imported ontology file said it was. Never published here, but the first release counts on from it. */
+  importedVersion?: string;
   ownerIds: string[];
   governance: GovernancePolicy;
   github?: { repo: string; branch: string; path: string };

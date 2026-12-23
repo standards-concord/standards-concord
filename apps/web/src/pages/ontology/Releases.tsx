@@ -42,7 +42,7 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
   const changesLevel = crs.reduce<ChangeLevel>((acc, c) => (ORDER.indexOf(c.classification?.level ?? 'patch') > ORDER.indexOf(acc) ? c.classification!.level : acc), 'patch');
   // Without the plan (the request failed), the changes' own level: drafting still works, and the server reasons then.
   const level = plan.data?.level ?? changesLevel;
-  const next = plan.data?.version ?? bumpVersion(ontology.currentVersion, level);
+  const next = plan.data?.version ?? bumpVersion(ontology.currentVersion !== '0.0.0' ? ontology.currentVersion : ontology.importedVersion ?? '0.0.0', level);
   const raised = !!plan.data && plan.data.level !== plan.data.changesLevel;
   const planned = !!plan.data || !!plan.error;
   const draft = useAction(async () => {

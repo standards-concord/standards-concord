@@ -108,6 +108,15 @@ describe('saying what the AI did', () => {
       expect((await getCR(cr.id)).aiDisclosure).toBe('ai-unreviewed');
     });
 
+    it('an author’s approval of their own change, where the policy lets it count, is not someone checking it', async () => {
+      const { owner, project } = await setup({ selfApproval: true, approverRoles: ['owner'] });
+      const cr = await drafted(project, owner, 'SelfApproved');
+      await addReview(await getCR(cr.id), owner, 'approve', undefined, cr.round);
+      expect((await getCR(cr.id)).status).toBe('approved');
+      expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
+      expect((await getCR(cr.id)).aiDisclosure).toBe('ai-unreviewed');
+    });
+
     it('an approval from before the edits changed does not count', async () => {
       const { owner, reviewer, project } = await setup({ minApprovals: 0 });
       const cr = await drafted(project, owner, 'Stale');

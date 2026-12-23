@@ -39,6 +39,7 @@ Severity is the strict-mode severity; a value in brackets is the lenient-mode se
 | Code | Severity | Triggered when | Source |
 |---|---|---|---|
 | `naming-class-case` | error (warning) | A class's local name is not UpperCamelCase letters and digits (`^[A-Z][A-Za-z0-9]*$`). | OOPS! P22 (different naming conventions); Garijo & Poveda-Villalón (2020), FAIR vocabulary best practice |
+| `naming-datatype` | error (warning) | A datatype's local name has characters other than letters and digits. Both `RatingValue` and the XML Schema style `ratingValue` pass. | Same as `naming-class-case` |
 | `naming-property-case` | error (warning) | A property's local name is not lowerCamelCase letters and digits (`^[a-z][A-Za-z0-9]*$`). | Same as above |
 
 OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules are about IRI local names, which Concord mints from labels, so the two are consistent.
