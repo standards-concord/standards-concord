@@ -48,7 +48,7 @@ function schemeOf(g: OntologyGraph, op: CodeListOp): string | undefined {
     if (op.scheme) return ex(op.scheme);
     if (op.onClass) {
       const on = g.term(ex(op.onClass));
-      return on?.kind === 'class' ? on.restrictions.find((r) => r.kind === 'only' && r.property === ex(op.property) && r.filler && g.term(r.filler)?.kind === 'conceptScheme')?.filler : undefined;
+      return on?.kind === 'class' ? on.restrictions.find((r) => r.kind === 'only' && !r.strength && r.property === ex(op.property) && r.filler && g.term(r.filler)?.kind === 'conceptScheme')?.filler : undefined;
     }
     const property = g.term(ex(op.property));
     return property && 'codeList' in property ? property.codeList : undefined;

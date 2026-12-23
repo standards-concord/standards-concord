@@ -7,7 +7,7 @@
 import type { Term } from 'n3';
 import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLocalName, isWellKnown, localName } from './ns.js';
-import { P, T, MAPPING_PROPERTIES } from './graph.js';
+import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 import { RDF_FIRST, RDF_REST, objects, readList } from './rdf.js';
 
@@ -41,6 +41,7 @@ export const LINT_REFERENCES = {
   skosBroader: 'SKOS Reference §8 (Semantic Relations)',
   skosNotation: 'SKOS Reference §6 (Notations)',
   skosDefinition: 'SKOS Reference §7 (Documentation Properties)',
+  profile: 'W3C Profiles Vocabulary (prof:Profile): a profile constrains the use of other vocabularies, it does not redefine them',
   propertyKind: 'OWL 2 DL: an IRI cannot be both an object and a datatype property',
 } as const;
 
@@ -50,6 +51,13 @@ const AXIOM_PREDICATES = [
   NS.owl + 'hasValue', NS.owl + 'complementOf', NS.owl + 'propertyDisjointWith', NS.owl + 'equivalentProperty',
 ];
 const LIST_AXIOMS = [NS.owl + 'unionOf', NS.owl + 'intersectionOf', NS.owl + 'members', NS.owl + 'oneOf', NS.owl + 'propertyChainAxiom'];
+
+/** What a statement about a borrowed term is called, for the axioms a profile can't keep to its own data. */
+const BORROWED_CLAIMS = new Map<string, string>([
+  [P.subClassOf, 'a superclass'], [P.equivalentClass, 'an equivalent class'], [P.disjointWith, 'a disjoint class'],
+  [P.domain, 'a domain'], [P.range, 'a range'], [P.subPropertyOf, 'a super-property'], [P.inverseOf, 'an inverse'],
+  ...Object.values(CHARACTERISTIC_TYPES).map((t): [string, string] => [t, 'a characteristic']),
+]);
 
 export interface LintOptions {
   strict?: boolean;
@@ -220,7 +228,8 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       usedIn.get(dep)!.add(by);
     };
     for (const q of s.getQuads(null, null, null, null)) {
-      const subj = rootSubject(graph, q.subject as Term);
+      const root = rootSubject(graph, q.subject as Term);
+      const subj = root && (graph.ruleClassOf(root)?.target ?? root);
       if (!subj || deprecated.has(subj)) continue;
       const p = q.predicate.value;
       if (p === P.replacedBy || p === P.iaoReplacedBy || MAPPING_PROPERTIES.includes(p)) continue;
@@ -299,6 +308,20 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (q.subject.termType !== 'NamedNode') continue;
     if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => subj.startsWith(n)) && AXIOM_PREDICATES.includes(q.predicate.value)) {
       push('error', 'illegal-builtin-use', `axioms about built-in term ${c(subj)} are not allowed (${c(q.predicate.value)})`, subj, LINT_REFERENCES.builtin);
+    }
+  }
+
+  /* --- profiles ------------------------------------------------------------ */
+  if (graph.isProfile) {
+    const says = new Map<string, Set<string>>();
+    for (const q of s.getQuads(null, null, null, null)) {
+      const p = q.predicate.value;
+      const claim = BORROWED_CLAIMS.get(p) ?? (p === RDF_TYPE ? BORROWED_CLAIMS.get(q.object.value) : undefined);
+      if (!claim || q.subject.termType !== 'NamedNode' || q.subject.value.startsWith(ns)) continue;
+      says.set(q.subject.value, (says.get(q.subject.value) ?? new Set()).add(claim));
+    }
+    for (const [iri, claims] of says) {
+      push('warning', 'profile-claim', `this is a profile, but it still states ${[...claims].join(' and ')} of ${c(iri)}, which holds for everyone's data. Keep it only if the vocabulary ${c(iri)} comes from says the same; otherwise put a rule on the class that uses it`, iri, LINT_REFERENCES.profile);
     }
   }
 

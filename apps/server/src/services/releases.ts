@@ -90,11 +90,11 @@ async function releaseContents(project: OntologyProject, changes: ChangeRequest[
 /**
  * An ontology started from a file, before its first release, has something to release with no change merged: the file.
  * That release is at least minor, with or without changes, whatever version the file says it was: all its terms are new here, so it needs the approval
- * that new terms need.
+ * that new terms need. It is major if the ontology was made a profile on the way in, as making it one here would be.
  */
 const releasableAsImported = (project: OntologyProject) => (!!project.startedFromFile || !!project.importedVersion) && project.currentVersion === '0.0.0';
 const changesLevelOf = (project: OntologyProject, changes: ChangeRequest[]): ChangeLevel =>
-  maxLevel([...(releasableAsImported(project) ? ['minor' as const] : []), ...changes.map((c) => c.classification?.level ?? 'minor')]);
+  maxLevel([...(releasableAsImported(project) ? [project.importedAsProfile ? 'major' as const : 'minor' as const] : []), ...changes.map((c) => c.classification?.level ?? 'minor')]);
 
 /** The version the next release counts on from: the last one here or, before any, the one an imported file said it was. */
 const countsFrom = (project: OntologyProject) => (project.currentVersion !== '0.0.0' ? project.currentVersion : project.importedVersion ?? project.currentVersion);
@@ -306,7 +306,7 @@ function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: Chang
   const by = (l: ChangeLevel) => crs.filter((c) => (c.classification?.level ?? 'minor') === l);
   const section = (title: string, items: ChangeRequest[]) =>
     items.length ? `### ${title}\n\n${items.map((c) => `- #${c.number} ${published(c, c.title)}${publishedEdits(c).length ? `\n${publishedEdits(c).slice(0, 6).map((k) => `  - \`${k}\``).join('\n')}` : ''}`).join('\n')}\n` : '';
-  const header = prior === '0.0.0' && !crs.length ? `${version} is the first release here: the ontology as it was in the file it was started from${project.importedVersion ? `, which said it was version ${project.importedVersion}` : ''}.`
+  const header = prior === '0.0.0' && !crs.length ? `${version} is the first release here: the ontology as it was in the file it was started from${project.importedAsProfile ? ', made a profile' : ''}${project.importedVersion ? `, which said it was version ${project.importedVersion}` : ''}.`
     : prior === '0.0.0' ? `${version} is the first release.`
     : level === 'major'
       ? `**Breaking release.** ${version} is not backward compatible with ${prior}. Existing data may need migrating; a SPARQL migration script is included as \`migration.rq\`.`
@@ -324,16 +324,16 @@ function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: Chang
  * runs first, outside it (it can take a while, and the transaction holds the writer lock); inside, contents it has
  * not compared (a merge landed in between) are compared again outside, a few times, before settling for a note.
  */
-export const draftRelease = (stale: OntologyProject, actor: User | undefined, notes?: string): Promise<Release> => onOntologyClock(stale.id, () => draftNow(stale, actor, notes));
+export const draftRelease = (stale: OntologyProject, actor: User | undefined, notes?: string, keepWritten = false): Promise<Release> => onOntologyClock(stale.id, () => draftNow(stale, actor, notes, keepWritten));
 
-async function draftNow(stale: OntologyProject, actor: User | undefined, notes?: string): Promise<Release> {
+async function draftNow(stale: OntologyProject, actor: User | undefined, notes: string | undefined, keepWritten: boolean): Promise<Release> {
   for (let attempt = 1; ; attempt++) {
     const before = await getProject(stale.id);
     const changes = await pendingChanges(before.id);
     if (changes.length) await releaseEntailments(before, changes, 'compare');
     if (process.env.VITEST !== undefined) await releaseTesting.afterCompare?.();
     try {
-      return await draftWith(stale, actor, notes, attempt < DRAFT_TRIES);
+      return await draftWith(stale, actor, notes, attempt < DRAFT_TRIES, keepWritten);
     } catch (e) {
       if (!(e instanceof ContentsMoved)) throw e;
     }
@@ -345,11 +345,12 @@ export const releaseTesting: { afterCompare?: () => Promise<void>; comparing?: (
 /** The release's contents changed between comparing them and drafting: compare again, outside the transaction. */
 class ContentsMoved extends Error {}
 
-async function draftWith(stale: OntologyProject, actor: User | undefined, notes: string | undefined, retry: boolean): Promise<Release> { return transaction(async () => {
+async function draftWith(stale: OntologyProject, actor: User | undefined, notes: string | undefined, retry: boolean, keepWritten: boolean): Promise<Release> { return transaction(async () => {
   if (process.env.VITEST !== undefined) releaseTesting.drafting?.();
   const project = await getProject(stale.id);
   if (actor) await requireRole(project.id, actor, ['steward', 'owner'], 'draft a release');
   let existing = (await listReleases(project.id)).find((r) => r.status === 'draft' || r.status === 'voting');
+  if (keepWritten && existing?.notesBy) throw new HttpError(409, `Somebody wrote the notes of the v${existing.version} draft. Open it in Concord to redraft or publish it, so they aren’t lost.`);
   const crs = await pendingChanges(project.id);
   if (!crs.length && !releasableAsImported(project)) throw new HttpError(409, 'There are no merged changes waiting to be released');
   // Before anything is written: contents the reasoner hasn't compared yet are compared outside the transaction.

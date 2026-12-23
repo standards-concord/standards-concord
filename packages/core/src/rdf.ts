@@ -115,6 +115,22 @@ export function removeBlankSubtree(store: Store, t: Term, seen: Set<string> = ne
   }
 }
 
+/** Removes the whole axiom a blank node is part of: climbs to the root of its structure, however deeply nested. */
+export function removeAxiom(store: Store, node: Term): void {
+  const seen = new Set<string>();
+  for (;;) {
+    seen.add(node.value);
+    const parent = store.getQuads(null, null, node, null)[0];
+    if (!parent || seen.has(parent.subject.value)) break;
+    if (parent.subject.termType === 'NamedNode') {
+      store.removeQuad(parent);
+      break;
+    }
+    node = parent.subject as Term;
+  }
+  removeBlankSubtree(store, node);
+}
+
 /** Copies the blank-node structure rooted at `t` from `src` into `dst`, returning the new root. */
 export function copyBlankSubtree(src: Store, dst: Store, t: Term, map: Map<string, Term> = new Map()): Term {
   if (t.termType !== 'BlankNode') return t;

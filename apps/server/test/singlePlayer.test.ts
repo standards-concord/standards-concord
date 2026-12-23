@@ -193,3 +193,47 @@ it('an imported ontology that says its version still goes to the vote that new t
   expect(draft.body, JSON.stringify(draft.body)).toMatchObject({ status: 'voting', version: '2.1.0' });
   expect((await owner.agent.post(`/api/releases/${draft.body.id}/publish`).send({})).status).toBe(409);
 });
+
+const agentRelease = async (owner: Awaited<ReturnType<typeof person>>, ontology: string) => {
+  const { token } = (await owner.agent.post('/api/agent-tokens').send({ name: 'Agent' })).body;
+  return async (args: object) => {
+    const res = await request(app).post('/mcp').set('Authorization', `Bearer ${token}`).set('Accept', 'application/json, text/event-stream')
+      .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'release_ontology', arguments: { ontology, ...args } } });
+    const { result } = JSON.parse(res.text.includes('data:') ? res.text.split('\n').find((l) => l.startsWith('data:'))!.slice(5) : res.text);
+    return { error: !!result.isError, text: result.content[0].text as string };
+  };
+};
+
+it('an agent’s release waits for the vote the policy asks for', async () => {
+  const owner = await person('steward');
+  const ns = `https://example.org/agent-voted${++n}#`;
+  const made = await owner.agent.post('/api/ontologies').send({ title: `Agent voted ${n}`, description: 'Voted.', prefix: `av${n}`, governanceTemplate: 'membership-vote', turtle: turtle(ns), license: 'https://creativecommons.org/licenses/by/4.0/' });
+  const release = await agentRelease(owner, made.body.id);
+  const { version } = JSON.parse((await release({})).text);
+  const other = await person('contributor');
+  expect(await (await agentRelease(other, made.body.id))({ version })).toMatchObject({ error: true, text: expect.stringMatching(/steward|owner/i) });
+  expect(JSON.parse((await release({ version })).text)).toMatchObject({ status: 'voting', version });
+  // Asked again before the vote has passed, it doesn't publish or start another ballot.
+  expect(await release({ version })).toMatchObject({ error: true, text: expect.stringMatching(/Not ready to publish/) });
+  const [ballot, ...more] = (await owner.agent.get(`/api/ontologies/${made.body.id}/releases`)).body;
+  expect(more).toEqual([]);
+  await owner.agent.post(`/api/releases/${ballot.id}/votes`).send({ choice: 'yes' });
+  await owner.agent.post('/api/simulation/clock').send({ days: 60 });
+  // Concord publishes it itself once the vote has passed.
+  expect(await release({ version })).toMatchObject({ error: true, text: expect.stringMatching(/Nothing has been merged since version/) });
+  expect((await owner.agent.get(`/api/releases/${ballot.id}`)).body).toMatchObject({ status: 'published', version });
+});
+
+it('an agent’s release never replaces notes a person wrote', async () => {
+  const owner = await person('steward');
+  const { id } = await make(owner.agent, 'solo-maintainer');
+  const add = async (localName: string) => approve(owner.agent, await propose(owner.agent, id, [{ op: 'addClass', localName, label: localName.toLowerCase(), definition: `A ${localName} of a notebook.` }]));
+  await add('Cover');
+  const drafted = await owner.agent.post(`/api/ontologies/${id}/releases`).send({ notes: 'Written by hand.' });
+  await add('Spine');
+  const release = await agentRelease(owner, id);
+  const plan = JSON.parse((await release({})).text);
+  expect(plan.alreadyDrafted).toMatchObject({ status: 'draft', notes: 'Written by hand.', notesWrittenByHand: true, sameChanges: false });
+  for (const args of [{}, { notes: 'By the agent.' }]) expect(await release({ version: plan.version, ...args })).toMatchObject({ error: true, text: expect.stringMatching(/Somebody wrote the notes/) });
+  expect((await owner.agent.get(`/api/releases/${drafted.body.id}`)).body).toMatchObject({ status: 'draft', notes: 'Written by hand.' });
+});

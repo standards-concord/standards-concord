@@ -810,7 +810,6 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
     return [...groups.entries()];
   }, [report.results]);
   const { violations, warnings, infos, termErrors, termWarnings } = report.summary;
-  const problems = violations + warnings + infos;
   // The lists may be cut short (see truncated); the summary counts everything.
   const termIssues = termErrors + termWarnings;
   return (
@@ -856,7 +855,12 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
             </Badge>
           ) : (
             <Badge tone="danger" icon={TriangleAlert}>
-              {[violations && `${violations.toLocaleString('en')} violation${violations === 1 ? '' : 's'}`, warnings && `${warnings.toLocaleString('en')} warning${warnings === 1 ? '' : 's'}`, infos && `${infos.toLocaleString('en')} note${infos === 1 ? '' : 's'}`].filter(Boolean).join(', ') || `${problems} problems`}
+              {violations.toLocaleString('en')} violation{violations === 1 ? '' : 's'}
+            </Badge>
+          )}
+          {warnings + infos > 0 && (
+            <Badge tone={warnings ? 'warn' : 'neutral'}>
+              {[warnings && `${warnings.toLocaleString('en')} warning${warnings === 1 ? '' : 's'}`, infos && `${infos.toLocaleString('en')} note${infos === 1 ? '' : 's'}`].filter(Boolean).join(', ')}
             </Badge>
           )}
           {termIssues > 0 ? (
@@ -867,6 +871,7 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
             <Badge tone="ok">Every term is defined</Badge>
           )}
         </div>
+        {warnings + infos > 0 && <p className="text-sm text-muted">Warnings and notes are advice from the ontology. They don’t make the data invalid.</p>}
         {drift}
         {report.truncated && (
           <p className="text-xs text-muted" data-testid="validation-truncated">
@@ -1033,7 +1038,7 @@ function ApiHelp({ iri }: { iri: string }) {
     [
       'Status',
       <>
-        <C>200</C> whether or not the data conforms, so read <C>conforms</C> and <C>valid</C>
+        <C>200</C> whether or not the data conforms, so read <C>conforms</C> and <C>valid</C>. Warnings are advice and leave both true
       </>,
     ],
     ['Limits', 'Any site can call it, with no sign-in, up to 30 times a minute'],

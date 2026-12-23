@@ -8,11 +8,11 @@ import { DataFactory, Store } from 'n3';
 import type { Literal, Quad, Term } from 'n3';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
-import type { Restriction } from './types.js';
+import type { Restriction, RuleStrength } from './types.js';
 import { NS, RDF_TYPE, compactIRI, localName } from './ns.js';
 import { blankNode, canonical, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
 import { isDatatype } from './changes.js';
-import type { OntologyGraph } from './graph.js';
+import { SEVERITY_IRI, type OntologyGraph } from './graph.js';
 import { writeTurtle } from './turtle.js';
 import { codeModel, derivesFrom, type PropertyInfo } from './codemodel.js';
 import { boundDatatype, datatypeDefinitions, family, intersect, uncheckable, WHOLE_NUMBER_PATTERN } from './valuespace.js';
@@ -23,6 +23,8 @@ const SH = NS.sh;
 
 export interface PropShape {
   path: string;
+  /** Advice: breaking it is a warning (should) or a note (may), and generated code doesn't rely on it. */
+  strength?: RuleStrength;
   /** Allowed code IRIs (including deprecated codes). Empty means no value is allowed. */
   in?: string[];
   cls?: string;
@@ -125,10 +127,12 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
     a.datatype && b.datatype ? derivesFrom(a.datatype, b.datatype, bases) : a.cls && b.cls ? isSubClass(a.cls, b.cls) : false;
   const schemes = new Set(v.conceptSchemes.map((k) => k.iri));
   for (const k of own) {
+    // One property shape per property and strength, musts first.
     const byPath = new Map<string, PropShape>();
-    const get = (p: string) => {
-      if (!byPath.has(p)) byPath.set(p, { path: p, qualified: [] });
-      return byPath.get(p)!;
+    const get = (p: string, strength?: RuleStrength) => {
+      const key = strength ? `${p} ${strength}` : p;
+      if (!byPath.has(key)) byPath.set(key, { path: p, ...(strength && { strength }), qualified: [] });
+      return byPath.get(key)!;
     };
     // Properties whose (named) domain is this class: value type from the range.
     for (const p of props.values()) {
@@ -144,13 +148,13 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       }
       if (p.characteristics.includes('functional')) ps.maxCount = 1;
     }
-    const lists = new Map<string, string[]>();
+    const lists = new Map<PropShape, string[]>();
     for (const r of k.restrictions)
-      if (r.kind === 'only' && r.filler && schemes.has(r.filler)) lists.set(r.property, [...(lists.get(r.property) ?? []), r.filler]), get(r.property);
-      else applyRestriction(graph, get(r.property), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
+      if (r.kind === 'only' && r.filler && schemes.has(r.filler)) lists.set(get(r.property, r.strength), [...(lists.get(get(r.property, r.strength)) ?? []), r.filler]);
+      else applyRestriction(graph, get(r.property, r.strength), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
     for (const ps of byPath.values()) {
-      const everywhere = props.get(ps.path)?.codeList;
-      const named = [...(everywhere ? [everywhere] : []), ...(lists.get(ps.path) ?? [])];
+      const everywhere = ps.strength ? undefined : props.get(ps.path)?.codeList;
+      const named = [...(everywhere ? [everywhere] : []), ...(lists.get(ps) ?? [])];
       // Another vocabulary's list whose codes aren't here can't say which values are allowed. An empty list of this ontology's own allows none.
       const codeLists = named.filter((list) => (isOwn(list) && schemes.has(list)) || v.concepts.some((c) => c.inScheme.includes(list)));
       for (const list of named) if (!codeLists.includes(list)) notes.push(`${compactIRI(k.iri, graph.prefixes)}, ${compactIRI(ps.path, graph.prefixes)}: the code list ${compactIRI(list, graph.prefixes)} has no codes in this ontology, so values are not checked against it.`);
@@ -163,14 +167,15 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       }
       combineDatatypes(k.iri, ps, defs, notes);
       const checked = ps.cls || ps.in || ps.hasValue || ps.qualified.length;
-      if (!checked && props.get(ps.path)?.kind === 'objectProperty') ps.resource = true;
+      // Asked of the graph, as the view leaves out SKOS's own properties (skos:broader).
+      if (!checked && graph.kindsOf(ps.path).has('objectProperty')) ps.resource = true;
     }
     shapes.push({
       iri: shapeIri.get(k.iri)!,
       targetClass: k.iri,
       label: k.label,
       superClasses: k.superClasses.filter((s) => ownIris.has(s) && s !== k.iri),
-      properties: [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path)),
+      properties: [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path) || ORDER.indexOf(a.strength) - ORDER.indexOf(b.strength)),
     });
   }
   return {
@@ -189,6 +194,8 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
     shapes,
   };
 }
+
+const ORDER = [undefined, 'should', 'may'];
 
 /** A shape IRI for each class. The ontology's own classes keep their plain name; a reused one takes its vocabulary's prefix when that is taken. */
 function shapeNames(shapesNs: string, classes: string[], graph: OntologyGraph): Map<string, string> {
@@ -233,10 +240,16 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
     if (cls) add(shape, SH + 'codeIdentifier', literal(cls.name));
 
     for (const ps of s.properties) {
-      const b = blankNode();
-      add(shape, SH + 'property', b);
-      add(b, SH + 'path', nn(ps.path));
-      const accessor = cls?.effective.get(ps.path)?.name;
+      const propertyShape = () => {
+        const b = blankNode();
+        add(shape, SH + 'property', b);
+        add(b, SH + 'path', nn(ps.path));
+        if (ps.strength) add(b, SH + 'severity', nn(SEVERITY_IRI[ps.strength]));
+        return b;
+      };
+      const b = propertyShape();
+      // The accessor's name goes on the property's first shape only.
+      const accessor = s.properties.find((x) => x.path === ps.path) === ps ? cls?.effective.get(ps.path)?.name : undefined;
       if (accessor) add(b, SH + 'codeIdentifier', literal(accessor));
       if (ps.in) add(b, SH + 'in', writeList(out, ps.in.map(nn)));
       if (ps.datatype) add(b, SH + 'datatype', nn(ps.datatype));
@@ -259,16 +272,13 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
         if (vc.oneOf) add(b, SH + 'in', writeList(out, vc.oneOf));
         // sh:pattern takes one pattern per property shape here, so SHACLC can write it.
         vc.patterns.forEach((pattern, i) => {
-          const pb = i === 0 ? b : blankNode();
-          if (i > 0) add(shape, SH + 'property', pb), add(pb, SH + 'path', nn(ps.path));
+          const pb = i === 0 ? b : propertyShape();
           add(pb, SH + 'pattern', literal(pattern));
         });
       }
       // Each further type gets a property shape of its own (SHACLC allows one datatype or class per property shape).
       for (const t of ps.alsoTypes ?? []) {
-        const tb = blankNode();
-        add(shape, SH + 'property', tb);
-        add(tb, SH + 'path', nn(ps.path));
+        const tb = propertyShape();
         add(tb, SH + (t.datatype ? 'datatype' : 'class'), nn((t.datatype ?? t.cls)!));
       }
       if (ps.minCount !== undefined) add(b, SH + 'minCount', int(ps.minCount));
@@ -276,11 +286,7 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
       if (ps.hasValue) add(b, SH + 'hasValue', ps.hasValue);
       for (const q of ps.qualified) {
         // Each qualified constraint needs its own property shape in SHACL.
-        const qb = q === ps.qualified[0] ? b : blankNode();
-        if (qb !== b) {
-          add(shape, SH + 'property', qb);
-          add(qb, SH + 'path', nn(ps.path));
-        }
+        const qb = q === ps.qualified[0] ? b : propertyShape();
         const vs = blankNode();
         add(qb, SH + 'qualifiedValueShape', vs);
         if (q.shape.cls) add(vs, SH + 'class', nn(q.shape.cls));
@@ -343,6 +349,8 @@ export async function toShaclc(graph: OntologyGraph, opts: ShaclcOptions = {}): 
   nameQualifiedShapes(store, derived.shapesNs);
   // Standard SHACLC has no place for shape names or the shapes graph's label and source.
   const dropped = opts.extended ? [] : [SH + 'name', NS.rdfs + 'label', NS.dcterms + 'source'];
+  // "At least 0" allows anything, and SHACLC writes it by saying nothing.
+  for (const p of ['minCount', 'qualifiedMinCount']) for (const q of store.getQuads(null, nn(SH + p), null, null)) if (Number(q.object.value) === 0) store.removeQuad(q);
   for (const p of dropped) for (const q of store.getQuads(null, nn(p), null, null)) store.removeQuad(q);
 
   const { write } = await import('shaclc-write');
@@ -495,8 +503,8 @@ function rawUnicodeEscapes(text: string): string {
 
 const commentLine = (s: string) => s.replace(/[\r\n\u2028\u2029]+/g, ' ');
 
-/** A local name that is safe to write after a prefix in SHACLC (no path operators, escapes or trailing dots). */
-const SAFE_LOCAL = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+/** A local name that is safe to write after a prefix in SHACLC (no path operators, escapes or trailing dots), and that shaclc-parse reads whole: it drops an underscore and what follows it. */
+const SAFE_LOCAL = /^[A-Za-z][A-Za-z0-9-]*$/;
 
 function namedIris(store: Store): string[] {
   const out = new Set<string>();

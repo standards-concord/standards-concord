@@ -34,6 +34,7 @@ export const DATA_CHECK_LIMITS = { bytes: 5 * 1024 * 1024, triples: 25_000 };
 export const MAX_LISTED = 1000;
 
 export interface DataCheckOutcome {
+  /** No rule that is a must is broken. */
   conforms: boolean;
   valid: boolean;
   triples: number;
@@ -100,9 +101,11 @@ export async function checkData(prepared: PreparedOntology | (() => Promise<Prep
     if (total > MAX_LISTED) turtle = `# The first ${MAX_LISTED.toLocaleString('en')} of ${total.toLocaleString('en')} results.\n${turtle}`;
     if ((size += turtle.length) > maxChars) throw tooBig();
   }
+  // Advice (warnings and notes) doesn't fail data. The Turtle report keeps SHACL's own reading of sh:conforms: no results at all.
+  const conforms = summary.violations === 0;
   return {
-    conforms: full.conforms,
-    valid: full.conforms && summary.termErrors === 0,
+    conforms,
+    valid: conforms && summary.termErrors === 0,
     triples: data.length,
     summary,
     results: full.results,

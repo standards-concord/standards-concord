@@ -149,6 +149,7 @@ test('someone who can decide on a new owner is told, and the link goes to the pr
   await post(page, `/api/ontologies/${id}/ownership-transfer`, { toUserId: author.id });
   await back(page, member);
   await page.goto('/');
+  await showAll(page);
   const item = page.getByTestId('waiting').getByRole('listitem').filter({ hasText: title });
   await expect(item).toContainText('Closes');
   await item.getByRole('link', { name: `Vote on making ${author.name} an owner` }).click();

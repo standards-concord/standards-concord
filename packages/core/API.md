@@ -104,6 +104,9 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
 - `moveConcept { iri, broader: IRI | null }`: null makes a top-level code.
 - `deprecateConcept { iri, reason, replacedBy? }`: replacement is a different
   code in the same scheme. Deprecation retains membership and data validity.
+- `addRestriction`/`removeRestriction { classIri, restriction }`: `restriction.strength` is `should`
+  or `may` for advice (docs/profiles.md); leave it out for a must.
+- `setProfile { profile: boolean }`: marks the ontology as a profile or not.
 - `setCodeList { property, scheme: IRI | null, onClass? }`: object properties only;
   replaces the entire range. Null removes it. With `onClass` the property itself is
   left alone and the class gets an `only` restriction whose filler is the list (the
