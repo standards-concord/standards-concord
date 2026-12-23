@@ -104,9 +104,9 @@ export const LIFECYCLE: (PhaseStep & { id: LifecycleStage })[] = [
 ];
 
 export function LifecycleBubble({ stage, align }: { stage: LifecycleStage; align?: 'left' | 'right' }) {
-  const retired = stage === 'retired';
-  const idx = retired ? LIFECYCLE.length : LIFECYCLE.findIndex((s) => s.id === stage);
-  const label = retired ? 'Retired' : (LIFECYCLE[idx]?.label ?? stage);
+  const archived = stage === 'archived';
+  const idx = archived ? LIFECYCLE.length : LIFECYCLE.findIndex((s) => s.id === stage);
+  const label = archived ? 'Archived' : (LIFECYCLE[idx]?.label ?? stage);
   return (
     <PhaseBubble
       label={label}
@@ -114,9 +114,9 @@ export function LifecycleBubble({ stage, align }: { stage: LifecycleStage; align
       title="Where this ontology is in its lifecycle"
       steps={LIFECYCLE}
       current={idx}
-      tone={retired ? 'neutral' : 'accent'}
+      tone={archived ? 'neutral' : 'accent'}
       align={align}
-      note={retired ? 'This ontology is retired: it is kept for reference and no longer changes.' : undefined}
+      note={archived ? 'This ontology is archived: it is kept for reference and no longer changes.' : undefined}
     />
   );
 }

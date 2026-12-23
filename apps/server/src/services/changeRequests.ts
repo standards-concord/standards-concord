@@ -50,7 +50,7 @@ import { nudgeRunsSoon } from './appGithub.js';
 import { decisionOrder, evaluate, reviewsInRound, votesOnEdits } from './governance.js';
 import { triageBudgetAvailable, withTriageBudget } from './budget.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
-import { competencyTests, getProject, mayTakePart, members, requireRole, rolesFor, updateProject } from './ontologies.js';
+import { competencyTests, getProject, mayTakePart, members, refuseArchived, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { OWN_TEST, SOURCE_GONE, sourcesPublic, withConsentLock } from './useCases.js';
 import { ontologyStore } from './ontologyStore.js';
 import { describeOp, proposalToOps, toLocalName } from './proposals.js';
@@ -235,6 +235,7 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   let title = input.title;
   let aiDrafting = input.aiDrafting;
   // Every way of proposing a change comes through here (agents' included).
+  await refuseArchived(project.id);
   await mayTakePart(project, author);
   const working = await ontologyStore.working(project);
 

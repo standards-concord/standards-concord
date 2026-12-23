@@ -225,7 +225,7 @@ export async function pageInput(
     latestVersion: latest,
     downloads,
     pageUrl: `${root}/${version}`,
-    links: { latest: root, draft: `${root}/draft`, app: `${base}/o/${encodeURIComponent(project.slug)}`, versionBase: root, report: `${root}/-/report`, site: base },
+    links: { latest: root, draft: `${root}/draft`, app: `${base}/o/${encodeURIComponent(project.slug)}`, versionBase: root, ...(!project.archivedAt && { report: `${root}/-/report` }), site: base },
     requirements: isDraft ? await publishedRequirements(project) : await requirementsFor(project, opts.requirements ?? await requirementsSnapshot(project, version)),
     examples: opts.examples ?? await examplesFor(project, version, graph),
     exampleBase: opts.relativeDownloads ? '' : `${root}/${version}/`,

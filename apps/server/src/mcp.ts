@@ -14,7 +14,7 @@ import { validateDataAgainst } from './services/dataValidation.js';
 import { latestVersion } from './public/routes.js';
 import { PUBLIC_BASE } from './public/w3id.js';
 import { createChangeRequest, detail, getCR } from './services/changeRequests.js';
-import { createProject, findProject } from './services/ontologies.js';
+import { createProject, findProject, refuseArchived, stageOf } from './services/ontologies.js';
 import { ontologyStore } from './services/ontologyStore.js';
 import { crForViewer, getUseCaseFor, listUseCases, setExpectedAnswer, withConsentLock } from './services/useCases.js';
 import { authenticateMcp, publicOrigin, refuseUnknownOrigin, resourceMetadataUrlFor } from './oauth.js';
@@ -87,7 +87,7 @@ function buildServer(user: User, agentName: string) {
       const rows = await Promise.all(
         (await list<OntologyProject>('ontologies')).map(async (p) => {
           const v = (await ontologyStore.working(p)).view();
-          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: p.stage, classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length, url: link(`/o/${p.id}`) };
+          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: stageOf(p), classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length, url: link(`/o/${p.id}`) };
         }),
       );
       return json(rows);
@@ -317,6 +317,7 @@ function buildServer(user: User, agentName: string) {
     async ({ useCase, questionId, expected }) => {
       try {
         const u = await getUseCaseFor(useCase, user);
+        await refuseArchived(u.ontologyId);
         const saved = await withConsentLock(u.ontologyId, () => setExpectedAnswer(useCase, user, questionId, expected));
         const q = saved.competencyQuestions.find((x) => x.id === questionId);
         return json({ useCase, questionId, expected: q?.expected ?? null, url: link(`/o/${u.ontologyId}/use-cases/${u.id}`) });

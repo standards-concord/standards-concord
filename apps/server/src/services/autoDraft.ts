@@ -56,7 +56,7 @@ export const autoDraftDeps = { synthesise };
 export async function autoDraftTick(): Promise<number> {
   const due: { p: OntologyProject; queue: Queued[]; now: number; waited: number }[] = [];
   for (const p of await list<OntologyProject>('ontologies')) {
-    if (!p.governance?.automation?.autoDraftChanges) continue;
+    if (p.archivedAt || !p.governance?.automation?.autoDraftChanges) continue;
     const now = nowFor(p.id).getTime();
     const queue = (await list<UseCase>('useCases', p.id)).filter((u) => waiting(u, now, p.governance.automation.autoDraftChangesSince));
     if (!queue.length) continue;

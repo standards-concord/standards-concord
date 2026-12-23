@@ -26,7 +26,7 @@ import { newId } from '../ids.js';
 import { markReleased, withOntologyLocks } from './changeRequests.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
 import { effectiveRule, evaluate, voteOnlyIfOpposed } from './governance.js';
-import { getProject, members, requireRole, rolesFor, updateProject } from './ontologies.js';
+import { getProject, members, refuseArchived, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { enqueueGitHubPublish, runGitHubPublish, runGitHubPublishes } from './githubOutbox.js';
 import { ontologyStore } from './ontologyStore.js';
 import { draftForRelease, markPublished, prepareForRelease, renderMarkdown, stillPublishable, withdrawnSince } from './requirements.js';
@@ -355,6 +355,7 @@ async function draftWith(stale: OntologyProject, actor: User | undefined, notes:
   if (process.env.VITEST !== undefined) releaseTesting.drafting?.();
   const project = await getProject(stale.id);
   if (actor) await requireRole(project.id, actor, ['steward', 'owner'], 'draft a release');
+  await refuseArchived(project.id);
   let existing = (await listReleases(project.id)).find((r) => r.status === 'draft' || r.status === 'voting');
   const crs = await pendingChanges(project.id);
   if (!crs.length && !releasableAsImported(project)) throw new HttpError(409, 'There are no merged changes waiting to be released');
@@ -761,7 +762,7 @@ export async function releaseTick(): Promise<number> {
   }
   for (const p of await list<OntologyProject>('ontologies')) {
     // The next tick checks waiting merges before it drafts another ballot.
-    if (rejected.has(p.id) || !p.governance.automation.autoDraftRelease) continue;
+    if (p.archivedAt || rejected.has(p.id) || !p.governance.automation.autoDraftRelease) continue;
     if (!(await pendingChanges(p.id)).length) continue;
     const all = await listReleases(p.id);
     if (all.some((r) => r.status === 'draft' || r.status === 'voting')) continue;

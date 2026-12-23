@@ -72,6 +72,7 @@ import { PERSONAS } from '../services/personas.js';
 import * as forks from '../services/forks.js';
 import { listFederationReleases, publishFederationRelease, releaseOut, releasePlanOut } from '../services/federationReleases.js';
 import { checkFederationNow, compareFederations, createFederation, decideProposal, forkFederation, proposeBack, proposeUpstream, federationDetail, federationsOf, findFederation, listFederations, setCommitment, updateFederation } from '../services/federations.js';
+import * as archive from '../services/archive.js';
 import * as releases from '../services/releases.js';
 import * as requirements from '../services/requirements.js';
 import { releaseTrace, useCaseDetail, useCasesForCR } from '../services/useCaseDetail.js';
@@ -302,6 +303,11 @@ export function apiRouter(): Router {
     next(known ? new HttpError(401, 'Sign in first') : undefined);
   });
 
+  r.use(async (req, _res, next) => {
+    await archive.refuseWriteToArchived(req.method, req.path);
+    next();
+  });
+
   /* --------------------------- ontologies --------------------------- */
   /**
    * The summary a caller may see. For someone signed out, whether the working draft is held is decided before it is
@@ -377,6 +383,15 @@ export function apiRouter(): Router {
   });
 
   // The query assistant: plain language in, SPARQL out. Counts of sample records only, never the data.
+  r.post('/ontologies/:id/archive', async (req, res) => {
+    const user = requireUser(req);
+    res.json(await summary(await archive.archiveOntology((await project(req)).id, user), { withHealth: false, viewer: user }));
+  });
+  r.delete('/ontologies/:id/archive', async (req, res) => {
+    const user = requireUser(req);
+    res.json(await summary(await archive.restoreOntology((await project(req)).id, user), { withHealth: false, viewer: user }));
+  });
+
   r.post('/ontologies/:id/query-chat', async (req, res) => {
     const user = requireUser(req);
     // The page says whose conversation this is; another account signed in meanwhile never receives it.

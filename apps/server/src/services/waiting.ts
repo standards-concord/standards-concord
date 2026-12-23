@@ -167,8 +167,9 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
   };
 
   const member = roles.length > 0 || !!user.isPlatformAdmin;
-  const changes = own ?? (await listCRs(project.id));
-  const releases = member ? await listReleases(project.id) : [];
+  // Nobody can act on what an archived ontology left unfinished.
+  const changes = project.archivedAt ? [] : (own ?? (await listCRs(project.id)));
+  const releases = member && !project.archivedAt ? await listReleases(project.id) : [];
   const mergesHeld = project.governance.automation.holdMergesDuringReleaseVote !== false && releases.some((r) => r.status === 'voting');
   // Only read when the policy needs oversight's approval: whoever holds the role today.
   let members: Membership[] | undefined;

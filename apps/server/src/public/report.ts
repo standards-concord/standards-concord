@@ -330,6 +330,7 @@ class ReportError extends Error {
 }
 
 async function submit(req: Request, res: Response, project: OntologyProject) {
+  if (project.archivedAt) throw new ReportError(409, 'This standard is archived, so its working group no longer takes reports.');
   const now = Date.now();
   // Before anything else, so posts that fail a check below are cleaned up after and limited too.
   await sweep(now);
