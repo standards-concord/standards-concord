@@ -980,6 +980,13 @@ export function apiRouter(): Router {
     if (!['yes', 'no', 'abstain'].includes(choice)) throw new HttpError(400, 'choice must be yes, no or abstain');
     res.json(await relOut(req, await releases.voteOnRelease(await releases.getRelease(String(req.params.id)), requireUser(req), choice, optStr(req.body?.comment))));
   });
+  r.post('/releases/:id/veto', async (req, res) => {
+    const user = requireUser(req);
+    res.json(await relOut(req, await releases.vetoRelease(await releases.getRelease(String(req.params.id)), user, str(req.body?.reason, 'reason', 2000), Array.isArray(req.body?.changeRequestIds) ? req.body.changeRequestIds.map(String) : undefined)));
+  });
+  r.delete('/releases/:id/veto', async (req, res) => {
+    res.json(await relOut(req, await releases.liftVeto(await releases.getRelease(String(req.params.id)), requireUser(req))));
+  });
   r.post('/releases/:id/publish', async (req, res) => {
     res.json(await relOut(req, await releases.publishRelease(await releases.getRelease(String(req.params.id)), requireUser(req), optStr(req.body?.expectedVersion))));
   });

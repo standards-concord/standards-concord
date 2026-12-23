@@ -25,7 +25,7 @@ import { anyHeld, historyApproved, holdReleaseIfDraftHeld } from '../public/hold
 import { newId } from '../ids.js';
 import { markReleased, withOntologyLocks } from './changeRequests.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
-import { evaluate, voteOnlyIfOpposed } from './governance.js';
+import { effectiveRule, evaluate, voteOnlyIfOpposed } from './governance.js';
 import { getProject, members, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { enqueueGitHubPublish, runGitHubPublish, runGitHubPublishes } from './githubOutbox.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -33,7 +33,7 @@ import { draftForRelease, markPublished, prepareForRelease, renderMarkdown, stil
 import { crForViewer, crWithheld, withConsentLock } from './useCases.js';
 import { someAsync } from '../asyncList.js';
 import { syncUseCasesForCR } from './traceability.js';
-import { logActivity } from './users.js';
+import { getUser, logActivity } from './users.js';
 
 const LEVEL_ORDER: ChangeLevel[] = ['patch', 'minor', 'major'];
 const maxLevel = (levels: ChangeLevel[]) => levels.reduce<ChangeLevel>((m, l) => (LEVEL_ORDER.indexOf(l) > LEVEL_ORDER.indexOf(m) ? l : m), 'patch');
@@ -194,7 +194,7 @@ async function releaseEntailments(project: OntologyProject, changes: ChangeReque
   }
 }
 
-function sameChanges(r: Release, changes: ChangeRequest[]) {
+function sameChanges(r: Pick<Release, 'changeRequestIds'>, changes: ChangeRequest[]) {
   const ids = new Set(r.changeRequestIds);
   return ids.size === changes.length && changes.every((c) => ids.has(c.id));
 }
@@ -287,6 +287,7 @@ export async function releaseDetail(stored: Release, viewer?: User): Promise<Rel
   return {
     ...await releaseForViewer(r, viewer),
     votes: await list<Vote>('votes', r.id),
+    veto: await vetoOn(r),
     ...(await releaseApproval(r)),
     changeRequests: crs.map((c) => ({ id: c.id, number: c.number, title: c.title, classification: c.classification })),
   };
@@ -353,6 +354,7 @@ async function draftWith(stale: OntologyProject, actor: User | undefined, notes:
   if (keepWritten && existing?.notesBy) throw new HttpError(409, `Somebody wrote the notes of the v${existing.version} draft. Open it in Concord to redraft or publish it, so they aren’t lost.`);
   const crs = await pendingChanges(project.id);
   if (!crs.length && !releasableAsImported(project)) throw new HttpError(409, 'There are no merged changes waiting to be released');
+  if (!existing) await refuseVetoed(project.id, crs);
   // Before anything is written: contents the reasoner hasn't compared yet are compared outside the transaction.
   const ruled = maxLevel(crs.map((c) => c.classification?.level ?? 'minor'));
   const key = contentsKey(project, crs);
@@ -439,6 +441,80 @@ async function voteNow(stale: Release, actor: User, choice: Vote['choice'], comm
     await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message: `an objection put release ${r.version} to a vote (${vote.durationDays} days from the call, ${Math.round(vote.threshold * 100)}% in favour needed)`, link: `/o/${r.ontologyId}/releases/${r.id}` });
   }
   return Object.assign(stale, await advanceRelease(r));
+}
+
+/**
+ * Stops a release that has not been published: someone in a veto role for its level objects to it, with a reason. It
+ * is for drafts too, as a release with no vote rule has no other point where anyone but its publisher has a say.
+ */
+export const vetoRelease = (stale: Release, actor: User, reason: string, seen?: string[]) => onOntologyClock(stale.ontologyId, () => vetoNow(stale, actor, reason, seen));
+
+async function vetoNow(stale: Release, actor: User, reason: string, seen?: string[]) {
+  const release = await transaction(async () => {
+    const r = await mustGet<Release>('releases', stale.id);
+    if (r.status !== 'draft' && r.status !== 'voting') throw new HttpError(409, `This release is already ${r.status}`);
+    const pending = await pendingChanges(r.ontologyId);
+    // What merged while they were looking may be what settles their objection, so a veto never covers it unseen.
+    if (seen && !sameChanges({ changeRequestIds: seen }, pending)) throw new HttpError(409, 'More changes have merged since you opened this release. Check them before you veto it.');
+    if (!sameChanges(r, pending)) {
+      if (r.status === 'voting') throw new StaleReleaseVote(409, changedVote);
+      // More merged since it was drafted: the veto is on what the release page shows, which is all of it.
+      const project = await getProject(r.ontologyId);
+      Object.assign(r, await releaseContents(project, pending, { asking: 'known' }));
+      if (!r.notesBy) r.notes = draftNotes(project, pending, r.level, r.version, undefined, r.entailments);
+    }
+    const { governance } = await getProject(r.ontologyId);
+    const { vetoRoles } = (await releaseGovernance(r)).rule;
+    const roles = await rolesFor(r.ontologyId, actor.id);
+    if (!roles.some((role) => vetoRoles.includes(role))) {
+      const holders = vetoRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
+      throw new HttpError(403, holders ? `Only ${holders} can veto this release` : 'The policy lets nobody veto this release');
+    }
+    const seq = Math.max(0, ...(await list<Vote>('votes', r.id)).map((v) => v.seq ?? 0)) + 1;
+    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: r.id, userId: actor.id, roles, choice: 'no', veto: true, comment: reason, at: clock.iso(), seq } satisfies Vote, r.id);
+    // Decided as an open release is, so what is recorded says who stopped it and what the vote stood at.
+    r.approval = await releaseGovernance({ ...r, status: 'voting' });
+    r.status = 'rejected';
+    r.statusSince = clock.iso();
+    await save(r);
+    await logActivity({ ontologyId: r.ontologyId, actorId: actor.id, type: 'release.vetoed', message: `vetoed release ${r.version}`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+    return r;
+  });
+  return Object.assign(stale, release);
+}
+
+/** Takes back one's own veto. The release stays rejected, but the same changes can be drafted again. */
+export const liftVeto = (stale: Release, actor: User) => onOntologyClock(stale.ontologyId, () => transaction(async () => {
+  const r = await mustGet<Release>('releases', stale.id);
+  const mine = (await list<Vote>('votes', r.id)).find((v) => v.veto && !v.withdrawnAt && v.userId === actor.id);
+  if (!mine) throw new HttpError(409, 'You have no veto on this release');
+  await put('votes', { ...mine, withdrawnAt: clock.iso() }, r.id);
+  await logActivity({ ontologyId: r.ontologyId, actorId: actor.id, type: 'release.veto-lifted', message: `lifted their veto on release ${r.version}`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+  return r;
+}));
+
+/**
+ * The veto on a release, and what ended it, if anything has: its holder lifted it, they no longer hold a role with one,
+ * or something else has merged or been released since. Until then the same changes can't be released.
+ */
+async function vetoOn(r: Release, now?: { decided?: Release; pending: ChangeRequest[] }): Promise<ReleaseDetail['veto']> {
+  const v = (await list<Vote>('votes', r.id)).find((x) => x.veto);
+  if (!v) return undefined;
+  const { governance } = await getProject(r.ontologyId);
+  const roles = await rolesFor(r.ontologyId, v.userId);
+  const decided = now ? now.decided : lastDecided(await listReleases(r.ontologyId));
+  const pending = now ? now.pending : await pendingChanges(r.ontologyId);
+  const ended = v.withdrawnAt ? 'lifted' : decided?.id !== r.id || !sameChanges(r, pending) ? 'moved-on' : !effectiveRule(governance, r.level, 'release').vetoRoles.some((role) => roles.includes(role)) ? 'role' : undefined;
+  return { userId: v.userId, reason: v.comment ?? '', at: v.at, ...(v.withdrawnAt && { liftedAt: v.withdrawnAt }), ...(ended && { ended }) };
+}
+const lastDecided = (all: Release[]) => all.find((r) => r.status === 'published' || r.status === 'rejected');
+
+/** Otherwise whoever drafts releases could draft the vetoed one again and publish it straight away. */
+async function refuseVetoed(ontologyId: string, pending: ChangeRequest[]) {
+  const last = lastDecided(await listReleases(ontologyId));
+  const veto = last && (await vetoOn(last, { decided: last, pending }));
+  if (veto && !veto.ended)
+    throw new HttpError(409, `${(await getUser(veto.userId))?.name ?? 'A member'} vetoed release ${last.version}, which has the same changes: “${veto.reason}” Merge a change that settles it, or ask them to lift the veto.`);
 }
 
 export const advanceRelease = (stale: Release): Promise<Release> => onOntologyClock(stale.ontologyId, () => decideNow(stale));

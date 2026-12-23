@@ -342,6 +342,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   const unmet: string[] = [];
 
   const latest = latestReviews(input.reviews);
+  // A release has no reviews, so its veto is kept with its votes. It is not a vote: it is never in the tally.
+  const ballots = input.votes.filter((v) => !v.veto);
   const approverRoles: Role[] = r.approverRoles.length ? r.approverRoles : ['owner', 'steward', 'editor', 'reviewer'];
   const writers = new Set([input.authorId, ...(input.coAuthorIds ?? [])]);
   const counts = (rev: Review) => (r.selfApproval || !writers.has(rev.userId)) && rolesOf(members, rev.userId).some((role) => approverRoles.includes(role));
@@ -353,18 +355,22 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   // ever pass under "final say", whoever held oversight.
   const odiApproved =
     latest.some((rev) => rev.decision === 'approve' && rolesOf(members, rev.userId).includes('odi')) ||
-    (kind === 'release' && [...new Map([...input.votes].sort(decisionOrder).map((v) => [v.userId, v])).values()].some((v) => v.choice === 'yes' && rolesOf(members, v.userId).includes('odi')));
+    (kind === 'release' && [...new Map([...ballots].sort(decisionOrder).map((v) => [v.userId, v])).values()].some((v) => v.choice === 'yes' && rolesOf(members, v.userId).includes('odi')));
 
-  const vetoedBy = latest
+  const reviewVetoes = latest
     .filter((rev) => (rev.decision === 'object' || rev.decision === 'request-changes') && rolesOf(members, rev.userId).some((role) => r.vetoRoles.includes(role)))
     .filter((rev) => rev.decision === 'object')
     .map((rev) => rev.userId);
+  const vetoedBy = [
+    ...reviewVetoes,
+    ...input.votes.filter((v) => kind === 'release' && v.veto && !v.withdrawnAt && rolesOf(members, v.userId).some((role) => r.vetoRoles.includes(role))).map((v) => v.userId),
+  ];
   const objections = latest.filter((rev) => rev.decision === 'object' && !vetoedBy.includes(rev.userId));
   const changesRequested = latest.filter((rev) => rev.decision === 'request-changes');
   // A standing vote against is opposition too (it outlasts new edits, see votesOnEdits), so lazy consensus
   // mustn't read it as silence: like an objection, it sends the change to a vote.
   const lastVote = new Map<string, Vote>();
-  for (const v of [...input.votes].sort(decisionOrder)) lastVote.set(v.userId, v);
+  for (const v of [...ballots].sort(decisionOrder)) lastVote.set(v.userId, v);
   const votesAgainst = [...lastVote.values()].filter((v) => v.choice === 'no' && members.some((m) => m.userId === v.userId));
   const opposed = objections.length > 0 || votesAgainst.length > 0;
   const opposition = objections.length ? 'An objection was raised' : 'A vote against stands';
@@ -385,7 +391,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       .filter((m) => canCastVote(m.roles, r.vote!.voterRoles))
       .map((m) => m.userId);
     const latestVotes = new Map<string, Vote>();
-    for (const v of [...input.votes].sort(decisionOrder)) if (eligibleIds.includes(v.userId)) latestVotes.set(v.userId, v);
+    for (const v of [...ballots].sort(decisionOrder)) if (eligibleIds.includes(v.userId)) latestVotes.set(v.userId, v);
     const vs = [...latestVotes.values()];
     const yes = vs.filter((v) => v.choice === 'yes').length;
     const no = vs.filter((v) => v.choice === 'no').length;
@@ -440,7 +446,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   } else if (vetoedBy.length) {
     outcome = 'rejected';
     unmet.push(`Vetoed by a holder of a veto role (${roleList(r.vetoRoles)}).`);
-    next = 'This change was vetoed. The author can revise it and submit a new request.';
+    next = kind === 'release' ? 'This release was vetoed. Merge a change that settles the objection, then draft a new release.' : 'This change was vetoed. The author can revise it and submit a new request.';
   } else if (!validationOk) {
     outcome = 'needs-work';
     // When the process's import rules fail, say which, after the usual sentence if the change's own checks fail too.
