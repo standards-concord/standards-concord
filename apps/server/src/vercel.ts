@@ -13,6 +13,37 @@ import type { StartupTask } from './startup.js';
  * It needs Postgres. With no DATABASE_URL it would fall back to a SQLite file on the temporary disk, a database of
  * its own per instance that vanishes, so it refuses instead.
  */
+/**
+ * Paths under /.well-known/ that Concord serves (src/oauth.ts, src/app.ts). Crawlers and agent directories ask for
+ * many others (mcp.json, openapi.json, ai-plugin.json...): those get a 404 without the database, which Vercel's CDN
+ * then keeps. A new /.well-known/ route must be added here, or it would be answered 404 and cached.
+ */
+const SERVED_WELL_KNOWN = /^\/\.well-known\/(oauth-authorization-server|oauth-protected-resource|openai-apps-challenge)(\/|$)/;
+
+/**
+ * Answers that need nothing stored, given before (and without) opening the database. Neon's free plan has 100 compute
+ * hours a month and its database sleeps only after 5 idle minutes, so a request that opened it for nothing, every few
+ * minutes, kept it awake until the month's hours ran out (December 2026). These are what bots ask for most: an MCP
+ * client or directory check with no token, which can only get the sign-in challenge, and discovery files we don't have.
+ * Anything else goes on to the app.
+ */
+async function withoutDatabase(): Promise<express.Express> {
+  const [{ default: expressApp }, oauth] = await Promise.all([import('express'), import('./oauth.js')]);
+  const app = expressApp();
+  app.disable('x-powered-by');
+  app.all('/mcp', (req, res, next) => {
+    if (oauth.hasBearerToken(req)) return next();
+    const origin = oauth.publicOrigin(req);
+    if (!origin) return oauth.refuseUnknownOrigin(res);
+    oauth.signInChallenge(res, origin, 'missing');
+  });
+  app.get(/^\/\.well-known\//, (req, res, next) => {
+    if (SERVED_WELL_KNOWN.test(req.path)) return next();
+    res.set('Cache-Control', 'public, max-age=3600, s-maxage=86400').status(404).json({ error: 'Not found' });
+  });
+  return app;
+}
+
 /** How often a warm instance tries start-up tasks that haven't finished again. */
 export const STARTUP_RETRY_MS = 60_000;
 
@@ -51,7 +82,8 @@ export function createHandler(opts: {
       })().catch((err) => console.error('[startup]', err)),
     );
   };
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  let lite: Promise<express.Express> | undefined;
+  const serve = async (req: IncomingMessage, res: ServerResponse) => {
     let app: express.Express;
     try {
       app = await (ready ??= boot());
@@ -65,5 +97,16 @@ export function createHandler(opts: {
     }
     startup();
     app(req as express.Request, res as express.Response);
+  };
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    let first: express.Express;
+    try {
+      first = await (lite ??= withoutDatabase());
+    } catch (err) {
+      lite = undefined;
+      console.error('[vercel] could not load the answers that need no database', err);
+      return serve(req, res);
+    }
+    first(req as express.Request, res as express.Response, () => void serve(req, res));
   };
 }

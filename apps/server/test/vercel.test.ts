@@ -197,3 +197,59 @@ describe('what a Vercel function trusts about a request', () => {
     expect(clientIp(r)).toBe('10.0.0.1');
   });
 });
+
+describe('requests answered without the database', () => {
+  // December 2026 outage: Neon's free plan stops a database for the rest of the month after 100 compute hours, and
+  // it only sleeps after 5 idle minutes. Every request opened the database first, even a crawler asking every few
+  // seconds for discovery files Concord doesn't have and MCP directories checking /mcp is up once a minute, so it
+  // never slept, used the month's hours by the 20th, and the site was down until the plan changed. These answers
+  // need nothing stored, so they no longer open (or wake) the database.
+  const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'directory-check', version: '1' } } };
+  const post = (url: string, headers: Record<string, string> = {}) =>
+    fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers }, body: JSON.stringify(initialize) });
+
+  it('answers an MCP client without a token, and probes for discovery files Concord has none of, with the database unreachable', async () => {
+    delete process.env.DATABASE_URL; // so anything that opens the database gets the 503
+    delete process.env.POSTGRES_URL;
+    const fn = await serve(createHandler({ waitUntil: () => undefined }));
+    try {
+      const mcp = await post(`${fn.url}/mcp`);
+      expect(mcp.status).toBe(401);
+      expect(mcp.headers.get('www-authenticate')).toMatch(/^Bearer resource_metadata="[^"]+\/\.well-known\/oauth-protected-resource\/mcp"$/);
+      expect((await mcp.json()).error.message).toMatch(/^Sign in to connect/);
+      expect((await fetch(`${fn.url}/mcp`)).status).toBe(401);
+      for (const path of ['/.well-known/mcp.json', '/.well-known/openapi.json', '/.well-known/ai-plugin.json']) {
+        const res = await fetch(`${fn.url}${path}`);
+        expect(res.status, path).toBe(404);
+        // Vercel's CDN keeps the answer, so repeats don't reach the function at all.
+        expect(res.headers.get('cache-control'), path).toMatch(/s-maxage=\d+/);
+      }
+      // Anything else still needs the database, and still says it can't reach it.
+      expect((await post(`${fn.url}/mcp`, { authorization: 'Bearer some-token' })).status).toBe(503);
+      expect((await fetch(`${fn.url}/.well-known/oauth-protected-resource/mcp`)).status).toBe(503);
+      expect((await fetch(`${fn.url}/api/session`)).status).toBe(503);
+    } finally {
+      await fn.close();
+    }
+  });
+
+  it('gives an MCP client without a token the same sign-in challenge the app does', async () => {
+    const { createApp } = await import('../src/app.js');
+    const full = await request(createApp()).post('/mcp').set('accept', 'application/json, text/event-stream').send(initialize);
+    delete process.env.DATABASE_URL;
+    delete process.env.POSTGRES_URL;
+    const fn = await serve(createHandler({ waitUntil: () => undefined }));
+    try {
+      const host = new URL(fn.url).host;
+      // The same Host header, so both build the same metadata URL.
+      const fullAtHost = await request(createApp()).post('/mcp').set('host', host).set('accept', 'application/json, text/event-stream').send(initialize);
+      const lite = await post(`${fn.url}/mcp`);
+      expect(full.status).toBe(401);
+      expect(lite.status).toBe(fullAtHost.status);
+      expect(lite.headers.get('www-authenticate')).toBe(fullAtHost.headers['www-authenticate']);
+      expect(await lite.json()).toEqual(fullAtHost.body);
+    } finally {
+      await fn.close();
+    }
+  });
+});
