@@ -7,9 +7,6 @@ import { Reason } from './CodeLists';
 import { PROPOSED } from './DefineTerms';
 import { Button, Dialog, InlineError } from './ui';
 
-/** What a profile is, in a line: used where one is started, and beside the setting. */
-export const PROFILE_HINT = 'For an ontology that says how to use other vocabularies. Its rules about their classes hold only for data that follows it, not for everyone’s data.';
-
 /** Proposes making the ontology a profile, or stopping it being one (docs/profiles.md). */
 export function ProfileDialog({ onClose }: { onClose: () => void }) {
   const nav = useNavigate();
