@@ -233,6 +233,26 @@ describe('requests answered without the database', () => {
     }
   });
 
+  // Review r1: the 404 for unknown /.well-known/ files was a GET route, so Express answered OPTIONS on every
+  // /.well-known/ path itself, and a browser MCP client's CORS preflight for the OAuth discovery files got no CORS headers.
+  it('leaves the CORS preflight for the OAuth discovery files to the app', async () => {
+    process.env.DATABASE_URL = 'postgres://configured.example/concord'; // the test database is already open
+    (config as { ontologyStore: string }).ontologyStore = 'db';
+    const fn = await serve(createHandler({ waitUntil: () => undefined }));
+    try {
+      for (const path of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']) {
+        const res = await fetch(`${fn.url}${path}`, {
+          method: 'OPTIONS',
+          headers: { origin: 'https://inspector.example', 'access-control-request-method': 'GET', 'access-control-request-headers': 'mcp-protocol-version' },
+        });
+        expect(res.status, path).toBe(204);
+        expect(res.headers.get('access-control-allow-origin'), path).toBe('*');
+      }
+    } finally {
+      await fn.close();
+    }
+  });
+
   it('gives an MCP client without a token the same sign-in challenge the app does', async () => {
     const { createApp } = await import('../src/app.js');
     const full = await request(createApp()).post('/mcp').set('accept', 'application/json, text/event-stream').send(initialize);

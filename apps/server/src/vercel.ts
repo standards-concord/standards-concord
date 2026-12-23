@@ -37,8 +37,10 @@ async function withoutDatabase(): Promise<express.Express> {
     if (!origin) return oauth.refuseUnknownOrigin(res);
     oauth.signInChallenge(res, origin, 'missing');
   });
-  app.get(/^\/\.well-known\//, (req, res, next) => {
-    if (SERVED_WELL_KNOWN.test(req.path)) return next();
+  // Middleware, not a GET route: Express would answer other methods on a matching route itself, and OPTIONS (a
+  // browser's CORS preflight for the OAuth discovery files) must reach the app's CORS handling.
+  app.use((req, res, next) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || !req.path.startsWith('/.well-known/') || SERVED_WELL_KNOWN.test(req.path)) return next();
     res.set('Cache-Control', 'public, max-age=3600, s-maxage=86400').status(404).json({ error: 'Not found' });
   });
   return app;
