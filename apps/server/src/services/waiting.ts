@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, type Release, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
+import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, onlyOversightApproves, type OntologyProject, oversightMustApprove, type Release, releaseVote, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
 import { addDays, clock, DAY_MS, onOntologyClock, ontologyOffset } from '../clock.js';
 import { get, list, listWhere, put, transaction } from '../db.js';
 import { listCRs, roundState, sayIsCurrent } from './changeRequests.js';
@@ -235,7 +235,7 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
       // More may have merged since it was drafted, which can change its number. If only the reasoner can say, leave it out.
       const version = upToDate ? r.version : r.notesBy ? undefined : await versionIfKnown(project, pending);
       const subject = `draft release${version ? ` v${version}` : ''} (${pending.length ? plural(pending.length, 'change') : 'as imported'})`;
-      add({ id: `${r.id}:draft`, kind: 'release', action: 'Review', subject, why: 'It is ready to publish', link, since: r.statusSince });
+      add({ id: `${r.id}:draft`, kind: 'release', action: 'Review', subject, why: upToDate && releaseVote(project.governance, r.level) ? 'The policy now asks for a vote on it, so it needs redrafting' : 'It is ready to publish', link, since: r.statusSince });
       continue;
     }
     // No vote counts once the merged changes differ from the ones voted on.
@@ -268,8 +268,11 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     if ((await list<Vote>('votes', r.id)).some((v) => v.userId === user.id && !v.withdrawnAt)) return;
     const silence = !g.vote && voteOnlyIfOpposed(g.rule, r.level);
     const deadline = g.vote?.closesAt ?? g.reviewPeriodEndsAt;
-    if (deadline <= now) return;
-    add({ id: `${r.id}:vote:${r.statusSince}`, kind: 'release', action: 'Vote on', subject: `release v${r.version}`, why: silence ? 'It is published unless someone objects' : 'The vote is open', link, since: r.statusSince, deadline });
+    // A call for consensus that has ended waits only for oversight, for as long as that takes.
+    const late = deadline <= now;
+    if (late && (g.vote || !oversightMustApprove(project.governance, r.level) || !roles.includes('odi'))) return;
+    const why = late || onlyOversightApproves(project.governance, r.level) ? 'It needs oversight’s approval' : silence ? 'It is published unless someone objects' : 'The vote is open';
+    add({ id: `${r.id}:vote:${r.statusSince}`, kind: 'release', action: 'Vote on', subject: `release v${r.version}`, why, link, since: r.statusSince, deadline: late ? undefined : deadline });
   }
 }
 

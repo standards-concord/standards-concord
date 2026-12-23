@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canCastVote, canVoteOnRelease, changeGaps, policyGapFix, policyGaps, policyGapText, type ApprovalRule, type ChangeLevel, type GovernancePolicy, type Membership, type PolicyGap, type Review, type Role, type Vote } from '@concord/shared';
-import { evaluate, GOVERNANCE_TEMPLATES, template, type EvalInput } from '../src/services/governance.js';
+import { effectiveRule, evaluate, GOVERNANCE_TEMPLATES, template, type EvalInput } from '../src/services/governance.js';
 
 /** The warnings are only useful if they agree with the evaluator that decides, so they are checked against it. */
 
@@ -21,7 +21,7 @@ function changeCanPass(policy: GovernancePolicy, level: ChangeLevel, members: Me
   return evaluate({ ...base, status: 'voting', votes: members.filter((m) => m.userId !== objectorId && canCastVote(m.roles, reviewed.rule.vote!.voterRoles)).map((m) => yes(m.userId)) }).outcome === 'approved';
 }
 function releaseCanPass(policy: GovernancePolicy, level: ChangeLevel, members: Membership[]): boolean {
-  const rule = policy.releases[level];
+  const rule = effectiveRule(policy, level, 'release');
   // A draft with no vote is published by a steward or owner (services/releases.ts).
   if (!rule.vote) return true;
   const votes = members.filter((m) => canVoteOnRelease(policy, level, rule, m.roles)).map((m) => yes(m.userId));

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
-import { aiUseSummary, canVoteOnRelease, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type ReleaseDetail } from '@concord/shared';
+import { aiUseSummary, canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type ReleaseDetail } from '@concord/shared';
 import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, ShieldAlert, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api, ApiError, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
@@ -42,7 +42,7 @@ export function ReleaseDetailPage() {
   // The same check the server uses to accept and count a vote.
   const canVote = canVoteOnRelease(ontology.governance, r.level, g.rule, myRoles);
   // Oversight approves a major release by voting yes on it; without a voting role too, that yes isn't in the count.
-  const oversees = canVote && ontology.governance.odiPrivilege === 'final-say' && r.level === 'major' && myRoles.includes('odi');
+  const oversees = canVote && oversightMustApprove(ontology.governance, r.level) && myRoles.includes('odi');
   // Their latest: an earlier vote they changed is still on the record.
   const myVote = r.votes.filter((v) => v.userId === session?.user?.id && !v.veto).sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || b.at.localeCompare(a.at))[0];
   const vote = (c: VoteChoice) => act.run(() => api.voteRelease(r.id, c));
@@ -185,7 +185,7 @@ export function ReleaseDetailPage() {
                           {!g.vote && voteOnlyIfOpposed(g.rule, r.level) && (
                             <p className="text-xs text-muted">Silence counts as agreement. A No is an objection and turns this into a vote.</p>
                           )}
-                          {oversees && <p className="text-xs text-muted">Your Yes is also how oversight approves this release.</p>}
+                          {oversees && <p className="text-xs text-muted">{onlyOversightApproves(ontology.governance, r.level) ? 'Your Yes approves' : 'Your Yes is also how oversight approves'} this release.</p>}
                           {!canVote && <p className="text-xs text-muted">Only {voterRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} can vote on releases at this level.</p>}
                         </>
                       )}

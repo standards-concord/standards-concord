@@ -8,8 +8,8 @@ import { canCastVote, policyRoleLabel } from './index.js';
  * - lazy consensus waives sign-offs and the vote for patch and minor changes unless someone objects (at major level
  *   sign-offs always count, and the vote is only waived where the rule says so);
  * - authors don't count towards sign-offs unless the rule lets them approve their own changes;
- * - releases have no reviews. One without a vote is published by a steward or owner whatever its other settings say,
- *   and sign-offs only matter to a major release that passes on silence, where nobody can give them;
+ * - releases have no reviews. One without a vote is published by a steward or owner whatever its other settings say
+ *   (unless oversight has the final say on it), and sign-offs only matter to a major release that passes on silence, where nobody can give them;
  * - a veto role nobody holds blocks nothing.
  */
 export interface PolicyGap {
@@ -62,12 +62,11 @@ export function policyGaps(policy: GovernancePolicy, members: readonly Rolled[])
   }
   for (const level of LEVELS) {
     const r = policy.releases[level];
-    if (!r.vote) continue;
     const add = (gap: Omit<PolicyGap, 'kind' | 'level'>) => gaps.push({ kind: 'release', level, ...gap });
     // On a release only a voter can object, so a vote held only then is never short of voters.
-    if (!onlyIfOpposed(r, level)) {
+    if (r.vote && !onlyIfOpposed(r, level)) {
       if (!voters(members, r.vote.voterRoles)) add({ need: 'vote', scope: 'always', roles: r.vote.voterRoles, have: 0, needed: 1 });
-    } else if (level === 'major' && r.minApprovals > 0) add({ need: 'release-approvals', scope: 'always', roles: approverRoles(r), have: 0, needed: r.minApprovals });
+    } else if (r.vote && level === 'major' && r.minApprovals > 0) add({ need: 'release-approvals', scope: 'always', roles: approverRoles(r), have: 0, needed: r.minApprovals });
     if (level === 'major' && oversightMissing) add({ need: 'oversight', scope: 'always', roles: ['odi'], have: 0, needed: 1 });
   }
   return gaps;
