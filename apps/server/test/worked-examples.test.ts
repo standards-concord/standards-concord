@@ -27,10 +27,6 @@ beforeAll(async () => {
 
 async function setup() {
   const project = await createProject({ title: newId('Examples'), description: '', prefix: 'ex', seedTurtle }, owner);
-  // These tests are not about approval: they store a draft and publish it, which a policy with a vote on it refuses.
-  project.governance.odiPrivilege = 'none';
-  project.governance.releases.major.vote = undefined;
-  await updateProject(project);
   const add = (visibility: UseCase['visibility'], name: string, status: UseCase['status'] = 'triage') => createUseCase(project, owner, {
     visibility, status, source: 'form', sections: { name },
     competencyQuestions: [{ id: newId('cq'), question: `${name} question`, sparql: 'SELECT ?name WHERE { ?s ex:name ?name }', exampleData: `@prefix ex: <${NS}> . <https://example.org/${name}> a ex:Record ; ex:name "${name} answer" .`, exampleAnswer: `${name} answer`, status: 'untested' }],
@@ -46,6 +42,10 @@ async function setup() {
 }
 
 async function release(project: Awaited<ReturnType<typeof createProject>>) {
+  // These tests are not about approval: they store a draft and publish it, which a policy with a vote on it refuses.
+  project.governance.odiPrivilege = 'none';
+  project.governance.releases.major.vote = undefined;
+  await updateProject(project);
   const now = clock.iso();
   const r: Release = { id: newId('rel'), ontologyId: project.id, version: '1.0.0', level: 'major', status: 'draft', changeRequestIds: [], notes: 'First release.', notesBy: owner.id, versionIRI: `${project.ontologyIRI}/1.0.0`, createdBy: owner.id, createdAt: now, statusSince: now };
   await put('releases', r, project.id);
