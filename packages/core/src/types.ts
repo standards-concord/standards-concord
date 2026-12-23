@@ -125,6 +125,34 @@ export interface ConceptView extends TermBase {
   topConceptOf: IRI[];
 }
 
+/** Facets on a datatype's base: numeric bounds, or the length and pattern of text. */
+export interface DatatypeFacets {
+  /** Bounds are decimal lexical forms ("-90", "0.5"), kept exactly as written. */
+  minInclusive?: string;
+  maxInclusive?: string;
+  minExclusive?: string;
+  maxExclusive?: string;
+  minLength?: number;
+  maxLength?: number;
+  /** An XML Schema pattern, which matches the whole value. */
+  pattern?: string;
+}
+
+/** What a datatype the ontology defines allows: some of a built-in datatype's values, by listing them or by facets. */
+export interface DatatypeDefinition {
+  /** Built-in datatype IRI (full IRI). */
+  base: IRI;
+  /** The only values allowed. Not used together with facets. */
+  values?: string[];
+  facets?: DatatypeFacets;
+}
+
+export interface DatatypeView extends TermBase, Partial<DatatypeDefinition> {
+  kind: 'datatype';
+  /** Definitions that aren't a simple list of values or facets on a built-in datatype, in Manchester syntax. */
+  expressions?: string[];
+}
+
 export type ConceptAnnotations = Pick<TermAnnotations, 'label' | 'definition' | 'altLabels' | 'examples' | 'editorialNote'> & { notation?: string };
 export type CodeListOp =
   | ({ op: 'addConceptScheme' } & Pick<NewTermFields, 'localName' | 'label' | 'definition' | 'altLabels' | 'editorialNote' | 'source'>)
@@ -134,7 +162,7 @@ export type CodeListOp =
   | { op: 'deprecateConcept'; iri: IRI; reason: string; replacedBy?: IRI }
   | { op: 'setCodeList'; property: IRI; scheme: IRI | null };
 
-export type TermView = ClassView | PropertyView | IndividualView | ConceptSchemeView | ConceptView;
+export type TermView = ClassView | PropertyView | DatatypeView | IndividualView | ConceptSchemeView | ConceptView;
 
 export interface OntologyMetadata {
   iri: IRI;
@@ -163,6 +191,8 @@ export interface OntologyView {
   objectProperties: PropertyView[];
   datatypeProperties: PropertyView[];
   annotationProperties: PropertyView[];
+  /** Datatypes the ontology defines. Absent in views saved before Concord listed them. */
+  datatypes?: DatatypeView[];
   individuals: IndividualView[];
   conceptSchemes: ConceptSchemeView[];
   concepts: ConceptView[];
@@ -207,6 +237,15 @@ export type ChangeOp =
       subPropertyOf?: IRI[];
       functional?: boolean;
     } & NewTermFields)
+  /** Defines a datatype: a closed list of values, or a built-in datatype narrowed by facets. */
+  | ({ op: 'addDatatype' } & NewTermFields & DatatypeDefinition)
+  /** Replaces what an existing datatype of this ontology allows. */
+  | ({ op: 'setDatatype'; iri: IRI } & DatatypeDefinition)
+  /**
+   * Declares a term another vocabulary defines (schema:Place), so this ontology can say how it uses
+   * it: restrictions, domains and derived shapes. The term keeps its IRI and its owner.
+   */
+  | { op: 'reuseTerm'; iri: IRI; kind: 'class' | 'objectProperty' | 'datatypeProperty'; label: string; comment?: string }
   | ({
       op: 'addIndividual';
       types: IRI[];
@@ -290,6 +329,7 @@ export interface FieldChange {
     | 'deprecated'
     | 'replacedBy'
     | 'mappings'
+    | 'datatype'
     | 'superClassExpressions'
     | 'equivalentExpressions'
     | 'metadata';

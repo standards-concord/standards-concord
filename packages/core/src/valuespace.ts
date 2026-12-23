@@ -13,7 +13,7 @@
  * lengths and patterns, from XML Schema's built-in types and the facets of the
  * ontology's own datatype definitions.
  */
-import type { Store, Term } from 'n3';
+import type { Literal, Store, Term } from 'n3';
 import { NS } from './ns.js';
 import { nn, objects, readList } from './rdf.js';
 import { derives, XSD_BASE } from './xsdTypes.js';
@@ -127,6 +127,8 @@ export interface ValueSpace {
   maxLength?: number;
   /** SHACL (XPath) patterns, anchored, that the lexical form must match. */
   patterns: string[];
+  /** The only values that qualify. */
+  oneOf?: Literal[];
   /** Nothing qualifies. */
   empty?: boolean;
   /** Some of the definition couldn't be expressed, so the check is laxer than OWL. */
@@ -137,6 +139,8 @@ export interface ValueSpace {
 interface Definition {
   base: string;
   facets: [string, Term][];
+  /** The only values allowed (owl:oneOf). */
+  oneOf?: Literal[];
 }
 
 /** Every definition of each datatype defined in the store (`owl:equivalentClass` a datatype, or `owl:onDatatype` with facets). */
@@ -148,6 +152,14 @@ export function datatypeDefinitions(store: Store): Map<string, Definition[]> {
     for (const eq of objects(store, d, NS.owl + 'equivalentClass')) {
       if (eq.termType === 'NamedNode') {
         if (eq.value !== d.value) defs.push({ base: eq.value, facets: [] });
+        continue;
+      }
+      const values = objects(store, eq, NS.owl + 'oneOf')[0];
+      if (values) {
+        const items = (readList(store, values) ?? []) as Literal[];
+        const types = new Set(items.map((t) => (t.termType === 'Literal' ? t.datatype.value : '')));
+        // Values of several datatypes have no one base, so they are left unchecked like any other complex definition.
+        if (types.size === 1 && !types.has('')) defs.push({ base: [...types][0], facets: [], oneOf: items });
         continue;
       }
       const base = objects(store, eq, NS.owl + 'onDatatype')[0];
@@ -213,6 +225,7 @@ function meet(a: ValueSpace, b: ValueSpace): ValueSpace {
     minLength: Math.max(a.minLength ?? 0, b.minLength ?? 0) || undefined,
     maxLength: a.maxLength === undefined ? b.maxLength : b.maxLength === undefined ? a.maxLength : Math.min(a.maxLength, b.maxLength),
     patterns: [...new Set([...a.patterns, ...b.patterns])],
+    oneOf: a.oneOf && b.oneOf ? a.oneOf.filter((x) => b.oneOf!.some((y) => x.equals(y))) : (a.oneOf ?? b.oneOf),
     empty: a.empty || b.empty || (a.root !== undefined && b.root !== undefined && a.root !== b.root) || undefined,
     partial: [...new Set([...a.partial, ...b.partial])],
   };
@@ -226,6 +239,7 @@ function meet(a: ValueSpace, b: ValueSpace): ValueSpace {
     if (c > 0 || (c === 0 && !(out.min.inclusive && out.max.inclusive))) out.empty = true;
   }
   if (out.minLength !== undefined && out.maxLength !== undefined && out.minLength > out.maxLength) out.empty = true;
+  if (out.oneOf && !out.oneOf.length) out.empty = true;
   return out;
 }
 
@@ -254,6 +268,7 @@ export function valueSpace(dt: string, defs: Map<string, Definition[]>, seen: Se
   for (const d of own) {
     let v = valueSpace(d.base, defs, new Set(seen));
     for (const [facet, value] of d.facets) v = meet(v, facetSpace(facet, value, v.root));
+    if (d.oneOf) v = meet(v, { patterns: [], partial: [], oneOf: d.oneOf });
     out = out ? meet(out, v) : v;
   }
   return out!;
@@ -263,7 +278,8 @@ function facetSpace(facet: string, value: Term, root: string | undefined): Value
   const out: ValueSpace = { patterns: [], partial: [] };
   const f = facet.startsWith(XSD) ? facet.slice(XSD.length) : facet;
   const n = Number(value.value);
-  const numeric = root === XSD + 'decimal';
+  // A double or float bound written as a plain decimal compares by value too.
+  const numeric = root === XSD + 'decimal' || root === XSD + 'double' || root === XSD + 'float';
   switch (f) {
     case 'minLength':
     case 'maxLength':

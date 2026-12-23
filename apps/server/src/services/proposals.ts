@@ -1,16 +1,17 @@
-import { expandIRI, localName as localNameOf, NS, type OntologyGraph } from '@concord/core';
+import { datatypeText, expandIRI, localName as localNameOf, NS, type OntologyGraph } from '@concord/core';
 import type { ChangeOp, Restriction } from '@concord/core/types';
 import type { ProposedTerm } from '../llm/schemas.js';
 
 /** "volunteering opportunity" -> "VolunteeringOpportunity" / "volunteeringOpportunity" */
 export function toLocalName(label: string, kind: ProposedTerm['kind']): string {
+  const upper = kind === 'class' || kind === 'datatype';
   const words = label
     .replace(/['’]/g, '')
     .split(/[^A-Za-z0-9]+/)
     .filter(Boolean);
-  const camel = words.map((w, i) => (i === 0 && kind !== 'class' ? w[0].toLowerCase() + w.slice(1) : w[0].toUpperCase() + w.slice(1))).join('');
+  const camel = words.map((w, i) => (i === 0 && !upper ? w[0].toLowerCase() + w.slice(1) : w[0].toUpperCase() + w.slice(1))).join('');
   const name = /^[0-9]/.test(camel) ? `_${camel}` : camel;
-  if (kind === 'class') return name;
+  if (upper) return name;
   return name[0].toLowerCase() + name.slice(1);
 }
 
@@ -30,7 +31,7 @@ export class TermResolver {
     newTerms: { localName: string }[] = [],
   ) {
     const view = graph.view();
-    const all = [...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...view.annotationProperties, ...view.individuals, ...view.concepts, ...view.conceptSchemes];
+    const all = [...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...view.annotationProperties, ...(view.datatypes ?? []), ...view.individuals, ...view.concepts, ...view.conceptSchemes];
     for (const t of all) {
       this.byName.set(localNameOf(t.iri).toLowerCase(), t.iri);
       if (t.label) this.byName.set(t.label.toLowerCase(), t.iri);
@@ -65,6 +66,8 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     .map((t) => ({ ...t, localName: t.localName ? toLocalName(t.localName, t.kind) === t.localName ? t.localName : toLocalName(t.localName, t.kind) : toLocalName(t.label ?? 'Unnamed', t.kind) }));
   const resolver = new TermResolver(graph, adds as { localName: string }[]);
   const ops: ChangeOp[] = [];
+  /** Restrictions on reused classes, which may name properties this proposal adds. */
+  const late: ChangeOp[] = [];
   const r = (x: string, k: ProposedTerm['kind'] = 'class') => resolver.resolve(x, k);
   const restrictions = (t: ProposedTerm): Restriction[] =>
     (t.restrictions ?? []).map((x) => ({
@@ -75,8 +78,20 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     }));
   const src = source === undefined ? undefined : Array.isArray(source) ? source : [source];
 
-  // Adds first (classes, then properties, then individuals) so later references resolve.
-  const order = { class: 0, objectProperty: 1, datatypeProperty: 2, individual: 3 } as const;
+  // Reused terms come before anything that refers to them.
+  for (const t of terms) {
+    if (t.action !== 'reuse') continue;
+    const iri = r(t.existing ?? '', t.kind);
+    if (t.kind === 'individual' || t.kind === 'datatype') {
+      resolver.warnings.push(`<${iri}> was not reused: only classes and properties of other vocabularies can be.`);
+      continue;
+    }
+    if (!graph.isDeclared(iri)) ops.push({ op: 'reuseTerm', iri, kind: t.kind, label: t.label ?? localNameOf(iri), comment: t.comment });
+    for (const restriction of restrictions(t)) late.push({ op: 'addRestriction', classIri: iri, restriction });
+  }
+
+  // Adds first (datatypes, classes, then properties, then individuals) so later references resolve.
+  const order = { datatype: 0, class: 1, objectProperty: 2, datatypeProperty: 3, individual: 4 } as const;
   for (const t of [...adds].sort((a, b) => order[a.kind] - order[b.kind])) {
     const base = {
       localName: t.localName,
@@ -87,7 +102,9 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       source: src,
       editorialNote: t.reason,
     };
-    if (t.kind === 'class')
+    if (t.kind === 'datatype')
+      ops.push({ op: 'addDatatype', ...base, base: r(t.base ?? 'xsd:string'), values: t.values, facets: t.facets });
+    else if (t.kind === 'class')
       ops.push({ op: 'addClass', ...base, subClassOf: t.superClasses?.map((x) => r(x)), disjointWith: t.disjointWith?.map((x) => r(x)), restrictions: restrictions(t) });
     else if (t.kind === 'objectProperty')
       ops.push({ op: 'addObjectProperty', ...base, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)), characteristics: t.characteristics });
@@ -102,8 +119,10 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     else ops.push({ op: 'addIndividual', ...base, types: (t.types ?? []).map((x) => r(x)) });
   }
 
+  ops.push(...late);
+
   for (const t of terms) {
-    if (t.action === 'add') continue;
+    if (t.action === 'add' || t.action === 'reuse') continue;
     const iri = r(t.existing ?? t.localName ?? t.label ?? '', t.kind);
     if (t.action === 'deprecate') {
       ops.push({ op: 'deprecateTerm', iri, reason: t.reason ?? 'Deprecated', replacedBy: t.replacedBy ? r(t.replacedBy, t.kind) : undefined });
@@ -111,6 +130,7 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     }
     const set = { label: t.label, definition: t.definition, comment: t.comment, altLabels: t.altLabels };
     if (Object.values(set).some((v) => v !== undefined)) ops.push({ op: 'updateAnnotations', iri, set: JSON.parse(JSON.stringify(set)) });
+    if (t.kind === 'datatype' && (t.values || t.facets)) ops.push({ op: 'setDatatype', iri, base: r(t.base ?? 'xsd:string'), values: t.values, facets: t.facets });
     if (t.superClasses) ops.push({ op: 'setSuperClasses', iri, superClasses: t.superClasses.map((x) => r(x)) });
     if (t.domain || t.range) ops.push({ op: 'setDomainRange', iri, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)) });
     for (const restriction of restrictions(t)) ops.push({ op: 'addRestriction', classIri: iri, restriction });
@@ -141,6 +161,12 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
       return `Add object property ${op.localName} (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${op.codeList ? `code list ${compact(op.codeList)}` : (op.range ?? []).map(compact).join(' or ') || 'any'}): ${op.definition}`;
     case 'addDatatypeProperty':
       return `Add datatype property ${op.localName} (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${(op.range ?? []).map(compact).join(' or ') || 'literal'}): ${op.definition}`;
+    case 'addDatatype':
+      return `Add datatype ${op.localName} (${datatypeText(op, compact)}): ${op.definition}`;
+    case 'setDatatype':
+      return `Change what the datatype ${compact(op.iri)} allows to ${datatypeText(op, compact)}`;
+    case 'reuseTerm':
+      return `Reuse ${compact(op.iri)} (“${op.label}”) from another vocabulary`;
     case 'addIndividual':
       return `Add individual ${op.localName} of type ${op.types.map(compact).join(', ')}`;
     case 'updateAnnotations':

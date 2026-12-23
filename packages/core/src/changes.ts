@@ -6,14 +6,16 @@
  * throws `ChangeOpError` on the first invalid op.
  */
 import type { Store, Term } from 'n3';
-import type { ChangeOp, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
+import { derivesFrom, safeIri } from './codemodel.js';
+import { valueSpace } from './valuespace.js';
+import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
 import { NS, RDF_TYPE, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeBlankSubtree, subjects, typedLit, writeList,
   RDF_FIRST, RDF_REST,
 } from './rdf.js';
 import {
-  CHARACTERISTIC_TYPES, OntologyGraph, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
+  CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
 } from './graph.js';
 
 export class ChangeOpError extends Error {
@@ -371,6 +373,37 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (!range.length && !(isObj && op.codeList)) warnings.push(`<${iri}> has no range`);
       break;
     }
+    case 'addDatatype': {
+      const node = writeDatatype(g, checkedDatatype(op, ex));
+      const iri = newTerm(op.localName, 'class', T.Datatype, op);
+      add(iri, P.equivalentClass, node);
+      break;
+    }
+    case 'setDatatype': {
+      const iri = requireTerm(ex(op.iri));
+      if (g.term(iri)?.kind !== 'datatype') fail(`<${iri}> is not a datatype this ontology defines`);
+      const definition = checkedDatatype(op, ex);
+      removeAll(iri, P.equivalentClass);
+      add(iri, P.equivalentClass, writeDatatype(g, definition));
+      touched.add(iri);
+      break;
+    }
+    case 'reuseTerm': {
+      const iri = notRecorded(ex(op.iri));
+      const type = { class: T.Class, objectProperty: T.ObjectProperty, datatypeProperty: T.DatatypeProperty }[op.kind];
+      if (!type) fail(`cannot reuse a ${op.kind}; reuse a class, an object property or a datatype property`);
+      if (!looksLikeIRI(iri) || !safeIri(iri)) fail(`<${iri}> is not an absolute http(s) or urn IRI`);
+      if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new term instead`);
+      if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => iri.startsWith(n))) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
+      if (g.isDeclared(iri)) fail(`<${iri}> is already declared in this ontology`);
+      if (!op.label?.trim()) fail('label is required');
+      const clash = findLabel(g, op.label);
+      if (clash) warnings.push(`label "${op.label}" is already used by <${clash}>`);
+      add(iri, RDF_TYPE, nn(type));
+      annotate(iri, { label: op.label, comment: op.comment });
+      touched.add(iri);
+      break;
+    }
     case 'addIndividual': {
       const types = op.types.map(ex).map(requireClass);
       if (!types.length) fail('an individual needs at least one type');
@@ -541,7 +574,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     case 'renameTerm': {
       const iri = requireTerm(ex(op.iri));
       const kinds = g.kindsOf(iri);
-      const kind = kinds.has('class') || kinds.has('conceptScheme') ? 'class' : kinds.has('concept') || kinds.has('individual') && kinds.size === 1 ? 'individual' : 'property';
+      const kind = kinds.has('class') || kinds.has('conceptScheme') || kinds.has('datatype') ? 'class' : kinds.has('concept') || kinds.has('individual') && kinds.size === 1 ? 'individual' : 'property';
       if (!isValidLocalName(op.newLocalName, kind)) fail(`invalid local name "${op.newLocalName}" for a ${kind}`);
       const newIri = notRecorded(g.namespace + op.newLocalName);
       if (newIri === iri) fail('new name is the same as the old one');
@@ -600,6 +633,72 @@ function findLabel(g: OntologyGraph, label: string, except?: string): string | u
     }
   }
   return undefined;
+}
+
+const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+
+/** Checks a datatype definition and returns it with full IRIs; the server also gets these from outside, so nothing is assumed. */
+function checkedDatatype(d: DatatypeDefinition, ex: (i: string) => string): DatatypeDefinition {
+  const base = ex(d.base ?? '');
+  if (!isBuiltinDatatype(base)) fail(`a datatype is based on a built-in one such as xsd:string or xsd:decimal, not <${base}>`);
+  const root = valueSpace(base, new Map()).root;
+  const text = root === NS.xsd + 'string' || root === NS.xsd + 'anyURI';
+  const numeric = [NS.xsd + 'decimal', NS.xsd + 'double', NS.xsd + 'float'].includes(root ?? '');
+  const facets = Object.entries(d.facets ?? {}).filter(([, v]) => v !== undefined && v !== '');
+  if (d.values !== undefined) {
+    if (facets.length) fail('list the values or set facets, not both');
+    if (!Array.isArray(d.values) || !d.values.length || d.values.some((v) => typeof v !== 'string' || !v)) fail('list at least one value, and no empty ones');
+    if (d.values.length > 1000) fail('a datatype can list at most 1,000 values; use a code list for more');
+    if (new Set(d.values).size !== d.values.length) fail('the same value is listed twice');
+    if (!text && !numeric) fail(`values can be listed for text and numbers, not for <${base}>`);
+    if (numeric && d.values.some((v) => !NUMBER.test(v))) fail('every value of a number datatype must be a plain number such as 4 or 0.5');
+    if (derivesFrom(base, NS.xsd + 'integer') && d.values.some((v) => !/^[+-]?\d+$/.test(v))) fail('every value of a whole-number datatype must be a whole number');
+    return { base, values: [...d.values] };
+  }
+  if (!facets.length) fail('say which values the datatype allows: list them, or set at least one bound, length or pattern');
+  for (const [name, v] of facets) {
+    if (!DATATYPE_FACETS.has(name)) fail(`unknown facet "${name}"`);
+    if (name === 'pattern') {
+      if (!text) fail('a pattern needs a text datatype');
+      if (typeof v !== 'string' || v.length > 500) fail('the pattern must be text of at most 500 characters');
+      try {
+        new RegExp(`^(?:${v})$`, 'u');
+      } catch {
+        fail(`"${v}" is not a valid pattern`);
+      }
+    } else if (name.endsWith('Length')) {
+      if (!text) fail(`${name} needs a text datatype`);
+      if (!Number.isSafeInteger(v) || (v as number) < 0) fail(`${name} must be a whole number, 0 or more`);
+    } else {
+      if (!numeric) fail(`${name} needs a number datatype`);
+      if (typeof v !== 'string' || !NUMBER.test(v)) fail(`${name} must be a plain number such as -90 or 0.5, written as text`);
+      if (derivesFrom(base, NS.xsd + 'integer') && !/^[+-]?\d+$/.test(v as string)) fail(`${name} must be a whole number, because the datatype is`);
+    }
+  }
+  const f = Object.fromEntries(facets) as NonNullable<DatatypeDefinition['facets']>;
+  for (const side of ['min', 'max'] as const) if (f[`${side}Inclusive`] !== undefined && f[`${side}Exclusive`] !== undefined) fail(`set ${side}Inclusive or ${side}Exclusive, not both`);
+  return { base, facets: f };
+}
+
+/** Writes a checked definition as an OWL data range: DataOneOf, or DatatypeRestriction. */
+export function writeDatatype(g: OntologyGraph, d: DatatypeDefinition): Term {
+  const s = g.store;
+  const node = blankNode();
+  const lit = (v: string) => (d.base === NS.xsd + 'string' ? literal(v) : typedLit(v, d.base));
+  s.addQuad(node, nn(RDF_TYPE), nn(T.Datatype));
+  if (d.values) {
+    s.addQuad(node, nn(NS.owl + 'oneOf'), writeList(s, d.values.map(lit)) as any);
+    return node;
+  }
+  s.addQuad(node, nn(NS.owl + 'onDatatype'), nn(d.base));
+  const facets = Object.entries(d.facets ?? {}).map(([name, v]) => {
+    const b = blankNode();
+    // Lengths are non-negative integers and patterns are strings; bounds are values of the base itself.
+    s.addQuad(b, nn(NS.xsd + name), (name === 'pattern' ? literal(String(v)) : name.endsWith('Length') ? typedLit(String(v), NS.xsd + 'nonNegativeInteger') : lit(String(v))) as any);
+    return b;
+  });
+  s.addQuad(node, nn(NS.owl + 'withRestrictions'), writeList(s, facets) as any);
+  return node;
 }
 
 function normaliseRestriction(

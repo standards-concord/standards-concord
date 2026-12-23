@@ -6,10 +6,10 @@ import { Parser, Store } from 'n3';
 import { termNamespace } from './termRules.js';
 import type { Quad, Term, Literal } from 'n3';
 import type {
-  ConceptView, ConceptSchemeView, ClassView, IndividualView, IRI, OntologyMetadata, OntologyView, PropertyCharacteristic,
+  ConceptView, ConceptSchemeView, ClassView, DatatypeFacets, DatatypeView, IndividualView, IRI, OntologyMetadata, OntologyView, PropertyCharacteristic,
   PropertyView, Restriction, TermAnnotations, TermView,
 } from './types.js';
-import { NS, RDF_TYPE, STANDARD_PREFIXES, isSafeNamespace, isSafePrefix, today } from './ns.js';
+import { NS, RDF_TYPE, STANDARD_PREFIXES, isBuiltinDatatype, isSafeNamespace, isSafePrefix, today } from './ns.js';
 import {
   cloneStore, firstObject, hasType, langLit, manchesterExpr, namedNode, nn, objects, readList,
   subjects, typedLit, quad, defaultGraph,
@@ -92,6 +92,9 @@ export const SKOS_DECLARATIONS = new Map<string, string>([
 export function declareSkos(store: Store): void {
   for (const [iri, type] of SKOS_DECLARATIONS) store.addQuad(nn(iri), nn(RDF_TYPE), nn(type));
 }
+
+/** The facets a DatatypeDefinition can hold. */
+export const DATATYPE_FACETS = new Set(['minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive', 'minLength', 'maxLength', 'pattern']);
 
 export interface EmptyOntologyOptions {
   iri: string;
@@ -219,6 +222,7 @@ export class OntologyGraph {
       else if (t === T.DatatypeProperty) kinds.add('datatypeProperty');
       else if (t === T.AnnotationProperty) kinds.add('annotationProperty');
       else if (t === T.NamedIndividual) kinds.add('individual');
+      else if (t === T.Datatype) kinds.add('datatype');
     }
     if (!kinds.has('individual') && types.some((t) => this.isClassIri(t))) kinds.add('individual');
     if (types.includes(T.Concept)) { kinds.delete('individual'); kinds.add('concept'); }
@@ -253,6 +257,7 @@ export class OntologyGraph {
     ]);
     const dtIris = uniqSorted(named(T.DatatypeProperty));
     const apIris = uniqSorted(named(T.AnnotationProperty));
+    const datatypeIris = uniqSorted(named(T.Datatype).filter((i) => !isBuiltinDatatype(i)));
     const classSet = new Set(classIris);
     const indIris = uniqSorted([
       ...named(T.NamedIndividual),
@@ -267,6 +272,7 @@ export class OntologyGraph {
       objectProperties: objIris.map((i) => this.propertyView(i, 'objectProperty')),
       datatypeProperties: dtIris.map((i) => this.propertyView(i, 'datatypeProperty')),
       annotationProperties: apIris.map((i) => this.propertyView(i, 'annotationProperty')),
+      datatypes: datatypeIris.map((i) => this.datatypeView(i)),
       individuals: indIris.map((i) => this.individualView(i)),
       conceptSchemes: named(T.ConceptScheme).sort().map((i) => this.conceptSchemeView(i)),
       concepts: named(T.Concept).sort().map((i) => this.conceptView(i)),
@@ -283,6 +289,7 @@ export class OntologyGraph {
     if (kinds.has('objectProperty')) return this.propertyView(iri, 'objectProperty');
     if (kinds.has('datatypeProperty')) return this.propertyView(iri, 'datatypeProperty');
     if (kinds.has('annotationProperty')) return this.propertyView(iri, 'annotationProperty');
+    if (kinds.has('datatype') && !isBuiltinDatatype(iri)) return this.datatypeView(iri);
     if (kinds.has('individual')) return this.individualView(iri);
     return undefined;
   }
@@ -486,6 +493,45 @@ export class OntologyGraph {
     if (!r) return undefined;
     const restriction = this.restrictionOf(r);
     return restriction?.kind === 'value' && restriction.property === P.inScheme && restriction.filler && !restriction.literal ? restriction.filler : undefined;
+  }
+
+  /** A datatype the ontology defines, with its one definition read as a list of values or as facets when it is that simple. */
+  datatypeView(iri: string): DatatypeView {
+    const s = this.store;
+    const defs = objects(s, iri, P.equivalentClass);
+    const simple = defs.length === 1 ? this.datatypeDefinitionOf(defs[0]) : undefined;
+    return clean({
+      iri,
+      kind: 'datatype' as const,
+      ...this.annotations(iri),
+      ...simple,
+      expressions: simple ? undefined : nonEmpty(defs.map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
+    }) as DatatypeView;
+  }
+
+  private datatypeDefinitionOf(node: Term): Pick<DatatypeView, 'base' | 'values' | 'facets'> | undefined {
+    const s = this.store;
+    if (node.termType === 'NamedNode') return isBuiltinDatatype(node.value) ? { base: node.value } : undefined;
+    const oneOf = firstObject(s, node, NS.owl + 'oneOf');
+    if (oneOf) {
+      const items = readList(s, oneOf) as Literal[] | undefined;
+      const types = new Set(items?.map((t) => (t.termType === 'Literal' && !t.language ? t.datatype.value : '')));
+      if (!items?.length || types.size !== 1 || types.has('')) return undefined;
+      return { base: [...types][0], values: [...new Set(items.map((t) => t.value))].sort() };
+    }
+    const base = firstObject(s, node, NS.owl + 'onDatatype');
+    if (base?.termType !== 'NamedNode' || !isBuiltinDatatype(base.value)) return undefined;
+    const list = firstObject(s, node, NS.owl + 'withRestrictions');
+    const facets: Record<string, string | number> = {};
+    for (const f of (list && readList(s, list)) ?? []) {
+      for (const q of s.getQuads(f as any, null, null, null)) {
+        const name = q.predicate.value.startsWith(NS.xsd) ? q.predicate.value.slice(NS.xsd.length) : '';
+        // The same facet twice, or one with no field of its own, is left to the expression.
+        if (!DATATYPE_FACETS.has(name) || name in facets) return undefined;
+        facets[name] = name.endsWith('Length') ? Number(q.object.value) : q.object.value;
+      }
+    }
+    return { base: base.value, facets: Object.keys(facets).length ? (facets as DatatypeFacets) : undefined };
   }
 
   conceptSchemeView(iri: string): ConceptSchemeView {
