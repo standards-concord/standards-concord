@@ -24,5 +24,5 @@ test('a group that treats validation as advice can approve and merge a change wi
   await expect(page.getByRole('button', { name: 'Merge into working draft' })).toHaveCount(0);
   await expect.poll(async () => ((await (await page.request.get(`/api/change-requests/${cr.id}`)).json()) as { status: string }).status).toBe('merged');
   await page.goto(`/o/${o.id}/browse`);
-  await expect(page.getByText('Duty').first().or(page.getByText('shift').first()).first()).toBeVisible();
+  await expect(page.getByRole('tree', { name: /Classes/ }).getByRole('treeitem', { name: /^shift\b/ }).first()).toBeVisible();
 });

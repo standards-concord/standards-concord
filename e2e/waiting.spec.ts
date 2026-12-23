@@ -20,6 +20,13 @@ const back = (page: Page, who: Who) => page.context().addCookies(cookies.get(who
 const cookies = new Map<string, Awaited<ReturnType<ReturnType<Page['context']>['cookies']>>>();
 const remember = async (page: Page, who: Who) => void cookies.set(who.id, (await page.context().cookies()).filter((c) => c.name === 'concord_session'));
 
+/** Everyone here has a role in the demo too. Once other specs have used it, its votes can push the newest items out of the first six. */
+async function showAll(page: Page) {
+  await settle(page);
+  const more = page.getByTestId('waiting').getByRole('button', { name: /^Show all/ });
+  if (await more.count()) await more.click();
+}
+
 /** A group of its own: an author and a member, a change in review, and optionally the first release put to a vote. */
 async function group(page: Page, { releaseVote = false } = {}) {
   const author = await as(page, 'contributor');
@@ -79,16 +86,17 @@ test('an author hears about a comment on their change until they open it', async
   await post(page, `/api/change-requests/${c.id}/reviews`, { decision: 'comment', comment: 'Could this be shorter?' });
   await back(page, g.author);
   await page.goto('/');
+  await showAll(page);
   const row = page.getByTestId('waiting').getByRole('listitem').filter({ hasText: g.title });
   await expect(row).toContainText(`${g.member.name} commented`);
   await row.getByRole('link', { name: `Look at #${c.number}: ${c.title}` }).click();
   await expect(page.getByRole('heading', { name: c.title }).first()).toBeVisible();
   await settle(page);
   await page.getByRole('link', { name: 'Concord: home' }).click();
-  await settle(page);
+  await showAll(page);
   await expect(page.getByTestId('waiting').getByText(g.title)).toHaveCount(0);
   await page.reload();
-  await settle(page);
+  await showAll(page);
   await expect(page.getByTestId('waiting').getByText(g.title)).toHaveCount(0);
 });
 
