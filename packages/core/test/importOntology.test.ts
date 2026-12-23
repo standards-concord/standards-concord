@@ -111,3 +111,15 @@ x:E a owl:Class ; rdfs:subClassOf [ a owl:Restriction ; owl:onProperty x:p ; owl
   }
   expect((await toShacl(await OntologyGraph.fromTurtle(file('<https://other.example/S> a skos:ConceptScheme .'))))).toMatch(/has no codes in this ontology/);
 });
+
+// The view leaves out SKOS's own properties, so a rule on skos:broader used to say nothing about what its values are.
+it('a rule on a SKOS link asks for a link, as it does for any other link', async () => {
+  const start = OntologyGraph.empty({ iri: 'https://example.org/x', namespace: 'https://example.org/x#', prefix: 'x', title: 'X', description: 'X', license: 'https://creativecommons.org/licenses/by/4.0/' });
+  const category = 'https://example.org/x#Category', property = 'http://www.w3.org/2004/02/skos/core#broader';
+  const { graph } = applyChangeOps(start, [
+    { op: 'addClass', localName: 'Category', label: 'category', definition: 'A category.' },
+    { op: 'reuseTerm', iri: property, kind: 'objectProperty', label: 'broader' },
+    { op: 'addRestriction', classIri: category, restriction: { property, kind: 'max', cardinality: 1 } },
+  ]);
+  expect(await toShacl(graph)).toMatch(/sh:nodeKind sh:BlankNodeOrIRI/);
+});

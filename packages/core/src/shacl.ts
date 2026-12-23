@@ -163,7 +163,8 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       }
       combineDatatypes(k.iri, ps, defs, notes);
       const checked = ps.cls || ps.in || ps.hasValue || ps.qualified.length;
-      if (!checked && props.get(ps.path)?.kind === 'objectProperty') ps.resource = true;
+      // Asked of the graph, as the view leaves out SKOS's own properties (skos:broader).
+      if (!checked && graph.kindsOf(ps.path).has('objectProperty')) ps.resource = true;
     }
     shapes.push({
       iri: shapeIri.get(k.iri)!,
