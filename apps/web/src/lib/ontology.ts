@@ -1,7 +1,7 @@
 import type { ChangeOp, OntologyView, TermView } from '@concord/shared';
 import type { Restriction, ClassView, PropertyView } from '@concord/core/types';
 import { compactIri, datatypeName, localName } from './format';
-import { allTerms } from '@concord/core/terms';
+import { allTerms, datatypeText } from '@concord/core/terms';
 
 export type Labeler = (iri: string) => string;
 
@@ -28,6 +28,7 @@ export const KIND_LABEL: Record<TermView['kind'], string> = {
   objectProperty: 'Object property',
   datatypeProperty: 'Datatype property',
   annotationProperty: 'Annotation property',
+  datatype: 'Datatype',
   individual: 'Individual', conceptScheme: 'Code list', concept: 'Code',
 };
 
@@ -58,12 +59,14 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Create code list', tone: 'add', title: op.label, lines: [op.definition] };
     case 'addConcept':
       return { verb: 'Add code', tone: 'add', title: op.label, lines: [`In “${label(op.scheme)}”${op.broader ? `, under “${label(op.broader)}”` : ', at the top level'}`, ...(op.notation ? [`Code: ${op.notation}`] : []), op.definition] };
+    case 'reuseConcept':
+      return { verb: 'Add code', tone: 'add', title: op.label, lines: [`In “${label(op.scheme)}”${op.broader ? `, under “${label(op.broader)}”` : ', at the top level'}`, `${op.iri}, defined by another vocabulary`, ...(op.notation ? [`Code: ${op.notation}`] : []), ...(op.definition ? [op.definition] : [])] };
     case 'moveConcept':
       return { verb: 'Move code', tone: 'modify', title: label(op.iri), lines: [op.broader ? `Now under “${label(op.broader)}”` : 'Now at the top level'] };
     case 'setCodeList':
       return op.scheme
-        ? { verb: 'Use code list', tone: 'modify', title: label(op.scheme), lines: [`For the values of “${label(op.property)}”`] }
-        : { verb: 'Stop using a code list for', tone: 'modify', title: label(op.property), lines: ['Its values are no longer limited to a list'] };
+        ? { verb: 'Use code list', tone: 'modify', title: label(op.scheme), lines: [`For the values of “${label(op.property)}”${op.onClass ? ` on “${label(op.onClass)}”` : ''}`] }
+        : { verb: 'Stop using a code list for', tone: 'modify', title: label(op.property), lines: [`Its values are no longer limited to a list${op.onClass ? ` on “${label(op.onClass)}”` : ''}`] };
     case 'addClass': {
       const lines: string[] = [];
       if (op.definition) lines.push(`“${op.definition}”`);
@@ -87,6 +90,12 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       } else if (op.functional) lines.push('Functional');
       return { verb: op.op === 'addObjectProperty' ? 'Add object property' : 'Add datatype property', tone: 'add', title: op.label || op.localName, lines };
     }
+    case 'addDatatype':
+      return { verb: 'Add datatype', tone: 'add', title: op.label || op.localName, lines: [...(op.definition ? [`“${op.definition}”`] : []), `Allows: ${datatypeText(op, label)}`] };
+    case 'setDatatype':
+      return { verb: 'Change what is allowed by', tone: 'modify', title: label(op.iri), lines: [`Now allows: ${datatypeText(op, label)}`] };
+    case 'reuseTerm':
+      return { verb: `Reuse ${KIND_LABEL[op.kind].toLowerCase()}`, tone: 'add', title: op.label, lines: [`${op.iri}, defined by another vocabulary`, ...(op.comment ? [op.comment] : [])] };
     case 'addIndividual': {
       const lines = [`Instance of ${list(op.types)}`];
       if (op.definition) lines.unshift(`“${op.definition}”`);

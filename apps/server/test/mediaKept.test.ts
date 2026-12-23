@@ -5,8 +5,8 @@ import { resetAll } from '../src/services/simulation.js';
 /**
  * The welcome page's videos are listed from GitHub, and the last complete set is kept in the database in case GitHub
  * can't be read (services/media.ts; test/media.test.ts covers the lookup with a stand-in database). A demo reset
- * wipes the database, so it has to put that set back: it isn't demo data, and right after a reset is exactly when
- * testers are sent to /welcome.
+ * clears only the demo ontology, so it has to leave that set alone: it isn't demo data, and right after a reset is
+ * exactly when testers are sent to /welcome.
  */
 
 beforeAll(async () => {

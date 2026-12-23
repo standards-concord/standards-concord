@@ -1,5 +1,5 @@
-import { allTerms, compactIRI, localName, type WorkedExample } from '@concord/core';
-import type { ClassView, ConceptView, IndividualView, OntologyView, PropertyView, Restriction, TermView } from '@concord/core/types';
+import { allTerms, compactIRI, datatypeText, localName, type WorkedExample } from '@concord/core';
+import type { ClassView, ConceptView, DatatypeView, IndividualView, OntologyView, PropertyView, Restriction, TermView } from '@concord/core/types';
 import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
 import type { PublicUseCaseView, PublishedRequirements, RequirementView } from './requirements.js';
@@ -86,6 +86,7 @@ const KIND_LABEL: Record<TermView['kind'], string> = {
   objectProperty: 'Object property',
   datatypeProperty: 'Datatype property',
   annotationProperty: 'Annotation property',
+  datatype: 'Datatype',
   individual: 'Individual', conceptScheme: 'Code list', concept: 'Code',
 };
 const LEVEL_LABEL: Record<ChangeLevel, string> = { major: 'Major', minor: 'Minor', patch: 'Patch' };
@@ -159,7 +160,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const id = pageIds(anchors.values());
   const ownSchemes = new Set((view.conceptSchemes ?? []).map((s) => s.iri));
   // A code that is also a class, property or individual already has its entry (and its anchor) there.
-  const entered = new Set([...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...view.annotationProperties, ...view.individuals].map((t) => t.iri));
+  const entered = new Set([...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...view.annotationProperties, ...(view.datatypes ?? []), ...view.individuals].map((t) => t.iri));
   const outsideListCodes = (view.concepts ?? []).filter((c) => !c.inScheme.some((s) => ownSchemes.has(s)));
   const strayCodes = outsideListCodes.filter((c) => !entered.has(c.iri));
   // ...and that entry carries what the code would have said: its value, its list and its broader code.
@@ -169,6 +170,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     { id: id('sec-object-properties'), title: 'Object properties', terms: view.objectProperties },
     { id: id('sec-datatype-properties'), title: 'Datatype properties', terms: view.datatypeProperties },
     { id: id('sec-annotation-properties'), title: 'Annotation properties', terms: view.annotationProperties },
+    { id: id('sec-datatypes'), title: 'Datatypes', terms: view.datatypes ?? [] },
     { id: id('sec-individuals'), title: 'Individuals', terms: view.individuals },
     { id: id('sec-code-lists'), title: 'Code lists', terms: view.conceptSchemes ?? [] },
     // Own codes added to another vocabulary's code list: that list has no entry here, so they get their own.
@@ -248,6 +250,13 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       row('Characteristics', p.characteristics.map((c) => `<span class="pill">${esc(CHARACTERISTIC_LABEL[c] ?? c)}</span>`).join(' ')),
     ].join('');
 
+  const datatypeRows = (d: DatatypeView) =>
+    [
+      row('Allows', d.values ? list(d.values.map((v) => `<code>${esc(v)}</code>`)) : d.base ? esc(datatypeText(d, compact)) : list((d.expressions ?? []).map((e) => `<code>${esc(e)}</code>`))),
+      row('Based on', d.values && d.base ? ref(d.base) : ''),
+      row('Values of', refs(byName(rangeOf.get(d.iri)))),
+    ].join('');
+
   const individualRows = (i: IndividualView) =>
     [row('Instance of', refs(i.types)), ...Object.entries(i.facts).map(([p, vals]) => row(index.get(p)?.name ?? compact(p), vals.map(value).join(', ')))].join('');
 
@@ -260,7 +269,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     const code = t.kind === 'concept' ? undefined : alsoCode.get(t.iri);
     const rows =
       (code ? codeRows(code) : '') +
-      (t.kind === 'class' ? classRows(t) : t.kind === 'individual' ? individualRows(t) : t.kind === 'concept' ? codeRows(t) : 'domain' in t ? propertyRows(t) : '');
+      (t.kind === 'class' ? classRows(t) : t.kind === 'individual' ? individualRows(t) : t.kind === 'concept' ? codeRows(t) : t.kind === 'datatype' ? datatypeRows(t) : 'domain' in t ? propertyRows(t) : '');
     const report = reportHref(t);
     return `<article class="term${t.deprecated ? ' is-deprecated' : ''}" id="${esc(anchor)}" data-kind="${t.kind}">
   <header class="term-head">
@@ -291,12 +300,20 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       anchoredCodes.add(code.iri);
       const children = codes.filter((c) => c.broader.includes(code.iri)).map(branch).join('');
       // The label links to the code's own anchor; the notation (the value data stores) sits beside it.
-      return `<li${anchorAttribute} data-kind="concept"${code.deprecated ? ' class="is-deprecated"' : ''}><div class="code-head"><a class="code-label" href="#${esc(fragment(anchor))}">${esc(nameOf(code))}</a>${code.notation ? ` <code class="notation" title="Code">${esc(code.notation)}</code>` : ''}${code.deprecated ? ` <span class="kind kind-deprecated">Deprecated</span>${code.replacedBy ? ` <span class="code-replaced">use ${ref(code.replacedBy)}</span>` : ''}` : ''}</div>${code.definition ? `<p class="code-def">${esc(code.definition)}</p>` : ''}${children ? `<ul>${children}</ul>` : ''}</li>`;
+      return `<li${anchorAttribute} data-kind="concept"${code.deprecated ? ' class="is-deprecated"' : ''}><div class="code-head"><a class="code-label" href="#${esc(fragment(anchor))}">${esc(nameOf(code))}</a>${code.notation ? ` <code class="notation" title="Code">${esc(code.notation)}</code>` : ''}${code.deprecated ? ` <span class="kind kind-deprecated">Deprecated</span>${code.replacedBy ? ` <span class="code-replaced">use ${ref(code.replacedBy)}</span>` : ''}` : ''}${ownTerm(code, project.namespace, project.ontologyIRI) ? '' : ` <span class="muted">from another vocabulary: ${safeHref(code.iri) ? `<a href="${esc(code.iri)}" rel="noreferrer">${esc(compact(code.iri))}</a>` : esc(compact(code.iri))}</span>`}</div>${code.definition ? `<p class="code-def">${esc(code.definition)}</p>` : ''}${children ? `<ul>${children}</ul>` : ''}</li>`;
     };
     const roots = codes.filter((c) => !c.broader.some((iri) => codeIris.has(iri)));
     const body = roots.map(branch).join('') + codes.filter((c) => !rendered.has(c.iri)).map(branch).join('');
     return card(scheme).replace('</article>', `<ul class="code-list" aria-label="Codes in ${esc(nameOf(scheme))}">${body}</ul></article>`);
   };
+
+  // Classes of other vocabularies this ontology puts conditions on. Their own vocabulary documents them, so only
+  // the conditions are given here: without them a reader couldn't tell what conforming data needs.
+  const listed = new Set(view.classes.map((k) => k.iri));
+  const reused = input.view.classes.filter((k) => k.restrictions.length && !listed.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
+  const reusedClasses = reused.length ? `<section id="${id('sec-reused-classes')}" class="term-group" aria-label="Reused classes"><h2 class="group-title">Reused classes <span class="count">${reused.length}</span></h2>${reused
+    .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. In this ontology's data it also has to meet the conditions below.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}</dl></article>`)
+    .join('')}</section>` : '';
 
   /* ------------------------- class hierarchy ------------------------- */
   const localClass = (iri: string) => index.get(iri)?.term.kind === 'class';
@@ -390,6 +407,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     { n: view.classes.length, label: 'classes', href: `#${id('sec-classes')}` },
     { n: view.objectProperties.length, label: 'object properties', href: `#${id('sec-object-properties')}` },
     { n: view.datatypeProperties.length, label: 'datatype properties', href: `#${id('sec-datatype-properties')}` },
+    ...(view.datatypes?.length ? [{ n: view.datatypes.length, label: 'datatypes', href: `#${id('sec-datatypes')}` }] : []),
     { n: view.individuals.length, label: 'individuals', href: `#${id('sec-individuals')}` },
   ];
 
@@ -435,6 +453,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       ${outsideTerms}
     </section>
     ${nonEmpty.map((g) => `<section id="${g.id}" class="term-group" aria-label="${esc(g.title)}"><h2 class="group-title">${esc(g.title)} <span class="count">${g.terms.length}</span></h2>${g.terms.map((t) => t.kind === 'conceptScheme' ? codeList(t) : card(t)).join('')}</section>`).join('')}
+    ${reusedClasses}
   </div>
 </div>
 ${reportDialog}`;

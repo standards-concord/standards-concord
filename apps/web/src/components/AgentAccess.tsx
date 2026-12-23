@@ -103,7 +103,7 @@ export function PersonalTokens() {
       <Card>
         <CardHeader icon={KeyRound} title="Personal tokens" subtitle="Only for agents that can’t open a browser to sign in, such as CI jobs. Send it as an Authorization: Bearer header." />
         <div className="space-y-3 p-5">
-          <p className="text-xs text-muted">A token acts as you, with everything your account can do, and doesn’t expire. Revoke it here when the agent no longer needs it.</p>
+          <p className="text-xs text-muted">An agent with a token acts as you: it can read everything you can see here and use any of Concord’s agent tools in your name, such as proposing changes. It can’t review, vote or change your account. A token doesn’t expire. Revoke it here when the agent no longer needs it.</p>
           <TokenCreator onCreate={(name) => void create.run(name)} pending={create.pending} blocked={!!created?.token} inputRef={nameRef} />
           <InlineError error={create.error} />
           {created?.token && (

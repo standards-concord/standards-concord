@@ -6,7 +6,7 @@ import { HttpError } from '../db.js';
 import { withTriageBudget } from './budget.js';
 import * as crs from './changeRequests.js';
 import { ontologyStore } from './ontologyStore.js';
-import { rolesFor, setRoles } from './ontologies.js';
+import { ensureContributor } from './ontologies.js';
 
 /**
  * Inline edits from a term's page. An edit never writes to the working draft
@@ -101,7 +101,7 @@ export async function proposeTermEdit(project: OntologyProject, user: User, inpu
   const intent = rewordsDefinition ? input.definitionIntent : undefined;
 
   return withTriageBudget(user, async () => {
-    if (!(await rolesFor(project.id, user.id)).length) await setRoles(project.id, user.id, ['contributor']);
+    await ensureContributor(project, user);
     const name = term.label ?? input.termIri;
     const reason = typeof input.reason === 'string' ? input.reason.trim().slice(0, MAX_TEXT) : '';
     const intentNote =

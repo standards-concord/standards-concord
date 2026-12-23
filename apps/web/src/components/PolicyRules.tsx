@@ -23,6 +23,7 @@ export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', polic
   const parts: string[] = [];
   if (r.minApprovals > 0) parts.push(lazySkips ? `no sign-off unless someone objects (then ${signOffs})` : signOffs);
   else parts.push('no sign-off needed');
+  if (kind === 'change' && r.minApprovals > 0 && r.selfApproval) parts.push('authors can approve their own');
   if (r.reviewPeriodDays > 0) parts.push(`${plural(r.reviewPeriodDays, 'day')} open for comment`);
   if (lazySkips) parts.push('accepted if nobody objects');
   if (r.vote) {

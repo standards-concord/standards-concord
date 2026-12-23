@@ -87,7 +87,7 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
   };
 
   const out = new Map<string, TermFacts>();
-  const terms = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...v.individuals, ...v.concepts, ...v.conceptSchemes];
+  const terms = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes];
   for (const t of terms) {
     if (t.iri === g.ontologyIRI || out.has(t.iri)) continue;
     const all: string[] = [];

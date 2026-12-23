@@ -308,13 +308,14 @@ test.describe('account and hub', () => {
     await expect(page).toHaveURL(new RegExp(`/o/${demo.id}$`));
   });
 
-  test('the shared simulated clock fast-forwards within limits', async ({ page }) => {
+  test('the demo’s simulated clock fast-forwards within limits', async ({ page }) => {
     await signInAsPersona(page, 'Mei Chen');
-    const before = (await (await page.request.get('/api/session')).json()).now as string;
+    const demo = await demoOntology(page.request);
+    const before = Date.now() + ((await (await page.request.get(`/api/ontologies/${demo.id}`)).json()).clockOffsetMs ?? 0);
     const r = await page.request.post('/api/simulation/clock', { data: { advanceDays: 1 } });
     expect(r.ok()).toBeTruthy();
     const after = (await r.json()).now as string;
-    expect(Date.parse(after) - Date.parse(before)).toBeGreaterThanOrEqual(24 * 3600 * 1000 - 60_000);
+    expect(Date.parse(after) - before).toBeGreaterThanOrEqual(24 * 3600 * 1000 - 60_000);
     // Out-of-range fast-forwards are refused.
     expect((await page.request.post('/api/simulation/clock', { data: { advanceDays: 0 } })).status()).toBe(400);
     expect((await page.request.post('/api/simulation/clock', { data: { advanceDays: 61 } })).status()).toBe(400);

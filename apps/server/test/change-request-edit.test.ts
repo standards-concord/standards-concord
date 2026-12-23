@@ -21,6 +21,8 @@ async function setup() {
   const policy = structuredClone(project.body.governance) as GovernancePolicy;
   policy.changes.minor = { ...policy.changes.minor, approverRoles: ['reviewer'], minApprovals: 2, reviewPeriodDays: 0, autoMerge: false, lazyConsensus: false, vote: undefined };
   policy.automation.autoDraftRelease = false;
+  // So the owner can make someone else an owner as well.
+  policy.ownership = { model: 'group', transfer: 'owner-decides' };
   expect((await owner.agent.put(`/api/ontologies/${project.body.id}/governance`).send({ policy })).status).toBe(200);
   const author = await person('contributor');
   const created = await author.agent.post(`/api/ontologies/${project.body.id}/change-requests`).send({ title: 'Add a shift', description: 'Plan work.', kind: 'feature', ops: [{ op: 'addClass', localName: 'Shift', label: 'shift', definition: 'A period of scheduled work.' }] });

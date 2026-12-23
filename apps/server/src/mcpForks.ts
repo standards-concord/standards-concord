@@ -1,6 +1,7 @@
 import type { ForkSummary, OntologyProject, User } from '@concord/shared';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod';
+import { onOntologyClock } from './clock.js';
 import { config } from './config.js';
 import { HttpError } from './db.js';
 import { ProposedTermSchema } from './llm/schemas.js';
@@ -62,7 +63,7 @@ export function registerForkTools(server: McpServer, user: User, resolveOntology
     guard(async () => {
       const f = await findFork(ref);
       if (!f) return fail(`No fork called "${ref}". Call list_forks to see yours.`);
-      return await fn(f);
+      return await onOntologyClock(f.ontologyId, () => fn(f));
     });
 
   server.registerTool(
@@ -121,7 +122,7 @@ export function registerForkTools(server: McpServer, user: User, resolveOntology
       inputSchema: {
         fork: forkArg,
         description: z.string().optional().describe('The terms to add or change, in plain language'),
-        terms: z.array(ProposedTermSchema).optional().describe('Structured terms (action add/update/deprecate, kind, localName, label, definition, superClasses, domain, range…); CURIEs resolve against the ontology'),
+        terms: z.array(ProposedTermSchema).optional().describe('Structured terms (action add/update/deprecate/reuse, kind, localName, label, definition, superClasses, domain, range…); CURIEs resolve against the ontology. Use action reuse, with existing set to its IRI, before you constrain a term of another vocabulary. Use kind datatype, with base and either values or facets, for a fixed list of values, a number range or a text pattern, then name it as a property range or restriction filler'),
         message: z.string().optional().describe('A short summary of the edit, for the fork history'),
       },
       annotations: WRITES,

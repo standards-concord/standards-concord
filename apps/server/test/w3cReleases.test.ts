@@ -67,14 +67,14 @@ describe('W3C Working Group releases', () => {
   it('does not redraft a release the Working Group voted down, so it cannot pass on silence the second time', async () => {
     const o = await merged();
     const before = await o.version();
-    await advanceClock(0.01);
+    await advanceClock(0.01, o.id);
     const [release] = await o.releases();
     expect(release.status).toBe('voting');
     const no = await o.participant.agent.post(`/api/releases/${release.id}/votes`).send({ choice: 'no' });
     expect(no.body.governance).toMatchObject({ outcome: 'voting', vote: { no: 1 } });
-    await advanceClock(15);
+    await advanceClock(15, o.id);
     expect((await o.releases()).map((r) => r.status)).toEqual(['rejected']);
-    await advanceClock(8);
+    await advanceClock(8, o.id);
     expect((await o.releases()).map((r) => r.status)).toEqual(['rejected']);
     expect(await o.version()).toBe(before);
     // A Chair can put it to the group again.
@@ -91,35 +91,35 @@ describe('W3C Working Group releases', () => {
     const policy = template('w3c-process');
     policy.releases.minor = { ...policy.releases.minor, lazyConsensus: false, vote: { voterRoles: ['member', 'editor', 'steward'], threshold: 0.51, quorum: 0, durationDays: 7 } };
     expect((await o.chair.agent.put(`/api/ontologies/${o.id}/governance`).send({ policy })).status).toBe(200);
-    await advanceClock(0.01);
+    await advanceClock(0.01, o.id);
     expect((await o.releases()).map((r) => r.status)).toEqual(['voting']);
-    await advanceClock(8);
+    await advanceClock(8, o.id);
     expect((await o.releases()).map((r) => r.status)).toEqual(['rejected']);
-    await advanceClock(8);
+    await advanceClock(8, o.id);
     expect((await o.releases()).map((r) => r.status)).toEqual(['rejected']);
   });
 
   // Review of PR #39: a No cast after the week ended (before the tick published the release) reopened it as a vote.
   it('refuses a No after the Call for Consensus has ended, and publishes the release on the next tick', async () => {
     const o = await merged();
-    await advanceClock(0.01);
+    await advanceClock(0.01, o.id);
     const [release] = await o.releases();
     const open = (await o.chair.agent.get(`/api/releases/${release.id}`)).body;
     vi.spyOn(clock, 'now').mockReturnValue(new Date(Date.parse(open.governance.reviewPeriodEndsAt) + 1000));
     const late = await o.participant.agent.post(`/api/releases/${release.id}/votes`).send({ choice: 'no' }).expect(409);
     expect(late.body.error).toMatch(/call for consensus on this release has ended/i);
     vi.restoreAllMocks();
-    await advanceClock(8);
+    await advanceClock(8, o.id);
     expect((await o.releases())[0]).toMatchObject({ id: release.id, status: 'published' });
     expect(await o.version()).toBe(release.version);
   });
 
   it('goes back to acceptance on silence when the only No is withdrawn, and publishes once the week is over', async () => {
     const o = await merged();
-    await advanceClock(0.01);
+    await advanceClock(0.01, o.id);
     const [release] = await o.releases();
     await o.participant.agent.post(`/api/releases/${release.id}/votes`).send({ choice: 'no' }).expect(200);
-    await advanceClock(8);
+    await advanceClock(8, o.id);
     expect((await o.releases())[0].status).toBe('voting');
     const withdrawn = await o.participant.agent.post(`/api/releases/${release.id}/votes`).send({ choice: 'abstain' }).expect(200);
     expect(withdrawn.body.status).toBe('published');
@@ -128,7 +128,7 @@ describe('W3C Working Group releases', () => {
 
   it('publishes a release as soon as a vote after an objection passes with every voter in', async () => {
     const o = await merged();
-    await advanceClock(0.01);
+    await advanceClock(0.01, o.id);
     const [release] = await o.releases();
     const path = `/api/releases/${release.id}/votes`;
     await o.participant.agent.post(path).send({ choice: 'no' }).expect(200);

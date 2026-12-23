@@ -10,15 +10,17 @@
  *  - `some` / min ≥ 1 / exactly ≥ 1 restrictions → slot_usage required: true;
  *    max 1 / exactly 1 / functional → multivalued: false; `only` → slot_usage range
  *  - classes equivalent to owl:oneOf → enums
+ *  - datatypes listing their values → enums; datatypes with bounds, lengths or a pattern → types
+ *    (what LinkML has no slot for goes in the `owl_facets` annotation, so importing gives the same datatype)
  *  - owl:deprecated → deprecated (history note text)
  */
 import YAML from 'yaml';
 import type { Term } from 'n3';
-import type { ClassView, PropertyView } from './types.js';
+import type { ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, PropertyView } from './types.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
-import { OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
-import { writeRestriction } from './changes.js';
+import { DATATYPE_FACETS, OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
+import { writeDatatype, writeRestriction } from './changes.js';
 
 const XSD_TO_LINKML: Record<string, string> = {
   string: 'string', normalizedString: 'string', token: 'string', language: 'string',
@@ -40,6 +42,11 @@ const MAPPING_KEYS: Record<string, string> = {
 
 type Obj = Record<string, unknown>;
 
+function builtinRange(iri: string): { range: string; minimum_value?: number } {
+  const ln = iri.startsWith(NS.xsd) ? iri.slice(NS.xsd.length) : 'string';
+  return { range: XSD_TO_LINKML[ln] ?? 'string', ...(MIN_VALUE[ln] !== undefined ? { minimum_value: MIN_VALUE[ln] } : {}) };
+}
+
 export function toLinkML(graph: OntologyGraph): string {
   const v = graph.view();
   const m = v.metadata;
@@ -54,7 +61,33 @@ export function toLinkML(graph: OntologyGraph): string {
   const isLocal = (iri: string) => !!ns && iri.startsWith(ns);
   const pref = m.preferredPrefix ?? (Object.entries(graph.prefixes).find(([, n]) => n === ns)?.[0] || 'ont');
 
+  const localClasses = v.classes.filter((k) => isLocal(k.iri) || k.restrictions.length);
+  const knownClass = new Set(localClasses.map((k) => k.iri));
+  /** Element names. This ontology's terms keep theirs; another vocabulary's term takes its prefix when the name is taken. */
+  const naming = (style: (local: string) => string) => {
+    const given = new Map<string, string>();
+    const taken = new Set<string>();
+    return (iri: string): string => {
+      const known = given.get(iri);
+      if (known) return known;
+      const base = style(localName(iri));
+      const prefix = compactIRI(iri, graph.prefixes).match(/^([A-Za-z][\w-]*):/)?.[1];
+      let n = base;
+      if (taken.has(n) && !isLocal(iri) && prefix) n = style(`${prefix}-${localName(iri)}`).replace(/-/g, '_');
+      for (let i = 2; taken.has(n); i++) n = `${base}_${i}`;
+      taken.add(n);
+      given.set(iri, n);
+      return n;
+    };
+  };
+  const name = naming((s) => s);
+  for (const t of [...v.classes, ...v.conceptSchemes, ...(v.datatypes ?? [])]) if (isLocal(t.iri)) name(t.iri);
+  // LinkML convention: slots are snake_case; slot_uri keeps the OWL IRI.
+  const slotName = naming(snakeCase);
+  for (const p of [...v.objectProperties, ...v.datatypeProperties]) if (isLocal(p.iri)) slotName(p.iri);
+
   // Enumerations: classes defined as owl:oneOf.
+  const schemes = new Set(v.conceptSchemes.filter((t) => isLocal(t.iri)).map((t) => t.iri));
   const enumMembers = new Map<string, string[]>();
   for (const k of v.classes) {
     for (const e of objects(s, k.iri, P.equivalentClass)) {
@@ -62,25 +95,21 @@ export function toLinkML(graph: OntologyGraph): string {
       if (head) enumMembers.set(k.iri, (readList(s, head) ?? []).map((t) => t.value));
     }
   }
-  const localClasses = v.classes.filter((k) => isLocal(k.iri));
-  const knownClass = new Set(localClasses.map((k) => k.iri));
-  const name = (iri: string) => localName(iri);
-  // LinkML convention: slots are snake_case; slot_uri keeps the OWL IRI.
-  const slotName = (iri: string) => snakeCase(localName(iri));
 
   // External classes referenced as ranges get stub classes so the schema stays closed.
   const stubs = new Map<string, Obj>();
+  const localDatatypes = new Map((v.datatypes ?? []).filter((d) => isLocal(d.iri) && d.base).map((d) => [d.iri, d]));
   const rangeOf = (iri: string): { range?: string; minimum_value?: number } => {
-    if (isBuiltinDatatype(iri)) {
-      const ln = iri.startsWith(NS.xsd) ? iri.slice(NS.xsd.length) : 'string';
-      return { range: XSD_TO_LINKML[ln] ?? 'string', ...(MIN_VALUE[ln] !== undefined ? { minimum_value: MIN_VALUE[ln] } : {}) };
-    }
-    if (knownClass.has(iri)) return { range: name(iri) };
+    if (isBuiltinDatatype(iri)) return builtinRange(iri);
+    if (knownClass.has(iri) || localDatatypes.has(iri)) return { range: name(iri) };
     if (!stubs.has(iri)) stubs.set(iri, { class_uri: curie(iri), description: `External class ${curie(iri)} (referenced, not defined here).` });
     return { range: name(iri) };
   };
 
   const props = [...v.objectProperties, ...v.datatypeProperties].filter((p) => isLocal(p.iri));
+  // Properties and classes of other vocabularies come in where a restriction uses them, or the restriction would be lost.
+  const restricted = new Set([...v.classes].flatMap((k) => k.restrictions.map((r) => r.property)));
+  props.push(...[...v.objectProperties, ...v.datatypeProperties].filter((p) => !isLocal(p.iri) && restricted.has(p.iri)));
   const propByIri = new Map(props.map((p) => [p.iri, p]));
   const domainOf = (p: PropertyView): string[] => {
     const out = [...p.domain];
@@ -96,7 +125,7 @@ export function toLinkML(graph: OntologyGraph): string {
     for (const [p, vals] of Object.entries(t.mappings ?? {})) if (MAPPING_KEYS[p]) out[MAPPING_KEYS[p]] = vals.map(curie);
     return out;
   };
-  const common = (t: ClassView | PropertyView): Obj => clean({
+  const common = (t: ClassView | PropertyView | DatatypeView): Obj => clean({
     title: t.label,
     description: t.definition,
     aliases: t.altLabels?.length ? t.altLabels : undefined,
@@ -124,7 +153,7 @@ export function toLinkML(graph: OntologyGraph): string {
       const n = r.cardinality ?? 0;
       if (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && n >= 1)) u.required = true;
       if ((r.kind === 'max' || r.kind === 'exactly') && n <= 1) u.multivalued = false;
-      if (r.kind === 'only' && r.filler) u.range = rangeOf(r.filler).range;
+      if (r.kind === 'only' && r.filler && (schemes.has(r.filler) || graph.term(r.filler)?.kind !== 'conceptScheme')) u.range = schemes.has(r.filler) ? name(r.filler) : rangeOf(r.filler).range;
       if ((r.kind === 'some' || r.kind === 'min' || r.kind === 'exactly') && r.filler && r.filler !== p.range[0] && !isBuiltinDatatype(r.filler)) {
         u.range = rangeOf(r.filler).range;
       }
@@ -151,7 +180,7 @@ export function toLinkML(graph: OntologyGraph): string {
   const slots: Obj = {};
   for (const p of props) {
     const functional = p.characteristics.includes('functional');
-    const range = p.codeList ? { range: name(p.codeList) } : p.range.length === 1 ? rangeOf(p.range[0]) : {};
+    const range = p.codeList ? (schemes.has(p.codeList) ? { range: name(p.codeList) } : {}) : p.range.length === 1 ? rangeOf(p.range[0]) : {};
     const anyOf = (p.rangeExpressions ?? []).length || p.range.length > 1
       ? (() => {
           const members: string[] = [];
@@ -198,6 +227,30 @@ export function toLinkML(graph: OntologyGraph): string {
       permissible_values: Object.fromEntries(members.map((mm) => [name(mm), clean({ meaning: curie(mm), description: graph.term(mm)?.label })])),
     });
   }
+  const types: Obj = {};
+  for (const d of localDatatypes.values()) {
+    const base = builtinRange(d.base!);
+    if (d.values) {
+      enums[name(d.iri)] = clean({
+        enum_uri: curie(d.iri),
+        ...common(d),
+        permissible_values: Object.fromEntries(d.values.map((value) => [value, {}])),
+        annotations: { owl_datatype: curie(d.base!) },
+      });
+      continue;
+    }
+    const f = d.facets ?? {};
+    const number = (x?: string) => (x !== undefined && /^-?(0|[1-9]\d*)(\.\d*[1-9])?$/.test(x) && String(Number(x)) === x ? Number(x) : undefined);
+    types[name(d.iri)] = clean({
+      uri: curie(d.iri),
+      ...common(d),
+      typeof: base.range,
+      pattern: f.pattern === undefined ? undefined : `^(?:${f.pattern})$`,
+      minimum_value: number(f.minInclusive) ?? base.minimum_value,
+      maximum_value: number(f.maxInclusive),
+      annotations: { owl_datatype: curie(d.base!), ...(Object.keys(f).length ? { owl_facets: JSON.stringify(f) } : {}) },
+    });
+  }
   for (const [iri, stub] of stubs) if (!classes[name(iri)]) classes[name(iri)] = stub;
 
   const prefixes: Record<string, string> = { linkml: 'https://w3id.org/linkml/', [pref]: ns };
@@ -216,6 +269,7 @@ export function toLinkML(graph: OntologyGraph): string {
     classes: sortObj(classes),
     slots: sortObj(slots),
     enums: Object.keys(enums).length ? sortObj(enums) : undefined,
+    types: Object.keys(types).length ? sortObj(types) : undefined,
   });
   return YAML.stringify(schema, { lineWidth: 0 });
 }
@@ -251,15 +305,36 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   const enums = (doc.enums ?? {}) as Record<string, Obj>;
   const classIri = (n: string) => (classes[n]?.class_uri ? ex(String(classes[n].class_uri)) : enums[n]?.enum_uri ? ex(String(enums[n].enum_uri)) : ns + n);
   const slotIri = (n: string) => (slots[n]?.slot_uri ? ex(String(slots[n].slot_uri)) : ns + n.replace(/_([a-z0-9])/g, (_, ch: string) => ch.toUpperCase()));
-  const isClassRange = (r?: string) => !!r && (r in classes || r in enums);
-  const xsdOf = (r?: string) => NS.xsd + (LINKML_TO_XSD[r ?? 'string'] ?? 'string');
+  const types = (doc.types ?? {}) as Record<string, Obj>;
+  const annotationOf = (el: Obj | undefined, key: string): string | undefined => {
+    const a = (el?.annotations as Obj | undefined)?.[key];
+    return a === undefined || a === null ? undefined : String(typeof a === 'object' ? (a as Obj).value : a);
+  };
+  // An enum Concord wrote for a datatype says so; any other enum is a class of individuals.
+  const isDatatypeEnum = (n: string) => n in enums && !!annotationOf(enums[n], 'owl_datatype');
+  const isClassRange = (r?: string) => !!r && (r in classes || (r in enums && !isDatatypeEnum(r)));
+  /** The XSD datatype a type comes down to, following `typeof`. */
+  const baseOf = (n: string, seen = new Set<string>()): string => {
+    const t = types[n];
+    if (!t || seen.has(n)) return NS.xsd + (LINKML_TO_XSD[n] ?? 'string');
+    const own = annotationOf(t, 'owl_datatype');
+    if (own && isBuiltinDatatype(ex(own))) return ex(own);
+    return t.typeof ? baseOf(String(t.typeof), new Set([...seen, n])) : t.uri && isBuiltinDatatype(ex(String(t.uri))) ? ex(String(t.uri)) : NS.xsd + 'string';
+  };
+  const typeDefinitions = new Map<string, DatatypeDefinition>();
+  for (const [n, t] of Object.entries(types)) {
+    const d = datatypeOf(t, baseOf(n), annotationOf(t, 'owl_facets'));
+    if (d) typeDefinitions.set(n, d);
+  }
+  const typeIri = (n: string) => { const uri = types[n]?.uri ? ex(String(types[n].uri)) : undefined; return uri && !isBuiltinDatatype(uri) ? uri : ns + n; };
+  const xsdOf = (r?: string) => (r && isDatatypeEnum(r) ? classIri(r) : r && typeDefinitions.has(r) ? typeIri(r) : baseOf(r ?? 'string'));
 
   const annotate = (iri: string, el: Obj, nm: string) => {
     add(iri, P.label, langLit(String(el.title ?? humanize(nm))));
     if (el.description) add(iri, P.definition, langLit(String(el.description)));
     for (const a of (el.aliases as string[] | undefined) ?? []) add(iri, P.altLabel, langLit(a));
     for (const c of (el.comments as string[] | undefined) ?? []) add(iri, P.comment, langLit(c));
-    add(iri, P.isDefinedBy, nn(id));
+    if (iri.startsWith(ns)) add(iri, P.isDefinedBy, nn(id));
     if (el.deprecated) {
       add(iri, P.deprecated, typedLit('true', NS.xsd + 'boolean'));
       add(iri, P.historyNote, langLit(String(el.deprecated)));
@@ -271,9 +346,8 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   for (const [cn, c] of Object.entries(classes)) {
     // Stub classes for external terms are referenced, not defined.
     const iri = classIri(cn);
-    const external = !iri.startsWith(ns);
     add(iri, RDF_TYPE, nn(T.Class));
-    if (external) continue;
+    if (!iri.startsWith(ns) && !c.slots && !c.slot_usage) continue;
     annotate(iri, c, cn);
     for (const parent of [c.is_a, ...((c.mixins as string[]) ?? [])].filter(Boolean) as string[]) add(iri, P.subClassOf, nn(classIri(parent)));
     for (const sn of (c.slots as string[] | undefined) ?? []) {
@@ -320,8 +394,22 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     if (sl.is_a) add(iri, P.subPropertyOf, nn(slotIri(String(sl.is_a))));
     if (sl.required && sl.domain) g.store.addQuad(nn(classIri(String(sl.domain))), nn(P.subClassOf), writeRestriction(g, { property: iri, kind: 'some', filler: rangeTerms[0]?.value ?? NS.owl + 'Thing' }) as any);
   }
+  for (const [tn, d] of typeDefinitions) {
+    const iri = typeIri(tn);
+    add(iri, RDF_TYPE, nn(T.Datatype));
+    annotate(iri, types[tn], tn);
+    add(iri, P.equivalentClass, writeDatatype(g, d));
+  }
   for (const [en, e] of Object.entries(enums)) {
     const iri = classIri(en);
+    if (isDatatypeEnum(en)) {
+      const base = ex(annotationOf(e, 'owl_datatype')!);
+      const values = Object.keys((e.permissible_values ?? {}) as Obj);
+      add(iri, RDF_TYPE, nn(T.Datatype));
+      annotate(iri, e, en);
+      if (values.length) add(iri, P.equivalentClass, writeDatatype(g, { base: isBuiltinDatatype(base) ? base : NS.xsd + 'string', values }));
+      continue;
+    }
     add(iri, RDF_TYPE, nn(T.Class));
     annotate(iri, e, en);
     const members: Term[] = [];
@@ -344,6 +432,35 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
 }
 
 /* ------------------------------------------------------------------------ */
+
+/** The datatype a LinkML type defines, or undefined when it is only another name for a built-in one. */
+function datatypeOf(t: Obj, base: string, facetsNote: string | undefined): DatatypeDefinition | undefined {
+  const facets: DatatypeFacets = {};
+  const note = facetsNote ? readFacets(facetsNote) : undefined;
+  if (note) return { base, facets: note };
+  if (typeof t.pattern === 'string') facets.pattern = xsdPattern(t.pattern);
+  if (t.minimum_value !== undefined) facets.minInclusive = String(t.minimum_value);
+  if (t.maximum_value !== undefined) facets.maxInclusive = String(t.maximum_value);
+  return Object.keys(facets).length ? { base, facets } : undefined;
+}
+
+function readFacets(json: string): DatatypeFacets | undefined {
+  try {
+    const f = JSON.parse(json) as Record<string, unknown>;
+    if (!f || typeof f !== 'object' || !Object.keys(f).length) return undefined;
+    return Object.entries(f).every(([k, v]) => DATATYPE_FACETS.has(k) && (typeof v === 'string' || typeof v === 'number')) ? (f as DatatypeFacets) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A LinkML pattern can match anywhere in the value; an XML Schema one has to match all of it. */
+function xsdPattern(p: string): string {
+  const whole = p.match(/^\^\(\?:([\s\S]*)\)\$$/);
+  if (whole) return whole[1];
+  const start = p.startsWith('^'), end = /(^|[^\\])(\\\\)*\$$/.test(p);
+  return `${start ? '' : '[\\s\\S]*'}(${p.slice(start ? 1 : 0, end ? -1 : undefined)})${end ? '' : '[\\s\\S]*'}`;
+}
 
 function clean(o: Obj): Obj {
   for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];

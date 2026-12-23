@@ -2518,7 +2518,7 @@ describe('inline term edits', () => {
     try {
       const owner = (await get<{ owner: string }>('kv', 'git-store'))?.owner;
       const demo = await simulation.resetAll();
-      // The reset wiped everything else, but not the hold, so reseeding (and everything after) still works.
+      // The reset clears the demo ontology, not the hold, so reseeding (and everything after) still works.
       expect(lost).not.toHaveBeenCalled();
       expect((await get<{ owner: string }>('kv', 'git-store'))?.owner).toBe(owner);
       expect(demo).toBeDefined();

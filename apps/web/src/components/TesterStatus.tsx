@@ -9,9 +9,9 @@ import { useDemoOntology } from '../lib/ontologies';
 import { changeLink, serverRendered, useTester } from '../lib/tester';
 import { TESTER_ROLES } from '../lib/walkthrough';
 import { formatDate } from '../lib/format';
-import { GitHubIcon, GoogleIcon } from './badges';
 import { Disclosure } from './Disclosure';
-import { Badge, Button, Card, InlineError, Select, buttonClasses, cx } from './ui';
+import { OAuthButtons } from './OAuthButtons';
+import { Badge, Button, Card, InlineError, Select, cx } from './ui';
 
 const CURRENT_RELEASE = APP_RELEASES[0];
 
@@ -116,25 +116,6 @@ export function VersionLine() {
           ))}
         </ol>
       </Disclosure>
-    </div>
-  );
-}
-
-function OAuthButtons({ returnTo }: { returnTo: string }) {
-  const { session } = useSession();
-  if (!session?.providers.google && !session?.providers.github) return null;
-  return (
-    <div className="flex flex-wrap gap-2">
-      {session.providers.google && (
-        <a href={api.oauthUrl('google', returnTo)} className={buttonClasses('secondary', 'sm')}>
-          <GoogleIcon /> Sign in with Google
-        </a>
-      )}
-      {session.providers.github && (
-        <a href={api.oauthUrl('github', returnTo)} className={buttonClasses('secondary', 'sm')}>
-          <GitHubIcon /> Sign in with GitHub
-        </a>
-      )}
     </div>
   );
 }

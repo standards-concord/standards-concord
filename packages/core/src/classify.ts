@@ -12,11 +12,12 @@
  * entailments.ts then compares what the two versions entail, when the rules
  * found nothing major.
  */
-import type { ChangeClassification, ChangeLevel, ClassificationReason, FieldChange, OntologyDiff, TermChange } from './types.js';
+import type { ChangeClassification, ChangeLevel, ClassificationReason, DatatypeFacets, DatatypeView, FieldChange, OntologyDiff, TermChange } from './types.js';
 import { NS, compactIRI, isBuiltinDatatype, isWellKnown } from './ns.js';
 import { P, T } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 import { objects, readList } from './rdf.js';
+import { compare as compareDecimals } from './valuespace.js';
 
 export interface ClassificationRule {
   id: string;
@@ -69,6 +70,9 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'range-narrowed', level: 'major', description: 'A property range was replaced by a subclass of the old range (or added where there was none).' },
   { id: 'domain-range-replaced', level: 'major', description: 'A property domain/range was replaced by an unrelated class.' },
   { id: 'datatype-range-changed', level: 'major', description: 'The datatype range of an existing datatype property changed.' },
+  { id: 'datatype-narrowed', level: 'major', description: 'A datatype the ontology defines allows fewer values than it did (a value was removed, a bound or length tightened, a pattern or facet added): existing data may fail validation.' },
+  { id: 'datatype-widened', level: 'minor', description: 'A datatype the ontology defines allows more values than it did (a value was added, a bound or length loosened, a facet removed): existing data stays valid.' },
+  { id: 'datatype-changed', level: 'major', description: 'A datatype the ontology defines changed in a way that is neither only wider nor only narrower (its base, or some facets loosened and others tightened).' },
   { id: 'superproperty-changed', level: 'major', description: 'A super-property of an existing property was added or removed.' },
   { id: 'inverse-changed', level: 'major', description: 'owl:inverseOf on an existing property changed.' },
   { id: 'import-removed', level: 'major', description: 'An owl:imports was removed or replaced.' },
@@ -155,9 +159,65 @@ function compareConstraint(oldSet: string[], newSet: string[], sub: (a: string, 
   return 'replaced';
 }
 
+const datatypeOf = (g: OntologyGraph | undefined, iri: string): DatatypeView | undefined => {
+  const t = g?.term(iri);
+  return t?.kind === 'datatype' ? t : undefined;
+};
+
+const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+
+/** Whether a datatype's new definition allows more values, fewer, or can't be put in one direction. */
+function compareDatatypes(a: DatatypeView | undefined, b: DatatypeView | undefined): 'narrowed' | 'widened' | 'changed' {
+  if (!a || !b || a.expressions || b.expressions || !a.base || a.base !== b.base) return 'changed';
+  if (a.values && b.values) {
+    const lost = a.values.some((v) => !b.values!.includes(v));
+    const gained = b.values.some((v) => !a.values!.includes(v));
+    return lost && gained ? 'changed' : lost ? 'narrowed' : 'widened';
+  }
+  if (a.values || b.values) {
+    // A list against the whole of its base; against facets, neither is known to hold the other.
+    if (a.values && !b.facets) return 'widened';
+    if (b.values && !a.facets) return 'narrowed';
+    return 'changed';
+  }
+  const x = a.facets ?? {};
+  const y = b.facets ?? {};
+  let wider = false;
+  let narrower = false;
+  const step = (n: number) => (n > 0 ? (narrower = true) : n < 0 ? (wider = true) : undefined);
+  // Both ends as one bound each: its value, then whether it leaves that value out.
+  for (const [side, sign] of [['min', 1], ['max', -1]] as const) {
+    const bound = (f: DatatypeFacets) => [f[`${side}Inclusive`], f[`${side}Exclusive`]] as const;
+    const [xi, xe] = bound(x);
+    const [yi, ye] = bound(y);
+    if (xi === yi && xe === ye) continue;
+    if ((xi !== undefined && xe !== undefined) || (yi !== undefined && ye !== undefined)) return 'changed';
+    const p = xi ?? xe;
+    const q = yi ?? ye;
+    // Dates, or numbers written like 1.0E2: which way they moved isn't worked out here.
+    if ([p, q].some((v) => v !== undefined && !PLAIN_NUMBER.test(v))) return 'changed';
+    if (p === undefined || q === undefined) step(p === undefined ? 1 : -1);
+    else step(sign * compareDecimals(q, p) || Number(ye !== undefined) - Number(xe !== undefined));
+  }
+  step((y.minLength ?? 0) - (x.minLength ?? 0));
+  if (x.maxLength !== y.maxLength) step((x.maxLength ?? Infinity) - (y.maxLength ?? Infinity));
+  if (x.pattern !== y.pattern) {
+    if (x.pattern !== undefined && y.pattern !== undefined) return 'changed';
+    step(x.pattern === undefined ? 1 : -1);
+  }
+  // Facets written differently but meaning the same (90 and 90.0) allow the same values.
+  return wider && narrower ? 'changed' : narrower ? 'narrowed' : 'widened';
+}
+
 /* ------------------------------------------------------------------------ */
 /* Classification                                                            */
 /* ------------------------------------------------------------------------ */
+
+/** Concord's own records of when a term changed: never read as facts. */
+const RECORDED = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
+/** Whether anything but the ontology itself and its classes, datatypes and properties has a value for it. */
+const usedByIndividual = (g: OntologyGraph | undefined, property: string): boolean =>
+  !!g && g.store.getQuads(null, property, null, null).some((q) => q.subject.value !== g.ontologyIRI && ![...g.kindsOf(q.subject.value)].some((k) => k === 'class' || k === 'datatype' || k.endsWith('Property')));
 
 export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after?: OntologyGraph, opts: ClassifyOptions = {}): ChangeClassification {
   const prefixes = { ...(before?.prefixes ?? {}), ...(after?.prefixes ?? {}) };
@@ -223,7 +283,11 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
     if (t.kind === 'annotationProperty' && (t.change === 'added' || t.change === 'removed') && isWellKnown(t.iri)) continue;
 
     if (t.change === 'added') {
-      if (removed.has(t.iri)) emit('term-kind-changed', t.iri, `${name} changed from ${removed.get(t.iri)!.kind} to ${t.kind}`);
+      const was = removed.get(t.iri);
+      // dcterms:title, declared for the ontology's own header, being reused for data: nothing said about data before.
+      // If an individual already uses it, its value becomes a fact, which a domain or a cardinality can turn on.
+      const reused = was?.kind === 'annotationProperty' && isWellKnown(t.iri) && (RECORDED.has(t.iri) || !usedByIndividual(before, t.iri));
+      if (was && !reused) emit('term-kind-changed', t.iri, `${name} changed from ${was.kind} to ${t.kind}`);
       else if (!renameTargets.has(t.iri)) emit(t.kind === 'concept' ? 'code-added' : t.kind === 'conceptScheme' ? 'code-list-added' : 'term-added', t.iri, `new ${kind} ${name}`);
       continue;
     }
@@ -339,6 +403,11 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           if (verdict === 'broadened') emit('domain-range-broadened', t.iri, msg + ' (broadened)');
           else if (verdict === 'narrowed') emit(f.field === 'domain' ? 'domain-narrowed' : 'range-narrowed', t.iri, msg + ' (narrowed)');
           else if (verdict === 'replaced') emit('domain-range-replaced', t.iri, msg + ' (unrelated)');
+          break;
+        }
+        case 'datatype': {
+          const verdict = compareDatatypes(datatypeOf(before, t.iri), datatypeOf(after, t.iri));
+          emit(`datatype-${verdict}`, t.iri, `values of ${name}: ${list(f.removed) || '∅'} → ${list(f.added) || '∅'} (${verdict})`);
           break;
         }
         case 'superProperties':

@@ -1,4 +1,4 @@
-import { compactIRI, localName } from '@concord/core';
+import { compactIRI, datatypeText, localName } from '@concord/core';
 import type { ClassView, ConceptView, PropertyView, Restriction, TermView } from '@concord/core/types';
 import { ownTermsView } from './anchors.js';
 import type { OntologyPageInput } from './render.js';
@@ -95,6 +95,9 @@ export function renderAgentSkill(input: OntologyPageInput): string {
   const byDomain = new Map<string, PropertyView[]>();
   for (const p of properties) for (const d of p.domain) byDomain.set(d, [...(byDomain.get(d) ?? []), p]);
   const classes = view.classes.filter(live).sort(byName);
+  // Classes of other vocabularies that this one puts conditions on: data has to meet those too.
+  const ownIris = new Set(view.classes.map((k) => k.iri));
+  const reused = input.view.classes.filter((k) => live(k) && !ownIris.has(k.iri) && k.restrictions.length).sort(byName);
   // The classes most things hang off name what the standard is about, which is what makes an agent pick the skill.
   const topics = [...classes]
     .sort((a, b) => (byDomain.get(b.iri)?.length ?? 0) + b.restrictions.length - ((byDomain.get(a.iri)?.length ?? 0) + a.restrictions.length))
@@ -177,6 +180,11 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     for (const k of classes.slice(0, SKILL_LIMITS.classes)) out.push(...classEntry(k));
     if (classes.length > SKILL_LIMITS.classes) out.push(`…and ${classes.length - SKILL_LIMITS.classes} more classes: read them from the Turtle above.`, '');
   }
+  if (reused.length) {
+    out.push('### Classes from other vocabularies', '', 'Another vocabulary defines these. This standard says which properties they need here.', '');
+    for (const k of reused.slice(0, SKILL_LIMITS.classes)) out.push(...classEntry(k));
+    if (reused.length > SKILL_LIMITS.classes) out.push(`…and ${reused.length - SKILL_LIMITS.classes} more: read them from the shapes above.`, '');
+  }
   if (properties.length) {
     out.push('### Properties', '', '| Property | Name | Used on | Value | Meaning |', '| --- | --- | --- | --- | --- |');
     const cell = (s: string) => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
@@ -188,6 +196,13 @@ export function renderAgentSkill(input: OntologyPageInput): string {
       out.push(`| ${cell(code(c(p.iri)))} | ${cell(nameOf(p))} | ${cell(on)} | ${cell(value)} | ${cell(line(p.definition || p.comment, 240))}${once} |`);
     }
     if (sorted.length > SKILL_LIMITS.properties) out.push('', `…and ${sorted.length - SKILL_LIMITS.properties} more properties: read them from the Turtle above.`);
+    out.push('');
+  }
+
+  const datatypes = (view.datatypes ?? []).filter(live).sort(byName);
+  if (datatypes.length) {
+    out.push('### Datatypes', '', 'Write these values as literals of the built-in datatype named first, never with the datatype\'s own IRI.', '');
+    for (const d of datatypes.slice(0, SKILL_LIMITS.properties)) out.push(`- ${code(c(d.iri))}: ${d.base ? line(datatypeText(d, c), 600) : line((d.expressions ?? []).join(' and '))}${d.definition ? `. ${line(d.definition, 240)}` : ''}`);
     out.push('');
   }
 
@@ -207,7 +222,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     }
   }
 
-  const retired = [...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...(view.conceptSchemes ?? []), ...(view.concepts ?? [])].filter((t) => t.deprecated);
+  const retired = [...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...(view.datatypes ?? []), ...(view.conceptSchemes ?? []), ...(view.concepts ?? [])].filter((t) => t.deprecated);
   if (retired.length) {
     out.push(
       '### Deprecated: never use these in new data',
@@ -243,6 +258,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
   return `${out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
 
   function classEntry(k: ClassView): string[] {
+    const codeLists = new Set((input.view.conceptSchemes ?? []).map((s) => s.iri));
     const lines = [`#### ${code(c(k.iri))}: ${nameOf(k)}`, ''];
     if (k.definition || k.comment) lines.push(`Definition: ${line(k.definition || k.comment)}`, '');
     const supers = k.superClasses.filter((s) => s !== 'http://www.w3.org/2002/07/owl#Thing');
@@ -253,7 +269,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
       seen.add(r.property);
       const filler = r.filler ? code(c(r.filler)) : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
       const what =
-        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? 'only values that are' : 'the value';
+        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
       facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : ''}`);
     }
     for (const p of byDomain.get(k.iri) ?? []) if (!seen.has(p.iri)) facts.push(`${code(c(p.iri))}${p.range.length ? `: ${p.range.map((x) => code(c(x))).join(' or ')}` : ''}`);

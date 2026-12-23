@@ -68,7 +68,7 @@ export async function unfinishedTasks(tasks: StartupTask[], appVersion = APP_VER
 
 /** The server's start-up tasks. */
 export async function defaultStartupTasks(): Promise<StartupTask[]> {
-  const [{ migrateClientSecrets }, { backfillDemoAvatars }, { seedDemo, refreshPersonaProfiles, retireDemoDescriptions }, { refreshReleasePages }, { syncFeedbackSharing }, { retireTemplateWording }] = await Promise.all([
+  const [{ migrateClientSecrets }, { backfillDemoAvatars }, { seedDemo, refreshPersonaProfiles, retireDemoDescriptions }, { refreshReleasePages }, { syncFeedbackSharing }, { retireTemplateWording, retireSimulatedMembersFor }] = await Promise.all([
     import('./oauth.js'),
     import('./services/users.js'),
     import('./services/simulation.js'),
@@ -113,6 +113,14 @@ export async function defaultStartupTasks(): Promise<StartupTask[]> {
       run: async () => {
         const n = await retireTemplateWording();
         if (n) console.log(`[governance] updated ${n} ontology polic${n === 1 ? 'y' : 'ies'} to the current template wording`);
+      },
+    },
+    // Groups handed to a real person before this was done as it happened.
+    {
+      name: 'simulated-members',
+      run: async () => {
+        const n = await retireSimulatedMembersFor();
+        if (n) console.log(`[governance] took ${n} simulated member(s) out of groups that real people own`);
       },
     },
     // Release pages written by an older renderer (or without a use case snapshot) are regenerated.

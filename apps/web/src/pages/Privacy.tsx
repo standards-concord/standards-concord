@@ -12,7 +12,7 @@ import { Page } from '../components/Shell';
 /** Where people write to about their data. */
 export const PRIVACY_CONTACT = 'solid-eng@theodi.org';
 /** When the wording last changed (shown on the page). */
-export const PRIVACY_UPDATED = '5 November 2026';
+export const PRIVACY_UPDATED = '23 December 2026';
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
@@ -69,11 +69,15 @@ export function PrivacyPage() {
             <li>answers to the alpha feedback questionnaire and the feedback chat;</li>
             <li>
               your testing history: which versions of Concord you used and when, which roles you tried, and which feedback you sent on each version, so the alpha team
-              can ask you about what changed.
+              can ask you about what changed;
+            </li>
+            <li>
+              if you create a private feed of what is waiting for you, a scrambled form of its address. Anyone you give the address to can read the feed until you turn it off.
             </li>
           </ul>
           <p>
-            Members of an ontology’s working group can see what is added to it. When a working group publishes a version of its ontology, that version, its release notes and
+            Anyone signed in to Concord can see an ontology’s change requests, reviews, votes, members and activity, with your name and picture but never your email address.
+            Use cases you keep private stay with you, and ones shared with the group stay in it. When a working group publishes a version of its ontology, that version, its release notes and
             its use cases are public on the web. The alpha team (Concord’s administrators) can read all feedback, including your name and email if you give them; other
             testers can’t.
           </p>

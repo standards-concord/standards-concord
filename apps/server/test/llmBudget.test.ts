@@ -197,7 +197,7 @@ describe('AI spending limit', () => {
     }
   });
 
-  // A demo reset wipes the store; without carrying the totals over, anyone allowed to reset would refill the budget.
+  // A demo reset clears the demo ontology only: if it touched the totals, anyone allowed to reset would refill the budget.
   it('a demo reset keeps the spending totals', async () => {
     await put('kv', { id: `llm-spend:day:${today()}`, usd: 4.5, calls: 200 });
     await put('kv', { id: `llm-spend:month:${thisMonth()}`, usd: 40, calls: 2000 });

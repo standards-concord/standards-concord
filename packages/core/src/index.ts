@@ -5,9 +5,12 @@ export * from './types.js';
 
 // Graph handling
 export { OntologyGraph } from './graph.js';
-export { allTerms, findTerm, searchTerms, termDetail, usedBy, type TermDetail, type UsedBy } from './termIndex.js';
+export { allTerms, datatypeText, findTerm, searchTerms, termDetail, usedBy, type TermDetail, type UsedBy } from './termIndex.js';
 export type { EmptyOntologyOptions } from './graph.js';
 export { serialize, FORMAT_INFO } from './serialize.js';
+
+export { importOntology, ImportOntologyError } from './importOntology.js';
+export type { ImportedOntology, ImportOntologyOptions } from './importOntology.js';
 
 // Changes
 export { applyChangeOps, ChangeOpError, sameAnnotationValue, setMetadata } from './changes.js';
@@ -68,7 +71,7 @@ export type { DatasetMetadata, DatasetMetadataItem, DatasetMetadataKey } from '.
 export type { DataFormat, ParseDataOptions, Severity, ShaclReport, ShaclResult, TermIssue, ValidatedReport } from './validation.js';
 
 // Helpers
-export { compactIRI, expandIRI, localName, isValidLocalName, XSD, NS } from './ns.js';
+export { compactIRI, expandIRI, localName, isValidLocalName, XSD, NS, isSafeNamespace } from './ns.js';
 export { toShaclc, deriveShapes, shaclStore } from './shacl.js';
 export { toWrapperClasses, withWrapperImport, npmPackage, WRAPPER_VERSION, WRAPPER_CDN } from './codegen.js';
 export type { GeneratedModule, GeneratedClass, CodegenOptions, PackageOptions } from './codegen.js';

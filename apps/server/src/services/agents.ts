@@ -9,7 +9,7 @@ import { llm } from '../llm/provider.js';
 import { GapAnalysisSchema } from '../llm/schemas.js';
 import { createChangeRequest } from './changeRequests.js';
 import { drafted } from './aiDisclosure.js';
-import { rolesFor, setRoles } from './ontologies.js';
+import { ensureContributor } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { readOntology } from '../public/holds.js';
 import { proposalToOps } from './proposals.js';
@@ -30,7 +30,7 @@ export async function reportGap(
   user: User,
   input: { agentName: string; kind: AgentReport['kind']; summary: string; details: string; context?: string },
 ): Promise<AgentReport> {
-  if (!(await rolesFor(project.id, user.id)).length) await setRoles(project.id, user.id, ['contributor']);
+  await ensureContributor(project, user);
   const graph = await ontologyStore.working(project);
   const hits = graph.search(`${input.summary} ${input.details}`, 8);
   const c = (iri: string) => compactIRI(iri, graph.prefixes);
