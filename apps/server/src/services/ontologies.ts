@@ -152,7 +152,7 @@ export async function requireRole(ontologyId: string, user: User | undefined, ro
 }
 
 /** An address without what makes no difference to whose it is: http or https, the case of its host, and the # or / at the end. */
-function bareAddress(address: string) {
+function bareAddress(address = '') {
   const [, host = '', rest = address] = /^https?:\/\/([^/#?]+)(.*)$/is.exec(address) ?? [];
   return host.toLowerCase() + rest.replace(/[#/]+$/, '');
 }
@@ -222,7 +222,9 @@ export async function createProject(
   }
   if (!input.seedTurtle) {
     // Two ontologies on one server can't both answer for an address.
-    const clash = (await list<OntologyProject>('ontologies')).find((o) => bareAddress(o.ontologyIRI) === bareAddress(graph.ontologyIRI ?? '') || bareAddress(o.namespace) === bareAddress(graph.namespace));
+    // A stored one may have no address at all, which matches nothing.
+    const same = (a?: string, b?: string) => !!a && bareAddress(a) === bareAddress(b);
+    const clash = (await list<OntologyProject>('ontologies')).find((o) => same(o.ontologyIRI, graph.ontologyIRI) || same(o.namespace, graph.namespace));
     if (clash) throw new HttpError(409, `${clash.title} already uses this ontology’s address or namespace on Concord. Fork it, or propose changes to it, instead.`);
   }
   const now = clock.iso();
