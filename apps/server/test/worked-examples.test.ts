@@ -6,7 +6,7 @@ import { createApp } from '../src/app.js';
 import { openDb, put } from '../src/db.js';
 import { clock } from '../src/clock.js';
 import { newId } from '../src/ids.js';
-import { createProject, findProject } from '../src/services/ontologies.js';
+import { createProject, findProject, updateProject } from '../src/services/ontologies.js';
 import { ontologyStore } from '../src/services/ontologyStore.js';
 import { publishRelease } from '../src/services/releases.js';
 import { createUseCase, setVisibility, withdrawUseCase } from '../src/services/useCases.js';
@@ -27,6 +27,9 @@ beforeAll(async () => {
 
 async function setup() {
   const project = await createProject({ title: newId('Examples'), description: '', prefix: 'ex', seedTurtle }, owner);
+  // These tests are not about approval: without this, oversight would have to approve the 1.0.0 they publish.
+  project.governance.odiPrivilege = 'none';
+  await updateProject(project);
   const add = (visibility: UseCase['visibility'], name: string, status: UseCase['status'] = 'triage') => createUseCase(project, owner, {
     visibility, status, source: 'form', sections: { name },
     competencyQuestions: [{ id: newId('cq'), question: `${name} question`, sparql: 'SELECT ?name WHERE { ?s ex:name ?name }', exampleData: `@prefix ex: <${NS}> . <https://example.org/${name}> a ex:Record ; ex:name "${name} answer" .`, exampleAnswer: `${name} answer`, status: 'untested' }],
