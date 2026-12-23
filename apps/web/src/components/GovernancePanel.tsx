@@ -75,7 +75,7 @@ export function GovernancePanel({
             <span>
               In favour {pct(yesShare)} {v.thresholdMet ? <CircleCheck className="inline size-3 text-ok" /> : null}
             </span>
-            <span className="text-muted">threshold {pct(rule.vote.threshold)}</span>
+            <span className="text-muted">{rule.vote.threshold <= 0.01 ? 'one Yes is enough' : `threshold ${pct(rule.vote.threshold)}`}</span>
           </div>
           <ProgressBar value={yesShare} marker={rule.vote.threshold} tone={v.thresholdMet ? 'ok' : 'warn'} />
         </div>
