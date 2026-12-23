@@ -309,7 +309,8 @@ export function renderOntologyPage(input: OntologyPageInput): string {
 
   // Classes of other vocabularies this ontology puts conditions on. Their own vocabulary documents them, so only
   // the conditions are given here: without them a reader couldn't tell what conforming data needs.
-  const reused = input.view.classes.filter((k) => k.restrictions.length && !index.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
+  const listed = new Set(view.classes.map((k) => k.iri));
+  const reused = input.view.classes.filter((k) => k.restrictions.length && !listed.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
   const reusedClasses = reused.length ? `<section id="${id('sec-reused-classes')}" class="term-group" aria-label="Reused classes"><h2 class="group-title">Reused classes <span class="count">${reused.length}</span></h2>${reused
     .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. In this ontology's data it also has to meet the conditions below.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}</dl></article>`)
     .join('')}</section>` : '';

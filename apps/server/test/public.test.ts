@@ -1399,6 +1399,28 @@ describe('versions published before approval existed', () => {
   });
 });
 
+// Listing codes from other vocabularies took the anchor of a term this ontology defines, and hid the conditions on a class that is also a code.
+it('keeps anchors and class conditions when a code from another vocabulary shares a name or is also a class', async () => {
+  const { OntologyGraph } = await import('@concord/core');
+  const project = (await findProject('volunteering'))!;
+  const ns = project.namespace;
+  const before = await (await ontologyStore.working(project)).toTurtle();
+  const graph = await OntologyGraph.fromTurtle(`${before}
+@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> . @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+<${ns}Widgets> a skos:ConceptScheme ; skos:prefLabel "widgets"@en .
+<https://z.example/Widget> a owl:Class ; rdfs:label "our widget"@en ; rdfs:isDefinedBy <${project.ontologyIRI}> .
+<https://a.example/Widget> a skos:Concept, owl:NamedIndividual ; skos:prefLabel "their widget"@en ; skos:inScheme <${ns}Widgets> .
+<${ns}widgetPart> a owl:ObjectProperty ; rdfs:label "widget part"@en .
+<https://a.example/Both> a owl:Class, skos:Concept ; rdfs:label "both"@en ; skos:prefLabel "both"@en ; skos:inScheme <${ns}Widgets> ;
+  rdfs:subClassOf [ a owl:Restriction ; owl:onProperty <${ns}widgetPart> ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .`);
+  const input = await pageInput(project, 'draft', 'https://concord.example', { graph });
+  const anchors = termAnchors(input.view, ns, project.ontologyIRI);
+  expect(anchors.get('https://z.example/Widget')).toBe('Widget');
+  expect(anchors.get('https://a.example/Widget')).toBe('Widget-2');
+  expect(renderOntologyPage(input)).toMatch(/aria-label="Reused classes"[^]*?<h3>both<\/h3>/);
+});
+
 it('renders governed code lists with nested codes, escaped definitions, deprecated markers and allocated anchors', async () => {
   const { applyChangeOps } = await import('@concord/core');
   const project = (await findProject('volunteering'))!;
