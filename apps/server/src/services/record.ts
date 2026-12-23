@@ -176,12 +176,12 @@ export function decisionsMarkdown(project: OntologyProject, r: { changeRequests:
   if (!r.releases.length) out.push('None yet.');
   for (const rel of [...r.releases].reverse()) {
     out.push(`### ${rel.version}`);
-    const votes = tally(rel.votes);
+    const votes = tally(rel.votes.filter((v) => !v.veto));
     const lines = [`- ${rel.status === 'published' ? `Published ${day(rel.publishedAt)}` : rel.status === 'rejected' ? `Rejected ${day(rel.statusSince)}` : rel.status === 'voting' ? 'Being voted on' : 'Draft'}, ${rel.level === 'major' ? 'a breaking release' : `a ${rel.level} release`}`];
     if (votes) lines.push(`- Votes: ${votes}`);
     if (rel.changeRequests.length) lines.push(`- Changes: ${rel.changeRequests.map((c) => `#${c.number}`).join(', ')}`);
     out.push(lines.join('\n'));
-    for (const v of rel.votes) if (v.comment) out.push(`${who(v.userId)} voted ${v.choice}, ${day(v.at)}:\n\n${quote(v.comment)}`);
+    for (const v of rel.votes) if (v.comment) out.push(`${who(v.userId)} ${v.veto ? 'vetoed it' : `voted ${v.choice}`}, ${day(v.at)}${v.veto && v.withdrawnAt ? ` (lifted ${day(v.withdrawnAt)})` : ''}:\n\n${quote(v.comment)}`);
   }
 
   out.push('## Changes');
