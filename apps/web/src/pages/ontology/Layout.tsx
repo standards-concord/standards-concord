@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
-import type { OntologySummary, OntologyView, Role, User } from '@concord/shared';
+import type { MemberProfile, OntologySummary, OntologyView, Role } from '@concord/shared';
 import { api, type OntologyDetail } from '../../api';
 import { useAsync, type AsyncState } from '../../lib/hooks';
 import { prefetchKept } from '../../lib/kept';
@@ -22,7 +22,7 @@ interface OntologyCtx {
   view: AsyncState<OntologyView>;
   label: Labeler;
   myRoles: Role[];
-  userById: (id?: string) => User | undefined;
+  userById: (id?: string) => MemberProfile | undefined;
   hasRole: (...roles: Role[]) => boolean;
 }
 
@@ -183,7 +183,7 @@ function SectionNav({ id }: { id: string }) {
 
 export function OntologyLayout() {
   const { id = '' } = useParams();
-  const { session } = useSession();
+  const { session, setOntologyClock } = useSession();
   // Opening an ontology again shows what it showed last time at once, while the current copy loads.
   const state = useAsync(() => api.ontology(id), [id], { keep: `ontology|${id}` });
   const view = useAsync(() => api.view(id, 'working'), [id], { keep: `view|${id}|working` });
@@ -229,6 +229,13 @@ export function OntologyLayout() {
       hasRole: (...roles: Role[]) => roles.some((r) => myRoles.includes(r)) || !!session?.user?.isPlatformAdmin,
     };
   }, [state.data, reloadAll, view, id, session?.user?.id, session?.user?.isPlatformAdmin]);
+
+  // The pages below, and the clock in the header, run on this ontology's own clock.
+  const { id: clockId = id, clockOffsetMs = 0, canFastForward = false, demo = false } = ctx?.ontology ?? {};
+  useEffect(() => {
+    if (ctx) setOntologyClock({ id: clockId, offsetMs: clockOffsetMs, canMove: canFastForward, demo });
+    return () => setOntologyClock(undefined);
+  }, [!ctx, clockId, clockOffsetMs, canFastForward, demo, setOntologyClock]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once the ontology is open, the lists its main sections show are loaded in the background while
   // the browser is idle, so the first visit to each is instant too, not only going back. The keys

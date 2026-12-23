@@ -10,6 +10,7 @@ import { get, HttpError, list, put, transaction } from '../db.js';
 import { findProject } from '../services/ontologies.js';
 import { ontologyStore } from '../services/ontologyStore.js';
 import { releaseForViewer } from '../services/releases.js';
+import { renderMarkdown, requirementsDocument } from '../services/requirements.js';
 import { holdLegacy, isHeld, readOntology } from './holds.js';
 import { latestVersion, publishedReleases } from './published.js';
 import { escapeHtml } from './markdown.js';
@@ -271,6 +272,32 @@ export async function releasePageFiles(
   const examples = givenExamples ?? await liveExamples(project, graph);
   const input = await pageInput(project, release.version, config.publicUrl, { relativeDownloads: true, release, graph, requirements, examples });
   return { 'index.html': renderOntologyPage(input), [SKILL_FILE]: renderAgentSkill(input), [REQUIREMENTS_SNAPSHOT]: snapshotFile(requirements), ...exampleFiles(examples, graph.ontologyIRI) };
+}
+
+/** Files of a release made from its ontology alone. The rest quote use cases. */
+const ONTOLOGY_FILES = [...Object.values(FORMAT_INFO).map((f) => `ontology.${f.extension}`), 'migration.rq'];
+
+/**
+ * A published release's files for someone keeping a copy (services/record.ts): the ontology's files as published, and
+ * those that quote use cases (its notes, page, skill, requirements and examples) as they are served now, so without
+ * any use case that stopped being public since. A release still waiting for approval has only its ontology files.
+ */
+export async function releaseFilesToKeep(project: OntologyProject, release: Release): Promise<Record<string, string>> {
+  const { version } = release;
+  const files: Record<string, string> = {};
+  for (const name of ONTOLOGY_FILES) {
+    const text = await ontologyStore.readReleaseFile(project, version, name);
+    if (text !== undefined) files[name] = text;
+  }
+  if (await isHeld(project, version)) return files;
+  const graph = await ontologyStore.at(project, version);
+  const requirements = await requirementsFor(project, await requirementsSnapshot(project, version));
+  const notes = (await releaseForViewer(release, undefined)).notes;
+  files['RELEASE_NOTES.md'] = `# ${project.title} ${version}\n\nVersion IRI: <${release.versionIRI}>\n\n${notes}\n`;
+  const doc = await requirementsDocument(project.id, version);
+  if (doc) files['USE_CASES.md'] = renderMarkdown(doc);
+  Object.assign(files, await releasePageFiles(project, { ...release, notes }, graph, requirements, await examplesFor(project, version, graph)));
+  return files;
 }
 
 /** The public use cases and requirements to freeze into a release published now. */

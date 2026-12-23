@@ -7,8 +7,11 @@ import { useOntologies } from '../lib/ontologies';
 import { testerRoleFor, useWalkthrough, showWalkthroughDock } from '../lib/walkthrough';
 import { useAction, useTick } from '../lib/hooks';
 import { formatDate, roleLabel } from '../lib/format';
+import type { DemoAccountInfo } from '@concord/shared';
+import { mayLoseDemoAccount, SignOutDialog } from './DemoAccountNotice';
 import { Logo } from './badges';
 import { Avatar, Button, buttonClasses, cx, LinkButton } from './ui';
+import { WaitingCount } from './Waiting';
 import { WalkthroughDock } from './WalkthroughDock';
 import { useOffline } from '../lib/offline';
 import { Popover } from './Disclosure';
@@ -52,6 +55,7 @@ function UserMenu() {
   const loc = useLocation();
   const w = useWalkthrough();
   const [open, setOpen] = useState(false);
+  const [losing, setLosing] = useState<DemoAccountInfo>();
   const ref = useRef<HTMLDivElement>(null);
   const nav = useNavigate();
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -104,6 +108,15 @@ function UserMenu() {
     await done;
     await refresh();
   };
+  // A demo account can't be signed in to again, so one that a group relies on is only left on purpose. If the
+  // server can't say, or takes too long, signing out goes ahead: it must always work.
+  const askThenSignOut = async () => {
+    const info = mayLoseDemoAccount(session)
+      ? await Promise.race([api.demoAccount().catch(() => undefined), new Promise<undefined>((done) => setTimeout(done, 3000))])
+      : undefined;
+    if (info?.ontologies?.length) return setLosing(info);
+    await logout();
+  };
   return (
     <div
       className="relative"
@@ -148,11 +161,12 @@ function UserMenu() {
               Feedback admin
             </MenuLink>
           )}
-          <button onClick={() => void logout()} className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-surface-2">
+          <button onClick={() => void askThenSignOut()} className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-surface-2">
             <LogOut className="size-4" /> Sign out
           </button>
         </nav>
       )}
+      <SignOutDialog info={losing} onClose={() => setLosing(undefined)} onSignOut={() => { setLosing(undefined); void logout(); }} returnTo={loc.pathname + loc.search + loc.hash} />
     </div>
   );
 }
@@ -180,18 +194,27 @@ function OfflineBanner() {
 }
 
 function DemoBanner() {
-  const { session, setSession, now, isDemo } = useSession();
+  const { session, now, isDemo, ontologyClock: at, setOntologyClock } = useSession();
   const w = useWalkthrough();
+  const ontologies = useOntologies();
   const nav = useNavigate();
   useTick(30_000);
-  const clock = useAction(async (days: number) => setSession(await api.advanceClock(days)));
-  if (!isDemo || !session?.user) return null;
+  const clock = useAction(async (days: number) => {
+    if (!at) return;
+    const { clockOffsetMs } = await api.advanceClock(days, at.id);
+    // Another ontology's page may be open by the time it answers.
+    setOntologyClock((c) => (c?.id === at.id ? { ...c, offsetMs: clockOffsetMs } : c));
+    // The guide reads the demo's clock from the list.
+    void ontologies.reload();
+  });
+  const offsetDays = Math.round((at?.offsetMs ?? 0) / 86400e3);
+  // Someone with a sign-in of their own sees it only where the time isn't today's.
+  if (!session?.user || (!isDemo && offsetDays <= 0)) return null;
   const roles = w.myRoles.length ? w.myRoles.map(roleLabel).join(', ') : 'participant';
-  const offsetDays = Math.round((session.clockOffsetMs ?? 0) / 86400e3);
   return (
     <div className="border-b border-accent/20 bg-accent-soft text-sm">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-1.5 sm:px-6">
-        <div className="flex min-w-0 max-w-full items-baseline gap-1 whitespace-nowrap" data-testid="demo-persona">
+        {!isDemo ? <span className="text-muted">Time here has been fast-forwarded.</span> : <div className="flex min-w-0 max-w-full items-baseline gap-1 whitespace-nowrap" data-testid="demo-persona">
           <span className="min-w-0 truncate">Viewing as <strong>{session.user.name}</strong><span className="hidden text-muted sm:inline"> ({roles})</span></span><span className="sm:hidden"> · </span><span className="hidden sm:inline"> — </span>
           <button
             className="shrink-0 font-medium text-accent hover:underline"
@@ -203,9 +226,10 @@ function DemoBanner() {
           >
             switch role
           </button>
-        </div>
-        <Popover
-          label="Simulated clock. Show fast-forward controls"
+        </div>}
+        {/* Each ontology has its own clock, so there is one to show only on an ontology's pages. */}
+        {at && (at.canMove || offsetDays > 0) && <Popover
+          label={at.canMove ? 'Simulated clock. Show fast-forward controls' : 'Simulated clock'}
           align="right"
           className="px-2 py-0.5 text-muted hover:bg-surface/60 hover:text-fg"
           trigger={
@@ -217,17 +241,20 @@ function DemoBanner() {
           }
         >
           <p className="font-medium">Simulated governance clock</p>
-          <p className="mt-1 text-xs text-muted">Review periods and votes run on this clock. Fast-forward it to see what happens when deadlines pass. Everyone in the demo shares it.</p>
-          <div className="mt-3 flex gap-2">
+          <p className="mt-1 text-xs text-muted">
+            Review periods and votes in this ontology run on this clock. {at.canMove ? 'Fast-forward it to see what happens when deadlines pass.' : 'Its owner or a steward has fast-forwarded it.'}{' '}
+            {at.demo ? 'Everyone trying the demo shares it.' : 'It moves for everyone in this group, and for no other ontology.'}
+          </p>
+          {at.canMove && <div className="mt-3 flex gap-2">
             <Button size="sm" icon={FastForward} disabled={clock.pending} onClick={() => void clock.run(1)} title="Fast-forward the simulated clock by one day">
               1 day
             </Button>
             <Button size="sm" icon={FastForward} disabled={clock.pending} onClick={() => void clock.run(7)} title="Fast-forward the simulated clock by seven days">
               7 days
             </Button>
-          </div>
+          </div>}
           {clock.error ? <p className="mt-2 text-xs text-danger">Couldn’t change the clock</p> : null}
-        </Popover>
+        </Popover>}
       </div>
     </div>
   );
@@ -254,7 +281,7 @@ export function Shell({ children }: { children: ReactNode }) {
         Skip to main content
       </a>
       <header className="app-header sticky top-0 z-30 border-b border-line backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-7xl items-center gap-2 px-4 sm:gap-3 sm:px-6">
           <Link to="/" className="flex min-w-0 items-center gap-2.5" aria-label="Concord: home">
             <Logo className="shrink-0" />
             <span className="app-brand-name truncate text-sm font-semibold tracking-tight">
@@ -264,6 +291,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </Link>
           <div className="flex-1" />
           <OntologySwitcher />
+          <WaitingCount />
           <NavLink to="/feedback" className={({ isActive }) => buttonClasses('subtle', 'sm', cx('ui-button-header', isActive && 'pointer-events-none opacity-60'))}>
             <MessageSquareHeart className="size-3.5" aria-hidden />
             <span className="hidden sm:inline">Give feedback</span>

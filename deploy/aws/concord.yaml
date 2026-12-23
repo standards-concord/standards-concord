@@ -4,7 +4,7 @@ Description: >-
   Concord backend: one small EC2 instance running the Concord API, governance clock,
   MCP endpoint and live meeting streams, a Community Solid Server for private data,
   and Caddy for automatic HTTPS. The web app itself is served by Vercel, which
-  forwards /api, /auth, /mcp and /people here (set BACKEND_URL in Vercel to the
+  forwards /api, /auth, /mcp, /people and /feeds here (set BACKEND_URL in Vercel to the
   BackendUrl output). About $20 a month on t3.small.
 
 Metadata:

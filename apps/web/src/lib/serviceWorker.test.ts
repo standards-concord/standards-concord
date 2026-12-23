@@ -133,7 +133,7 @@ describe('service worker across deployments', () => {
   it('does not handle API, sign-in, public server paths or unrelated requests', async () => {
     // Serving earlier assets must not broaden the worker to server-owned routes.
     const sw = worker('B', [assetB], { 'concord-app-B': {} });
-    for (const path of ['/api/ontologies', '/auth/login', '/mcp', '/people/example', '/def/example', '/def.ttl', '/def.jsonld', '/healthz', '/.well-known/oauth', '/authorize', '/token', '/register', '/revoke', 'https://elsewhere.test' + assetA]) {
+    for (const path of ['/api/ontologies', '/auth/login', '/mcp', '/people/example', '/feeds/secret.atom', '/def/example', '/def.ttl', '/def.jsonld', '/healthz', '/.well-known/oauth', '/authorize', '/token', '/register', '/revoke', 'https://elsewhere.test' + assetA]) {
       expect(await sw.request(path, 'navigate')).toBeUndefined();
     }
     expect(await sw.request('/unknown.txt')).toBeUndefined();

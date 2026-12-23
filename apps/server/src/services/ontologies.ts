@@ -15,14 +15,14 @@ import type {
   User,
 } from '@concord/shared';
 import { ROLE_INFO, roleWord } from '@concord/shared';
-import { clock } from '../clock.js';
+import { clock, nowFor, ontologyOffset } from '../clock.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import { GOVERNANCE_TEMPLATES, template } from './governance.js';
 import { ontologyStore } from './ontologyStore.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { getUser, logActivity } from './users.js';
+import { getUser, logActivity, memberProfile } from './users.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { filterAsync } from '../asyncList.js';
 import { closureFingerprint, hostedImportClosure } from './importClosure.js';
@@ -49,10 +49,93 @@ export async function setRoles(ontologyId: string, userId: string, roles: Role[]
   const existing = await get<Membership & { id: string }>('memberships', id);
   const m = { id, ontologyId, userId, roles: [...new Set(roles)], addedAt: existing?.addedAt ?? clock.iso() };
   await put('memberships', m, ontologyId);
+  if (roles.includes('owner') !== !!existing?.roles.includes('owner')) await syncOwners(ontologyId);
   return m;
 }); }
-export async function removeMember(ontologyId: string, userId: string) {
+/** Whether an owner signs in with an account of their own (Google, GitHub or Solid) rather than a demo one. The demo itself never counts: it is there to be played. */
+export async function hasRealOwner(p: OntologyProject): Promise<boolean> {
+  if (p.demo) return false;
+  const owners = new Set([...p.ownerIds, ...(await members(p.id)).filter((m) => m.roles.includes('owner')).map((m) => m.userId)]);
+  for (const id of owners) if ((await getUser(id))?.providers?.some((x) => x.provider !== 'demo')) return true;
+  return false;
+}
+/**
+ * Anyone trying the demo can act as a simulated member, so a group run by a real person can't give one a role:
+ * whoever picked that persona could review and vote. Roles one already holds can still be taken away.
+ */
+export async function refuseSimulatedMember(p: OntologyProject, user: User, roles: Role[]) {
+  if (!user.simulated || !(await hasRealOwner(p))) return;
+  const held = await rolesFor(p.id, user.id);
+  if (roles.some((r) => !held.includes(r))) throw new HttpError(403, `${user.name} is a simulated member, which anyone trying the demo can act as. Invite people to this group instead.`);
+}
+/**
+ * Taking part (proposing a change, describing a use case) makes someone without a role a contributor. A simulated
+ * member can't take part in a real person's group, for the same reason they can't be given a role in it.
+ */
+export async function ensureContributor(p: OntologyProject, user: User): Promise<void> {
+  if ((await rolesFor(p.id, user.id)).length) return;
+  await mayTakePart(p, user);
+  await setRoles(p.id, user.id, ['contributor']);
+}
+export async function mayTakePart(p: OntologyProject, user: User): Promise<void> {
+  if (user.simulated && (await hasRealOwner(p))) throw new HttpError(403, `You are acting as ${user.name}, a simulated member, so you can’t take part in this group: real people run it. Sign in as yourself to contribute.`);
+}
+/** Takes someone out of a group, whoever they are: services/ownership.ts checks who may, and keeps the last owner. */
+export async function removeMember(ontologyId: string, userId: string) { return transaction(async () => {
   await remove('memberships', `${ontologyId}:${userId}`);
+  await syncOwners(ontologyId);
+}); }
+
+/**
+ * `ownerIds` lists exactly the members who hold the 'owner' role, which is what every permission check reads. They
+ * used to be written separately, so removing an owner left them named here. With no owner at all (which only data
+ * from before the last owner was protected can have) the names are left as they were.
+ */
+async function ownersOf(ontologyId: string, named: string[] = []): Promise<string[]> {
+  const holders = (await members(ontologyId)).filter((m) => m.roles.includes('owner')).map((m) => m.userId);
+  return holders.length ? [...named.filter((id) => holders.includes(id)), ...holders.filter((id) => !named.includes(id))] : named;
+}
+async function syncOwners(ontologyId: string) {
+  const p = await get<OntologyProject>('ontologies', ontologyId);
+  if (!p) return;
+  const ownerIds = await ownersOf(ontologyId, p.ownerIds);
+  if (!isDeepStrictEqual(ownerIds, p.ownerIds)) await put('ontologies', { ...p, ownerIds });
+  await retireSimulatedMembers(ontologyId);
+}
+
+/**
+ * Takes simulated members out of a group once a real person owns it. It could have been a demo account's until now,
+ * and whoever picks one of those personas next would go on reviewing, voting and merging in it. What they said stays
+ * on the record, as withdrawn. Returns how many left.
+ */
+export async function retireSimulatedMembers(ontologyId: string): Promise<number> { return transaction(async () => {
+  const p = await get<OntologyProject>('ontologies', ontologyId);
+  if (!p || p.demo) return 0;
+  const people = await Promise.all((await members(ontologyId)).map(async (m) => ({ m, user: await getUser(m.userId) })));
+  // Someone real must hold the role now. The names in `ownerIds` aren't enough here: in old data they can be out of
+  // step with the roles, and this would take away the only member who can run the group.
+  if (!people.some(({ m, user }) => m.roles.includes('owner') && user?.providers?.some((x) => x.provider !== 'demo'))) return 0;
+  const gone = people.flatMap(({ user }) => (user?.simulated ? [user] : []));
+  if (!gone.length) return 0;
+  for (const u of gone) await remove('memberships', `${ontologyId}:${u.id}`);
+  // An objection stands until whoever made it lifts it, and they no longer can: what they said on open changes is
+  // withdrawn. The governance tick then moves on any change that was waiting for them.
+  const at = nowFor(ontologyId).toISOString();
+  for (const cr of await list<ChangeRequest>('changeRequests', ontologyId)) {
+    if (['merged', 'released', 'rejected', 'withdrawn'].includes(cr.status)) continue;
+    for (const c of ['reviews', 'votes'] as const)
+      for (const x of await list<{ id: string; userId: string; withdrawnAt?: string }>(c, cr.id))
+        if (!x.withdrawnAt && gone.some((u) => u.id === x.userId)) await put(c, { ...x, withdrawnAt: at }, cr.id);
+  }
+  await syncOwners(ontologyId);
+  await logActivity({ ontologyId, type: 'member.left', message: `simulated members left, as a signed-in person now owns the group: ${gone.map((u) => u.name).join(', ')}`, link: `/o/${ontologyId}/governance#roles` });
+  return gone.length;
+}); }
+/** The same for every group this person owns (their demo account has just become a real one), or for every group. */
+export async function retireSimulatedMembersFor(user?: User): Promise<number> {
+  let gone = 0;
+  for (const p of await list<OntologyProject>('ontologies')) if (!user || p.ownerIds.includes(user.id)) gone += await retireSimulatedMembers(p.id);
+  return gone;
 }
 
 export async function requireRole(ontologyId: string, user: User | undefined, roles: Role[], action: string) {
@@ -151,10 +234,12 @@ export async function createProject(
   return project;
 }
 
+export const DEMO_SLUG = 'volunteering';
 async function uniqueSlug(base: string) {
-  // "fed" is taken by federation releases (/def/fed/...).
+  // "fed" is taken by federation releases (/def/fed/...). The demo's address is kept for it: while a reset is
+  // under way nothing has it, and an ontology that took it would stop the demo being seeded again.
   const all = await list<OntologyProject>('ontologies');
-  const taken = new Set(['fed', ...all.map((o) => o.slug)]);
+  const taken = new Set(['fed', DEMO_SLUG, ...all.map((o) => o.slug)]);
   // The address made from it may be one that someone typed for another ontology.
   const addresses = new Set(all.flatMap((o) => [o.ontologyIRI, o.namespace?.replace(/[#/]$/, '')]));
   let s = base;
@@ -162,10 +247,12 @@ async function uniqueSlug(base: string) {
   return s;
 }
 
-export async function updateProject(p: OntologyProject): Promise<OntologyProject> {
+export async function updateProject(p: OntologyProject): Promise<OntologyProject> { return transaction(async () => {
   p.updatedAt = clock.iso();
+  // The caller may have read it before ownership changed: who owns it is always read from the roles.
+  p.ownerIds = await ownersOf(p.id, p.ownerIds);
   return await put('ontologies', p);
-}
+}); }
 
 /**
  * The independent-oversight template was called "ODI stewarded" (with an ODI-worded description) until 0.55.0, and
@@ -217,34 +304,6 @@ export async function retireTemplateWording(): Promise<number> {
   }
   return changed;
 }
-
-/**
- * Hand ownership to another person, or open the vote or oversight approval the policy asks for. The check and every
- * update happen in one transaction, reading the project afresh: two transfers started at once by the same owner
- * could otherwise both pass the check and leave two owners in a single-owner project.
- */
-export async function transferOwnership(ontologyId: string, user: User, toUserId: string) { return transaction(async () => {
-  const p = await mustGet<OntologyProject>('ontologies', ontologyId);
-  await requireRole(p.id, user, ['owner'], 'transfer ownership');
-  const to = await getUser(toUserId);
-  if (!to) throw new HttpError(404, 'No such user');
-  const transfer = p.governance.ownership.transfer;
-  if (transfer === 'owner-decides' || user.isPlatformAdmin) {
-    const keepGroup = p.governance.ownership.model === 'group';
-    p.ownerIds = keepGroup ? [...new Set([...p.ownerIds, to.id])] : [to.id];
-    // A single owner: demote whoever holds ownership now, not just the caller. A platform admin can transfer
-    // without being an owner, and two such transfers at once would otherwise each leave their recipient an owner.
-    if (!keepGroup)
-      for (const m of await members(p.id))
-        if (m.userId !== to.id && m.roles.includes('owner')) await setRoles(p.id, m.userId, m.roles.filter((x) => x !== 'owner'));
-    await setRoles(p.id, to.id, [...await rolesFor(p.id, to.id), 'owner']);
-    await updateProject(p);
-    return { status: 'transferred' as const };
-  }
-  const id = newId('xfer');
-  await put('kv', { id, kind: 'ownership-transfer', ontologyId: p.id, from: user.id, to: to.id, needs: transfer, at: clock.iso() });
-  return { status: transfer === 'member-vote' ? ('vote-opened' as const) : ('awaiting-odi-approval' as const), voteId: id };
-}); }
 
 export async function setGovernance(p: OntologyProject, policy: GovernancePolicy, actor: User) { return transaction(async () => {
   const labels: GovernancePolicy['roleLabels'] = {};
@@ -367,8 +426,10 @@ export async function summary(p: OntologyProject, { withHealth = true, withGraph
     if (u.withdrawnAt || u.visibility === 'private') return false;
     return (u.visibility === 'public' && u.status !== 'archived' && u.status !== 'draft') || group;
   });
+  const clockOffsetMs = ontologyOffset(p.id);
   return {
     ...p,
+    ...(clockOffsetMs && { clockOffsetMs }),
     stats: {
       ...(view && {
         classes: view.classes.length,
@@ -396,6 +457,8 @@ export async function membersWithUsers(ontologyId: string, viewer?: User) {
     if (a.actorId && a.at > (active.get(a.actorId) ?? '')) active.set(a.actorId, a.at);
   }
   return (await Promise.all((await members(ontologyId))
-    .map(async (m) => ({ ...m, lastActiveAt: active.get(m.userId), user: (await getUser(m.userId))! }))))
-    .filter((m) => m.user);
+    .map(async (m) => {
+      const user = await getUser(m.userId);
+      return user ? [{ ...m, lastActiveAt: active.get(m.userId), user: memberProfile(user) }] : [];
+    }))).flat();
 }

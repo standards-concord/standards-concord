@@ -10,8 +10,8 @@ import { get, put, transaction } from '../db.js';
  * front means calls running at the same time can't all slip under the limit together.
  *
  * Totals live in the document store, so every server instance shares them. Days and months are UTC and use the
- * real time, not the demo clock: fast-forwarding the demo must not hand out a fresh budget. A demo reset keeps
- * them too (services/simulation.ts).
+ * real time, not the demo clock: fast-forwarding the demo must not hand out a fresh budget. A demo reset leaves
+ * them alone (services/simulation.ts).
  *
  * Costs are estimates from published per-token prices. The Console's own spend limits remain the hard stop.
  */
@@ -139,15 +139,4 @@ export async function spending() {
     today: { usd: d?.usd ?? 0, calls: d?.calls ?? 0, limitUsd: config.llm.dailyBudgetUsd },
     month: { usd: m?.usd ?? 0, calls: m?.calls ?? 0, limitUsd: config.llm.monthlyBudgetUsd },
   };
-}
-
-/** The spending totals, to put back after a demo reset wipes the store. */
-export async function snapshotSpending(): Promise<Spend[]> {
-  const now = new Date();
-  const docs = await Promise.all([get<Spend>('kv', dayKey(now)), get<Spend>('kv', monthKey(now))]);
-  return docs.filter((d): d is Spend => !!d);
-}
-
-export async function restoreSpending(docs: Spend[]) {
-  for (const d of docs) await put<Spend>('kv', d);
 }

@@ -230,8 +230,8 @@ test('after a failed vote the governance clock merges waiting changes before the
   policy.changes.minor.autoMerge = true;
   policy.releases.minor = policy.releases.patch;
   await json(await page.request.put(`/api/ontologies/${project.id}/governance`, { data: { policy } }));
-  // The clock is shared by every spec, so move it only as far as the 5-day ballot needs, then by one tick.
-  const tick = (advanceDays: number) => page.request.post('/api/simulation/clock', { data: { advanceDays } }).then(json);
+  // As far as the 5-day ballot needs, then by one tick.
+  const tick = (advanceDays: number) => page.request.post('/api/simulation/clock', { data: { advanceDays, ontologyId: project.id } }).then(json);
   await tick(6);
   expect((await json(await page.request.get(`/api/releases/${old}`))).status).toBe('rejected');
   await tick(0.01);
