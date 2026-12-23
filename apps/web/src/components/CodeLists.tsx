@@ -18,9 +18,18 @@ import { ProposedEditNotice, useOpenRequestsFor } from './TermEdit';
 import { ChangedMark, DefinitionMeaning, ListEditor, useEditRefresh } from './TermEditShared';
 
 
-type Row = { key: number; label: string; definition: string; notation: string; localName?: string; parent: string; };
+type Row = { key: number; label: string; definition: string; notation: string; localName?: string; parent: string; /** The address of a term another vocabulary defines, used as it is. */ iri?: string; };
 const blankRow = (key: number): Row => ({ key, label: '', definition: '', notation: '', parent: '' });
 const local = (row: Row) => row.localName ?? derivedCodeName(row.label);
+const addressOf = (row: Row, namespace: string) => row.iri !== undefined ? row.iri.trim() : namespace + local(row);
+function rowError(row: Row, rows: Row[], namespace: string, view: OntologyView, reserved: string[]) {
+  const others = rows.filter((x) => x.key !== row.key);
+  if (row.iri === undefined) return localError(local(row), false, namespace, view, [...reserved, ...others.filter((x) => x.iri === undefined).map(local)]);
+  const iri = row.iri.trim();
+  if (!/^(https?:\/\/|urn:)[^\s<>"{}|\\^`]+$/i.test(iri)) return 'Use the full address, such as https://schema.org/EventCancelled.';
+  if (iri.startsWith(namespace)) return 'This address belongs to this ontology. Create a new code instead.';
+  if (allTerms(view).some((t) => t.iri === iri) || others.some((x) => addressOf(x, namespace) === iri)) return 'This ontology already uses this address.';
+}
 export function localError(name: string, scheme: boolean, namespace: string, view: OntologyView, otherNames: string[]) {
   if (!isValidLocalName(name, scheme ? 'class' : 'individual')) return scheme ? 'Use UpperCamelCase letters and digits, starting with a capital letter.' : 'Use letters, digits and hyphens, starting with a letter or digit.';
   if (allTerms(view).some((t) => t.iri === namespace + name) || otherNames.includes(name)) return 'This IRI is already used. Choose another local name.';
@@ -39,7 +48,7 @@ function NewCodeRows({ rows, setRows, codes, namespace, view, reserved = [] }: {
   return <div className="space-y-4">
     {rows.map((r, i) => {
       const set = (v: Partial<Row>) => setRows(rows.map((x) => x.key === r.key ? { ...x, ...v } : x));
-      const error = localError(local(r), false, namespace, view, [...reserved, ...rows.filter((x) => x.key !== r.key).map(local)]);
+      const error = rowError(r, rows, namespace, view, reserved);
       const duplicate = !!r.notation.trim() && [...codes.map((c) => c.notation), ...rows.filter((x) => x.key !== r.key).map((x) => x.notation.trim())].includes(r.notation.trim());
       return <fieldset key={r.key} className="space-y-3 border-t border-line pt-3">
         <legend className="sr-only">New code {i + 1}</legend>
@@ -59,7 +68,16 @@ function NewCodeRows({ rows, setRows, codes, namespace, view, reserved = [] }: {
             {codes.map((c) => <option key={c.iri} value={c.iri}>{c.label ?? c.iri}</option>)}
             {rows.slice(0, i).map((x) => <option key={x.key} value={`new:${x.key}`}>{x.label || `New code ${rows.indexOf(x) + 1}`}</option>)}
           </Select></Field>
-          <div className="sm:pt-7"><LocalName name={local(r)} onChange={(localName) => set({ localName })} error={r.label ? error : undefined} namespace={namespace} /></div>
+          {r.iri === undefined
+            ? <div className="space-y-1 sm:pt-7">
+              <LocalName name={local(r)} onChange={(localName) => set({ localName })} error={r.label ? error : undefined} namespace={namespace} />
+              <button type="button" className="text-left text-xs text-accent hover:underline" onClick={() => set({ iri: '' })}>Use a term another vocabulary defines</button>
+            </div>
+            : <div className="space-y-1">
+              <Field label="Address of the term"><Input required value={r.iri} aria-invalid={!!r.iri && !!error} placeholder="https://schema.org/EventCancelled" onChange={(e) => set({ iri: e.target.value })} /></Field>
+              {r.iri && error && <p className="text-xs text-danger">{error}</p>}
+              <button type="button" className="text-left text-xs text-accent hover:underline" onClick={() => set({ iri: undefined })}>Create a new code instead</button>
+            </div>}
         </div>
       </fieldset>;
     })}
@@ -101,15 +119,16 @@ export function ProposeCodesForm({ scheme, onCancel, onProposed }: { scheme?: Co
   const [rows, setRows] = useState<Row[]>([blankRow(0)]);
   const [reason, setReason] = useState('');
   const { ref, alive } = useFormLifetime();
-  const error = !scheme ? localError(schemeName, true, namespace, v, rows.map(local)) : undefined;
+  const error = !scheme ? localError(schemeName, true, namespace, v, rows.filter((r) => r.iri === undefined).map(local)) : undefined;
   const notations = [...codes.map((c) => c.notation), ...rows.map((r) => r.notation.trim())].filter(Boolean);
-  const valid = (scheme || (name.trim() && definition.trim() && !error)) && rows.length > 0 && rows.every((r) => r.label.trim() && r.definition.trim() && !localError(local(r), false, namespace, v, [...(!scheme ? [schemeName] : []), ...rows.filter((x) => x.key !== r.key).map(local)])) && new Set(notations).size === notations.length;
+  const valid = (scheme || (name.trim() && definition.trim() && !error)) && rows.length > 0 && rows.every((r) => r.label.trim() && r.definition.trim() && !rowError(r, rows, namespace, v, !scheme ? [schemeName] : [])) && new Set(notations).size === notations.length;
   const save = useAction(async (submit: boolean) => {
     const ops: CodeListEditOp[] = [];
     if (!scheme) ops.push({ op: 'addConceptScheme', localName: schemeName, label: name.trim(), definition: definition.trim() });
     for (const r of rows) {
-      const parent = r.parent.startsWith('new:') ? namespace + local(rows.find((x) => `new:${x.key}` === r.parent)!) : r.parent;
-      ops.push({ op: 'addConcept', localName: local(r), label: r.label.trim(), definition: r.definition.trim(), notation: r.notation.trim() || undefined, scheme: schemeIri, broader: parent || undefined });
+      const parent = r.parent.startsWith('new:') ? addressOf(rows.find((x) => `new:${x.key}` === r.parent)!, namespace) : r.parent;
+      const code = { label: r.label.trim(), definition: r.definition.trim(), notation: r.notation.trim() || undefined, scheme: schemeIri, broader: parent || undefined };
+      ops.push(r.iri === undefined ? { op: 'addConcept', localName: local(r), ...code } : { op: 'reuseConcept', iri: r.iri.trim(), ...code });
     }
     if (property) ops.push({ op: 'setCodeList', property, scheme: schemeIri });
     const cr = await api.proposeCodeListEdit(id, { ops, reason: reason.trim() || undefined, submit });

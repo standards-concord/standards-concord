@@ -297,6 +297,30 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (op.notation?.trim()) add(iri, P.notation, literal(op.notation.trim()));
       break;
     }
+    case 'reuseConcept': {
+      const iri = ex(op.iri);
+      if (!looksLikeIRI(iri) || !safeIri(iri)) fail(`<${iri}> is not an absolute http(s) or urn IRI`);
+      if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new code instead`);
+      if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd, NS.skos].some((n) => iri.startsWith(n))) fail(`<${iri}> is part of a language this ontology is written in, so it can't be a code`);
+      if (g.isDeclared(iri)) fail(`<${iri}> is already declared in this ontology`);
+      const scheme = requireScheme(ex(op.scheme));
+      if (!op.label?.trim()) fail('label is required');
+      checkNotation([scheme], op.notation);
+      const broader = op.broader ? ex(op.broader) : undefined;
+      if (broader) checkBroader(iri, [scheme], broader);
+      declareSkos(s);
+      const clash = findLabel(g, op.label);
+      if (clash) warnings.push(`label "${op.label}" is already used by <${clash}>`);
+      add(iri, RDF_TYPE, nn(T.Concept));
+      add(iri, RDF_TYPE, nn(T.NamedIndividual));
+      nameVocabulary(g, iri);
+      annotate(iri, { label: op.label, definition: op.definition });
+      add(iri, P.inScheme, nn(scheme));
+      add(iri, broader ? P.broader : P.topConceptOf, nn(broader ?? scheme));
+      if (op.notation?.trim()) add(iri, P.notation, literal(op.notation.trim()));
+      touched.add(iri);
+      break;
+    }
     case 'updateConcept': {
       const iri = requireTerm(notRecorded(ex(op.iri)));
       const current = g.term(iri);

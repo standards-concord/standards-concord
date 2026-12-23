@@ -354,6 +354,9 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
       case 'addConcept':
         touch(namespace + op.localName, 'concept', op.label);
         break;
+      case 'reuseConcept':
+        touch(op.iri, 'concept', op.label);
+        break;
       case 'setCodeList':
         touch(op.property, 'objectProperty');
         break;

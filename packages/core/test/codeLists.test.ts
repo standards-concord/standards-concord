@@ -68,6 +68,33 @@ function rules(g: OntologyGraph, ...ops: ChangeOp[]) {
 }
 
 describe('governed code list operations', () => {
+  // Values such as schema:EventCancelled already have an address, and data already uses it.
+  it('lists terms of another vocabulary at their own addresses', async () => {
+    const cancelled = 'https://schema.org/EventCancelled';
+    const reuse = (extra = {}): ChangeOp => ({ op: 'reuseConcept', iri: cancelled, scheme: I('ActivityTypes'), label: 'cancelled', definition: 'The event will not happen.', ...extra });
+    const g = apply(governed(), reuse({ notation: 'CAN' }));
+    expect(g.term(cancelled)).toMatchObject({ kind: 'concept', label: 'cancelled', notation: 'CAN', inScheme: [I('ActivityTypes')], topConceptOf: [I('ActivityTypes')] });
+    // It is somebody else's: nothing here says this ontology defined or created it.
+    for (const p of [P.isDefinedBy, P.created, P.contributor]) expect(objects(g.store, cancelled, p)).toEqual([]);
+    expect(await toShacl(g)).toMatch(/sh:in \([^)]*(schema:EventCancelled|<https:\/\/schema.org\/EventCancelled>)/);
+    expect(rules(governed(), reuse())).toMatchObject({ level: 'minor' });
+
+    const event = (status: string) => `<https://example.org/e> a <${I('Event')}> ; <${I('activity')}> <${status}> .`;
+    const prepared = await prepareOntology(g, await toShacl(g));
+    const check = (status: string) => checkData(prepared, event(status), 'turtle', { baseIRI: 'https://data.example/', maxTriples: 100 });
+    expect((await check(cancelled)).valid).toBe(true);
+    expect((await check('https://schema.org/EventScheduled')).valid).toBe(false);
+
+    const renamed = apply(g, { op: 'updateConcept', iri: cancelled, set: { label: 'called off' } });
+    expect(renamed.term(cancelled)?.label).toBe('called off');
+    expect(() => apply(g, reuse())).toThrow(/already declared/);
+    expect(() => apply(governed(), reuse({ iri: I('new') }))).toThrow(/own namespace/);
+    expect(() => apply(governed(), reuse({ iri: 'EventCancelled' }))).toThrow(/not an absolute/);
+    expect(() => apply(governed(), reuse({ iri: NS.owl + 'Thing' }))).toThrow(/can't be a code/);
+    expect(() => apply(governed(), reuse({ scheme: I('Event') }))).toThrow(/not a code list/);
+    expect(() => apply(g, codeOp('other', { notation: 'CAN' }))).toThrow(/already used/);
+  });
+
   // Notation checks used to rebuild every term's view for each added code.
   it('checks notation directly in the store without projecting the whole ontology', () => {
     const view = vi.spyOn(OntologyGraph.prototype, 'view');

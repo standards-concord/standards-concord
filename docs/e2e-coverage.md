@@ -135,6 +135,7 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Invitation contributor / signed-out visitor | Public invitation lookup; a real signed-in account can accept JSON requests; inactive retries succeed without changes only when every granted role is already held | Contributor cannot create/list/revoke; signed-out JSON acceptance is 401; simulated personas and agents are 403; form acceptance is 415; inactive links cannot restore removed roles | invites; `apps/server/test/invites.test.ts` |
 | Oversight (Daniel) | Sees Governance in the nav | | ❌ no flow yet exercises oversight veto or final say through the UI (policy summary only, in ia); nav in roles |
 | Code list contributor | Propose a list, codes, notation edits and deprecation; validate against the draft | Own approval leaves request in review; cannot merge | code-lists |
+| Code list contributor | Add a code at an address another vocabulary defines, after refusals for a partial, own or repeated address; the merged code is in Browse and `sh:in` | Cannot merge | code-lists |
 | Code list owner | Approve and manually merge proposals on a fresh ontology | | code-lists |
 | Code list visitor (signed out) | Read public list hierarchy and code anchors | No proposal controls; Browse redirects to login | code-lists |
 | Every demo tester role | Account button shows the role in brackets; every section, Governance included, is in the nav, with no "Show all sections" toggle; reading the policy | Edit policy for anyone but owners | roles |

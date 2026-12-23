@@ -40,6 +40,9 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       case 'addConcept':
         out.push(`# create code ${mint(op.localName)} “${op.label}”${op.notation ? ` (${op.notation})` : ''}`, `create edge ${mint(op.localName)} skos:inScheme ${c(op.scheme)}`, `create edge ${mint(op.localName)} ${op.broader ? 'skos:broader' : 'skos:topConceptOf'} ${c(op.broader ?? op.scheme)}`);
         break;
+      case 'reuseConcept':
+        out.push(`# reuse ${c(op.iri)} as a code “${op.label}”${op.notation ? ` (${op.notation})` : ''}`, `create edge ${c(op.iri)} skos:inScheme ${c(op.scheme)}`, `create edge ${c(op.iri)} ${op.broader ? 'skos:broader' : 'skos:topConceptOf'} ${c(op.broader ?? op.scheme)}`);
+        break;
       case 'addDatatype':
       case 'setDatatype': {
         const id = op.op === 'addDatatype' ? mint(op.localName) : c(op.iri);

@@ -63,6 +63,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'addIndividual': return { ...annotations(op), types: op.types.map(iri), ...(op.facts && { facts: Object.fromEntries(Object.entries(op.facts).map(([property, values]) => [iri(property), literal(expandIRI(property, prefixes)) ? values : values.map(iri)])) }) };
     case 'addConceptScheme': return annotations(op);
     case 'addConcept': return { ...annotations(op), scheme: iri(op.scheme), ...(op.broader && { broader: iri(op.broader) }) };
+    case 'reuseConcept': return { ...op, iri: iri(op.iri), scheme: iri(op.scheme), ...(op.broader && { broader: iri(op.broader) }) };
     case 'updateAnnotations': return { ...op, iri: iri(op.iri), set: annotations(op.set) };
     case 'updateConcept': return { ...op, iri: iri(op.iri) };
     case 'moveConcept': return { ...op, iri: iri(op.iri), broader: op.broader === null ? null : iri(op.broader), ...(op.expect && { expect: { broader: op.expect.broader === null ? null : iri(op.expect.broader) } }) };

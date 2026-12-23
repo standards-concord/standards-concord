@@ -149,6 +149,8 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
       return `Create the code list “${op.label}”`;
     case 'addConcept':
       return `Add code “${op.label}”${op.notation ? ` (${op.notation})` : ''} to ${compact(op.scheme)}`;
+    case 'reuseConcept':
+      return `Add “${op.label}” (${compact(op.iri)}), from another vocabulary,${op.notation ? ` as ${op.notation},` : ''} to ${compact(op.scheme)}`;
     case 'updateConcept':
       return `Edit the code or code list “${compact(op.iri)}”: ${Object.keys(op.set).join(', ')}`;
     case 'moveConcept':

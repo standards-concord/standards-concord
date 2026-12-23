@@ -202,6 +202,42 @@ test('codes are proposed, reviewed and merged, then used in Browse, data checks 
   }
 });
 
+test('a code list holds terms another vocabulary defines, at their own addresses', async ({ page }) => {
+  const { id, ns, slug, owner } = await setup(page);
+  const listName = `Event statuses ${uniq()}`;
+  await page.goto(`/o/${id}/browse?new=code-list`);
+  const form = page.getByRole('form', { name: 'New code list', exact: true });
+  await form.getByLabel('Name', { exact: true }).fill(listName);
+  await form.getByLabel('Definition', { exact: true }).first().fill('Whether an event is going ahead.');
+  await form.getByLabel(/^Use\ for\ property/).selectOption({ label: 'has activity type' });
+  const row = await fillCode(form, 1, 'cancelled');
+  await row.getByRole('button', { name: 'Use a term another vocabulary defines' }).click();
+  const address = row.getByLabel('Address of the term');
+  await address.fill('EventCancelled');
+  await expect(row.getByText(/Use the full address/)).toBeVisible();
+  await address.fill(`${ns}Event`);
+  await expect(row.getByText(/belongs to this ontology/)).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Propose change' })).toBeDisabled();
+  await address.fill('https://schema.org/EventCancelled');
+  await form.getByRole('button', { name: 'Add another code' }).click();
+  const second = await fillCode(form, 2, 'postponed');
+  await second.getByRole('button', { name: 'Use a term another vocabulary defines' }).click();
+  await second.getByLabel('Address of the term').fill('https://schema.org/EventCancelled');
+  await expect(second.getByText('This ontology already uses this address.')).toBeVisible();
+  await second.getByRole('button', { name: 'Create a new code instead' }).click();
+  await form.getByRole('button', { name: 'Propose change' }).click();
+  const change = await proposedId(page);
+  await notice(page).getByRole('link', { name: /change request #/ }).click();
+  await expect(page.getByText('https://schema.org/EventCancelled, defined by another vocabulary')).toBeVisible();
+
+  await become(page, owner);
+  await approveAndMerge(page, change);
+  await page.goto(`/o/${id}/browse?term=${encodeURIComponent('https://schema.org/EventCancelled')}`);
+  await expect(page.getByRole('heading', { name: 'cancelled', exact: true })).toBeVisible();
+  const shapes = await (await page.request.get(`/def/${slug}/draft.shacl.ttl`)).text();
+  expect(shapes).toMatch(/sh:in \([^)]*EventCancelled/);
+});
+
 test('code list forms validate IRIs, keep filtered ancestors, and recover conflicting edits', async ({ page, consoleGuard }) => {
   test.setTimeout(150_000);
   consoleGuard.allow(/status of 409/);

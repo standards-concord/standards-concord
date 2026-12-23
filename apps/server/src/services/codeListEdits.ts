@@ -30,6 +30,7 @@ export const CodeListEditSchema = z.object({
   ops: z.array(z.discriminatedUnion('op', [
     z.object({ op: z.literal('addConceptScheme'), ...newFields }).strict(),
     z.object({ op: z.literal('addConcept'), ...newFields, scheme: iri, notation: text.optional(), broader: iri.optional(), examples: list.optional() }).strict(),
+    z.object({ op: z.literal('reuseConcept'), iri, label: required, definition: text.optional(), scheme: iri, notation: text.optional(), broader: iri.optional() }).strict(),
     z.object({ op: z.literal('updateConcept'), iri, set: annotations.refine((v) => Object.keys(v).length > 0, 'set must contain a field'), previous: previousAnnotations.optional(), definitionIntent: z.enum(['same-meaning', 'new-meaning']).optional() }).strict(),
     z.object({ op: z.literal('moveConcept'), iri, broader: iri.nullable(), previous: z.object({ broader: baselineText.min(1).refine(isIRI, 'Expected an IRI or CURIE').nullable() }).strict().optional() }).strict(),
     z.object({ op: z.literal('deprecateConcept'), iri, reason: required, replacedBy: iri.optional() }).strict(),
@@ -42,7 +43,7 @@ export const CodeListEditSchema = z.object({
 function schemeOf(g: OntologyGraph, op: CodeListOp): string | undefined {
   const ex = (iri: string) => expandIRI(iri, g.prefixes);
   if (op.op === 'addConceptScheme') return g.namespace + op.localName;
-  if (op.op === 'addConcept') return ex(op.scheme);
+  if (op.op === 'addConcept' || op.op === 'reuseConcept') return ex(op.scheme);
   if (op.op === 'setCodeList') {
     const property = g.term(ex(op.property));
     return op.scheme ? ex(op.scheme) : property && 'codeList' in property ? property.codeList : undefined;
@@ -98,7 +99,7 @@ export async function proposeCodeListEdit(project: OntologyProject, user: User, 
   if (!diff.addedTriples && !diff.removedTriples) throw new HttpError(400, 'Nothing to change: the values are the same as the working draft');
   const name = working.term(scheme)?.label ?? draft.term(scheme)?.label ?? scheme;
   const addedSchemes = ops.filter((o) => o.op === 'addConceptScheme');
-  const addedCodes = ops.filter((o) => o.op === 'addConcept');
+  const addedCodes = ops.filter((o) => o.op === 'addConcept' || o.op === 'reuseConcept');
   const first = ops[0];
   const firstTerm = 'iri' in first ? working.term(expandIRI(first.iri, draft.prefixes)) ?? draft.term(expandIRI(first.iri, draft.prefixes)) : undefined;
   const title = schemes.size > 1

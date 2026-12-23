@@ -157,6 +157,8 @@ export type ConceptAnnotations = Pick<TermAnnotations, 'label' | 'definition' | 
 export type CodeListOp =
   | ({ op: 'addConceptScheme' } & Pick<NewTermFields, 'localName' | 'label' | 'definition' | 'altLabels' | 'editorialNote' | 'source'>)
   | ({ op: 'addConcept'; scheme: IRI; notation?: string; broader?: IRI } & Pick<NewTermFields, 'localName' | 'label' | 'definition' | 'altLabels' | 'examples' | 'editorialNote' | 'source'>)
+  /** Put a term from another vocabulary (schema:EventCancelled) in a code list, keeping its address. */
+  | { op: 'reuseConcept'; iri: IRI; scheme: IRI; label: string; definition?: string; notation?: string; broader?: IRI }
   | { op: 'updateConcept'; iri: IRI; set: ConceptAnnotations; expect?: ConceptAnnotations }
   | { op: 'moveConcept'; iri: IRI; broader: IRI | null; expect?: { broader: IRI | null } }
   | { op: 'deprecateConcept'; iri: IRI; reason: string; replacedBy?: IRI }
