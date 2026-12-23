@@ -17,7 +17,7 @@ import type { Literal, Store, Term } from 'n3';
 import { NS } from './ns.js';
 import { patternUnrunnable } from './patterns.js';
 import { nn, objects, readList } from './rdf.js';
-import { derives, XSD_BASE } from './xsdTypes.js';
+import { derives, INTEGER_BOUNDS, XSD_BASE } from './xsdTypes.js';
 
 const XSD = NS.xsd;
 
@@ -27,22 +27,6 @@ const PRIMITIVES = new Set(
     (l) => XSD + l,
   ),
 );
-
-/** Bounds of the built-in integer types (each also has its base's). */
-const INTEGER_BOUNDS: Record<string, [string | undefined, string | undefined]> = {
-  nonPositiveInteger: [undefined, '0'],
-  negativeInteger: [undefined, '-1'],
-  long: ['-9223372036854775808', '9223372036854775807'],
-  int: ['-2147483648', '2147483647'],
-  short: ['-32768', '32767'],
-  byte: ['-128', '127'],
-  nonNegativeInteger: ['0', undefined],
-  unsignedLong: ['0', '18446744073709551615'],
-  unsignedInt: ['0', '4294967295'],
-  unsignedShort: ['0', '65535'],
-  unsignedByte: ['0', '255'],
-  positiveInteger: ['1', undefined],
-};
 
 /**
  * The restrictions XML Schema puts on its built-in string subtypes and

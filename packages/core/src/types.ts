@@ -367,6 +367,8 @@ export interface Issue {
   iri?: IRI;
   /** An error the ontology had before the change being checked, given as a warning: the change isn't what is wrong. */
   existing?: true;
+  /** Every term it is about, when that is more than `iri`. */
+  terms?: IRI[];
   /** Best-practice source, e.g. "OBO principle 6", "OOPS! P11", "FAIR F1". */
   reference?: string;
 }

@@ -1,5 +1,6 @@
 import type { DatatypeDefinition, DatatypeFacets } from '@concord/core/types';
 import { patternProblem } from '@concord/core/patterns';
+import { INTEGER_BOUNDS } from '@concord/core/xsd-types';
 
 /** The New datatype form's fields, and the datatype definitions they stand for. */
 
@@ -16,16 +17,26 @@ export const blankLimits: DatatypeLimits = { kind: 'values', values: '', min: ''
 const NUMBER = /^[+-]?(\d+(\.\d+)?|\.\d+)$/;
 const listed = (text: string) => text.split('\n').map((v) => v.trim()).filter(Boolean);
 
+/** Whether every number written can be a value of a built-in number datatype. */
+function holds(type: string, numbers: string[]): boolean {
+  if (/^(decimal|double|float)$/.test(type)) return numbers.every((v) => NUMBER.test(v));
+  const [min, max] = INTEGER_BOUNDS[type] ?? [];
+  return numbers.every((v) => /^[+-]?\d+$/.test(v) && (min === undefined || BigInt(v) >= BigInt(min)) && (max === undefined || BigInt(v) <= BigInt(max)));
+}
+
 /** The built-in datatype: the one being edited where it still fits, otherwise the plain one for the kind. */
 export function baseOf(l: DatatypeLimits, current?: string): string {
+  const type = current?.startsWith(XSD) ? current.slice(XSD.length) : '';
+  const isReal = /^(decimal|double|float)$/.test(type);
+  const isWhole = type === 'integer' || type in INTEGER_BOUNDS;
+  if (l.kind === 'text') return type === 'anyURI' ? current! : `${XSD}string`;
   if (l.kind === 'values') {
-    const number = /#(decimal|double|float|integer|(non)?(Positive|Negative|positive|negative)Integer|(unsigned)?(long|int|short|byte|Long|Int|Short|Byte))$/.exec(current ?? '');
-    const fits = !number || listed(l.values).every((v) => (/^(decimal|double|float)$/.test(number[1]) ? NUMBER : /^[+-]?\d+$/).test(v));
-    return current && fits ? current : `${XSD}string`;
+    if (!current || !(isReal || isWhole)) return current ?? `${XSD}string`;
+    const values = listed(l.values);
+    return holds(type, values) ? current : isWhole && holds('integer', values) ? `${XSD}integer` : `${XSD}string`;
   }
-  if (l.kind === 'text') return current === `${XSD}anyURI` ? current : `${XSD}string`;
-  if (l.whole) return current && /#(integer|nonNegativeInteger|positiveInteger|int|long|short)$/.test(current) ? current : `${XSD}integer`;
-  return current && /#(decimal|double|float)$/.test(current) ? current : `${XSD}decimal`;
+  if (!l.whole) return isReal ? current! : `${XSD}decimal`;
+  return isWhole && holds(type, [l.min.trim(), l.max.trim()].filter(Boolean)) ? current! : `${XSD}integer`;
 }
 
 /** Why the form can't be proposed yet, in the order a person fills it in. */

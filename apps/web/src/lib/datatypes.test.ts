@@ -34,6 +34,14 @@ describe('the datatype form', () => {
     expect(definitionFrom({ ...limits, values: '1\n2.5' }, `${XSD}integer`).base).toBe(`${XSD}string`);
   });
 
+  it('widens a bounded number datatype when the new numbers do not fit it', () => {
+    const numbers = { ...limitsOf({ base: `${XSD}positiveInteger`, facets: { maxInclusive: '5' } }), min: '0' };
+    expect(definitionFrom(numbers, `${XSD}positiveInteger`).base).toBe(`${XSD}integer`);
+    expect(definitionFrom({ ...numbers, min: '1' }, `${XSD}positiveInteger`).base).toBe(`${XSD}positiveInteger`);
+    expect(definitionFrom({ ...blankLimits, values: '1000' }, `${XSD}byte`).base).toBe(`${XSD}integer`);
+    expect(definitionFrom({ ...blankLimits, values: '100' }, `${XSD}byte`).base).toBe(`${XSD}byte`);
+  });
+
   it('says what is wrong', () => {
     const p = (l: Partial<typeof blankLimits>) => datatypeProblem({ ...blankLimits, ...l });
     expect(p({})).toBe('List at least one value.');

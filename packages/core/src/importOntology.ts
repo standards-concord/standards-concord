@@ -22,8 +22,10 @@ export interface ImportOntologyOptions {
 
 export interface ImportedOntology {
   graph: OntologyGraph;
-  /** The semantic version the file says it is, if it does. */
+  /** The version the file says it is, as x.y.z, if it does. */
   version?: string;
+  /** The version IRI the file gives, if it does. */
+  versionIRI?: string;
 }
 
 /** The file can't be started from; the message says why, for the person who gave it. */
@@ -31,6 +33,14 @@ export class ImportOntologyError extends Error {}
 
 /** Everything up to and including the last # or /. */
 const namespaceOf = (iri: string) => /^[^]*[#/]/.exec(iri)?.[0] ?? '';
+
+/** "2.3.0", "v2.3" or "Version 2.3.0", or else the end of a version IRI, as x.y.z. A date is no version number. */
+function versionOf(info?: string, iri?: string): string | undefined {
+  const m = /^\s*(?:version|ver|v)?[\s.:]*(\d+(?:\.\d+)+|\d+(?=\s*$))/i.exec(info ?? '') ?? /[/#v](\d+(?:\.\d+)+)[/#]?$/i.exec(iri ?? '');
+  if (!m) return undefined;
+  const [major, minor = '0', patch = '0'] = m[1].split('.');
+  return [major, minor, patch].map(Number).join('.');
+}
 
 export async function importOntology(text: string, opts: ImportOntologyOptions): Promise<ImportedOntology> {
   const fail = (message: string): never => {
@@ -83,7 +93,9 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
     preferredNamespace: namespace,
   });
   const o = nn(iri);
-  if (!has(NS.owl + 'versionIRI')) store.addQuad(o, nn(NS.owl + 'versionIRI'), nn(`${iri.replace(/[#/]$/, '')}/${meta.versionInfo && /^[\w.+-]+$/.test(meta.versionInfo) ? meta.versionInfo : '0.1.0'}`));
+  const version = versionOf(meta.versionInfo, meta.versionIRI);
+  // Only for a file with no version at all: a made-up IRI for one that has would later pass for a published version.
+  if (!meta.versionIRI && !meta.versionInfo) store.addQuad(o, nn(NS.owl + 'versionIRI'), nn(`${iri.replace(/[#/]$/, '')}/0.1.0`));
   if (!has(NS.dcterms + 'created')) store.addQuad(o, nn(NS.dcterms + 'created'), typedLit(today(), NS.xsd + 'date') as never);
   if (!has(NS.dcterms + 'bibliographicCitation')) store.addQuad(o, nn(NS.dcterms + 'bibliographicCitation'), langLit(`${meta.title ?? opts.title}. ${iri}`) as never);
   declareAnnotationProperties(store, [
@@ -93,6 +105,5 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   for (const [p, ns] of Object.entries(g.prefixes)) if (p === '' && ns === namespace) delete g.prefixes[p];
   if (g.prefixes[prefix] !== undefined && g.prefixes[prefix] !== namespace) fail(`The file uses the prefix “${prefix}” for <${g.prefixes[prefix]}>. Choose another prefix for this ontology.`);
   g.prefixes[prefix] = namespace;
-  const version = /^v?\d+(\.\d+){0,2}(?![\d.])/.test(meta.versionInfo?.trim() ?? '') ? meta.versionInfo!.trim() : undefined;
-  return { graph: new OntologyGraph(g.store, g.prefixes), version };
+  return { graph: new OntologyGraph(g.store, g.prefixes), version, versionIRI: meta.versionIRI };
 }

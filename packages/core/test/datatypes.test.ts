@@ -3,6 +3,7 @@ import {
   applyChangeOps, classifyChange, compactIRI, datatypeText, deriveShapes, diffOntologies, fromLinkML, lint, OntologyGraph, parseData, ShapesValidator, toKGCL, toLinkML, toManchester, toShacl, toShaclc,
   upstreamOps, validate,
 } from '../src/index.js';
+import { codeModel } from '../src/codemodel.js';
 import type { ChangeOp, DatatypeView } from '../src/index.js';
 
 const E = 'https://example.org/journal#';
@@ -256,5 +257,34 @@ describe('found in review of the first version', () => {
     const bad = await OntologyGraph.fromTurtle((await good.toTurtle()) + `\n<${E}has_page> a <http://www.w3.org/2002/07/owl#ObjectProperty> .`);
     expect((await errors(bad)).every((i) => i.iri === `${E}has_page`)).toBe(true);
     expect((await errors(bad)).length).toBeGreaterThan(0);
+  });
+
+  it('fixing an error the ontology came with one step at a time is never held up by what is left of it', async () => {
+    const file = `${await empty().toTurtle()}
+@prefix sk: <http://www.w3.org/2004/02/skos/core#> . @prefix o: <http://www.w3.org/2002/07/owl#> . @prefix r: <http://www.w3.org/2000/01/rdf-schema#> .
+<${E}A> a o:Class ; r:label "thing"@en ; sk:definition "One."@en ; r:subClassOf <https://ext.example/X> .
+<${E}B> a o:Class ; r:label "thing"@en ; sk:definition "Two."@en ; r:subClassOf <https://ext.example/X> .
+<${E}C> a o:Class ; r:label "thing"@en ; sk:definition "Three."@en .
+<${E}a_b> a o:Class ; r:label "ab"@en .`;
+    const before = await OntologyGraph.fromTurtle(file);
+    const errors = async (...ops: ChangeOp[]) => (await validate(apply(before, ...ops), { before, reasoner: 'structural' })).lint.filter((i) => i.severity === 'error').map((i) => i.code);
+    expect(await errors({ op: 'updateAnnotations', iri: `${E}C`, set: { label: 'third' } })).toEqual([]);
+    expect(await errors({ op: 'updateAnnotations', iri: `${E}A`, set: { label: 'first' } })).toEqual([]);
+    expect(await errors({ op: 'setSuperClasses', iri: `${E}A`, superClasses: [] })).toEqual([]);
+    expect(await errors({ op: 'renameTerm', iri: `${E}a_b`, newLocalName: 'AB' })).toEqual([]);
+    // Making one bigger still fails.
+    expect(await errors({ op: 'addClass', localName: 'D', label: 'thing', definition: 'Four.' })).toEqual(['label-collision']);
+  });
+
+  it('a reused class called Thing does not take the name of the module’s own Thing', async () => {
+    const ops: ChangeOp[] = [
+      { op: 'reuseTerm', iri: 'schema:image', kind: 'objectProperty', label: 'image' },
+      { op: 'addClass', localName: 'Entry', label: 'entry', definition: 'An entry.', restrictions: [{ property: 'schema:image', kind: 'only', filler: THING }] },
+    ];
+    const names = (g: OntologyGraph) => { const d = deriveShapes(g); const m = codeModel(d, d.propertyInfo); return [m.thingName, ...m.classes.map((c) => c.name)]; };
+    expect(names(apply(empty(), ...ops))).toEqual(['Thing', 'Entry']);
+    const more = apply(empty(), ...ops, { op: 'reuseTerm', iri: 'schema:Thing', kind: 'class', label: 'thing' }, { op: 'addRestriction', classIri: 'schema:Thing', restriction: { property: 'schema:image', kind: 'only', filler: THING } });
+    expect(names(more).sort()).toEqual(['Entry', 'Thing', 'Thing2']);
+    expect(names(more)[0]).toBe('Thing');
   });
 });

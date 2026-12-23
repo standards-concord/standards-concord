@@ -25,7 +25,19 @@ describe('starting from an ontology file', () => {
       `${head}<https://example.org/journal> a owl:Ontology ; dcterms:title "Their title"@en ; dcterms:description "Theirs."@en ; owl:versionInfo "2.3.0" ; dcterms:license <https://example.org/licence> .
 j:Entry a owl:Class .`, opts);
     expect(version).toBe('2.3.0');
-    expect(g.metadata()).toMatchObject({ title: 'Their title', description: 'Theirs.', versionInfo: '2.3.0', license: 'https://example.org/licence', versionIRI: 'https://example.org/journal/2.3.0' });
+    expect(g.metadata()).toMatchObject({ title: 'Their title', description: 'Theirs.', versionInfo: '2.3.0', license: 'https://example.org/licence' });
+  });
+
+  it.each([
+    ['owl:versionInfo "Version 2.3"', '2.3.0', undefined],
+    ['owl:versionInfo "1.2.3.4"', '1.2.3', undefined],
+    ['owl:versionIRI <https://example.org/journal/2.3.0>', '2.3.0', 'https://example.org/journal/2.3.0'],
+    ['owl:versionInfo "2020-01-01"', undefined, undefined],
+    ['owl:versionInfo "1.0 of 2020"', '1.0.0', undefined],
+  ])('reads the version from %s, and never makes up a version IRI for it', async (said, version, versionIRI) => {
+    const read = await importOntology(`${head}<https://example.org/journal> a owl:Ontology ; ${said} . j:Entry a owl:Class .`, opts);
+    expect(read).toMatchObject({ version, versionIRI });
+    expect(read.graph.metadata().versionIRI).toBe(versionIRI);
   });
 
   it('gives a graph that changes apply to', async () => {

@@ -143,7 +143,12 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
   const names = new Map<string, string>();
   // The ontology's own classes first, so reusing another vocabulary's Person never renames the Person apps already import.
   const isOwn = (s: DerivedNodeShape) => s.targetClass.startsWith(derived.namespace);
-  for (const s of [...shapes.filter(isOwn), ...shapes.filter((x) => !isOwn(x))]) names.set(s.iri, allocate(identifierFrom(localName(s.targetClass), 'pascal'), taken, RESERVED_CLASSES));
+  const nameAll = (list: DerivedNodeShape[]) => list.forEach((s) => names.set(s.iri, allocate(identifierFrom(localName(s.targetClass), 'pascal'), taken, RESERVED_CLASSES)));
+  nameAll(shapes.filter(isOwn));
+  // The module's own Thing wrapper keeps its name too, ahead of a reused schema:Thing.
+  const reused = shapes.filter((s) => !isOwn(s));
+  const keptThing = reused.length ? allocate('Thing', taken, RESERVED_CLASSES) : undefined;
+  nameAll(reused);
 
   type Raw = Omit<CodeProperty, 'name'>;
   type ValueType = Pick<CodeProperty, 'node' | 'datatype' | 'iri'>;
@@ -339,7 +344,7 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
   }
 
   const needThing = classes.some((c) => [...c.effective.values()].some((p) => p.node === THING));
-  const thingName = needThing ? allocate('Thing', taken, RESERVED_CLASSES) : undefined;
+  const thingName = needThing ? keptThing ?? allocate('Thing', taken, RESERVED_CLASSES) : undefined;
   return { classes, byShape, thingName, taken, notes: [...notes] };
 }
 

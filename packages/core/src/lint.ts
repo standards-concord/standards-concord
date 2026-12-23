@@ -62,8 +62,8 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   const ns = graph.namespace;
   const v = graph.view();
   const c = (iri: string) => compactIRI(iri, graph.prefixes);
-  const push = (severity: IssueSeverity, code: string, message: string, iri: string | undefined, reference: string) =>
-    issues.push({ severity, code, message, ...(iri ? { iri } : {}), reference });
+  const push = (severity: IssueSeverity, code: string, message: string, iri: string | undefined, reference: string, terms?: string[]) =>
+    issues.push({ severity, code, message, ...(iri ? { iri } : {}), ...(terms ? { terms } : {}), reference });
   const sev = (strictLevel: IssueSeverity, lenient: IssueSeverity) => (strict ? strictLevel : lenient);
 
   const local = (t: TermView) => !!ns && t.iri.startsWith(ns);
@@ -278,7 +278,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   }
   for (const [label, iris] of byLabel) {
     const uniq = [...new Set(iris)];
-    if (uniq.length > 1) push('error', 'label-collision', `label "${label}" is used by ${uniq.map(c).join(', ')}`, uniq[0], LINT_REFERENCES.labelCollision);
+    if (uniq.length > 1) push('error', 'label-collision', `label "${label}" is used by ${uniq.map(c).join(', ')}`, uniq[0], LINT_REFERENCES.labelCollision, uniq);
   }
 
   /* --- punning ------------------------------------------------------------ */
