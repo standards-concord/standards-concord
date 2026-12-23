@@ -7,6 +7,8 @@ import { useOntologies } from '../lib/ontologies';
 import { testerRoleFor, useWalkthrough, showWalkthroughDock } from '../lib/walkthrough';
 import { useAction, useTick } from '../lib/hooks';
 import { formatDate, roleLabel } from '../lib/format';
+import type { DemoAccountInfo } from '@concord/shared';
+import { mayLoseDemoAccount, SignOutDialog } from './DemoAccountNotice';
 import { Logo } from './badges';
 import { Avatar, Button, buttonClasses, cx, LinkButton } from './ui';
 import { WalkthroughDock } from './WalkthroughDock';
@@ -52,6 +54,7 @@ function UserMenu() {
   const loc = useLocation();
   const w = useWalkthrough();
   const [open, setOpen] = useState(false);
+  const [losing, setLosing] = useState<DemoAccountInfo>();
   const ref = useRef<HTMLDivElement>(null);
   const nav = useNavigate();
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -104,6 +107,15 @@ function UserMenu() {
     await done;
     await refresh();
   };
+  // A demo account can't be signed in to again, so one that a group relies on is only left on purpose. If the
+  // server can't say, or takes too long, signing out goes ahead: it must always work.
+  const askThenSignOut = async () => {
+    const info = mayLoseDemoAccount(session)
+      ? await Promise.race([api.demoAccount().catch(() => undefined), new Promise<undefined>((done) => setTimeout(done, 3000))])
+      : undefined;
+    if (info?.ontologies?.length) return setLosing(info);
+    await logout();
+  };
   return (
     <div
       className="relative"
@@ -148,11 +160,12 @@ function UserMenu() {
               Feedback admin
             </MenuLink>
           )}
-          <button onClick={() => void logout()} className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-surface-2">
+          <button onClick={() => void askThenSignOut()} className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-surface-2">
             <LogOut className="size-4" /> Sign out
           </button>
         </nav>
       )}
+      <SignOutDialog info={losing} onClose={() => setLosing(undefined)} onSignOut={() => { setLosing(undefined); void logout(); }} returnTo={loc.pathname + loc.search + loc.hash} />
     </div>
   );
 }

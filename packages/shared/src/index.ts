@@ -1995,6 +1995,14 @@ export interface PodFeedbackReport {
   folders: PodFeedbackFolder[];
 }
 
+/** GET /api/session/demo-account: what signing out of a demo account in this browser would lose. */
+export interface DemoAccountInfo {
+  /** The demo account's name; absent when this browser has none. */
+  name?: string;
+  /** Ontologies it owns, and ones outside the demo it belongs to. */
+  ontologies: { id: string; title: string; owner: boolean }[];
+}
+
 export interface SessionInfo {
   user?: User;
   /**
@@ -2016,6 +2024,8 @@ export interface SessionInfo {
   /** Simulated clock offset in ms (demo mode lets testers fast-forward time). */
   clockOffsetMs: number;
   now: string;
+  /** Whether this person may reset the demo ontology (POST /api/simulation/reset). */
+  canResetDemo?: boolean;
 }
 
 /**
@@ -2023,6 +2033,7 @@ export interface SessionInfo {
  *
  * Auth
  *  GET  /api/session                              -> SessionInfo
+ *  GET  /api/session/demo-account                 -> DemoAccountInfo
  *  GET  /auth/google, /auth/github                -> OAuth redirect
  *  GET  /auth/solid?webId=<WebID or provider URL>  -> Solid-OIDC redirect (DPoP); /auth/solid/client.jsonld is the Client ID Document
  *  POST /api/auth/demo {userId? , name?, role?}   -> SessionInfo   (log in as a persona or create a demo user)
@@ -2035,6 +2046,7 @@ export interface SessionInfo {
  *  GET  /api/ontologies/:id                        -> OntologySummary & { members: (Membership & {user: User})[] }
  *  GET  /api/ontologies/:id/view?ref=working|<version> -> OntologyView
  *  GET  /api/ontologies/:id/terms/:iri(encoded)    -> TermView & { usedBy: {iri:string; label?:string; via:string}[] }
+ *  GET  /api/ontologies/:id/record.zip             -> application/zip: the ontology, its releases and the group's record, as this person may see them (people with a role here)
  *  GET  /api/ontologies/:id/search?q=              -> TermView[]
  *  GET  /api/ontologies/:id/source?format=turtle|...&ref=working|<version>  -> text (Content-Type by format); ?download=1 sets attachment
  *  GET  /api/ontologies/:id/examples/:version     -> {available:boolean} (signed in; release version or draft; false while held)
@@ -2155,7 +2167,7 @@ export interface SessionInfo {
  * Simulation (alpha walkthrough)
  *  POST /api/simulation/step {ontologyId}            -> { events: ActivityItem[] }  (simulated people act: comment, vote, add use case)
  *  POST /api/simulation/clock {advanceDays}          -> SessionInfo   (fast-forward the governance clock)
- *  POST /api/simulation/reset                        -> {}
+ *  POST /api/simulation/reset                        -> {ok}   (clears and re-seeds the demo ontology only; administrators, or SessionInfo.canResetDemo)
  *
  * Activity
  *  GET  /api/activity?ontologyId=                    -> ActivityItem[]

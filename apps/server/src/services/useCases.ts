@@ -313,6 +313,14 @@ export const listUseCases = async (ontologyId: string, viewer?: User) =>
  */
 export async function present(u: UseCase, viewer?: User): Promise<UseCase> {
   if (viewer && viewer.id === u.authorId) return u;
+  return await presentToOthers(u, viewer);
+}
+
+/**
+ * `present` without the author's own view: for a copy that will be passed on (services/record.ts), where even the
+ * author's says no more than anyone else with the same roles sees, and an anonymous one doesn't name them.
+ */
+export async function presentToOthers(u: UseCase, viewer?: User): Promise<UseCase> {
   const meetingOk = async (id?: string) => {
     if (!id) return false;
     const m = await get<{ ontologyId: string; createdBy?: string }>('meetings', id);

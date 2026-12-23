@@ -231,14 +231,6 @@ async function fallBack(why: Error): Promise<Found> {
   return before;
 }
 
-/** The kept set, for a demo reset to put back after it wipes the database (the videos aren't demo data). */
-export async function snapshotKeptMedia(): Promise<() => Promise<void>> {
-  const was = await get<LastGood>('kv', LAST_GOOD);
-  return async () => {
-    if (was) await put('kv', was);
-  };
-}
-
 /** What GitHub lists now, or else the last complete set found, as long as it still plays. */
 async function lookup(): Promise<Found> {
   let found: Found;

@@ -5,11 +5,11 @@ import { ArrowLeft, ArrowRight, Check, CircleCheck, Compass, FastForward, Messag
 import { api } from '../api';
 import { useAction, useAsync } from '../lib/hooks';
 import { useSession } from '../lib/session';
-import { useDemoOntology } from '../lib/ontologies';
+import { useDemoOntology, useOntologies } from '../lib/ontologies';
 import { STEPS, TESTER_ROLES, tasksFor, testerRoleFor, useWalkthrough } from '../lib/walkthrough';
 import { formatDate, roleLabel } from '../lib/format';
 import { ActivityList } from './ActivityFeed';
-import { Avatar, Badge, Button, ErrorCard, InlineError, Loading, cx, LinkButton } from './ui';
+import { Avatar, Badge, Button, Dialog, ErrorCard, InlineError, Loading, cx, LinkButton } from './ui';
 import { Disclosure, Popover } from './Disclosure';
 import { changeIsFor } from '@concord/shared';
 import { changeLink, useTester } from '../lib/tester';
@@ -280,6 +280,7 @@ function TourStep({ compact }: { compact?: boolean }) {
 function SimulateStep() {
   const w = useWalkthrough();
   const demo = useDemoOntology();
+  const ontologies = useOntologies();
   const { session, setSession, now } = useSession();
   const [events, setEvents] = useState<ActivityItem[]>([]);
   const step = useAction(async () => {
@@ -288,9 +289,13 @@ function SimulateStep() {
     setEvents((prev) => [...(r.events ?? []), ...prev]);
   });
   const clock = useAction(async (days: number) => setSession(await api.advanceClock(days)));
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const reset = useAction(async () => {
     await api.resetSimulation();
     setEvents([]);
+    setConfirmingReset(false);
+    // The demo comes back as a new ontology, so links to the old one lead nowhere.
+    await ontologies.reload();
   });
   if (!session?.user) return <p className="text-sm text-muted">Pick a role first.</p>;
   return (
@@ -308,7 +313,7 @@ function SimulateStep() {
         </Button>
       </div>
       <p className="text-xs text-muted">Simulated time: {formatDate(new Date(now()).toISOString(), true)}</p>
-      <InlineError error={step.error || clock.error || reset.error} />
+      <InlineError error={step.error || clock.error} />
       {events.length > 0 && (
         <div className="max-h-72 overflow-y-auto rounded-lg border border-line bg-surface p-1">
           <ActivityList items={events} compact />
@@ -318,10 +323,29 @@ function SimulateStep() {
         <Button size="sm" variant="primary" icon={ArrowRight} onClick={w.next}>
           I’m ready to give feedback
         </Button>
-        <Button size="sm" variant="ghost" icon={RotateCcw} loading={reset.pending} onClick={() => void reset.run()}>
-          Reset simulation
-        </Button>
+        {session.canResetDemo && (
+          <Button size="sm" variant="ghost" icon={RotateCcw} onClick={() => setConfirmingReset(true)}>
+            Reset the demo
+          </Button>
+        )}
       </div>
+      <Dialog
+        open={confirmingReset}
+        onClose={() => setConfirmingReset(false)}
+        title="Reset the demo?"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmingReset(false)}>Cancel</Button>
+            <Button variant="danger" loading={reset.pending} onClick={() => void reset.run()}>Reset the demo</Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm">
+          <p>This deletes everything in {demo?.title ?? 'the demo ontology'} for everyone trying it, including what other testers added, and starts it again from the beginning. It can’t be undone.</p>
+          <p>Other ontologies and everyone’s accounts stay as they are. People who had a role in the demo will need to pick one again.</p>
+          <InlineError error={reset.error} />
+        </div>
+      </Dialog>
     </div>
   );
 }

@@ -129,7 +129,8 @@ function RulesTable({
 function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: OwnershipTransferView | null; onTransfer: () => Promise<unknown>; /** A new one opens the section at its invitation form. */ inviteKey?: number }) {
   const { id, ontology, hasRole, reload } = useOntology();
   const { session } = useSession();
-  const demo = !!session?.providers.demo;
+  // Anyone trying the demo can act as a simulated member, so a group run by a real person can't add one.
+  const demo = !!session?.providers.demo && !ontology.realOwner;
   const personas = useAsync(() => demo ? api.personas() : Promise.resolve([]), [demo]);
   const [adding, setAdding] = useState('');
   const [transferTo, setTransferTo] = useState('');

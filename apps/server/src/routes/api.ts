@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import express, { Router, type Request } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
@@ -7,7 +9,7 @@ import * as invites from '../services/invites.js';
 import * as ownership from '../services/ownership.js';
 import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, usedBy, validate } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
-import type { ChangeRequestKind, GovernancePolicy, Meeting, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
+import type { ChangeRequestKind, DemoAccountInfo, GovernancePolicy, Meeting, Membership, OntologyProject, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
 import { PUBLIC_NOTICE_VERSION, ROLE_INFO } from '@concord/shared';
 import { adminLoginFor, adminLoginsKept, endAdminLogin, providers, requireUser, SESSION_COOKIE, sessionHandle, setSessionCookie } from '../auth.js';
 import { clock } from '../clock.js';
@@ -54,6 +56,7 @@ import {
   createProject,
   membersWithUsers,
   mustFindProject,
+  hasRealOwner,
   requireRole,
   rolesFor,
   setGovernance,
@@ -74,7 +77,9 @@ import { releaseTrace, useCaseDetail, useCasesForCR } from '../services/useCaseD
 import { fairContext } from '../services/fairResolution.js';
 import { hostedImportClosure } from '../services/importClosure.js';
 import { advanceClock, DEMO_SLUG, resetAll, seedDemo, step } from '../services/simulation.js';
+import { recordEntries } from '../services/record.js';
 import * as useCases from '../services/useCases.js';
+import { zip } from '../zip.js';
 import { approveRequest, denyRequest, describeRequest, disconnect, listConnections } from '../oauth.js';
 import { createAgentToken, createUser, deleteAgentToken, destroySession, getUser, listActivity, logActivity, listAgentTokens, personas, publicReporter } from '../services/users.js';
 import { claimPublicReport, convertPublicReport, dismissPublicReport, getPublicReport, listPublicReports, releasePublicReport, removePublicReport } from '../public/report.js';
@@ -109,8 +114,30 @@ async function sessionInfo(user?: User, token?: unknown): Promise<SessionInfo> {
     meetBot: await meetBot.meetBotInfo(),
     clockOffsetMs: clock.offsetMs,
     now: clock.iso(),
+    ...(mayResetDemo(user) && { canResetDemo: true }),
   };
 }
+
+/**
+ * What signing out of this browser would lose: the groups its demo account belongs to. A demo account can't be
+ * signed in to again. While someone plays a persona, their own demo account is the one remembered behind it, and
+ * signing out forgets that too. Someone who signs in with an account of their own gets an empty list.
+ */
+async function demoAccountInfo(req: Request): Promise<DemoAccountInfo> {
+  const user = await testerFor(req);
+  if (!user || !user.providers.every((p) => p.provider === 'demo')) return { ontologies: [] };
+  const ontologies: DemoAccountInfo['ontologies'] = [];
+  for (const m of await list<Membership>('memberships')) {
+    if (m.userId !== user.id || !m.roles.length) continue;
+    const p = await get<OntologyProject>('ontologies', m.ontologyId);
+    const owner = !!p && (m.roles.includes('owner') || p.ownerIds.includes(user.id));
+    if (p && (owner || !p.demo)) ontologies.push({ id: p.id, title: p.title, owner });
+  }
+  return { name: user.name, ontologies };
+}
+
+/** Administrators, or anyone signed in where the server says so (ALLOW_PUBLIC_RESET). */
+const mayResetDemo = (user?: User) => config.demoMode && !!user && (!!user.isPlatformAdmin || ['1', 'true'].includes(process.env.ALLOW_PUBLIC_RESET ?? ''));
 
 const demoOnly = () => {
   if (!config.demoMode) throw new HttpError(403, 'Only available in demo mode');
@@ -171,6 +198,7 @@ export function apiRouter(): Router {
 
   /* ------------------------------ auth ------------------------------ */
   r.get('/session', async (req, res) => res.json(await sessionInfo(req.user, req.cookies?.[SESSION_COOKIE])));
+  r.get('/session/demo-account', async (req, res) => res.json(await demoAccountInfo(req)));
 
   const inviteLimiter = rateLimit({
     windowMs: 60_000, limit: 60,
@@ -316,7 +344,7 @@ export function apiRouter(): Router {
     const p = await project(req);
     // Who is in the working group, and who made each commit, is for signed-in users.
     const signedIn = !!req.user;
-    res.json({ ...(await summaryFor(req, p)), members: signedIn ? await membersWithUsers(p.id, req.user) : [], versions: await ontologyStore.versions(p), history: signedIn ? await crs.withRequesters(p.id, await ontologyStore.log(p, 30)) : [] });
+    res.json({ ...(await summaryFor(req, p)), members: signedIn ? await membersWithUsers(p.id, req.user) : [], versions: await ontologyStore.versions(p), history: signedIn ? await crs.withRequesters(p.id, await ontologyStore.log(p, 30)) : [], ...(signedIn && await hasRealOwner(p) && { realOwner: true }) });
   });
 
   r.patch('/ontologies/:id', async (req, res) => {
@@ -412,6 +440,30 @@ export function apiRouter(): Router {
     res.send(text);
   });
 
+  // The group's whole record as one zip, for people with a role here (services/record.ts). Sent as it is made, so
+  // neither this server's memory nor a serverless response limit has to hold it all.
+  const recordLimiter = rateLimit({
+    windowMs: 60_000, limit: 6,
+    ...(config.sharedLimits ? { store: new DbRateStore('record') } : {}),
+    standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req) => (req as Request).user?.id ?? ipKeyGenerator(clientIp(req as Request)),
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    message: { error: 'Too many downloads. Try again in a minute.' },
+  });
+  r.get('/ontologies/:id/record.zip', recordLimiter, async (req, res) => {
+    const user = requireUser(req);
+    const p = await project(req);
+    const entries = await recordEntries(p, user);
+    res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${p.slug}-record-${clock.iso().slice(0, 10)}.zip"` });
+    try {
+      // pipeline waits for a slow reader, and stops making the rest if they go away.
+      await pipeline(Readable.from(zip(entries)), res);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') console.warn(`[record] ${p.slug}: ${(err as Error).message}`);
+      // Part of it has gone out: ending the connection makes the browser report a failed download, not a short file.
+      res.destroy();
+    }
+  });
   r.get('/ontologies/:id/validation', async (req, res) => {
     const p = await project(req);
     const ref = optStr(req.query.ref);
@@ -1096,9 +1148,9 @@ export function apiRouter(): Router {
   });
   r.post('/simulation/reset', async (req, res) => {
     demoOnly();
-    if (!req.user?.isPlatformAdmin && !['1', 'true'].includes(process.env.ALLOW_PUBLIC_RESET ?? '')) throw new HttpError(403, 'Only an administrator can reset the shared demo');
+    if (!mayResetDemo(req.user)) throw new HttpError(403, 'Only an administrator can reset the shared demo');
     await resetAll();
-    res.clearCookie(SESSION_COOKIE, { path: '/' }).json({ ended: true });
+    res.json({ ok: true });
   });
 
   /* ------------------------------ activity --------------------------- */

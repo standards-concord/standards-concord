@@ -52,6 +52,22 @@ export async function setRoles(ontologyId: string, userId: string, roles: Role[]
   if (roles.includes('owner') !== !!existing?.roles.includes('owner')) await syncOwners(ontologyId);
   return m;
 }); }
+/** Whether an owner signs in with an account of their own (Google, GitHub or Solid) rather than a demo one. The demo itself never counts: it is there to be played. */
+export async function hasRealOwner(p: OntologyProject): Promise<boolean> {
+  if (p.demo) return false;
+  const owners = new Set([...p.ownerIds, ...(await members(p.id)).filter((m) => m.roles.includes('owner')).map((m) => m.userId)]);
+  for (const id of owners) if ((await getUser(id))?.providers?.some((x) => x.provider !== 'demo')) return true;
+  return false;
+}
+/**
+ * Anyone trying the demo can act as a simulated member, so a group run by a real person can't give one a role:
+ * whoever picked that persona could review and vote. Roles one already holds can still be taken away.
+ */
+export async function refuseSimulatedMember(p: OntologyProject, user: User, roles: Role[]) {
+  if (!user.simulated || !(await hasRealOwner(p))) return;
+  const held = await rolesFor(p.id, user.id);
+  if (roles.some((r) => !held.includes(r))) throw new HttpError(403, `${user.name} is a simulated member, which anyone trying the demo can act as. Invite people to this group instead.`);
+}
 /** Takes someone out of a group, whoever they are: services/ownership.ts checks who may, and keeps the last owner. */
 export async function removeMember(ontologyId: string, userId: string) { return transaction(async () => {
   await remove('memberships', `${ontologyId}:${userId}`);

@@ -5,7 +5,7 @@ import { get, HttpError, list, mustGet, put, transaction } from '../db.js';
 import { newId } from '../ids.js';
 import { reconcile as reconcileAutopilot } from './appChecks.js';
 import { settledBallot } from './governance.js';
-import { members, removeMember, requireRole, rolesFor, setRoles } from './ontologies.js';
+import { members, refuseSimulatedMember, removeMember, requireRole, rolesFor, setRoles } from './ontologies.js';
 import { getUser, logActivity } from './users.js';
 
 /**
@@ -39,7 +39,9 @@ async function keepAnOwner(ontologyId: string, userId: string, actor: User) {
 /** Sets a member's roles (or adds them). Only owners change an owner's roles, and a new owner needs what the policy asks for. */
 export async function changeMemberRoles(ontologyId: string, actor: User, userId: string, roles: Role[]): Promise<Membership> { return transaction(async () => {
   await requireRole(ontologyId, actor, ['owner', 'steward'], 'manage members');
-  if (!(await getUser(userId))) throw new HttpError(404, 'No such user');
+  const person = await getUser(userId);
+  if (!person) throw new HttpError(404, 'No such user');
+  await refuseSimulatedMember(await mustGet<OntologyProject>('ontologies', ontologyId), person, roles);
   const actorOwns = !!actor.isPlatformAdmin || (await rolesFor(ontologyId, actor.id)).includes('owner');
   const owned = (await rolesFor(ontologyId, userId)).includes('owner');
   const owns = roles.includes('owner');
@@ -235,7 +237,9 @@ export async function transferOwnership(ontologyId: string, user: User, toUserId
   const out = await transaction(async () => {
     const p = await mustGet<OntologyProject>('ontologies', ontologyId);
     await requireRole(p.id, user, ['owner'], 'transfer ownership');
-    if (!(await getUser(toUserId))) throw new HttpError(404, 'No such user');
+    const person = await getUser(toUserId);
+    if (!person) throw new HttpError(404, 'No such user');
+    await refuseSimulatedMember(p, person, ['owner']);
     const ms = await members(p.id);
     const to = ms.find((m) => m.userId === toUserId);
     if (!to) throw new HttpError(409, `${await nameOf(toUserId)} is not in this group. Add them before you transfer ownership.`);

@@ -18,6 +18,7 @@ import { ValidationDetails } from '../../components/Validation';
 import { ImportsSection } from '../../components/Imports';
 import { EditOntologyDetailsDialog } from '../../components/OntologyDetails';
 import { Avatar, Button, ErrorCard, Loading } from '../../components/ui';
+import { RUNNING_A_GROUP } from '../../lib/install';
 import { useOntology } from './Layout';
 
 /** Links inside sentences are underlined in every look, so they never rely on colour alone. */
@@ -111,7 +112,7 @@ export function OverviewTab() {
                 </li>
               ))}
             </ol>
-            <p className="mt-4 text-sm text-muted">Decisions follow the {o.governance.name} policy. Change it under <Link className={proseLink} to={`/o/${id}/governance`}>Governance</Link>.</p>
+            <p className="mt-4 text-sm text-muted">Decisions follow the {o.governance.name} policy. Change it under <Link className={proseLink} to={`/o/${id}/governance`}>Governance</Link>. <a className={proseLink} href={RUNNING_A_GROUP} target="_blank" rel="noreferrer">Guide to running a group</a></p>
           </section>
         )}
         <section aria-label="About this ontology">

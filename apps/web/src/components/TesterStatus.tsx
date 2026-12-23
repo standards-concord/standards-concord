@@ -120,7 +120,7 @@ export function VersionLine() {
   );
 }
 
-function OAuthButtons({ returnTo }: { returnTo: string }) {
+export function OAuthButtons({ returnTo }: { returnTo: string }) {
   const { session } = useSession();
   if (!session?.providers.google && !session?.providers.github) return null;
   return (
