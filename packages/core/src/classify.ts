@@ -50,7 +50,12 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'domain-range-broadened', level: 'minor', description: 'An object property domain/range was replaced by a superclass of the old one (or removed): existing data stays valid.' },
   { id: 'import-added', level: 'minor', description: 'An owl:imports was added (check with the reasoner that no new unsatisfiable classes appear).' },
   { id: 'individual-assertion-added', level: 'minor', description: 'A type or property assertion was added to an existing individual.' },
+  { id: 'advice-changed', level: 'minor', description: 'Advice (a "should" or "may" rule) was added to, removed from or changed on an existing class: it makes no logical claim, and data that breaks it still conforms.' },
   // MAJOR
+  { id: 'restriction-relaxed', level: 'major', description: 'A rule that was a must is now advice. Like removing the rule, this takes away something that data, code and the reasoner could rely on.' },
+  { id: 'advice-made-required', level: 'major', description: 'A rule that was advice is now a must: existing data that didn\'t follow it fails validation.' },
+  { id: 'profile-set', level: 'major', description: 'The ontology became a profile: its rules about other vocabularies\' classes are no longer claims about everything in them, only about data that follows the profile, so what followed from them is retracted. Minor if it had no such rules.' },
+  { id: 'profile-cleared', level: 'major', description: 'The ontology stopped being a profile: its rules about other vocabularies\' classes became claims about everything in them. Minor if it has no such rules.' },
   { id: 'term-removed', level: 'major', description: 'A declared term was removed: references to its IRI break. Prefer deprecation.' },
   { id: 'term-kind-changed', level: 'major', description: 'A term changed kind (e.g. class to property, or object to datatype property).' },
   { id: 'namespace-changed', level: 'major', description: 'The ontology IRI, preferred namespace or preferred prefix changed.' },
@@ -164,6 +169,11 @@ const datatypeOf = (g: OntologyGraph | undefined, iri: string): DatatypeView | u
   return t?.kind === 'datatype' ? t : undefined;
 };
 
+/** Whether a rule in a diff is advice, and the rule without how strongly it is meant (diff.ts, restrictionString). */
+const ADVICE = / \((should|may)\)$/;
+const isAdvice = (rule: string) => ADVICE.test(rule);
+const bare = (rule: string) => rule.replace(ADVICE, '');
+
 const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
 
 /** Whether a datatype's new definition allows more values, fewer, or can't be put in one direction. */
@@ -271,6 +281,13 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
             r.forEach((x) => emit('import-removed', t.iri, `ontology no longer imports ${x.slice(9).trim()}`));
           } else if ((k === 'iri' || k === 'preferredNamespace' || k === 'preferredPrefix') && r.length) {
             emit('namespace-changed', t.iri, `${k} changed: ${r.map((x) => x.slice(k.length + 1).trim()).join(', ')} → ${a.map((x) => x.slice(k.length + 1).trim()).join(', ') || '∅'}`);
+          } else if (k === 'profile') {
+            // Rules that are there on both sides are the ones whose meaning changes.
+            const held = [before, after].map((g) => new Set(g?.view().classes.filter((x) => !x.iri.startsWith(g.namespace) && (x.restrictions.some((y) => !y.strength) || x.superClassExpressions)).map((x) => x.iri)));
+            const moved = [...held[0]].filter((x) => held[1].has(x)).map(c).join(', ');
+            const level = moved || !before || !after ? undefined : 'minor';
+            if (a.length) emit('profile-set', t.iri, moved ? `the ontology is now a profile: its rules about ${moved} hold only for data that follows it, and are no longer claimed of everything in those classes` : 'the ontology is now a profile: rules about borrowed classes will hold only for data that follows it', level);
+            else emit('profile-cleared', t.iri, moved ? `the ontology is no longer a profile: its rules about ${moved} are now claimed of everything in those classes` : 'the ontology is no longer a profile', level);
           } else {
             emit('metadata-changed', t.iri, `ontology ${k} changed`);
           }
@@ -385,11 +402,23 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           break;
         case 'restrictions':
           for (const a of f.added) {
+            const other = f.removed.find((r) => bare(r) === bare(a));
+            if (isAdvice(a)) {
+              if (other && !isAdvice(other)) emit('restriction-relaxed', t.iri, `a rule of ${name} is now advice: ${pretty(a)}`);
+              else emit('advice-changed', t.iri, `advice ${other ? 'changed on' : 'added to'} ${name}: ${pretty(a)}`);
+              continue;
+            }
+            if (other) {
+              emit('advice-made-required', t.iri, `advice about ${name} is now a must: ${pretty(a)}`);
+              continue;
+            }
             const kind = a.split(' ')[0];
             const rule = kind === 'only' ? 'restriction-universal-added' : kind === 'some' || kind === 'value' ? 'restriction-existential-added' : 'cardinality-added';
             emit(rule, t.iri, `restriction added to ${name}: ${pretty(a)}`);
           }
-          for (const r of f.removed) emit('restriction-removed', t.iri, `restriction removed from ${name}: ${pretty(r)}`);
+          for (const r of f.removed) if (f.added.some((a) => bare(a) === bare(r))) continue;
+          else if (isAdvice(r)) emit('advice-changed', t.iri, `advice removed from ${name}: ${pretty(r)}`);
+          else emit('restriction-removed', t.iri, `restriction removed from ${name}: ${pretty(r)}`);
           break;
         case 'domain': case 'range': {
           const beforeSet = constraintSet(t, f.field, before, 'before', renameMap);

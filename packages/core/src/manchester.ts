@@ -87,7 +87,7 @@ export function toManchester(graph: OntologyGraph): string {
       ...section('SubPropertyOf', p.superProperties.map(name)),
     ].join('\n'));
   }
-  for (const k of v.classes) {
+  for (const k of [...v.classes, ...graph.ruleClasses()]) {
     frames.push([
       `Class: ${name(k.iri)}`,
       ...section('Annotations', annotationsOf(k.iri)),

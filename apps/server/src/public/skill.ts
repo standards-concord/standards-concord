@@ -75,7 +75,7 @@ const code = (value: string) => {
   return `${tick} ${s} ${tick}`;
 };
 
-const REQUIRED = (r: Restriction) => (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && (r.cardinality ?? 0) >= 1));
+const REQUIRED = (r: Restriction) => !r.strength && (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && (r.cardinality ?? 0) >= 1));
 
 export function renderAgentSkill(input: OntologyPageInput): string {
   const { project } = input;
@@ -160,7 +160,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     '',
     `   JSON-LD, N-Triples, N-Quads, TriG and RDF/XML work too: set ${code('Content-Type')} to match.`,
     `2. Or, with the Concord MCP connector, call ${code('validate_data')} with ontology ${code(project.slug)} and version ${code(release ? input.version : 'draft')}.`,
-    '3. Fix every violation and check again.',
+    `3. Fix every violation and check again. A result with severity ${code('Warning')} or ${code('Info')} is advice: it never makes data invalid. Follow warnings unless the person you work for has a reason not to.`,
     '',
   );
 
@@ -270,7 +270,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
       const filler = r.filler ? code(c(r.filler)) : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
       const what =
         r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
-      facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : ''}`);
+      facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : r.strength === 'should' ? ' (advised: do this unless you have a reason not to)' : r.strength === 'may' ? ' (optional suggestion)' : ''}`);
     }
     for (const p of byDomain.get(k.iri) ?? []) if (!seen.has(p.iri)) facts.push(`${code(c(p.iri))}${p.range.length ? `: ${p.range.map((x) => code(c(x))).join(' or ')}` : ''}`);
     if (facts.length) {

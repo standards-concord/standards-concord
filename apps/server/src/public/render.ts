@@ -193,7 +193,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const refs = (iris: string[]) => iris.map(ref).join('<span class="sep">, </span>');
   const restriction = (r: Restriction) => {
     const filler = r.filler ? ref(r.filler) : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
-    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}`;
+    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}`;
   };
 
   /* ------------------------ inverse relations ------------------------ */
@@ -313,7 +313,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const listed = new Set(view.classes.map((k) => k.iri));
   const reused = input.view.classes.filter((k) => k.restrictions.length && !listed.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
   const reusedClasses = reused.length ? `<section id="${id('sec-reused-classes')}" class="term-group" aria-label="Reused classes"><h2 class="group-title">Reused classes <span class="count">${reused.length}</span></h2>${reused
-    .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. In this ontology's data it also has to meet the conditions below.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}</dl></article>`)
+    .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. ${meta.profile ? 'In data that follows this profile' : "In this ontology's data"} it also has to meet the conditions below${k.restrictions.some((x) => x.strength) ? ', apart from those marked as advice' : ''}.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}</dl></article>`)
     .join('')}</section>` : '';
 
   /* ------------------------- class hierarchy ------------------------- */

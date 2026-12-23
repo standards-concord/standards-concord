@@ -9,6 +9,8 @@
  *    domain, inverse, is_a); properties whose domain includes a class are listed in its `slots`
  *  - `some` / min ≥ 1 / exactly ≥ 1 restrictions → slot_usage required: true;
  *    max 1 / exactly 1 / functional → multivalued: false; `only` → slot_usage range
+ *  - advice → `recommended: true` where it says a value should be there, and in full in the `owl_advice` annotation;
+ *    a profile → the schema's `owl_profile` annotation
  *  - classes equivalent to owl:oneOf → enums
  *  - datatypes listing their values → enums; datatypes with bounds, lengths or a pattern → types
  *    (what LinkML has no slot for goes in the `owl_facets` annotation, so importing gives the same datatype)
@@ -16,11 +18,13 @@
  */
 import YAML from 'yaml';
 import type { Term } from 'n3';
-import type { ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, PropertyView } from './types.js';
+import type { ChangeOp, ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, PropertyView, Restriction } from './types.js';
+import { TEXT_ANNOTATIONS } from './termRules.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
 import { DATATYPE_FACETS, OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
-import { writeDatatype, writeRestriction } from './changes.js';
+import { applyChangeOps, writeDatatype, writeRestriction } from './changes.js';
+import { setProfile } from './profile.js';
 
 const XSD_TO_LINKML: Record<string, string> = {
   string: 'string', normalizedString: 'string', token: 'string', language: 'string',
@@ -110,6 +114,9 @@ export function toLinkML(graph: OntologyGraph): string {
   // Properties and classes of other vocabularies come in where a restriction uses them, or the restriction would be lost.
   const restricted = new Set([...v.classes].flatMap((k) => k.restrictions.map((r) => r.property)));
   props.push(...[...v.objectProperties, ...v.datatypeProperties].filter((p) => !isLocal(p.iri) && restricted.has(p.iri)));
+  // rdfs:label and rdfs:comment are never declared, but a rule about them needs a slot.
+  const declared = new Set(props.map((p) => p.iri));
+  for (const iri of TEXT_ANNOTATIONS) if (restricted.has(iri) && !declared.has(iri)) props.push({ iri, kind: 'datatypeProperty', domain: [], range: [NS.xsd + 'string'], superProperties: [], characteristics: [] });
   const propByIri = new Map(props.map((p) => [p.iri, p]));
   const domainOf = (p: PropertyView): string[] => {
     const out = [...p.domain];
@@ -151,6 +158,10 @@ export function toLinkML(graph: OntologyGraph): string {
       slots.add(sn);
       const u = (usage[sn] ??= {});
       const n = r.cardinality ?? 0;
+      if (r.strength) {
+        if (r.strength === 'should' && (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && n >= 1))) u.recommended = true;
+        continue;
+      }
       if (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && n >= 1)) u.required = true;
       if ((r.kind === 'max' || r.kind === 'exactly') && n <= 1) u.multivalued = false;
       if (r.kind === 'only' && r.filler && (schemes.has(r.filler) || graph.term(r.filler)?.kind !== 'conceptScheme')) u.range = schemes.has(r.filler) ? name(r.filler) : rangeOf(r.filler).range;
@@ -160,6 +171,8 @@ export function toLinkML(graph: OntologyGraph): string {
       if (r.kind === 'value') u.equals_string = r.literal ?? curie(r.filler!);
     }
     const annotations: Obj = {};
+    const advice = k.restrictions.filter((r) => r.strength && !r.fillerExpression);
+    if (advice.length) annotations.owl_advice = JSON.stringify(advice.map((r) => ({ ...r, property: curie(r.property), ...(r.filler && { filler: curie(r.filler) }) })));
     if (local.length > 1) annotations.additional_superclasses = local.slice(1).map(curie).join(' ');
     if (k.superClassExpressions?.length || k.equivalentExpressions?.length) {
       annotations.owl_axioms = [...(k.equivalentExpressions ?? []).map((e) => `EquivalentTo: ${e}`), ...(k.superClassExpressions ?? []).map((e) => `SubClassOf: ${e}`)].join('; ');
@@ -265,6 +278,7 @@ export function toLinkML(graph: OntologyGraph): string {
     prefixes,
     default_prefix: pref,
     default_range: 'string',
+    annotations: m.profile ? { owl_profile: true } : undefined,
     imports: ['linkml:types'],
     classes: sortObj(classes),
     slots: sortObj(slots),
@@ -275,6 +289,15 @@ export function toLinkML(graph: OntologyGraph): string {
 }
 
 /* ------------------------------------------------------------------------ */
+
+/** The advice Concord wrote on a class, in full. */
+function adviceIn(note: string, cls: string): Restriction[] {
+  try {
+    const rules: unknown = JSON.parse(note);
+    if (Array.isArray(rules)) return rules as Restriction[];
+  } catch { /* reported below */ }
+  throw new Error(`The owl_advice annotation of ${cls} isn't a JSON list of rules`);
+}
 
 /** Imports the OWL-expressible subset of a LinkML schema. */
 export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
@@ -342,6 +365,11 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     for (const [pIri, key] of Object.entries(MAPPING_KEYS)) for (const t of (el[key] as string[] | undefined) ?? []) add(iri, pIri, nn(ex(t)));
   };
 
+  // A property with no range of its own is an object property if advice about it names a class or an individual.
+  const adviceNotes = Object.entries(classes).flatMap(([cn, c]) => { const note = annotationOf(c, 'owl_advice'); return note ? [{ cn, rules: adviceIn(note, cn) }] : []; });
+  const isDatatype = (iri: string) => isBuiltinDatatype(iri) || [...typeDefinitions.keys()].some((n) => typeIri(n) === iri) || Object.keys(enums).some((n) => isDatatypeEnum(n) && classIri(n) === iri);
+  const advisedLinks = new Set(adviceNotes.flatMap(({ rules }) => rules.filter((r) => r.filler && !isDatatype(ex(r.filler))).map((r) => ex(r.property))));
+
   const slotUsers = new Map<string, Set<string>>();
   for (const [cn, c] of Object.entries(classes)) {
     // Stub classes for external terms are referenced, not defined.
@@ -354,10 +382,23 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
       if (!slotUsers.has(sn)) slotUsers.set(sn, new Set());
       slotUsers.get(sn)!.add(iri);
     }
-    for (const [sn, u] of Object.entries((c.slot_usage ?? {}) as Record<string, Obj>)) {
+    const usages = (c.slot_usage ?? {}) as Record<string, Obj>;
+    for (const sn of new Set([...((c.slots as string[] | undefined) ?? []), ...Object.keys(usages)])) {
+      const property = slotIri(sn);
+      if (!TEXT_ANNOTATIONS.has(property)) continue;
+      // Built-in annotations are never declared, so what the slot says becomes the class's own rules.
+      const u: Obj = { ...slots[sn], ...usages[sn] };
+      const rule = (r: Omit<Restriction, 'property'>) => add(iri, P.subClassOf, writeRestriction(g, { property, ...r }));
+      if (u.range && !isClassRange(String(u.range))) rule({ kind: 'only', filler: xsdOf(String(u.range)) });
+      if (u.required && u.multivalued === false) rule({ kind: 'exactly', cardinality: 1 });
+      else if (u.required) rule({ kind: 'min', cardinality: 1 });
+      else if (u.multivalued === false) rule({ kind: 'max', cardinality: 1 });
+    }
+    for (const [sn, u] of Object.entries(usages)) {
+      if (TEXT_ANNOTATIONS.has(slotIri(sn))) continue;
       const slot = slots[sn] ?? {};
       const rangeName = (u.range ?? slot.range) as string | undefined;
-      const filler = isClassRange(rangeName) ? classIri(rangeName!) : xsdOf(rangeName);
+      const filler = isClassRange(rangeName) ? classIri(rangeName!) : !rangeName && advisedLinks.has(slotIri(sn)) ? T.Thing : xsdOf(rangeName);
       if (u.required) g.store.addQuad(nn(iri), nn(P.subClassOf), writeRestriction(g, { property: slotIri(sn), kind: 'some', filler }) as any);
       if (u.multivalued === false && slot.multivalued !== false) {
         g.store.addQuad(nn(iri), nn(P.subClassOf), writeRestriction(g, { property: slotIri(sn), kind: 'max', cardinality: 1, filler }) as any);
@@ -369,12 +410,14 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   }
   for (const [sn, sl] of Object.entries(slots)) {
     const iri = slotIri(sn);
+    if (TEXT_ANNOTATIONS.has(iri)) continue;
     const ranges = sl.any_of ? (sl.any_of as Obj[]).map((a) => a.range as string) : [sl.range as string | undefined];
-    const isObj = ranges.some(isClassRange);
+    const isLink = !sl.any_of && !sl.range && advisedLinks.has(iri);
+    const isObj = isLink || ranges.some(isClassRange);
     add(iri, RDF_TYPE, nn(isObj ? T.ObjectProperty : T.DatatypeProperty));
     annotate(iri, sl, sn);
     if (sl.multivalued === false) add(iri, RDF_TYPE, nn(NS.owl + 'FunctionalProperty'));
-    const rangeTerms = ranges.map((r) => nn(isObj ? classIri(r!) : xsdOf(r)));
+    const rangeTerms = isLink ? [] : ranges.map((r) => nn(isObj ? classIri(r!) : xsdOf(r)));
     if (rangeTerms.length === 1) add(iri, P.range, rangeTerms[0]);
     else if (rangeTerms.length > 1) {
       const u = blankNode();
@@ -428,7 +471,15 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     }
   }
   declareAnnotationProperties(s, [P.definition, P.altLabel, P.historyNote, ...Object.keys(MAPPING_KEYS).filter((k) => k.startsWith(NS.skos))]);
-  return g;
+  // Advice in full where Concord wrote it; a plain `recommended` is "should have at least one".
+  const advice = Object.entries(classes).flatMap(([cn, c]) => {
+    const note = adviceNotes.find((n) => n.cn === cn);
+    const recommended = Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => u?.recommended).map(([sn]): Restriction => ({ property: slotIri(sn), kind: 'min', cardinality: 1, strength: 'should' }));
+    return (note?.rules ?? recommended).map((restriction): ChangeOp => ({ op: 'addRestriction', classIri: classIri(cn), restriction }));
+  });
+  const out = applyChangeOps(g, advice).graph;
+  if (annotationOf(doc, 'owl_profile') === 'true') setProfile(out, true);
+  return out;
 }
 
 /* ------------------------------------------------------------------------ */

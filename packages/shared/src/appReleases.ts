@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.68.0',
+    version: '0.69.0',
     date: '2026-12-23',
     title: 'Archive an ontology',
     changes: [
@@ -68,7 +68,7 @@ export const APP_RELEASES: AppRelease[] = [
     ],
   },
   {
-    version: '0.67.1',
+    version: '0.68.1',
     date: '2026-12-23',
     title: 'Oversight is asked about every major release',
     changes: [
@@ -83,7 +83,7 @@ export const APP_RELEASES: AppRelease[] = [
     ],
   },
   {
-    version: '0.67.0',
+    version: '0.68.0',
     date: '2026-12-23',
     title: 'A veto can stop a release',
     changes: [
@@ -94,6 +94,59 @@ export const APP_RELEASES: AppRelease[] = [
         detail: 'A role with a veto can now stop a release until it is published, with a reason everyone sees. The policy page always said so, but there was no way to do it. The same changes can’t be drafted again until the veto is lifted or something else merges. A No vote is still only a vote.',
         roles: ['steward', 'odi'],
         to: '{o}/releases',
+      },
+    ],
+  },
+  {
+    version: '0.67.0',
+    date: '2026-12-23',
+    title: 'Profiles, advice and rules on a class page, and releases by an agent',
+    changes: [
+      {
+        id: 'profiles',
+        type: 'feat',
+        title: 'Make an ontology a profile of others',
+        detail: 'A profile’s rules about another vocabulary’s classes hold only for data that follows it, so publishing them says nothing about everyone else’s. Choose it when you start an ontology, or later on its overview page as a change request.',
+        roles: ['steward', 'contributor'],
+        to: '{o}',
+      },
+      {
+        id: 'advice-rules',
+        type: 'feat',
+        title: 'Give advice as well as rules',
+        detail: 'A rule on a class can now be a “should” or a “may” as well as a “must”. Data that breaks only advice is valid and gets a warning or a note.',
+        roles: ['steward', 'contributor', 'member'],
+        to: '{o}/browse',
+      },
+      {
+        id: 'class-rules',
+        type: 'feat',
+        title: 'Add and remove rules on a class page',
+        detail: 'A class page in Browse has “Add a rule”: how many values a property has, and of which type. A rule can also be about a thing’s name or description (rdfs:label and rdfs:comment), which the logic check leaves out and the shapes keep.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse',
+      },
+      {
+        id: 'agent-release',
+        type: 'feat',
+        title: 'An agent can release your ontology',
+        detail: 'A connected agent can say what the next release would be and, when you agree, publish it. Your role and the voting policy apply as they do on the website.',
+        roles: ['agent', 'steward'],
+        to: '/connect',
+      },
+      {
+        id: 'profile-files',
+        type: 'fix',
+        title: 'Start from a file that only sets rules for other vocabularies’ terms',
+        detail: 'Such a profile, including one Concord published, used to be refused because none of the terms were its own.',
+        roles: ['steward'],
+      },
+      {
+        id: 'large-numbers',
+        type: 'fix',
+        title: 'Rules with large numbers no longer stop the logic check',
+        detail: 'With “at most 100”, the check used to refuse the whole ontology. It now leaves out or relaxes the number, says so, and the shapes keep it. “At least 0” and names with an underscore no longer lose the compact SHACL file.',
+        roles: ['steward', 'contributor'],
       },
     ],
   },

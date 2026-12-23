@@ -21,6 +21,7 @@ import type { Term } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { NS } from './ns.js';
 import { canonical } from './rdf.js';
+import { heldRules } from './diff.js';
 import { sha256Hex } from './canon.js';
 import type { ReasonerResult } from './types.js';
 
@@ -99,6 +100,11 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
       // Named superclasses are compared through the entailed set below, so a restated hierarchy isn't a difference.
       if (q.predicate.value === SUBCLASS && q.object.termType === 'NamedNode') continue;
       logical.add(line);
+    }
+    // A profile's rules say the same about data as claims do. Advice says nothing that has to hold.
+    for (const r of heldRules(g, t.iri)) {
+      all.push(`(${r.strength ?? 'profile'}) ${r.line}`);
+      if (!r.strength) logical.add(r.line);
     }
     const needle = `<${t.iri}>`;
     for (const a of anonSet) if (a.includes(needle)) (all.push(a), logical.add(a));

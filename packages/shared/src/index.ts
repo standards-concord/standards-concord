@@ -355,6 +355,8 @@ export interface OntologyProject {
   seedVersionIRI?: string;
   /** Version an imported ontology file said it was. Never published here, but the first release counts on from it. */
   importedVersion?: string;
+  /** It became a profile on the way in, so rules that version claimed of everyone now hold only for data that follows it: a major change. */
+  importedAsProfile?: boolean;
   /** Started from an ontology file, so its first release needs no merged change. */
   startedFromFile?: boolean;
   ownerIds: string[];
