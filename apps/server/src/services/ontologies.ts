@@ -1,4 +1,4 @@
-import { applyImportRules, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, setProfile, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
+import { applyImportRules, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, setProfile, STANDARD_PREFIXES, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
 import type { ValidationReport } from '@concord/core/types';
 import { fairContext } from './fairResolution.js';
 import type {
@@ -191,10 +191,13 @@ export async function createProject(
   else {
     // Every page that lists ontologies writes this address, so one that can't be written would break them all.
     if (input.namespace !== undefined && !(/^(https?:\/\/|urn:)[^/#?]/i.test(input.namespace) && isSafeNamespace(input.namespace))) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
-    const iri = input.namespace ? input.namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
+    // Without a # or / at the end, a term's name would run on from the address: https://example.org/volShift.
+    const namespace = input.namespace && /^https?:/i.test(input.namespace) && !/[#/]$/.test(input.namespace) ? `${input.namespace}#` : input.namespace;
+    if (namespace && Object.values(STANDARD_PREFIXES).includes(namespace)) throw new HttpError(400, `${namespace} belongs to a published vocabulary. Choose an address of your own, and use its terms from there.`);
+    const iri = namespace ? namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
     graph = OntologyGraph.empty({
       iri,
-      namespace: input.namespace ?? `${iri}#`,
+      namespace: namespace ?? `${iri}#`,
       prefix,
       title: input.title,
       description: input.description,
