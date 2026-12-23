@@ -35,7 +35,7 @@ test('a personal token lets an agent use every tool, and revoking it cuts the ag
   const client = await connect();
   try {
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['list_ontologies', 'get_ontology', 'search_terms', 'get_term', 'sparql_query', 'report_gap', 'propose_change', 'get_change_request']));
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['list_ontologies', 'create_ontology', 'get_ontology', 'search_terms', 'get_term', 'sparql_query', 'report_gap', 'propose_change', 'get_change_request']));
 
     const list = parse(await client.callTool({ name: 'list_ontologies', arguments: {} }));
     expect(JSON.stringify(list)).toContain('volunteering');
@@ -70,6 +70,21 @@ test('a personal token lets an agent use every tool, and revoking it cuts the ag
     await settle(page);
     await expect(page.getByRole('heading', { level: 2, name: new RegExp(term2) })).toBeVisible();
     await expect(page.getByText('e2e-ci-agent').or(page.getByText(name)).first()).toBeVisible();
+
+    // An agent can start an ontology from a file, which its person then owns. The address can't be claimed twice.
+    const id = uniq();
+    const ns = `https://example.org/agent-${id}#`;
+    const made = parse(await client.callTool({ name: 'create_ontology', arguments: {
+      title: `Agent journal ${id}`, description: 'Journals.', prefix: `aj${id}`.slice(0, 20), governance: 'solo-maintainer', license: 'https://creativecommons.org/licenses/by/4.0/',
+      turtle: `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n<${ns}Entry> a owl:Class ; rdfs:label "entry"@en ; skos:definition "Something written on one day."@en .`,
+    } }));
+    expect(made.namespace).toBe(ns);
+    await page.goto(`${new URL(made.url).pathname}/governance`);
+    await settle(page);
+    await expect(page.getByRole('main').getByText('Solo maintainer').first()).toBeVisible();
+    const twice = await client.callTool({ name: 'create_ontology', arguments: { title: 'Again', description: 'Again.', prefix: 'again', namespace: ns } });
+    expect((twice as Text).isError).toBe(true);
+    expect((twice as Text).content[0].text).toContain('already uses');
 
     // The token now shows when it was last used.
     await page.goto('/connect#tokens');

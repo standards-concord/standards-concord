@@ -10,11 +10,10 @@ import { derivesFrom, safeIri } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
-import { NS, RDF_TYPE, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
+import { NS, RDF_TYPE, STANDARD_PREFIXES, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeBlankSubtree, subjects, typedLit, writeList,
-  RDF_FIRST, RDF_REST,
-} from './rdf.js';
+  RDF_FIRST, RDF_REST, hasType } from './rdf.js';
 import {
   CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
 } from './graph.js';
@@ -57,12 +56,18 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       applyOne(g, op, ctx, warnings, touched);
       // Whatever an edit names or builds (a new term, a rename's destination, every class in a
       // disjointness), it may not end up changing the recorded provenance properties.
-      for (const t of touched) notRecorded(t);
+      const data = (iri: string) => RECORD_DATES.has(iri) && hasType(g.store, iri, T.DatatypeProperty);
+      for (const t of touched) if (!data(t)) notRecorded(t);
       // And whatever route it takes (a mapping, a class's own axioms, a rewritten list), it may not
       // add or remove a statement about them; only their declaration as annotation properties.
+      // A date that data records too (RECORD_DATES) can also be reused, and restricted like any other property.
       const after = aboutRecorded(g);
-      for (const k of after) if (!before.has(k) && !DECLARATIONS.has(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
-      for (const k of before) if (!after.has(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
+      const allowed = (k: string) => {
+        const [s, p, o] = k.split(' ');
+        return DECLARATIONS.has(k) || (p === ON_PROPERTY && data(o)) || (op.op === 'reuseTerm' && data(s) && s === expandIRI(op.iri, g.prefixes));
+      };
+      for (const k of after) if (!before.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
+      for (const k of before) if (!after.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
     } catch (e) {
       if (e instanceof ChangeOpError) throw e;
       throw new ChangeOpError((e as Error).message, i);
@@ -83,6 +88,13 @@ const fail = (msg: string): never => {
  * recorded one could be forged.
  */
 const ENGINE_RECORDED = new Set([P.provenance, P.created, P.contributor, NS.dcterms + 'modified']);
+/**
+ * The recorded dates that people's data also carries (when a note was made or changed), so an ontology may say how
+ * its records use them. OWL lets a property be an annotation or a data property, not both, so reusing one replaces
+ * its declaration; what Concord records on terms is then a statement about the term, and means what it did.
+ */
+const RECORD_DATES = new Set([P.created, NS.dcterms + 'modified']);
+const ON_PROPERTY = NS.owl + 'onProperty';
 const DECLARATIONS = new Set([...ENGINE_RECORDED].map((p) => `${p} ${RDF_TYPE} ${T.AnnotationProperty}`));
 /**
  * Every statement with a recorded property as its subject or object, as
@@ -99,7 +111,7 @@ function aboutRecorded(g: OntologyGraph): Set<string> {
   return keys;
 }
 const notRecorded = (pred: string) => {
-  if (ENGINE_RECORDED.has(pred)) fail(`<${pred}> is recorded by Concord when a term changes and can't be changed by an edit; use dcterms:source or a note for provenance you want to state`);
+  if (ENGINE_RECORDED.has(pred)) fail(`<${pred}> is recorded by Concord when a term changes and can't be changed by an edit; use dcterms:source or a note for provenance you want to state${RECORD_DATES.has(pred) ? ', or reuse it as a datatype property to say how your data uses it' : ''}`);
   return pred;
 };
 
@@ -131,12 +143,24 @@ export function sameAnnotationValue(a: string | string[] | undefined, b: string 
   return x === y;
 }
 
+/** Give a well-known vocabulary its usual prefix when the ontology first uses it, unless either is already spoken for. */
+function nameVocabulary(g: OntologyGraph, iri: string): void {
+  if (Object.values(g.prefixes).some((ns) => ns && iri.startsWith(ns))) return;
+  const found = [...Object.entries(STANDARD_PREFIXES), ['schema', 'http://schema.org/'] as const].find(([, ns]) => iri.startsWith(ns));
+  if (!found) return;
+  const [prefix, namespace] = found;
+  const now = g.prefixes[prefix];
+  // schema: stands for https://schema.org/ from the start, so an ontology on the http addresses can have it if nothing uses it yet.
+  if (now !== undefined && g.store.getQuads(null, null, null, null).some((q) => [q.subject, q.predicate, q.object].some((t) => t.termType === 'NamedNode' && t.value.startsWith(now)))) return;
+  g.prefixes[prefix] = namespace;
+}
+
 function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: string[], touched: Set<string>): void {
   const s = g.store;
   const ex = (i: IRI) => expandIRI(i, g.prefixes);
   // No edit may add, change, rename, deprecate or remove the recorded provenance properties
   // themselves (removing dcterms:provenance as a term would erase every record).
-  if ('iri' in op && typeof op.iri === 'string') notRecorded(ex(op.iri));
+  if ('iri' in op && typeof op.iri === 'string' && !(op.op === 'reuseTerm' && op.kind === 'datatypeProperty' && RECORD_DATES.has(ex(op.iri)))) notRecorded(ex(op.iri));
   // (The ontology header's created, contributors and modified are ordinary metadata people edit:
   // forks compare them field by field, and refuse only the fields they stamp themselves.)
   const known = (iri: IRI) => g.isDeclared(iri) || isWellKnown(iri) || isBuiltinDatatype(iri) || inImports(g, iri);
@@ -390,17 +414,24 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       break;
     }
     case 'reuseTerm': {
-      const iri = notRecorded(ex(op.iri));
+      const iri = ex(op.iri);
       const type = { class: T.Class, objectProperty: T.ObjectProperty, datatypeProperty: T.DatatypeProperty }[op.kind];
       if (!type) fail(`cannot reuse a ${op.kind}; reuse a class, an object property or a datatype property`);
       if (!looksLikeIRI(iri) || !safeIri(iri)) fail(`<${iri}> is not an absolute http(s) or urn IRI`);
       if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new term instead`);
       if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => iri.startsWith(n))) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
-      if (g.isDeclared(iri)) fail(`<${iri}> is already declared in this ontology`);
+      const kinds = g.kindsOf(iri);
+      if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind !== 'class') {
+        // Declared because the ontology's own header or terms use it (dcterms:title): fine for data too, if the values so far fit.
+        const wrong = op.kind === 'datatypeProperty' ? 'NamedNode' : 'Literal';
+        if (s.getQuads(null, nn(iri), null, null).some((q) => q.object.termType === wrong)) fail(`this ontology already uses <${iri}> with ${wrong === 'Literal' ? 'text' : 'links'} in its own description, so its data can't use it as ${op.kind === 'datatypeProperty' ? 'a datatype property' : 'an object property'}`);
+        removeAll(iri, RDF_TYPE);
+      } else if (g.isDeclared(iri)) fail(`<${iri}> is already declared in this ontology`);
       if (!op.label?.trim()) fail('label is required');
       const clash = findLabel(g, op.label);
       if (clash) warnings.push(`label "${op.label}" is already used by <${clash}>`);
       add(iri, RDF_TYPE, nn(type));
+      nameVocabulary(g, iri);
       annotate(iri, { label: op.label, comment: op.comment });
       touched.add(iri);
       break;

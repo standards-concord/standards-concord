@@ -53,6 +53,45 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.65.0',
+    date: '2026-12-23',
+    title: 'An agent can start an ontology for you',
+    changes: [
+      {
+        id: 'agent-create-ontology',
+        type: 'feat',
+        title: 'An agent can start an ontology for you',
+        detail: 'A connected coding agent can start an ontology that you own, empty or from an OWL file, and choose whether you approve your own changes. Later changes still go through change requests.',
+        roles: ['agent', 'steward'],
+        to: '/connect',
+      },
+      {
+        id: 'one-address-one-ontology',
+        type: 'fix',
+        title: 'Two ontologies can’t claim the same address',
+        detail: 'Starting an empty ontology with a namespace another one on Concord already uses is now refused, as it already was for one started from a file.',
+        roles: ['steward'],
+        to: '/',
+      },
+      {
+        id: 'reuse-dublin-core',
+        type: 'fix',
+        title: 'Your data can use Dublin Core dates and titles',
+        detail: 'Reusing dcterms:created, dcterms:modified or dcterms:title was refused, because Concord writes them about the ontology itself. They can now be reused as datatype properties and required, limited or typed like any other.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse?new=reuse',
+      },
+      {
+        id: 'reused-term-prefixes',
+        type: 'fix',
+        title: 'Reused terms are written with their usual prefix',
+        detail: 'A term reused from a well-known vocabulary, such as schema.org, is written as schema:Place rather than by its whole address.',
+        roles: ['contributor'],
+        to: '{o}/browse?new=reuse',
+      },
+    ],
+  },
+  {
     version: '0.64.0',
     date: '2026-12-23',
     title: 'Look after an ontology on your own, starting from a file you have',

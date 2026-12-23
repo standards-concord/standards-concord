@@ -277,7 +277,10 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
     if (t.kind === 'annotationProperty' && (t.change === 'added' || t.change === 'removed') && isWellKnown(t.iri)) continue;
 
     if (t.change === 'added') {
-      if (removed.has(t.iri)) emit('term-kind-changed', t.iri, `${name} changed from ${removed.get(t.iri)!.kind} to ${t.kind}`);
+      const was = removed.get(t.iri);
+      // dcterms:title, declared for the ontology's own header, being reused for data: nothing said about data before.
+      const reused = was?.kind === 'annotationProperty' && isWellKnown(t.iri);
+      if (was && !reused) emit('term-kind-changed', t.iri, `${name} changed from ${was.kind} to ${t.kind}`);
       else if (!renameTargets.has(t.iri)) emit(t.kind === 'concept' ? 'code-added' : t.kind === 'conceptScheme' ? 'code-list-added' : 'term-added', t.iri, `new ${kind} ${name}`);
       continue;
     }

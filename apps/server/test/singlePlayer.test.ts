@@ -78,6 +78,9 @@ it('refuses a file it can’t start from, and an address another ontology here a
   const clash = await send(turtle(ns));
   expect(clash.status).toBe(409);
   expect(clash.body.error).toMatch(/already uses/);
+  // Used to be checked only for a file, so an empty ontology could claim an address another one answers for.
+  const empty = await owner.agent.post('/api/ontologies').send({ title: 'Again', description: 'Again.', prefix: 'again', namespace: ns });
+  expect(empty.status).toBe(409);
   expect((await request(app).post('/api/ontologies').send({ title: 'x', description: 'x', prefix: 'x', turtle: turtle('https://example.org/none#') })).status).toBe(401);
 });
 

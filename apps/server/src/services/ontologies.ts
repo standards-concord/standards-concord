@@ -95,9 +95,6 @@ export async function createProject(
       if (err instanceof ImportOntologyError) throw new HttpError(400, err.message);
       throw err;
     }
-    // Two ontologies on one server can't both answer for an address.
-    const clash = (await list<OntologyProject>('ontologies')).find((o) => o.ontologyIRI === graph.ontologyIRI || o.namespace === graph.namespace);
-    if (clash) throw new HttpError(409, `${clash.title} already uses this ontology’s address or namespace on Concord. Fork it, or propose changes to it, instead.`);
   } else if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
   else {
     const iri = input.namespace ? input.namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
@@ -110,6 +107,11 @@ export async function createProject(
       creators: input.creditCreator === true ? [owner.name] : [],
       license: 'https://creativecommons.org/licenses/by/4.0/',
     });
+  }
+  if (input.turtle || (input.namespace && !input.seedTurtle)) {
+    // Two ontologies on one server can't both answer for an address.
+    const clash = (await list<OntologyProject>('ontologies')).find((o) => o.ontologyIRI === graph.ontologyIRI || o.namespace === graph.namespace);
+    if (clash) throw new HttpError(409, `${clash.title} already uses this ontology’s address or namespace on Concord. Fork it, or propose changes to it, instead.`);
   }
   const now = clock.iso();
   // A file's own title, description and prefix win over what was typed, which only fills gaps: the listing says the same as the file.
