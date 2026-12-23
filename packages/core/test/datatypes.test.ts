@@ -156,7 +156,30 @@ describe('reusing terms of other vocabularies', () => {
     expect(await toShacl(back)).toMatch(/sh:maxCount 1 ;\s+sh:minCount 1 ;\s+sh:or \( \[ sh:datatype xsd:dateTime \][^;]*;\s+sh:path dcterms:created/);
   });
 
+  it('keeps its records of when an individual was made out of the rules for its data', async () => {
+    // Concord's date on the individual used to count as data, and broke the ontology's rule that a note has a date and time.
+    const g = applyChangeOps(empty(), [
+      { op: 'addClass', localName: 'Note', label: 'note', definition: 'Something written down.' },
+      { op: 'reuseTerm', iri: `${D}created`, kind: 'datatypeProperty', label: 'date created' },
+      { op: 'addRestriction', classIri: `${E}Note`, restriction: { property: `${D}created`, kind: 'only', filler: X + 'dateTime' } },
+      { op: 'addIndividual', localName: 'firstNote', label: 'first note', types: [`${E}Note`] },
+    ], { date: '2026-12-23' }).graph;
+    expect(await g.toTurtle()).toMatch(/journal:firstNote a[^;]*;[\s\S]*?dcterms:created "2026-12-23"/);
+    expect((await validate(g)).reasoner.consistent).toBe(true);
+  });
+
+  it('is major when individuals already use the term, because their values become facts', () => {
+    const g = applyChangeOps(empty(), [
+      { op: 'addClass', localName: 'Note', label: 'note', definition: 'Something written down.' },
+      { op: 'addIndividual', localName: 'firstNote', label: 'first note', types: [`${E}Note`] },
+    ]).graph;
+    g.store.addQuad(g.store.getQuads(`${E}firstNote`, null, null, null)[0].subject as never, { termType: 'NamedNode', value: `${D}title` } as never, { termType: 'Literal', value: 'Mine', language: '', datatype: { termType: 'NamedNode', value: X + 'string' } } as never);
+    const after = applyChangeOps(g, [{ op: 'reuseTerm', iri: `${D}title`, kind: 'datatypeProperty', label: 'title' }]).graph;
+    expect(classifyChange(diffOntologies(g, after), g, after).level).toBe('major');
+  });
+
   it.each([
+    ['a SKOS annotation', [{ op: 'reuseTerm', iri: 'http://www.w3.org/2004/02/skos/core#definition', kind: 'datatypeProperty', label: 'definition' }], /already declared/],
     ['provenance records', [{ op: 'reuseTerm', iri: `${D}provenance`, kind: 'datatypeProperty', label: 'provenance' }], /recorded by Concord/],
     ['a date as an object property', [{ op: 'reuseTerm', iri: `${D}created`, kind: 'objectProperty', label: 'created' }], /recorded by Concord/],
     ['a restriction on a date nobody reused', [{ op: 'addRestriction', classIri: `${E}Entry`, restriction: { property: `${D}created`, kind: 'exactly', cardinality: 1 } }], /recorded by Concord/],
@@ -176,10 +199,12 @@ describe('reusing terms of other vocabularies', () => {
       return applyChangeOps(g, [...before, { op: 'reuseTerm', iri: `${S}Place`, kind: 'class', label: 'place' }, { op: 'reuseTerm', iri: 'http://xmlns.com/foaf/0.1/Person', kind: 'class', label: 'person' }]).graph;
     };
     const written = await make({}).toTurtle();
-    expect(written).toContain(`@prefix schema: <${S}>`);
-    expect(written).toMatch(/^schema:Place a owl:Class/m);
+    expect(written).toContain(`@prefix sdo: <${S}>`);
+    expect(written).toMatch(/^sdo:Place a owl:Class/m);
     expect(written).toMatch(/^foaf:Person a owl:Class/m);
-    expect(make({}, [{ op: 'reuseTerm', iri: 'https://schema.org/name', kind: 'datatypeProperty', label: 'name' }]).prefixes.schema).toBe('https://schema.org/');
+    // schema: used to move to the http addresses, so a change request already open meant something else once this merged.
+    expect(make({}).prefixes.schema).toBe('https://schema.org/');
+    expect(make({ foaf: 'https://example.org/friends#' }).prefixes.foaf).toBe('https://example.org/friends#');
     expect(await make({ s: S }).toTurtle()).toMatch(/^s:Place a owl:Class/m);
   });
 

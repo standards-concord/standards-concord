@@ -44,7 +44,7 @@ export class TermResolver {
     if (isFullIri(s)) return s;
     const curie = s.match(/^([A-Za-z][\w-]*):(\S+)$/);
     if (curie) {
-      const prefixes: Record<string, string> = { ...this.graph.prefixes, xsd: NS.xsd, rdfs: NS.rdfs, owl: NS.owl, skos: NS.skos, schema: NS.schema, prov: NS.prov, dcterms: NS.dcterms, foaf: NS.foaf };
+      const prefixes: Record<string, string> = { xsd: NS.xsd, rdfs: NS.rdfs, owl: NS.owl, skos: NS.skos, schema: NS.schema, prov: NS.prov, dcterms: NS.dcterms, foaf: NS.foaf, ...this.graph.prefixes };
       if (prefixes[curie[1]]) {
         const iri = expandIRI(s, prefixes);
         // A CURIE in our own namespace may still refer to a new term.

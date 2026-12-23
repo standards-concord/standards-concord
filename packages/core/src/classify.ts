@@ -213,6 +213,11 @@ function compareDatatypes(a: DatatypeView | undefined, b: DatatypeView | undefin
 /* Classification                                                            */
 /* ------------------------------------------------------------------------ */
 
+/** Concord's own records of when a term changed: never read as facts. */
+const RECORDED = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
+const usedByIndividual = (g: OntologyGraph | undefined, property: string): boolean =>
+  !!g && g.store.getQuads(null, null, null, null).some((q) => q.predicate.value === property && q.subject.termType === 'NamedNode' && g.kindsOf(q.subject.value).has('individual'));
+
 export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after?: OntologyGraph, opts: ClassifyOptions = {}): ChangeClassification {
   const prefixes = { ...(before?.prefixes ?? {}), ...(after?.prefixes ?? {}) };
   const c = (iri: string) => compactIRI(iri, prefixes);
@@ -279,7 +284,8 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
     if (t.change === 'added') {
       const was = removed.get(t.iri);
       // dcterms:title, declared for the ontology's own header, being reused for data: nothing said about data before.
-      const reused = was?.kind === 'annotationProperty' && isWellKnown(t.iri);
+      // If an individual already uses it, its value becomes a fact, which a domain or a cardinality can turn on.
+      const reused = was?.kind === 'annotationProperty' && isWellKnown(t.iri) && (RECORDED.has(t.iri) || !usedByIndividual(before, t.iri));
       if (was && !reused) emit('term-kind-changed', t.iri, `${name} changed from ${was.kind} to ${t.kind}`);
       else if (!renameTargets.has(t.iri)) emit(t.kind === 'concept' ? 'code-added' : t.kind === 'conceptScheme' ? 'code-list-added' : 'term-added', t.iri, `new ${kind} ${name}`);
       continue;

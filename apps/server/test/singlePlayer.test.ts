@@ -81,7 +81,23 @@ it('refuses a file it can’t start from, and an address another ontology here a
   // Used to be checked only for a file, so an empty ontology could claim an address another one answers for.
   const empty = await owner.agent.post('/api/ontologies').send({ title: 'Again', description: 'Again.', prefix: 'again', namespace: ns });
   expect(empty.status).toBe(409);
+  // Nor can an address made from a title be one that somebody typed.
+  const slug = `typed-address-${++n}-${Date.now()}`;
+  const typed = await owner.agent.post('/api/ontologies').send({ title: 'Typed', description: 'x', prefix: 'ty', namespace: `https://w3id.org/odi/${slug}#` });
+  expect(typed.status).toBe(201);
+  const titled = await owner.agent.post('/api/ontologies').send({ title: slug, description: 'x', prefix: 'ti' });
+  expect(titled.status).toBe(201);
+  expect(titled.body.namespace).toBe(`https://w3id.org/odi/${slug}-2#`);
   expect((await request(app).post('/api/ontologies').send({ title: 'x', description: 'x', prefix: 'x', turtle: turtle('https://example.org/none#') })).status).toBe(401);
+});
+
+it.each(['https://example.org/my journal#', 'https://example.org/a"b#', 'javascript:alert(1)#', 'journal#'])('refuses the namespace %s, and the list of ontologies still works', async (namespace) => {
+  // The first of these used to be saved, and then the ontology list and the public catalogue failed for everyone.
+  const owner = await person('steward');
+  const made = await owner.agent.post('/api/ontologies').send({ title: 'Bad address', description: 'x', prefix: 'bad', namespace });
+  expect(made.status).toBe(400);
+  expect((await owner.agent.get('/api/ontologies')).status).toBe(200);
+  expect((await request(app).get('/def')).status).toBe(200);
 });
 
 it('an imported file with mistakes in it can still be changed, keeps its own title and prefix, and its version is counted on from', async () => {

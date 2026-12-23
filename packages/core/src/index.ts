@@ -71,7 +71,7 @@ export type { DatasetMetadata, DatasetMetadataItem, DatasetMetadataKey } from '.
 export type { DataFormat, ParseDataOptions, Severity, ShaclReport, ShaclResult, TermIssue, ValidatedReport } from './validation.js';
 
 // Helpers
-export { compactIRI, expandIRI, localName, isValidLocalName, XSD, NS } from './ns.js';
+export { compactIRI, expandIRI, localName, isValidLocalName, XSD, NS, isSafeNamespace } from './ns.js';
 export { toShaclc, deriveShapes, shaclStore } from './shacl.js';
 export { toWrapperClasses, withWrapperImport, npmPackage, WRAPPER_VERSION, WRAPPER_CDN } from './codegen.js';
 export type { GeneratedModule, GeneratedClass, CodegenOptions, PackageOptions } from './codegen.js';

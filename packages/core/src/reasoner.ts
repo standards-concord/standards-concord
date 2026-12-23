@@ -547,6 +547,8 @@ export function directInferred(graph: OntologyGraph, entailed: [string, string][
   return out.sort((x, y) => x[0].localeCompare(y[0]) || x[1].localeCompare(y[1]));
 }
 
+const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
+
 /**
  * Copy of the graph in which datatypes outside the OWL 2 datatype map (e.g. xsd:date)
  * are replaced by rdfs:Literal in axioms, and such literals in assertions become
@@ -565,6 +567,12 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
   for (const q of store.getQuads(null, null, null, null)) {
     const o = q.object as Term;
     const p = q.predicate.value;
+    if (RECORD_DATES.has(p) && q.subject.termType === 'NamedNode') {
+      // Concord's record of when the term was made, not data: read as data, it would break the ontology's own rule for
+      // dates that data carries (its individuals may hold a date where records must hold a date and time).
+      store.removeQuad(q);
+      continue;
+    }
     if (o.termType === 'NamedNode' && isBuiltinDatatype(o.value) && !OWL2_DATATYPES.has(o.value) && p !== RDF_TYPE) {
       store.removeQuad(q);
       store.addQuad(q.subject as any, q.predicate as any, nn(NS.rdfs + 'Literal'));

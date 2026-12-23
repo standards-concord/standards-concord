@@ -91,7 +91,8 @@ const ENGINE_RECORDED = new Set([P.provenance, P.created, P.contributor, NS.dcte
 /**
  * The recorded dates that people's data also carries (when a note was made or changed), so an ontology may say how
  * its records use them. OWL lets a property be an annotation or a data property, not both, so reusing one replaces
- * its declaration; what Concord records on terms is then a statement about the term, and means what it did.
+ * its declaration; what Concord records on terms is left out of the reasoner's reading
+ * (reasoner.ts), where it would be data about whichever terms are individuals.
  */
 const RECORD_DATES = new Set([P.created, NS.dcterms + 'modified']);
 const ON_PROPERTY = NS.owl + 'onProperty';
@@ -143,16 +144,15 @@ export function sameAnnotationValue(a: string | string[] | undefined, b: string 
   return x === y;
 }
 
-/** Give a well-known vocabulary its usual prefix when the ontology first uses it, unless either is already spoken for. */
+/**
+ * Give a well-known vocabulary its usual prefix when the ontology first uses it. A prefix that means something keeps
+ * its meaning: stored edits, open change requests and SPARQL tests are written with it. schema: is
+ * https://schema.org/ from the start, so the http addresses are sdo:, W3C's prefix for schema.org.
+ */
 function nameVocabulary(g: OntologyGraph, iri: string): void {
   if (Object.values(g.prefixes).some((ns) => ns && iri.startsWith(ns))) return;
-  const found = [...Object.entries(STANDARD_PREFIXES), ['schema', 'http://schema.org/'] as const].find(([, ns]) => iri.startsWith(ns));
-  if (!found) return;
-  const [prefix, namespace] = found;
-  const now = g.prefixes[prefix];
-  // schema: stands for https://schema.org/ from the start, so an ontology on the http addresses can have it if nothing uses it yet.
-  if (now !== undefined && g.store.getQuads(null, null, null, null).some((q) => [q.subject, q.predicate, q.object].some((t) => t.termType === 'NamedNode' && t.value.startsWith(now)))) return;
-  g.prefixes[prefix] = namespace;
+  const found = [...Object.entries(STANDARD_PREFIXES), ['sdo', 'http://schema.org/'] as const].find(([, ns]) => iri.startsWith(ns));
+  if (found && g.prefixes[found[0]] === undefined) g.prefixes[found[0]] = found[1];
 }
 
 function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: string[], touched: Set<string>): void {
@@ -421,10 +421,12 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new term instead`);
       if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => iri.startsWith(n))) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
       const kinds = g.kindsOf(iri);
-      if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind !== 'class') {
+      if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind !== 'class' && !iri.startsWith(NS.skos)) {
         // Declared because the ontology's own header or terms use it (dcterms:title): fine for data too, if the values so far fit.
         const wrong = op.kind === 'datatypeProperty' ? 'NamedNode' : 'Literal';
         if (s.getQuads(null, nn(iri), null, null).some((q) => q.object.termType === wrong)) fail(`this ontology already uses <${iri}> with ${wrong === 'Literal' ? 'text' : 'links'} in its own description, so its data can't use it as ${op.kind === 'datatypeProperty' ? 'a datatype property' : 'an object property'}`);
+        // Annotation properties can't be beside a data property in one hierarchy (OWL 2 DL).
+        if (s.getQuads(nn(iri), nn(P.subPropertyOf), null, null).length || s.getQuads(null, nn(P.subPropertyOf), nn(iri), null).length) fail(`<${iri}> is a sub-property or super-property of another annotation property here, so its data can't use it`);
         removeAll(iri, RDF_TYPE);
       } else if (g.isDeclared(iri)) fail(`<${iri}> is already declared in this ontology`);
       if (!op.label?.trim()) fail('label is required');
