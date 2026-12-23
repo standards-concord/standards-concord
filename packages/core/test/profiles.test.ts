@@ -202,9 +202,9 @@ describe('a class in someone else’s file that has a sh:targetClass', () => {
 });
 
 describe('a profile that uses dcterms:type itself', () => {
+  const type: ChangeOp = { op: 'reuseTerm', iri: NS.dcterms + 'type', kind: 'datatypeProperty', label: 'type' };
   // The mark used to be an address on a datatype property, which is malformed, so the change could not be merged.
   it('is marked in the form that property takes, whichever comes first', async () => {
-    const type: ChangeOp = { op: 'reuseTerm', iri: NS.dcterms + 'type', kind: 'datatypeProperty', label: 'type' };
     for (const g of [apply(base(), type, PROFILE), apply(base(), PROFILE, type)]) {
       expect(g.isProfile).toBe(true);
       expect((await owlReasoner(g)).error).toBeUndefined();
@@ -212,6 +212,17 @@ describe('a profile that uses dcterms:type itself', () => {
       const off = apply(g, UNPROFILE);
       expect(off.isProfile).toBe(false);
       same(off, apply(base(), type));
+    }
+  });
+
+  it('stays marked when that property is removed or renamed', () => {
+    // The mark used to go with the property, leaving a profile that no longer said it was one.
+    const g = apply(base(), type, PROFILE, rule('schema:Place', oneName));
+    for (const op of [{ op: 'removeTerm', iri: NS.dcterms + 'type' }, { op: 'renameTerm', iri: NS.dcterms + 'type', newLocalName: 'kind' }] as ChangeOp[]) {
+      const after = apply(g, op);
+      expect(after.isProfile).toBe(true);
+      expect(after.store.getQuads(after.ontologyIRI, null, null, null).filter((q) => q.object.value === NS.prof + 'Profile').map((q) => q.predicate.value)).toEqual([NS.dcterms + 'type']);
+      expect(after.ruleClasses()).toHaveLength(1);
     }
   });
 });

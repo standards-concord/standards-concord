@@ -48,6 +48,9 @@ export interface ApplyResult {
   touched: string[];
 }
 
+/** What the header says with the profile mark's value, as an address or as text. */
+const marksOf = (g: OntologyGraph) => g.store.getQuads(nn(g.ontologyIRI), null, null, null).filter((q) => q.object.value === PROFILE.o);
+
 function failRuleClass(r: RuleClass): never {
   return fail(`<${r.iri}> only holds rules about <${r.target}>; change the rules of <${r.target}>, or link to that class, instead`);
 }
@@ -59,11 +62,15 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
   ops.forEach((op, i) => {
     try {
       const before = aboutRecorded(g);
+      const wasProfile = g.isProfile;
+      const marks = new Set(marksOf(g).map((q) => q.predicate.value));
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
       applyOne(g, op, ctx, warnings, touched);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
-      if (g.isProfile) writeMark(g); // An edit can declare or remove the mark's property.
+      // Only setProfile unmarks a profile: an edit that declares, removes or renames the mark's property leaves it marked.
+      if (op.op === 'renameTerm' && wasProfile) for (const q of marksOf(g)) if (!marks.has(q.predicate.value)) g.store.removeQuad(q);
+      if (op.op === 'setProfile' ? g.isProfile : wasProfile) writeMark(g);
       // A link to a rule class (a source, a mapping, a fact) would make it an ordinary class, and switch its rules off.
       for (const r of ruleClasses.values()) if (g.isClassIri(r.iri)) {
         const now = g.ruleClassOf(r.iri);
