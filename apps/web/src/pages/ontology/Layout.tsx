@@ -23,7 +23,10 @@ interface OntologyCtx {
   label: Labeler;
   myRoles: Role[];
   userById: (id?: string) => MemberProfile | undefined;
+  /** The caller holds one of these roles, in an ontology that is still being worked on. */
   hasRole: (...roles: Role[]) => boolean;
+  /** The same, archived or not: for the few things an archived ontology still allows. */
+  holdsRole: (...roles: Role[]) => boolean;
 }
 
 const Ctx = createContext<OntologyCtx | null>(null);
@@ -216,6 +219,7 @@ export function OntologyLayout() {
     if (!o || (o.id !== id && o.slug !== id)) return undefined;
     const uid = session?.user?.id;
     const myRoles = o.members?.find((m) => m.userId === uid)?.roles ?? [];
+    const holdsRole = (...roles: Role[]) => roles.some((r) => myRoles.includes(r)) || !!session?.user?.isPlatformAdmin;
     const users = new Map((o.members ?? []).map((m) => [m.userId, m.user]));
     return {
       id,
@@ -227,7 +231,8 @@ export function OntologyLayout() {
       myRoles,
       userById: (uid2?: string) => (uid2 ? users.get(uid2) : undefined),
       // Nobody runs an archived ontology: the controls each role has come back when an owner restores it.
-      hasRole: (...roles: Role[]) => !o.archivedAt && (roles.some((r) => myRoles.includes(r)) || !!session?.user?.isPlatformAdmin),
+      hasRole: (...roles: Role[]) => !o.archivedAt && holdsRole(...roles),
+      holdsRole,
     };
   }, [state.data, reloadAll, view, id, session?.user?.id, session?.user?.isPlatformAdmin]);
 

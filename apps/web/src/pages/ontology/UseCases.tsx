@@ -20,7 +20,7 @@ export function useStartInterview(ontologyId: string) {
 }
 
 export function UseCasesTab() {
-  const { id, userById } = useOntology();
+  const { id, ontology, userById } = useOntology();
   const { now, session } = useSession();
   const nav = useNavigate();
   const [params] = useSearchParams();
@@ -61,7 +61,7 @@ export function UseCasesTab() {
             Requirements captured as use cases with competency questions, by interview, from meetings, or from coding agents.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {!ontology.archivedAt && <div className="flex flex-wrap gap-2">
           {selecting ? (
             <>
               <Button
@@ -85,7 +85,7 @@ export function UseCasesTab() {
           <Button variant="primary" icon={MessageSquarePlus} loading={start.pending} onClick={() => void start.run()} className={cx(highlight && 'ring-4 ring-accent/30')}>
             Describe a use case
           </Button>
-        </div>
+        </div>}
       </div>
       <InlineError error={start.error || synth.error} />
       {selecting && list.data?.length ? (

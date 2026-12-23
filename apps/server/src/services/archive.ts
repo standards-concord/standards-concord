@@ -1,4 +1,4 @@
-import type { ChangeRequest, OntologyProject, Release, User } from '@concord/shared';
+import type { ChangeRequest, Meeting, OntologyProject, Release, User } from '@concord/shared';
 import { clock } from '../clock.js';
 import { type Collection, get, HttpError, list, transaction } from '../db.js';
 import { findProject, getProject, refuseArchived, requireRole, updateProject } from './ontologies.js';
@@ -19,6 +19,7 @@ export async function archiveOntology(id: string, actor: User): Promise<Ontology
   const changes = (await list<ChangeRequest>('changeRequests', id)).filter((c) => UNDER_WAY.includes(c.status)).length;
   if (changes) throw new HttpError(409, `${changes === 1 ? 'A change request is' : `${changes} change requests are`} still being decided. Finish or withdraw ${changes === 1 ? 'it' : 'them'} first.`);
   if ((await list<Release>('releases', id)).some((r) => r.status === 'voting')) throw new HttpError(409, 'A release is being voted on. Wait for the vote to close, then archive.');
+  if ((await list<Meeting>('meetings', id)).some((m) => m.status === 'scheduled' || m.status === 'live')) throw new HttpError(409, 'A meeting is booked or under way. Skip or end it first, or its bot would still join.');
   const saved = await updateProject({ ...p, archivedAt: clock.iso() });
   await logActivity({ ontologyId: id, actorId: actor.id, type: 'ontology.updated', message: 'archived this ontology', link: `/o/${id}` });
   return saved;
@@ -44,6 +45,8 @@ const STILL_ALLOWED = [
   /^(POST|DELETE) \/ontologies\/[^/]+\/ownership-transfer(\/.*)?$/,
   /^POST \/use-cases\/[^/]+\/(withdraw|visibility)$/,
   /^POST \/use-cases\/[^/]+\/anonymise\/decline$/,
+  /^PATCH \/meetings\/[^/]+$/,
+  /^POST \/meetings\/[^/]+\/(end|bot\/dismiss)$/,
   /^POST \/change-requests\/[^/]+\/(withdraw|seen)$/,
 ];
 const HOLDS: Record<string, Collection> = { 'change-requests': 'changeRequests', releases: 'releases', 'use-cases': 'useCases', interviews: 'interviews', meetings: 'meetings' };
@@ -51,10 +54,18 @@ const HOLDS: Record<string, Collection> = { 'change-requests': 'changeRequests',
 /** Refuses a write to an archived ontology, or to anything that belongs to one, by its address in the API. */
 export async function refuseWriteToArchived(method: string, path: string) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return;
-  const [, what, id] = path.split('/');
+  // As the router reads it: whatever the case of the address, and with its ids decoded.
+  let parts: string[];
+  try {
+    parts = path.split('/').map(decodeURIComponent);
+  } catch {
+    throw new HttpError(400, 'That address isn’t valid');
+  }
+  const what = parts[1]?.toLowerCase();
+  const id = parts[2];
   if (!id || STILL_ALLOWED.some((re) => re.test(`${method} ${path.replace(/\/$/, '')}`))) return;
   if (what === 'ontologies') {
-    const p = await findProject(decodeURIComponent(id));
+    const p = await findProject(id);
     return p && refuseArchived(p.id);
   }
   const owner = HOLDS[what] && (await get<{ id: string; ontologyId: string }>(HOLDS[what], id));

@@ -127,7 +127,7 @@ function RulesTable({
 }
 
 function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: OwnershipTransferView | null; onTransfer: () => Promise<unknown>; /** A new one opens the section at its invitation form. */ inviteKey?: number }) {
-  const { id, ontology, hasRole, reload } = useOntology();
+  const { id, ontology, hasRole, holdsRole, reload } = useOntology();
   const { session } = useSession();
   // Anyone trying the demo can act as a simulated member, so a group run by a real person can't add one.
   const demo = !!session?.providers.demo && !ontology.realOwner;
@@ -139,7 +139,8 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
   const [memberSearch, setMemberSearch] = useState('');
   const [left, setLeft] = useState(false);
   const canManage = hasRole('owner', 'steward');
-  const isOwner = hasRole('owner');
+  // Someone can still be taken out of an archived ontology, or take it over.
+  const isOwner = holdsRole('owner');
   const { ownership } = ontology.governance;
   const me = ontology.members.find((m) => m.userId === session?.user?.id);
   const owners = ontology.members.filter((m) => m.roles.includes('owner'));
@@ -223,7 +224,7 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
                 <p className="w-full text-xs text-muted">{m.roles.includes('owner') ? 'An ontology always has an owner. Use Transfer ownership below to hand it over.' : ownership.model === 'single' ? 'This policy has one owner at a time. Transfer ownership, below, puts them in the present owner’s place. To have several, change Ownership in the policy first.' : 'To make someone an owner, use Transfer ownership below.'}</p>
               )}
             </div>
-            {canManage && m.userId !== me?.userId && (!m.roles.includes('owner') || (isOwner && owners.length > 1)) && (
+            {holdsRole('owner', 'steward') && m.userId !== me?.userId && (!m.roles.includes('owner') || (isOwner && owners.length > 1)) && (
               <button className="p-1 text-muted hover:text-danger" title="Remove member" onClick={() => confirm(`Remove ${m.user?.name}?`) && void act.run(() => api.removeMember(id, m.userId))}>
                 <Trash2 className="size-4" />
               </button>
@@ -789,14 +790,13 @@ export function GovernanceTab() {
 
 /** For owners: set the ontology aside, or take it up again. */
 function ArchiveOntology() {
-  const { id, ontology, myRoles, reload } = useOntology();
-  const { session } = useSession();
+  const { id, ontology, holdsRole, reload } = useOntology();
   const { archivedAt } = ontology;
   const act = useAction(async () => {
     await (archivedAt ? api.restoreOntology(id) : api.archiveOntology(id));
     await reload();
   });
-  if (ontology.demo || !(myRoles.includes('owner') || session?.user?.isPlatformAdmin)) return null;
+  if (ontology.demo || !holdsRole('owner')) return null;
   return (
     <div id="archive">
     <Card className="p-5">

@@ -312,6 +312,7 @@ export async function retireTemplateWording(): Promise<number> {
 }
 
 export async function setGovernance(p: OntologyProject, policy: GovernancePolicy, actor: User) { return transaction(async () => {
+  await refuseArchived(p.id);
   const labels: GovernancePolicy['roleLabels'] = {};
   for (const role of Object.keys(ROLE_INFO) as Role[]) {
     const value = policy.roleLabels?.[role];

@@ -3,7 +3,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { OntologySummary, Role, WaitingItem } from '@concord/shared';
 import { createApp } from '../src/app.js';
-import { openDb } from '../src/db.js';
+import { openDb, put, remove } from '../src/db.js';
 import { createChangeRequest } from '../src/services/changeRequests.js';
 import { getProject } from '../src/services/ontologies.js';
 import { getUser } from '../src/services/users.js';
@@ -75,12 +75,16 @@ describe('an archived ontology', () => {
       g.owner.agent.put(`${g.url}/governance`).send({ policy: g.o.governance }),
       g.owner.agent.post(`${g.url}/forks`).send({ name: 'Mine' }),
       g.owner.agent.post(`/api/change-requests/${merged.id}/reviews`).send({ decision: 'comment', comment: 'Hm.', round: 1 }),
+      // The router takes these addresses too.
+      g.owner.agent.patch(`/api/Ontologies/${g.o.id}`).send({ title: 'Renamed' }),
+      g.owner.agent.post(`/api/change-requests/${merged.id.replace('_', '%5F')}/reviews`).send({ decision: 'comment', comment: 'Hm.', round: 1 }),
       ...(uc.id ? [g.owner.agent.post(`/api/interviews/${uc.id}/messages`).send({ text: 'Hello' })] : []),
     ];
     for (const r of await Promise.all(refused)) {
       expect(r.status, JSON.stringify(r.body)).toBe(409);
       expect(r.body.error).toContain('is archived');
     }
+    expect((await g.owner.agent.post('/api/ontologies/%ZZ/releases').send({})).status).toBe(400);
     // Agents and meetings propose without going through those addresses.
     await expect(createChangeRequest(await getProject(g.o.id), (await getUser(g.owner.id))!, { title: 'Add Trade', description: 'Why.', ops: [{ op: 'addClass', localName: 'Trade', label: 'trade', definition: 'What someone does.' }], submit: true } as never)).rejects.toThrow('is archived');
     // The merged change waiting for a release asks nobody to publish it.
@@ -102,6 +106,10 @@ describe('an archived ontology', () => {
     const no = await g.owner.agent.post(`${g.url}/archive`).send({}).expect(409);
     expect(no.body.error).toBe('A change request is still being decided. Finish or withdraw it first.');
     await g.owner.agent.post(`/api/change-requests/${cr.id}/withdraw`).send({}).expect(200);
+    // A booked call's bot would join, and nobody could tell it not to.
+    await put('meetings', { id: `mtg_${n}`, ontologyId: g.o.id, title: 'Call', status: 'scheduled', source: 'calendar-invite', createdAt: '2026-01-01T00:00:00Z' } as never, g.o.id);
+    expect((await g.owner.agent.post(`${g.url}/archive`).send({}).expect(409)).body.error).toContain('A meeting is booked');
+    await remove('meetings', `mtg_${n}`);
     await g.owner.agent.post(`${g.url}/archive`).send({}).expect(200);
   });
 });

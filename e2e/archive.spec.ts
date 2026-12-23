@@ -33,6 +33,15 @@ test('an owner archives a finished ontology, which stays readable but takes noth
   await expect(page.getByRole('button', { name: 'Edit policy' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Lifecycle stage: Archived. Show the full process' })).toBeVisible();
 
+  // An owner can still hand it over or take someone out, and nothing else offers what it would refuse.
+  await page.getByRole('button', { name: /^Members and roles/ }).click();
+  await page.getByRole('button', { name: 'Transfer ownership' }).click();
+  await expect(page.getByRole('combobox', { name: 'New owner' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Remove member' })).toBeVisible();
+  await open(`/o/${o.id}/changes`);
+  await expect(page.getByRole('heading', { name: 'Change requests', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New change request' })).toHaveCount(0);
+
   // It leaves the list of ontologies people work on, and can still be found.
   await open('/');
   const card = page.getByRole('heading', { name: title });

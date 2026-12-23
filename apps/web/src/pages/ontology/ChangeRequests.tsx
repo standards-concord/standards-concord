@@ -190,7 +190,7 @@ function PublicReports() {
 }
 
 export function ChangeRequestsTab() {
-  const { id, userById } = useOntology();
+  const { id, ontology, userById } = useOntology();
   const { now } = useSession();
   const [params, setParams] = useSearchParams();
   const filter = (params.get('status') ?? 'open') as (typeof FILTERS)[number];
@@ -218,14 +218,14 @@ export function ChangeRequestsTab() {
           <h2 className="text-lg font-semibold">Change requests</h2>
           <p className="max-w-2xl text-sm text-muted">Every change is classified (patch / minor / major), validated, and reviewed according to the governance policy.</p>
         </div>
-        <div className="flex gap-2">
+        {!ontology.archivedAt && <div className="flex gap-2">
           <Button icon={Bug} onClick={() => setDialog('bug')}>
             Report a bug
           </Button>
           <Button variant="primary" icon={Plus} onClick={() => setDialog('new')}>
             New change request
           </Button>
-        </div>
+        </div>}
       </div>
       <PublicReports />
       <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2" role="group" aria-label="Filter change requests">
@@ -272,7 +272,7 @@ export function ChangeRequestsTab() {
       ) : !list.data ? (
         <Loading />
       ) : !rows.length ? (
-        <EmptyState icon={GitPullRequest} title={filter === 'open' ? 'No open change requests' : 'Nothing here'} action={<Button icon={Plus} onClick={() => setDialog('new')}>New change request</Button>}>
+        <EmptyState icon={GitPullRequest} title={filter === 'open' ? 'No open change requests' : 'Nothing here'} action={!ontology.archivedAt && <Button icon={Plus} onClick={() => setDialog('new')}>New change request</Button>}>
           Change requests also come from use cases (Draft changes), meetings, coding agents and bug reports.
         </EmptyState>
       ) : (
