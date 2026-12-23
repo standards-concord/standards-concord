@@ -12,7 +12,7 @@ import { Card, Field, InlineError, Input, Select, Textarea } from './ui';
 import { LocalName, Reason, SaveButtons, localError, useFormLifetime } from './CodeLists';
 import { ProposedEditNotice } from './TermEdit';
 
-const PROPOSED = 'Your edit is proposed as a change request; the published ontology and the working draft stay as they are until it is approved and merged.';
+export const PROPOSED = 'Your edit is proposed as a change request; the published ontology and the working draft stay as they are until it is approved and merged.';
 
 /** What a datatype allows: listed values, a range of numbers, or the length and pattern of text. */
 function LimitFields({ value, onChange }: { value: DatatypeLimits; onChange: (v: DatatypeLimits) => void }) {

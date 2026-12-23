@@ -508,15 +508,16 @@ export class ShapesValidator {
    * many constraints could make a huge one. For the derived shapes the data is
    * therefore checked in batches of focus nodes, each with only the triples
    * its checks read (the focus nodes' own triples, the types of their values,
-   * and every rdfs:subClassOf triple), and only the first `limit` results are
-   * kept: the rest are counted and dropped batch by batch.
+   * and every rdfs:subClassOf triple), and only the first `limit` results, violations before advice,
+   * are kept: the rest are counted and dropped batch by batch.
    */
   async validate(data: Quad[], context: Quad[] = [], opts: ValidateOptions = {}): Promise<ValidatedReport> {
     const limit = opts.limit ?? Infinity;
     const { SparqStore } = await import('@sparq-org/sparq');
     const store = await SparqStore.fromString('', 'ntriples');
     const counts: Record<Severity, number> = { Violation: 0, Warning: 0, Info: 0 };
-    const rows: { result: ShaclResult; source: string }[] = [];
+    // The first `limit` of each severity, so that advice never crowds a failure out of the report.
+    const kept: Record<Severity, { result: ShaclResult; source: string }[]> = { Violation: [], Warning: [], Info: [] };
     let conforms = true;
     const batched = !!this.batching && opts.batched !== false;
     // Blank nodes become IRIs under a prefix made for this run, which no IRI in the data or shapes uses.
@@ -527,7 +528,7 @@ export class ShapesValidator {
       for (const r of raw.results) {
         const result = this.toResult(r, blankPrefix);
         counts[result.severity] = (counts[result.severity] ?? 0) + 1;
-        if (rows.length < limit) rows.push({ result, source: r.sourceShape });
+        if (kept[result.severity].length < limit) kept[result.severity].push({ result, source: r.sourceShape });
       }
     };
     try {
@@ -536,7 +537,7 @@ export class ShapesValidator {
     } finally {
       store.free();
     }
-    rows.sort((x, y) => {
+    const rows = [...kept.Violation, ...kept.Warning, ...kept.Info].slice(0, limit).sort((x, y) => {
       const a = x.result;
       const b = y.result;
       return severityRank(a.severity) - severityRank(b.severity) || a.focusNode.localeCompare(b.focusNode) || (a.path ?? '').localeCompare(b.path ?? '');

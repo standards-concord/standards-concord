@@ -17,9 +17,10 @@ import type { OwlProfileNote, ReasonerResult } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype } from './ns.js';
 import { P, T } from './graph.js';
 import type { OntologyGraph } from './graph.js';
-import { cloneStore, literal, nn, objects, readList } from './rdf.js';
+import { cloneStore, literal, nn, objects, readList, removeAxiom, typedLit } from './rdf.js';
 import type { Literal, Quad, Store, Term } from 'n3';
 import { writeNTriples } from './turtle.js';
+import { assumeProfile } from './profile.js';
 import { storeRevision } from './storeRevision.js';
 
 /** The ontology-only half of the structural reasoner: its classes, hierarchy, disjointness and unsatisfiable classes. */
@@ -71,6 +72,7 @@ function analyseTBox(graph: OntologyGraph): TBoxAnalysis {
   const existentials: { cls: string; prop: string; filler?: string }[] = [];
   for (const k of v.classes) {
     for (const r of k.restrictions) {
+      if (r.strength) continue; // advice makes no claim
       const forces = r.kind === 'some' || r.kind === 'value' || ((r.kind === 'min' || r.kind === 'exactly') && (r.cardinality ?? 0) >= 1);
       if (!forces) continue;
       existentials.push({ cls: k.iri, prop: r.property, filler: r.kind === 'value' ? undefined : r.filler });
@@ -271,6 +273,27 @@ export interface OwlReasonerOptions {
   budget?: { maxSteps?: number; maxNodes?: number };
 }
 
+/** The largest number sparq reasons with in a "how many" rule (its MAX_CARDINALITY). */
+const MAX_NUMBER = 64;
+/** Numbers above this can use up sparq's work budget ("exactly 30" does), so a check that ran out is tried again without them. */
+const EASY_NUMBER = 10;
+
+/** Runs sparq on its own copy of the ontology, leaving out what it can't reason about. Everything it then reports holds of the whole ontology; it may miss something. */
+async function checkCopy(given: OntologyGraph, checkOwlDl: CheckOwlDl, budget: OwlReasonerOptions['budget'], withImports = true) {
+  const graph = assumeProfile(given);
+  const run = async (maxNumber: number) => {
+    const copy = reasonerCopy(graph, maxNumber);
+    if (!withImports) for (const q of copy.store.getQuads(null, NS.owl + 'imports', null, null)) copy.store.removeQuad(q);
+    return { copy, r: await checkOwlDl(writeNTriples(copy.store), undefined, { format: 'ntriples', ...(budget ? { budget } : {}) }) };
+  };
+  const first = await run(MAX_NUMBER);
+  const { r } = first;
+  const ranOut = (r.consistent === 'unknown' && r.reason?.kind === 'ResourceBudget') || (typeof r.classification === 'object' && r.classification?.unknown === 'ResourceBudget');
+  if (!ranOut || !NUMBERS.some((p) => first.copy.store.getQuads(null, p, null, null).some((q) => Number(q.object.value) > EASY_NUMBER))) return first;
+  const second = await run(EASY_NUMBER);
+  return second.r.consistent === false || second.r.classification === 'complete' ? second : first;
+}
+
 /** The parts of `@sparq-org/sparq`'s `checkOwlDl` result that Concord reads. */
 interface SparqOwlDlResult {
   consistent: boolean | 'unknown';
@@ -324,16 +347,23 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
   } catch (e) {
     return fallback(`the sparq reasoner could not load: ${(e as Error).message}`);
   }
-  const { store: dlStore, replaced, leftOut } = owl2DatatypesOnly(graph);
   const names = (iris: string[]) => iris.map((d) => compactIRI(d, graph.prefixes)).join(', ');
-  const caveat = [
+  const advice = new Map(graph.ruleClasses().filter((r) => r.strength).map((r) => [r.iri, r.target]));
+  const profileRules = graph.ruleClasses().filter((r) => !r.strength).map((r) => r.target);
+  const caveatOf = ({ replaced, leftOut, annotationRules, bigNumbers }: ReasonerCopy) => [
     replaced.length ? `Datatypes outside the OWL 2 datatype map were treated as rdfs:Literal: ${names(replaced)}.` : undefined,
     leftOut.length ? `Left out of the reasoning, as only rdf:Property says what they are (OWL needs an object or data property): ${names(leftOut)}.` : undefined,
+    annotationRules.length ? `Class rules about ${names(annotationRules)} were left out of the logic check, as OWL's logic treats these only as notes. The SHACL shapes still check them.` : undefined,
+    bigNumbers.length ? `Class rules with large numbers about ${names(bigNumbers)} were left out of the logic check or made weaker for it, so it can miss a contradiction with them. The SHACL shapes still check them in full.` : undefined,
+    profileRules.length ? `This profile's rules about ${names(profileRules)} were taken as true, as they are in data that follows the profile. The published file doesn't claim them of other data.` : undefined,
   ].filter(Boolean).join('\n') || undefined;
   let r: SparqOwlDlResult;
+  let caveat: string | undefined;
   const tCheck = now();
   try {
-    r = await checkOwlDl(writeNTriples(dlStore), undefined, { format: 'ntriples', ...(opts.budget ? { budget: opts.budget } : {}) });
+    const checked = await checkCopy(graph, checkOwlDl, opts.budget);
+    r = checked.r;
+    caveat = caveatOf(checked.copy);
   } catch (e) {
     return fallback(`sparq failed: ${(e as Error).message}`);
   }
@@ -363,15 +393,19 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
       profile,
     });
   }
-  const unsat = [...r.unsatisfiable].filter((c) => c !== T.Nothing).sort();
+  const impossible = new Set(r.unsatisfiable);
+  const unsat = [...impossible].filter((c) => c !== T.Nothing && !advice.has(c)).sort();
+  // Advice can't make an ontology wrong, but advice nobody can follow is worth knowing about.
+  const clashing = [...new Set([...advice].filter(([c, target]) => impossible.has(c) && !impossible.has(target)).map(([, target]) => target))].sort();
   const s = unsat.length ? structural() : undefined;
   return {
     engine: 'sparq', available: true, checked: 'complete', consistent: true,
     unsatisfiable: unsat,
-    inferredSubClassOf: directInferred(graph, r.inferredSubClassOf, new Set(unsat)),
+    inferredSubClassOf: directInferred(graph, r.inferredSubClassOf.filter(([a]) => !advice.has(a)), new Set(unsat)),
     explanation: [
       unsat.length ? `${unsat.length} class(es) are unsatisfiable (equivalent to owl:Nothing), typically because they are subclasses of disjoint classes or carry contradictory restrictions.` : undefined,
       ...(s?.explanation?.split('\n').filter((l) => unsat.some((u) => l.startsWith(compactIRI(u, graph.prefixes) + ' '))) ?? []),
+      clashing.length ? `The advice about ${names(clashing)} can't all be followed: it contradicts itself or the rules that are musts.` : undefined,
       caveat,
     ].filter(Boolean).join('\n') || undefined,
     profile, durationMs: Math.round(now() - t0), checkMs,
@@ -412,12 +446,14 @@ export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerO
   } catch (e) {
     return none('unknown', `the sparq reasoner could not load: ${(e as Error).message}`);
   }
-  const { store } = owl2DatatypesOnly(graph);
-  for (const q of store.getQuads(null, NS.owl + 'imports', null, null)) store.removeQuad(q);
   let r: SparqOwlDlResult;
+  let store: Store;
+  let weakened: string[];
   const t0 = now();
   try {
-    r = await checkOwlDl(writeNTriples(store), undefined, { format: 'ntriples', ...(opts.budget ? { budget: opts.budget } : {}) });
+    const checked = await checkCopy(graph, checkOwlDl, opts.budget, false);
+    r = checked.r;
+    ({ store, weakened } = checked.copy);
   } catch (e) {
     return none('unknown', `sparq failed: ${(e as Error).message}`);
   }
@@ -428,6 +464,8 @@ export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerO
     const kind = r.classification && typeof r.classification === 'object' ? r.classification.unknown : 'unknown';
     return { ...none('unknown', `sparq could not finish classifying every class (${kind === 'ResourceBudget' ? 'it ran out of its work budget' : kind})`), checkMs };
   }
+  // What follows from such a rule is missing on one side, so comparing would report changes nobody made.
+  if (weakened.length) return { ...none('unknown', `class rules about ${weakened.map((p) => compactIRI(p, graph.prefixes)).join(', ')} had to be left out of the logic check or made weaker for it`), checkMs };
   const unsat = new Set(r.unsatisfiable.filter((c) => c !== T.Nothing));
   // The asserted named edges plus sparq's unasserted entailments; closed again here so the result
   // never depends on which pairs sparq counts as asserted.
@@ -448,7 +486,8 @@ export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerO
   }
   for (const [a, b] of r.inferredSubClassOf) link(a, b);
   const out: [string, string][] = [];
-  const skip = (x: string) => x === T.Thing || x === T.Nothing;
+  const ruleClasses = new Set(graph.ruleClasses().map((x) => x.iri));
+  const skip = (x: string) => x === T.Thing || x === T.Nothing || ruleClasses.has(x);
   for (const a of [...parents.keys()].sort()) {
     if (skip(a) || unsat.has(a)) continue;
     const seen = new Set<string>([a]);
@@ -458,7 +497,7 @@ export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerO
     for (const b of [...seen].sort()) if (!skip(b)) out.push([a, b]);
     if (out.length > MAX_SUBSUMPTIONS) return { ...none('unknown', `the ontology entails more than ${MAX_SUBSUMPTIONS.toLocaleString('en')} subsumptions, too many to compare`), checkMs };
   }
-  return { status: 'complete', unsatisfiable: [...unsat].sort(), subsumptions: out, checkMs };
+  return { status: 'complete', unsatisfiable: [...unsat].filter((x) => !ruleClasses.has(x)).sort(), subsumptions: out, checkMs };
 }
 
 /** OWL 2 DL profile violations sparq reported, other than ones caused by our datatype rewrite. */
@@ -551,6 +590,8 @@ export function directInferred(graph: OntologyGraph, entailed: [string, string][
 
 const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
 
+interface ReasonerCopy { store: Store; replaced: string[]; leftOut: string[]; annotationRules: string[]; bigNumbers: string[]; /** Properties whose rules' absence can change which classes sit under which. */ weakened: string[] }
+
 /**
  * Copy of the graph in which datatypes outside the OWL 2 datatype map (e.g. xsd:date)
  * are replaced by rdfs:Literal in axioms, and such literals in assertions become
@@ -559,8 +600,9 @@ const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
  * else in Concord; without owl:Class the reasoner refuses the whole graph.
  * Annotation values are rewritten too (they never affect reasoning), but are not
  * reported, so that a dated ontology header doesn't add a caveat.
+ * Rules about annotation properties, and numbers above `maxNumber`, are left out or made weaker, never stronger.
  */
-function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: string[]; leftOut: string[] } {
+function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
   const store = cloneStore(graph.store);
   const replaced = new Set<string>();
   const view = graph.view();
@@ -601,5 +643,37 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
     else if (!is(NS.owl + 'FunctionalProperty')) plain.push(s);
   }
   for (const s of plain) store.addQuad(s as any, nn(RDF_TYPE), nn(T.AnnotationProperty));
-  return { store, replaced: [...replaced].sort(), leftOut: plain.map((s) => s.value).sort() };
+  // OWL DL has no rules about annotation properties, and sparq refuses the whole ontology for one.
+  const leftOut = new Set(plain.map((s) => s.value));
+  const annotationRules = new Set<string>();
+  const bigNumbers = new Set<string>();
+  const weakened = new Set<string>();
+  for (const q of store.getQuads(null, NS.owl + 'onProperty', null, null)) {
+    const p = q.object.value;
+    if (logicalProps.has(p) || !(BUILTIN_ANNOTATIONS.has(p) || annotationProps.has(p) || leftOut.has(p))) continue;
+    if (!leftOut.has(p)) annotationRules.add(p);
+    if (!store.has(q) || q.subject.termType !== 'BlankNode') continue;
+    // "Every X has a label" on its own adds nothing to the logic. Inside a definition, the rest of the axiom goes with it.
+    const holders = store.getQuads(null, null, q.subject, null);
+    if (holders.some((h) => h.predicate.value !== P.subClassOf || h.subject.termType !== 'NamedNode')) weakened.add(p);
+    removeAxiom(store, q.subject as Term);
+  }
+  for (const p of NUMBERS) for (const q of store.getQuads(null, p, null, null)) {
+    if (!store.has(q) || q.subject.termType !== 'BlankNode' || !(Number(q.object.value) > maxNumber)) continue;
+    const on = objects(store, q.subject as Term, NS.owl + 'onProperty')[0];
+    if (on?.termType === 'NamedNode') bigNumbers.add(on.value);
+    const holders = store.getQuads(null, null, q.subject, null);
+    if (!/max/i.test(p) && holders.length === 1 && holders[0].predicate.value === P.subClassOf && holders[0].subject.termType === 'NamedNode') {
+      // "At least 100" and "exactly 100" imply "at least 11", which still clashes with a small maximum.
+      store.removeQuad(q);
+      const least = NS.owl + (/qualified/i.test(p) ? 'minQualifiedCardinality' : 'minCardinality');
+      store.addQuad(q.subject as any, nn(least), typedLit(String(Math.min(maxNumber + 1, MAX_NUMBER)), NS.xsd + 'nonNegativeInteger'));
+    } else removeAxiom(store, q.subject as Term);
+  }
+  return { store, replaced: [...replaced].sort(), leftOut: [...leftOut].sort(), annotationRules: [...annotationRules].sort(), bigNumbers: [...bigNumbers].sort(), weakened: [...weakened, ...bigNumbers].sort() };
 }
+
+/** The properties that hold the number of a "how many" rule. */
+const NUMBERS = ['minCardinality', 'maxCardinality', 'cardinality', 'minQualifiedCardinality', 'maxQualifiedCardinality', 'qualifiedCardinality'].map((n) => NS.owl + n);
+/** Annotation properties OWL 2 itself declares. */
+const BUILTIN_ANNOTATIONS = new Set(['label', 'comment', 'seeAlso', 'isDefinedBy'].map((n) => NS.rdfs + n));

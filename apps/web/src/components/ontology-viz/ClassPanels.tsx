@@ -1,8 +1,9 @@
 import { Fragment, useMemo } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { OntologyView } from '@concord/shared';
+import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import type { Labeler } from '../../lib/ontology';
-import { cardWords, isDatatype, qualifiedText, type OntologyModel, type Slot } from '../../lib/ontologyModel';
+import { adviceText, cardWords, isDatatype, qualifiedText, type OntologyModel, type Slot } from '../../lib/ontologyModel';
 import { Badge } from '../ui';
 import { compactIri } from '../../lib/format';
 import { TriangleAlert } from 'lucide-react';
@@ -14,7 +15,7 @@ type Go = (iri: string) => void;
 function Term({ iri, label, onSelect, model }: { iri: string; label: Labeler; onSelect: Go; model: OntologyModel }) {
   // A datatype reads as its plain name ("Boolean"); the exact type is in the tooltip.
   if (isDatatype(iri)) return <span title={compactIri(iri)}>{label(iri)}</span>;
-  const known = model.classes.has(iri) || model.properties.has(iri);
+  const known = !TEXT_ANNOTATIONS.has(iri) && (model.classes.has(iri) || model.properties.has(iri));
   if (!known) return <span title={iri}>{label(iri)}</span>;
   return (
     <button type="button" className="text-left text-accent hover:underline" onClick={() => onSelect(iri)}>
@@ -80,12 +81,18 @@ function SlotRow({ s, label, onSelect, model, compact }: { s: Slot; label: Label
           <span className="text-muted">Anything</span>
         )}
         {s.closed && <span className="ml-1 text-xs text-muted">(only)</span>}
-        {extra.length > 0 && (
+        {(extra.length > 0 || s.advice.length > 0) && (
           <ul className="mt-1 space-y-0.5 text-xs text-muted">
             {extra.map((q, i) => (
               <li key={i}>
                 {qualifiedText(q, label)}
                 {q.on !== s.from && <span> (from {label(q.on)})</span>}
+              </li>
+            ))}
+            {s.advice.map((a, i) => (
+              <li key={`advice-${i}`}>
+                {adviceText(a.rule, label)}
+                {a.on !== s.from && <span> (from {label(a.on)})</span>}
               </li>
             ))}
           </ul>

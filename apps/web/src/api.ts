@@ -232,6 +232,8 @@ export type NewOntologyInput = {
   turtle?: string;
   /** Licence address, for a file that names none. */
   license?: string;
+  /** Start it as a profile (docs/profiles.md). */
+  profile?: boolean;
 };
 export type NewChangeRequestInput = {
   submit?: boolean;

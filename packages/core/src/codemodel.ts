@@ -294,6 +294,11 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
       for (const ps of byIri.get(iri)!.properties) {
         if (!safeIri(ps.path)) continue;
         const prev = out.get(ps.path);
+        // Advice only says the property is used: data that doesn't follow it must still be readable.
+        if (ps.strength) {
+          if (!prev) out.set(ps.path, { path: ps.path, ...rangeType(ps.path) });
+          continue;
+        }
         const type = statedType(ps) ?? (prev ? {} : rangeType(ps.path));
         const own: Raw = { path: ps.path, ...type, minCount: ps.minCount, maxCount: ps.maxCount };
         // A type that only comes from the global range never widens an inherited one: the inherited type is

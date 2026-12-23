@@ -1,5 +1,6 @@
 import type { OntologyView } from '@concord/shared';
 import type { ClassView, PropertyView, Restriction } from '@concord/core/types';
+import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { datatypeName } from './format';
 
 /**
@@ -84,6 +85,8 @@ export interface Slot {
   /** True when an `only` restriction narrows the range. */
   closed?: boolean;
   source: 'domain' | 'restriction';
+  /** Rules that are advice. They limit nothing, so the bounds and types above leave them out. */
+  advice: { rule: Restriction; on: string }[];
 }
 
 export interface Relation {
@@ -147,6 +150,10 @@ const minOf = (a: Max, b: Max): Max => (a === '*' ? b : b === '*' ? a : Math.min
 export function buildModel(view: OntologyView): OntologyModel {
   const classes = new Map(view.classes.map((c) => [c.iri, c]));
   const properties = new Map<string, PropertyView>([...view.objectProperties, ...view.datatypeProperties].map((p) => [p.iri, p]));
+  // rdfs:label and rdfs:comment are never declared, but a class can have rules about them.
+  for (const c of view.classes) for (const { property: iri } of c.restrictions) {
+    if (TEXT_ANNOTATIONS.has(iri) && !properties.has(iri)) properties.set(iri, { iri, kind: 'datatypeProperty', domain: [], range: [], superProperties: [], characteristics: [] });
+  }
   const parents = new Map<string, string[]>();
   const children = new Map<string, string[]>();
   // Appends in place: building lists by spreading would make large hubs quadratic.
@@ -341,7 +348,7 @@ export function buildModel(view: OntologyView): OntologyModel {
 
   const isUnqualified = (r: Restriction) => !r.filler && !r.fillerExpression ? true : r.filler === OWL_THING || r.filler === RDFS_LITERAL;
 
-  type Contribution = { on: string; r?: Restriction; domain?: boolean };
+  type Contribution = { on: string; r?: Restriction; domain?: boolean; advice?: Restriction };
   const keys = new WeakMap<Restriction, string>();
   const restrictionKey = (r: Restriction) => {
     let k = keys.get(r);
@@ -479,6 +486,7 @@ export function buildModel(view: OntologyView): OntologyModel {
       conflict: conflicts[0],
       closed,
       source: contributions.some((c) => c.domain) ? 'domain' : 'restriction',
+      advice: contributions.flatMap((c) => (c.advice ? [{ rule: c.advice, on: c.on }] : [])),
     };
   };
 
@@ -493,7 +501,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     };
     for (const p of domainIndex.get(iri) ?? []) add(p.iri, { on: iri, domain: true });
     const c = classes.get(iri);
-    for (const r of [...(c?.restrictions ?? []), ...(c?.superClassConjuncts ?? []).flatMap((x) => x.restrictions)]) if (properties.has(r.property)) add(r.property, { on: iri, r });
+    for (const r of [...(c?.restrictions ?? []), ...(c?.superClassConjuncts ?? []).flatMap((x) => x.restrictions)]) if (properties.has(r.property)) add(r.property, r.strength ? { on: iri, advice: r } : { on: iri, r });
     return out;
   });
   // The classes that state something about each property.
@@ -506,7 +514,7 @@ export function buildModel(view: OntologyView): OntologyModel {
    * that mention the property are visited, and a restriction repeated further up the hierarchy
    * is kept once (at its nearest statement).
    */
-  const keyOf = (x: Contribution) => (x.r ? restrictionKey(x.r) : `domain|${x.on}`);
+  const keyOf = (x: Contribution) => (x.r ? restrictionKey(x.r) : x.advice ? `${x.advice.strength}|${restrictionKey(x.advice)}` : `domain|${x.on}`);
   // Linear-time cycle check: an iterative depth-first search that finds a back edge.
   const hasCycle = (() => {
     const state = new Map<string, 1 | 2>();
@@ -648,4 +656,11 @@ export function qualifiedText(q: Qualified, label: (iri: string) => string) {
     case 'exactly':
       return `exactly ${q.n} ${what}`;
   }
+}
+
+/** A piece of advice in words, e.g. "Should: at least 1". */
+export function adviceText(r: Restriction, label: (iri: string) => string) {
+  const any = !r.filler && !r.fillerExpression && r.literal === undefined;
+  const text = r.kind === 'only' ? `only ${r.fillerExpression ?? label(r.filler ?? OWL_THING)}` : qualifiedText({ kind: r.kind, n: r.cardinality ?? 1, filler: r.filler, expression: r.fillerExpression, literal: r.literal, on: '' }, label);
+  return `${r.strength === 'may' ? 'May' : 'Should'}: ${any ? text.replace(/ anything$/, '') : text}`;
 }

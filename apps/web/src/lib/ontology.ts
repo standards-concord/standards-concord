@@ -34,6 +34,7 @@ export const KIND_LABEL: Record<TermView['kind'], string> = {
 
 /** Manchester-ish rendering of a restriction, e.g. "hasRole some Role". */
 export function restrictionText(r: Restriction, label: Labeler): string {
+  if (r.strength) return `${restrictionText({ ...r, strength: undefined }, label)} (advice: ${r.strength})`;
   const p = label(r.property);
   const f = r.filler ? label(r.filler) : r.literal !== undefined ? JSON.stringify(r.literal) : 'Thing';
   switch (r.kind) {
@@ -143,6 +144,10 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
         title: '',
         lines: Object.entries(op.set).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`),
       };
+    case 'setProfile':
+      return op.profile
+        ? { verb: 'Make the ontology a profile', tone: 'modify', title: '', lines: ['Rules about other vocabularies’ classes will hold only for data that follows it'] }
+        : { verb: 'Stop the ontology being a profile', tone: 'modify', title: '', lines: ['Rules about other vocabularies’ classes will be claimed of everything in those classes'] };
     case 'addImport':
       return { verb: 'Import', tone: 'add', title: op.iri, lines: [] };
     default: {
