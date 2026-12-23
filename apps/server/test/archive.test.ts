@@ -3,7 +3,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { OntologySummary, Role, WaitingItem } from '@concord/shared';
 import { createApp } from '../src/app.js';
-import { openDb, put, remove } from '../src/db.js';
+import { openDb, put } from '../src/db.js';
 import { createChangeRequest } from '../src/services/changeRequests.js';
 import { getProject } from '../src/services/ontologies.js';
 import { getUser } from '../src/services/users.js';
@@ -106,10 +106,12 @@ describe('an archived ontology', () => {
     const no = await g.owner.agent.post(`${g.url}/archive`).send({}).expect(409);
     expect(no.body.error).toBe('A change request is still being decided. Finish or withdraw it first.');
     await g.owner.agent.post(`/api/change-requests/${cr.id}/withdraw`).send({}).expect(200);
-    // A booked call's bot would join, and nobody could tell it not to.
-    await put('meetings', { id: `mtg_${n}`, ontologyId: g.o.id, title: 'Call', status: 'scheduled', source: 'calendar-invite', createdAt: '2026-01-01T00:00:00Z' } as never, g.o.id);
-    expect((await g.owner.agent.post(`${g.url}/archive`).send({}).expect(409)).body.error).toContain('A meeting is booked');
-    await remove('meetings', `mtg_${n}`);
+    // Nobody could tell a bot that is in a call to leave.
+    const call = (bot: object) => put('meetings', { id: `mtg_${n}`, ontologyId: g.o.id, title: 'Call', status: 'live', source: 'google-meet-bot', transcript: [], bot, createdAt: '2026-01-01T00:00:00Z' } as never, g.o.id);
+    await call({ provider: 'simulated', status: 'in-call' });
+    expect((await g.owner.agent.post(`${g.url}/archive`).send({}).expect(409)).body.error).toContain('End the meeting first');
+    // One that never got in, or a call still to come, doesn't stand in the way.
+    await call({ provider: 'simulated', status: 'error' });
     await g.owner.agent.post(`${g.url}/archive`).send({}).expect(200);
   });
 });
