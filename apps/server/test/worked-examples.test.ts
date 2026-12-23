@@ -27,8 +27,9 @@ beforeAll(async () => {
 
 async function setup() {
   const project = await createProject({ title: newId('Examples'), description: '', prefix: 'ex', seedTurtle }, owner);
-  // These tests are not about approval: without this, oversight would have to approve the 1.0.0 they publish.
+  // These tests are not about approval: they store a draft and publish it, which a policy with a vote on it refuses.
   project.governance.odiPrivilege = 'none';
+  project.governance.releases.major.vote = undefined;
   await updateProject(project);
   const add = (visibility: UseCase['visibility'], name: string, status: UseCase['status'] = 'triage') => createUseCase(project, owner, {
     visibility, status, source: 'form', sections: { name },
