@@ -23,7 +23,7 @@ import { detail, listCRs } from './changeRequests.js';
 import { listForks } from './forks.js';
 import { listInvites } from './invites.js';
 import { listMeetings, meetingView } from './meetings.js';
-import { members, rolesFor } from './ontologies.js';
+import { members, rolesFor, stageOf } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { listReleases, releaseDetail } from './releases.js';
 import { documentFor, findDocument, listDocuments, renderMarkdown, stillPublishable } from './requirements.js';
@@ -124,7 +124,7 @@ async function recordFor(project: OntologyProject, viewer: User) {
   const record: Record<string, unknown> = clean({
     ontology: {
       id, slug: project.slug, title: project.title, description: project.description, domain: project.domain, prefix: project.prefix, namespace: project.namespace,
-      ontologyIRI: project.ontologyIRI, stage: project.stage, currentVersion: project.currentVersion, importedVersion: project.importedVersion, ownerIds: project.ownerIds, createdAt: project.createdAt, updatedAt: project.updatedAt,
+      ontologyIRI: project.ontologyIRI, stage: stageOf(project), archivedAt: project.archivedAt, currentVersion: project.currentVersion, importedVersion: project.importedVersion, ownerIds: project.ownerIds, createdAt: project.createdAt, updatedAt: project.updatedAt,
     },
     policy: project.governance,
     members: memberList,

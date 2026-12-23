@@ -339,7 +339,7 @@ export type GovernanceTemplateId =
 /* Ontology projects                                                         */
 /* ------------------------------------------------------------------------ */
 
-export type LifecycleStage = 'discovery' | 'drafting' | 'review' | 'released' | 'maintenance' | 'retired';
+export type LifecycleStage = 'discovery' | 'drafting' | 'review' | 'released' | 'maintenance' | 'archived';
 
 export interface OntologyProject {
   id: string;
@@ -364,6 +364,8 @@ export interface OntologyProject {
   github?: { repo: string; branch: string; path: string };
   createdAt: string;
   updatedAt: string;
+  /** Set aside by an owner: it can be read, but takes nothing new until an owner restores it. `stage` is then 'archived'. */
+  archivedAt?: string;
   /** Domain the ontology covers, used to steer the interviewer. */
   domain?: string;
   /** Example demo project for alpha testers. */
