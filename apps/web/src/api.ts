@@ -18,6 +18,7 @@ import type {
   OAuthConnection,
   OAuthRequestInfo,
   ChangeOp,
+  DemoAccountInfo,
   CodeListEditInput,
   ChangeRequest,
   ChangeRequestDetail,
@@ -170,7 +171,7 @@ function qs(params: Record<string, string | number | undefined | null>) {
 /* ---------------------------------------------------------------- types */
 
 export type MemberWithUser = Membership & { user: User; lastActiveAt?: string };
-export type OntologyDetail = OntologySummary & { members: MemberWithUser[] };
+export type OntologyDetail = OntologySummary & { members: MemberWithUser[]; /** An owner signs in with an account of their own, so simulated members can't be added. */ realOwner?: boolean };
 export type UsedBy = { iri: string; label?: string; via: string };
 export type TermDetail = TermView & { usedBy: UsedBy[] };
 export type InterviewDetail = InterviewSession & { useCase: UseCaseDetail };
@@ -308,6 +309,8 @@ export const api = {
   /** The feature clips' playlist, when the release has one. */
   mediaClips: () => get<ClipManifest>('/api/media/concord-clips.json'),
   personas: () => get<(User & { roles?: Role[] })[]>('/api/personas'),
+  /** What signing out of this browser's demo account would lose. */
+  demoAccount: () => get<DemoAccountInfo>('/api/session/demo-account'),
   oauthUrl: (provider: 'google' | 'github', returnTo?: string) => `/auth/${provider}${qs({ returnTo })}`,
   /** Sign in with a WebID (or the address of a Solid provider). */
   solidLoginUrl: (webId: string, returnTo?: string) => `/auth/solid${qs({ webId, returnTo })}`,
@@ -322,6 +325,8 @@ export const api = {
   examples: (id: string, version: string) => get<{ available: boolean }>(`/api/ontologies/${e(id)}/examples/${e(version)}`),
   term: (id: string, iri: string) => get<TermDetail>(`/api/ontologies/${e(id)}/terms/${e(iri)}`),
   search: (id: string, q: string) => get<TermView[]>(`/api/ontologies/${e(id)}/search${qs({ q })}`),
+  /** Everything the person downloading may see, as one zip (members only). */
+  recordUrl: (id: string) => `/api/ontologies/${e(id)}/record.zip`,
   sourceUrl: (id: string, format: OutputFormat, ref = 'working', download = false) =>
     `/api/ontologies/${e(id)}/source${qs({ format, ref, download: download ? 1 : undefined })}`,
   source: (id: string, format: OutputFormat, ref = 'working') =>
@@ -502,7 +507,7 @@ export const api = {
   // Simulation
   simulationStep: (ontologyId: string) => post<{ events: ActivityItem[] }>('/api/simulation/step', { ontologyId }),
   advanceClock: (advanceDays: number) => post<SessionInfo>('/api/simulation/clock', { advanceDays }),
-  resetSimulation: () => post<Record<string, never>>('/api/simulation/reset'),
+  resetSimulation: () => post<{ ok: true }>('/api/simulation/reset'),
 
   // Activity
   activity: (ontologyId?: string) => get<ActivityItem[]>(`/api/activity${qs({ ontologyId })}`),

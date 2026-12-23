@@ -1961,6 +1961,14 @@ export interface PodFeedbackReport {
   folders: PodFeedbackFolder[];
 }
 
+/** GET /api/session/demo-account: what signing out of a demo account in this browser would lose. */
+export interface DemoAccountInfo {
+  /** The demo account's name; absent when this browser has none. */
+  name?: string;
+  /** Ontologies it owns, and ones outside the demo it belongs to. */
+  ontologies: { id: string; title: string; owner: boolean }[];
+}
+
 export interface SessionInfo {
   user?: User;
   /**
@@ -1991,6 +1999,7 @@ export interface SessionInfo {
  *
  * Auth
  *  GET  /api/session                              -> SessionInfo
+ *  GET  /api/session/demo-account                 -> DemoAccountInfo
  *  GET  /auth/google, /auth/github                -> OAuth redirect
  *  GET  /auth/solid?webId=<WebID or provider URL>  -> Solid-OIDC redirect (DPoP); /auth/solid/client.jsonld is the Client ID Document
  *  POST /api/auth/demo {userId? , name?, role?}   -> SessionInfo   (log in as a persona or create a demo user)

@@ -8,7 +8,7 @@ import { DbRateStore } from '../rateLimitStore.js';
 import * as invites from '../services/invites.js';
 import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, usedBy, validate } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
-import type { ChangeRequestKind, GovernancePolicy, Meeting, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
+import type { ChangeRequestKind, DemoAccountInfo, GovernancePolicy, Meeting, Membership, OntologyProject, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
 import { PUBLIC_NOTICE_VERSION, ROLE_INFO } from '@concord/shared';
 import { adminLoginFor, adminLoginsKept, endAdminLogin, providers, requireUser, SESSION_COOKIE, sessionHandle, setSessionCookie } from '../auth.js';
 import { clock } from '../clock.js';
@@ -55,6 +55,8 @@ import {
   createProject,
   membersWithUsers,
   mustFindProject,
+  hasRealOwner,
+  refuseSimulatedMember,
   removeMember,
   requireRole,
   rolesFor,
@@ -116,6 +118,24 @@ async function sessionInfo(user?: User, token?: unknown): Promise<SessionInfo> {
     now: clock.iso(),
     ...(mayResetDemo(user) && { canResetDemo: true }),
   };
+}
+
+/**
+ * What signing out of this browser would lose: the groups its demo account belongs to. A demo account can't be
+ * signed in to again. While someone plays a persona, their own demo account is the one remembered behind it, and
+ * signing out forgets that too. Someone who signs in with an account of their own gets an empty list.
+ */
+async function demoAccountInfo(req: Request): Promise<DemoAccountInfo> {
+  const user = await testerFor(req);
+  if (!user || !user.providers.every((p) => p.provider === 'demo')) return { ontologies: [] };
+  const ontologies: DemoAccountInfo['ontologies'] = [];
+  for (const m of await list<Membership>('memberships')) {
+    if (m.userId !== user.id || !m.roles.length) continue;
+    const p = await get<OntologyProject>('ontologies', m.ontologyId);
+    const owner = !!p && (m.roles.includes('owner') || p.ownerIds.includes(user.id));
+    if (p && (owner || !p.demo)) ontologies.push({ id: p.id, title: p.title, owner });
+  }
+  return { name: user.name, ontologies };
 }
 
 /** Administrators, or anyone signed in where the server says so (ALLOW_PUBLIC_RESET). */
@@ -180,6 +200,7 @@ export function apiRouter(): Router {
 
   /* ------------------------------ auth ------------------------------ */
   r.get('/session', async (req, res) => res.json(await sessionInfo(req.user, req.cookies?.[SESSION_COOKIE])));
+  r.get('/session/demo-account', async (req, res) => res.json(await demoAccountInfo(req)));
 
   const inviteLimiter = rateLimit({
     windowMs: 60_000, limit: 60,
@@ -325,7 +346,7 @@ export function apiRouter(): Router {
     const p = await project(req);
     // Who is in the working group, and who made each commit, is for signed-in users.
     const signedIn = !!req.user;
-    res.json({ ...(await summaryFor(req, p)), members: signedIn ? await membersWithUsers(p.id, req.user) : [], versions: await ontologyStore.versions(p), history: signedIn ? await crs.withRequesters(p.id, await ontologyStore.log(p, 30)) : [] });
+    res.json({ ...(await summaryFor(req, p)), members: signedIn ? await membersWithUsers(p.id, req.user) : [], versions: await ontologyStore.versions(p), history: signedIn ? await crs.withRequesters(p.id, await ontologyStore.log(p, 30)) : [], ...(signedIn && await hasRealOwner(p) && { realOwner: true }) });
   });
 
   r.patch('/ontologies/:id', async (req, res) => {
@@ -477,8 +498,10 @@ export function apiRouter(): Router {
     await requireRole(p.id, req.user, ['owner', 'steward'], 'manage members');
     const roles = (Array.isArray(req.body?.roles) ? req.body.roles : []).filter((x: Role) => ROLES.includes(x)) as Role[];
     if (roles.includes('owner') && !(await rolesFor(p.id, req.user!.id)).includes('owner') && !req.user!.isPlatformAdmin) throw new HttpError(403, 'Only an owner can make someone an owner; use ownership transfer');
-    if (!await getUser(String(req.params.userId))) throw new HttpError(404, 'No such user');
-    const m = await setRoles(p.id, String(req.params.userId), roles);
+    const person = await getUser(String(req.params.userId));
+    if (!person) throw new HttpError(404, 'No such user');
+    await refuseSimulatedMember(p, person, roles);
+    const m = await setRoles(p.id, person.id, roles);
     // What autopilot may say for them depends on their roles.
     await reconcileAutopilot(p.id, [String(req.params.userId)]);
     res.json(m);

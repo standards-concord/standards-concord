@@ -127,7 +127,8 @@ function RulesTable({
 function Members() {
   const { id, ontology, hasRole, reload } = useOntology();
   const { session } = useSession();
-  const demo = !!session?.providers.demo;
+  // Anyone trying the demo can act as a simulated member, so a group run by a real person can't add one.
+  const demo = !!session?.providers.demo && !ontology.realOwner;
   const personas = useAsync(() => demo ? api.personas() : Promise.resolve([]), [demo]);
   const [adding, setAdding] = useState('');
   const [transferTo, setTransferTo] = useState('');
