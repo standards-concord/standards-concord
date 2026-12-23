@@ -104,8 +104,11 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
 - `moveConcept { iri, broader: IRI | null }`: null makes a top-level code.
 - `deprecateConcept { iri, reason, replacedBy? }`: replacement is a different
   code in the same scheme. Deprecation retains membership and data validity.
-- `setCodeList { property, scheme: IRI | null }`: object properties only;
-  replaces the entire range. Null removes it. `addObjectProperty.codeList`
+- `setCodeList { property, scheme: IRI | null, onClass? }`: object properties only;
+  replaces the entire range. Null removes it. With `onClass` the property itself is
+  left alone and the class gets an `only` restriction whose filler is the list (the
+  same as `addRestriction`). Use it for another vocabulary's property, whose range
+  is not ours to set. `addObjectProperty.codeList`
   provides the same encoding at creation and is mutually exclusive with range.
 
 Code names follow individual naming; scheme names use UpperCamelCase. Notation

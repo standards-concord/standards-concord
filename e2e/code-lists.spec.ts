@@ -359,3 +359,58 @@ test('code list forms validate IRIs, keep filtered ancestors, and recover confli
   expect(major.classification.level).toBe('major');
   expect(major.ops).toContainEqual({ op: 'moveConcept', iri: ns + 'status-1', broader: null, expect: { broader: ns + 'category' } });
 });
+
+// A list for another vocabulary's property used to become a rule on the property itself, which is a claim about everyone's data.
+test('a list for a property of another vocabulary applies to one class only', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { id, ns, slug, owner, contributor } = await setup(page);
+  const status = 'https://schema.org/eventStatus';
+  const seed = await json(await page.request.post(`/api/ontologies/${id}/change-requests`, { data: {
+    title: 'Add event statuses', description: 'Whether an event is going ahead.', submit: true,
+    ops: [
+      { op: 'reuseTerm', iri: status, kind: 'objectProperty', label: 'event status' },
+      { op: 'addConceptScheme', localName: 'Statuses', label: 'event statuses', definition: 'Whether an event is going ahead.' },
+      { op: 'addConcept', localName: 'cancelled', label: 'cancelled', definition: 'The event will not happen.', scheme: ns + 'Statuses' },
+    ],
+  } }));
+  await become(page, owner);
+  await approveAndMerge(page, seed.id);
+  await become(page, contributor);
+  const listUrl = `/o/${id}/browse?term=${encodeURIComponent(ns + 'Statuses')}`;
+  await page.goto(listUrl);
+  await page.getByRole('button', { name: 'Use for a property', exact: true }).click();
+  const use = page.getByRole('form', { name: 'Use for a property' });
+  // This ontology's own property can take the list everywhere.
+  await use.getByLabel(/^Property/).selectOption({ label: 'has activity type' });
+  await expect(use.getByLabel(/^On/)).toHaveValue('');
+  await expect(use.getByRole('button', { name: 'Propose change' })).toBeEnabled();
+  await use.getByLabel(/^Property/).selectOption({ label: 'event status' });
+  await expect(use.getByText('This property belongs to another vocabulary, so choose the class whose records use the list.')).toBeVisible();
+  await expect(use.getByRole('button', { name: 'Propose change' })).toBeDisabled();
+  await use.getByLabel(/^On/).selectOption({ label: 'event' });
+  await use.getByRole('button', { name: 'Propose change' }).click();
+  const cr = await proposedId(page);
+  await expect(notice(page)).toContainText('Major');
+  await page.goto(`/o/${id}/changes/${cr}`);
+  await expect(page.getByText('For the values of “event status” on “event”', { exact: true })).toBeVisible();
+  await become(page, owner);
+  await approveAndMerge(page, cr);
+
+  await page.goto(listUrl);
+  await expect(page.getByRole('definition').filter({ hasText: 'event status on event' })).toBeVisible();
+  await page.getByRole('button', { name: 'Use for a property', exact: true }).click();
+  await use.getByLabel(/^Property/).selectOption({ label: 'event status' });
+  // The only class that limits this property is suggested, and what is there already is said.
+  await expect(use.getByLabel(/^On/)).toHaveValue(ns + 'Event');
+  await expect(use.getByText('It already uses this list there.')).toBeVisible();
+  const turtle = await (await page.request.get(`/def/${slug}/draft.ttl`)).text();
+  expect(turtle).not.toMatch(/eventStatus[^.]*rdfs:range/);
+  await page.goto(`/o/${id}/validate`);
+  await page.getByLabel('Version to validate against').selectOption('draft');
+  const data = (type: string, value: string) => `@prefix c: <${ns}> .\n<https://example.org/it> a c:${type} ; <${status}> <${value}> .`;
+  const editor = page.getByRole('textbox', { name: 'Data to validate' });
+  await editor.fill(data('Event', 'https://example.org/unlisted'));
+  await expect(page.getByRole('list', { name: /^Problems found/ })).toContainText(/eventStatus|event status/);
+  await editor.fill(data('Event', ns + 'cancelled'));
+  await expect(page.getByText('Conforms to the shapes', { exact: false })).toBeVisible();
+});

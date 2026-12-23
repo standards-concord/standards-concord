@@ -358,7 +358,8 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
         touch(op.iri, 'concept', op.label);
         break;
       case 'setCodeList':
-        touch(op.property, 'objectProperty');
+        if (op.onClass) touch(op.onClass, 'class');
+        else touch(op.property, 'objectProperty');
         break;
       case 'updateConcept':
       case 'moveConcept':

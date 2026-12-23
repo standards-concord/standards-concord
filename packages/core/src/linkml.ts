@@ -87,6 +87,7 @@ export function toLinkML(graph: OntologyGraph): string {
   for (const p of [...v.objectProperties, ...v.datatypeProperties]) if (isLocal(p.iri)) slotName(p.iri);
 
   // Enumerations: classes defined as owl:oneOf.
+  const schemes = new Set(v.conceptSchemes.filter((t) => isLocal(t.iri)).map((t) => t.iri));
   const enumMembers = new Map<string, string[]>();
   for (const k of v.classes) {
     for (const e of objects(s, k.iri, P.equivalentClass)) {
@@ -152,7 +153,7 @@ export function toLinkML(graph: OntologyGraph): string {
       const n = r.cardinality ?? 0;
       if (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && n >= 1)) u.required = true;
       if ((r.kind === 'max' || r.kind === 'exactly') && n <= 1) u.multivalued = false;
-      if (r.kind === 'only' && r.filler) u.range = rangeOf(r.filler).range;
+      if (r.kind === 'only' && r.filler) u.range = schemes.has(r.filler) ? name(r.filler) : rangeOf(r.filler).range;
       if ((r.kind === 'some' || r.kind === 'min' || r.kind === 'exactly') && r.filler && r.filler !== p.range[0] && !isBuiltinDatatype(r.filler)) {
         u.range = rangeOf(r.filler).range;
       }

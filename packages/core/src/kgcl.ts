@@ -57,7 +57,7 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
         out.push(`# move code ${c(op.iri)} ${op.broader ? `under ${c(op.broader)}` : 'to top level'}`);
         break;
       case 'setCodeList':
-        out.push(`# ${op.scheme ? `set code list ${c(op.scheme)} on` : 'clear code list on'} ${c(op.property)}`);
+        out.push(`# ${op.scheme ? `set code list ${c(op.scheme)} on` : 'clear code list on'} ${c(op.property)}${op.onClass ? ` for ${c(op.onClass)}` : ''}`);
         break;
       case 'addClass':
       case 'addObjectProperty':

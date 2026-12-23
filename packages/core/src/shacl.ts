@@ -123,6 +123,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
   };
   const narrowerOrEqual = (a: ValueType, b: ValueType) =>
     a.datatype && b.datatype ? derivesFrom(a.datatype, b.datatype, bases) : a.cls && b.cls ? isSubClass(a.cls, b.cls) : false;
+  const schemes = new Set(v.conceptSchemes.map((k) => k.iri));
   for (const k of own) {
     const byPath = new Map<string, PropShape>();
     const get = (p: string) => {
@@ -143,11 +144,18 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       }
       if (p.characteristics.includes('functional')) ps.maxCount = 1;
     }
-    for (const r of k.restrictions) applyRestriction(graph, get(r.property), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
+    const lists = new Map<string, string[]>();
+    for (const r of k.restrictions)
+      if (r.kind === 'only' && r.filler && schemes.has(r.filler)) lists.set(r.property, [...(lists.get(r.property) ?? []), r.filler]), get(r.property);
+      else applyRestriction(graph, get(r.property), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
     for (const ps of byPath.values()) {
-      const codeList = props.get(ps.path)?.codeList;
-      if (codeList) {
-        ps.in = v.concepts.filter((c) => c.inScheme.includes(codeList)).map((c) => c.iri).sort();
+      const everywhere = props.get(ps.path)?.codeList;
+      const codeLists = [...(everywhere ? [everywhere] : []), ...(lists.get(ps.path) ?? [])];
+      if (codeLists.length) {
+        // The list names every allowed value. Data that uses a code doesn't also say what type the code is.
+        if (ps.fromRange) delete ps.cls;
+        delete ps.fromRange;
+        ps.in = v.concepts.filter((c) => codeLists.every((list) => c.inScheme.includes(list))).map((c) => c.iri).sort();
         ps.codeType = { datatype: NS.xsd + 'anyURI' };
       }
       combineDatatypes(k.iri, ps, defs, notes);

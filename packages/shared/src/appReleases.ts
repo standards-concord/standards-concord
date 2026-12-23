@@ -53,6 +53,29 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.66.0',
+    date: '2026-12-23',
+    title: 'Use a code list on one class only',
+    changes: [
+      {
+        id: 'code-list-on-class',
+        type: 'feat',
+        title: 'Say which records a code list is for',
+        detail: 'When you use a code list for a property you can now choose a class, such as event status on Event. For a property that another vocabulary defines you have to: a rule on the property itself would be a claim about everyone’s data, not only yours.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse?new=code-list',
+      },
+      {
+        id: 'imported-class-code-lists',
+        type: 'fix',
+        title: 'Imported ontologies: class rules that name a code list are now checked',
+        detail: 'If an ontology you imported limits a property to a code list on one class, its shapes used to check only that the value was a link. They now check that it is one of the codes, in released versions too, so data with other values stops passing.',
+        roles: ['steward'],
+        to: '{o}/validate',
+      },
+    ],
+  },
+  {
     version: '0.65.0',
     date: '2026-12-23',
     title: 'An agent can start an ontology for you',

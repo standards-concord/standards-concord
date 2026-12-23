@@ -65,8 +65,8 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Move code', tone: 'modify', title: label(op.iri), lines: [op.broader ? `Now under “${label(op.broader)}”` : 'Now at the top level'] };
     case 'setCodeList':
       return op.scheme
-        ? { verb: 'Use code list', tone: 'modify', title: label(op.scheme), lines: [`For the values of “${label(op.property)}”`] }
-        : { verb: 'Stop using a code list for', tone: 'modify', title: label(op.property), lines: ['Its values are no longer limited to a list'] };
+        ? { verb: 'Use code list', tone: 'modify', title: label(op.scheme), lines: [`For the values of “${label(op.property)}”${op.onClass ? ` on “${label(op.onClass)}”` : ''}`] }
+        : { verb: 'Stop using a code list for', tone: 'modify', title: label(op.property), lines: [`Its values are no longer limited to a list${op.onClass ? ` on “${label(op.onClass)}”` : ''}`] };
     case 'addClass': {
       const lines: string[] = [];
       if (op.definition) lines.push(`“${op.definition}”`);

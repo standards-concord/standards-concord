@@ -34,7 +34,7 @@ export const CodeListEditSchema = z.object({
     z.object({ op: z.literal('updateConcept'), iri, set: annotations.refine((v) => Object.keys(v).length > 0, 'set must contain a field'), previous: previousAnnotations.optional(), definitionIntent: z.enum(['same-meaning', 'new-meaning']).optional() }).strict(),
     z.object({ op: z.literal('moveConcept'), iri, broader: iri.nullable(), previous: z.object({ broader: baselineText.min(1).refine(isIRI, 'Expected an IRI or CURIE').nullable() }).strict().optional() }).strict(),
     z.object({ op: z.literal('deprecateConcept'), iri, reason: required, replacedBy: iri.optional() }).strict(),
-    z.object({ op: z.literal('setCodeList'), property: iri, scheme: iri.nullable() }).strict(),
+    z.object({ op: z.literal('setCodeList'), property: iri, scheme: iri.nullable(), onClass: iri.optional() }).strict(),
   ])).min(1).max(50),
   reason: text.optional(), submit: z.boolean().optional(),
 }).strict();
@@ -45,8 +45,13 @@ function schemeOf(g: OntologyGraph, op: CodeListOp): string | undefined {
   if (op.op === 'addConceptScheme') return g.namespace + op.localName;
   if (op.op === 'addConcept' || op.op === 'reuseConcept') return ex(op.scheme);
   if (op.op === 'setCodeList') {
+    if (op.scheme) return ex(op.scheme);
+    if (op.onClass) {
+      const on = g.term(ex(op.onClass));
+      return on?.kind === 'class' ? on.restrictions.find((r) => r.kind === 'only' && r.property === ex(op.property) && r.filler && g.term(r.filler)?.kind === 'conceptScheme')?.filler : undefined;
+    }
     const property = g.term(ex(op.property));
-    return op.scheme ? ex(op.scheme) : property && 'codeList' in property ? property.codeList : undefined;
+    return property && 'codeList' in property ? property.codeList : undefined;
   }
   const term = g.term(ex(op.iri));
   return term?.kind === 'conceptScheme' ? term.iri : term?.kind === 'concept' ? term.inScheme[0] : undefined;

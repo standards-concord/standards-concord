@@ -264,16 +264,31 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (t?.kind === 'concept') todo.push(...t.broader);
     }
   };
-  const setCodeList = (property: string, scheme: string | null) => {
+  const setCodeList = (property: string, scheme: string | null, onClass?: string) => {
     if (!g.kindsOf(property).has('objectProperty')) fail(`<${property}> is not an object property`);
     if (scheme !== null) requireScheme(scheme);
+    if (onClass !== undefined) {
+      requireClass(onClass);
+      const lists = objects(s, onClass, P.subClassOf).filter((o) => {
+        const r = o.termType === 'BlankNode' ? g.restrictionOf(o) : undefined;
+        return r?.kind === 'only' && r.property === property && g.term(r.filler ?? '')?.kind === 'conceptScheme';
+      });
+      if (scheme === null && !lists.length) fail(`<${onClass}> has no code list for <${property}>`);
+      for (const node of lists) {
+        s.removeQuad(nn(onClass), nn(P.subClassOf), node as any, defaultGraph());
+        removeBlankSubtree(s, node);
+      }
+      const everywhere = g.term(property);
+      const outer = everywhere && 'codeList' in everywhere ? everywhere.codeList : undefined;
+      if (scheme !== null && outer && outer !== scheme) warnings.push(`<${property}> already takes its values from <${outer}> everywhere, so on <${onClass}> only codes in both lists are allowed`);
+      if (scheme !== null) add(onClass, P.subClassOf, writeRestriction(g, { property, kind: 'only', filler: scheme }));
+      touched.add(onClass);
+      return;
+    }
+    if (scheme !== null && !property.startsWith(g.namespace)) warnings.push(`<${property}> belongs to another vocabulary, so its code list applies to every use of it. Set it on a class (onClass) instead`);
     removeAll(property, P.range);
     if (scheme !== null) {
-      declareSkos(s);
-      const node = blankNode();
-      add(node, RDF_TYPE, nn(T.Class));
-      add(node, NS.owl + 'intersectionOf', writeList(s, [nn(T.Concept), writeRestriction(g, { property: P.inScheme, kind: 'value', filler: scheme })]));
-      add(property, P.range, node);
+      add(property, P.range, codeListClass(g, scheme));
     }
     touched.add(property);
   };
@@ -381,7 +396,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       break;
     }
     case 'setCodeList': {
-      setCodeList(ex(op.property), op.scheme === null ? null : ex(op.scheme));
+      setCodeList(ex(op.property), op.scheme === null ? null : ex(op.scheme), op.onClass === undefined ? undefined : ex(op.onClass));
       break;
     }
     case 'addClass': {
@@ -531,6 +546,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const iri = requireTerm(ex(op.classIri));
       if (!g.isClassIri(iri)) fail(`<${iri}> is not a class`);
       const r = normaliseRestriction(g, op.restriction, ex, requireKnown);
+      if (r.filler && r.kind !== 'only' && r.kind !== 'value' && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
       if (findRestriction(g, iri, r)) fail('the class already has this restriction');
       add(iri, P.subClassOf, writeRestriction(g, r));
       touched.add(iri);
@@ -797,6 +813,16 @@ function normaliseRestriction(
   return out;
 }
 
+/** The class of all codes in a list. */
+function codeListClass(g: OntologyGraph, scheme: string): Term {
+  const s = g.store;
+  declareSkos(s);
+  const node = blankNode();
+  s.addQuad(node, nn(RDF_TYPE), nn(T.Class));
+  s.addQuad(node, nn(NS.owl + 'intersectionOf'), writeList(s, [nn(T.Concept), writeRestriction(g, { property: P.inScheme, kind: 'value', filler: scheme })]) as any);
+  return node;
+}
+
 /** Writes an owl:Restriction blank node (qualified cardinalities when a filler is given). */
 export function writeRestriction(g: OntologyGraph, r: Restriction): Term {
   const s = g.store;
@@ -814,7 +840,7 @@ export function writeRestriction(g: OntologyGraph, r: Restriction): Term {
   };
   switch (r.kind) {
     case 'some': add('someValuesFrom', nn(r.filler!)); break;
-    case 'only': add('allValuesFrom', nn(r.filler!)); break;
+    case 'only': add('allValuesFrom', g.term(r.filler!)?.kind === 'conceptScheme' ? codeListClass(g, r.filler!) : nn(r.filler!)); break;
     case 'value': add('hasValue', r.literal !== undefined ? literal(r.literal) : nn(r.filler!)); break;
     case 'min': qual('minCardinality', 'minQualifiedCardinality'); break;
     case 'max': qual('maxCardinality', 'maxQualifiedCardinality'); break;

@@ -17,7 +17,7 @@ const cases: ChangeOp[] = [
   { op: 'updateAnnotations', iri: old, set: annotations, expect: { label: old, source: [old] } },
   { op: 'updateConcept', iri: old, set: { label: old, notation: old }, expect: { label: old } },
   { op: 'moveConcept', iri: old, broader: old, expect: { broader: old } },
-  { op: 'setCodeList', property: old, scheme: old },
+  { op: 'setCodeList', property: old, scheme: old, onClass: old },
   { op: 'setSuperClasses', iri: old, superClasses: [old] },
   { op: 'setDomainRange', iri: old, domain: [old], range: [old] },
   { op: 'addRestriction', classIri: old, restriction: r },

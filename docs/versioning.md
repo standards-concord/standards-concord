@@ -63,7 +63,7 @@ Line numbers refer to [changes.ts, `applyOne`](../packages/core/src/changes.ts#L
 | `updateConcept` | Update a code or scheme. Check expectations and restrict fields to label, definition, notation, alternative labels, examples and editorial note. Schemes cannot set notation or examples. Check changed notation. | [273–296](../packages/core/src/changes.ts#L273-L296) |
 | `moveConcept` | Code must belong to a scheme. If supplied, expected parent must match the first broader code or null. Check new parent or move to the top on null. | [297–313](../packages/core/src/changes.ts#L297-L313) |
 | `deprecateConcept` | Deprecate a code with a non-blank reason. Any replacement must be another code with identical non-empty scheme membership. | [314–330](../packages/core/src/changes.ts#L314-L330) |
-| `setCodeList` | Replace an object property's range with a restriction to an existing scheme, or clear the range on null. | [331–334](../packages/core/src/changes.ts#L331-L334), [`setCodeList`](../packages/core/src/changes.ts#L240-L252) |
+| `setCodeList` | Replace an object property's range with a restriction to an existing scheme, or clear the range on null. With `onClass`, set or clear an `only` restriction to the scheme on that class instead. | [398–401](../packages/core/src/changes.ts#L398-L401), [`setCodeList`](../packages/core/src/changes.ts#L267-L294) |
 
 ## Algorithm 1. Classify a request
 

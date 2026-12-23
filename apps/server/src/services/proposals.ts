@@ -156,7 +156,7 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
     case 'moveConcept':
       return `Move code “${compact(op.iri)}” ${op.broader ? `under ${compact(op.broader)}` : 'to the top of its code list'}`;
     case 'setCodeList':
-      return `${op.scheme ? 'Set' : 'Clear'} the code list of ${compact(op.property)}${op.scheme ? ` to ${compact(op.scheme)}` : ''}`;
+      return `${op.scheme ? 'Set' : 'Clear'} the code list of ${compact(op.property)}${op.onClass ? ` on ${compact(op.onClass)}` : ''}${op.scheme ? ` to ${compact(op.scheme)}` : ''}`;
     case 'deprecateConcept':
       return `Deprecate code “${compact(op.iri)}”: ${op.reason}`;
     case 'addClass':

@@ -37,7 +37,7 @@ export type RestrictionKind = 'some' | 'only' | 'min' | 'max' | 'exactly' | 'val
 export interface Restriction {
   property: IRI;
   kind: RestrictionKind;
-  /** Class IRI, datatype IRI (e.g. xsd:string expanded), or for `value` an IRI/literal. */
+  /** Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal. */
   filler?: IRI;
   /** For `value` restrictions on datatype properties. */
   literal?: string;
@@ -162,7 +162,8 @@ export type CodeListOp =
   | { op: 'updateConcept'; iri: IRI; set: ConceptAnnotations; expect?: ConceptAnnotations }
   | { op: 'moveConcept'; iri: IRI; broader: IRI | null; expect?: { broader: IRI | null } }
   | { op: 'deprecateConcept'; iri: IRI; reason: string; replacedBy?: IRI }
-  | { op: 'setCodeList'; property: IRI; scheme: IRI | null };
+  /** With `onClass`, only on records of that class: the way to list values for a property of another vocabulary. */
+  | { op: 'setCodeList'; property: IRI; scheme: IRI | null; onClass?: IRI };
 
 export type TermView = ClassView | PropertyView | DatatypeView | IndividualView | ConceptSchemeView | ConceptView;
 

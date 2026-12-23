@@ -258,6 +258,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
   return `${out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
 
   function classEntry(k: ClassView): string[] {
+    const codeLists = new Set((input.view.conceptSchemes ?? []).map((s) => s.iri));
     const lines = [`#### ${code(c(k.iri))}: ${nameOf(k)}`, ''];
     if (k.definition || k.comment) lines.push(`Definition: ${line(k.definition || k.comment)}`, '');
     const supers = k.superClasses.filter((s) => s !== 'http://www.w3.org/2002/07/owl#Thing');
@@ -268,7 +269,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
       seen.add(r.property);
       const filler = r.filler ? code(c(r.filler)) : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
       const what =
-        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? 'only values that are' : 'the value';
+        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
       facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : ''}`);
     }
     for (const p of byDomain.get(k.iri) ?? []) if (!seen.has(p.iri)) facts.push(`${code(c(p.iri))}${p.range.length ? `: ${p.range.map((x) => code(c(x))).join(' or ')}` : ''}`);

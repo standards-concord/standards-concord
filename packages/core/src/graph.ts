@@ -435,7 +435,8 @@ export class OntologyGraph {
     const r: Restriction = { property: prop.value, kind: 'some' };
     const setFiller = (f: Term | undefined) => {
       if (!f) return;
-      if (f.termType === 'NamedNode') r.filler = f.value;
+      const list = r.kind === 'only' ? this.codeListOf(f) : undefined;
+      if (f.termType === 'NamedNode' || list) r.filler = list ?? f.value;
       else r.fillerExpression = manchesterExpr(s, f, this.prefixes);
     };
     if (one('someValuesFrom')) { r.kind = 'some'; setFiller(one('someValuesFrom')); }
