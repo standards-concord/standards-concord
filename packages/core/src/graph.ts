@@ -131,6 +131,10 @@ export function looksLikeIRI(s: string): boolean {
   return /^(https?|urn|ftp):/i.test(s.trim()) && !/\s/.test(s.trim());
 }
 
+/** How `ruleHolder` names a rule class, and all that it writes on one. */
+const RULE_CLASS_NAME = /-(rules|should|may)(-\d+)?$/;
+const RULE_CLASS_SAYS = new Set([RDF_TYPE, P.label, P.comment, P.isDefinedBy, P.subClassOf, RULES_FOR, RULE_SEVERITY]);
+
 export class OntologyGraph {
   readonly store: Store;
   readonly prefixes: Record<string, string>;
@@ -260,11 +264,18 @@ export class OntologyGraph {
     return !!this.ontologyIRI && this.store.countQuads(nn(this.ontologyIRI), nn(PROFILE.p), nn(PROFILE.o), null) > 0;
   }
 
-  /** The rule class this IRI names, if it is one. Anything that says more than a rule class does is an ordinary class. */
+  /**
+   * The rule class this IRI names, if it is one: named as Concord names them, holding a rule, saying nothing else, and
+   * used nowhere else. Any other class with a sh:targetClass is someone's own, and is never hidden or tidied away.
+   */
   ruleClassOf(iri: string): RuleClass | undefined {
     const s = this.store;
+    if (!RULE_CLASS_NAME.test(iri) || s.countQuads(null, null, nn(iri), null) || s.countQuads(null, nn(iri), null, null)) return undefined;
+    const about = s.getQuads(nn(iri), null, null, null);
+    if (!about.every((q) => RULE_CLASS_SAYS.has(q.predicate.value) && (q.predicate.value !== RDF_TYPE || q.object.value === T.Class))) return undefined;
+    if (!about.some((q) => q.predicate.value === P.subClassOf && q.object.termType === 'BlankNode')) return undefined;
     const targets = objects(s, iri, RULES_FOR);
-    if (targets.length !== 1 || targets[0].termType !== 'NamedNode' || !hasType(s, iri, T.Class) || hasType(s, iri, NS.sh + 'NodeShape')) return undefined;
+    if (targets.length !== 1 || targets[0].termType !== 'NamedNode' || !hasType(s, iri, T.Class)) return undefined;
     const target = targets[0].value;
     const named = objects(s, iri, P.subClassOf).filter((t) => t.termType === 'NamedNode');
     if (target === iri || named.length !== 1 || named[0].value !== target) return undefined;

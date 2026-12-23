@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   NS, OntologyGraph, applyChangeOps, canonicalTriples, checkData, classifyChange, compareGraphs, deriveShapes, diffOntologies, entailmentReasons, fromLinkML,
   importOntology, lint, migrationSparql, owlReasoner, prepareOntology, serialize, stampRelease, structuralReasoner, termDescription, toKGCL, toLinkML, toManchester,
-  toShacl, toShaclc, toWrapperClasses,
+  toShacl, toShaclc, toWrapperClasses, ShapesValidator,
 } from '../src/index.js';
 import type { ChangeOp, Restriction } from '../src/index.js';
 
@@ -150,6 +150,31 @@ describe('profiles', () => {
   });
 });
 
+describe('a class in someone else’s file that has a sh:targetClass', () => {
+  // These used to count as rule classes: the app hid them, and the next edit of anything deleted them.
+  const file = (cafe: string, rest = '') => OntologyGraph.fromTurtle(`@prefix v: <${E}> . @prefix schema: <${S}> . @prefix owl: <${NS.owl}> . @prefix rdfs: <${NS.rdfs}> . @prefix sh: <${NS.sh}> . @prefix skos: <${NS.skos}> .
+    <https://example.org/visits> a owl:Ontology . schema:Place a owl:Class . schema:name a owl:DatatypeProperty . v:Visit a owl:Class ; rdfs:label "visit" .
+    ${cafe} ${rest}`);
+  const says = 'a owl:Class ; rdfs:subClassOf schema:Place ; sh:targetClass schema:Place ; rdfs:label "cafe"';
+  const one = 'rdfs:subClassOf [ a owl:Restriction ; owl:onProperty schema:name ; owl:maxCardinality 1 ]';
+  it.each([
+    ['has no rule', 'Cafe', `v:Cafe ${says} .`],
+    ['has a rule but its own name', 'Cafe', `v:Cafe ${says} ; ${one} .`],
+    ['has a definition', 'Place-rules', `v:Place-rules ${says} ; ${one} ; skos:definition "A cafe." .`],
+    ['has a subclass', 'Place-rules', `v:Place-rules ${says} ; ${one} . v:Bar a owl:Class ; rdfs:subClassOf v:Place-rules .`],
+    ['is a domain', 'Place-rules', `v:Place-rules ${says} ; ${one} . v:seats a owl:DatatypeProperty ; rdfs:domain v:Place-rules .`],
+    ['has a member', 'Place-rules', `v:Place-rules ${says} ; ${one} . v:joe a owl:NamedIndividual , v:Place-rules .`],
+  ])('stays an ordinary class when it %s', async (_, name, text) => {
+    const g = await file(text);
+    const about = (x: OntologyGraph) => x.store.countQuads(E + name, null, null, null);
+    expect(g.view().classes.map((c) => c.iri)).toContain(E + name);
+    const edited = apply(g, { op: 'updateAnnotations', iri: 'v:Visit', set: { comment: 'Changed.' } });
+    expect(about(edited)).toBe(about(g));
+    // Marking and unmarking the ontology leaves it alone too.
+    expect(about(apply(apply(g, PROFILE), UNPROFILE))).toBe(about(g));
+  });
+});
+
 describe('advice', () => {
   const visit = (strength?: 'should' | 'may'): Restriction => ({ property: 'v:note', kind: 'min', cardinality: 1, ...(strength && { strength }) });
   const must = () => apply(base(), rule('v:Visit', visit()));
@@ -191,9 +216,19 @@ describe('advice', () => {
     expect(await check(apply(must(), rule('v:Visit', { property: 'v:note', kind: 'min', cardinality: 2, strength: 'should' })))).toMatchObject({ valid: false, summary: { violations: 1, warnings: 1 } });
   });
 
-  it('classifies must to advice as minor, advice to must as major, and advice itself as minor', () => {
+  it('never crowds the real failure out of a limited report', async () => {
+    // The first results used to be kept whatever their severity, so 1,000 warnings could hide the one failure.
+    const g = apply(base(), rule('v:Visit', visit('should')), rule('v:Visit', { property: 'rdfs:label', kind: 'min', cardinality: 1 }));
+    const visits = Array.from({ length: 30 }, (_, i) => `<https://d.example/${i}> a v:Visit${i < 29 ? ' ; rdfs:label "x"' : ''} .`).join('\n');
+    const data = new Parser().parse(`@prefix v: <${E}> . @prefix rdfs: <${NS.rdfs}> . ${visits}`);
+    const report = await ShapesValidator.fromTurtle(await toShacl(g)).validate(data, [], { limit: 5 });
+    expect(report.counts).toEqual({ Violation: 1, Warning: 30, Info: 0 });
+    expect(report.results.map((r) => r.severity)).toEqual(['Violation', 'Warning', 'Warning', 'Warning', 'Warning']);
+  });
+
+  it('classifies must to advice, and advice to must, as major, and advice itself as minor', () => {
     const found = (a: OntologyGraph, b: OntologyGraph) => { const c = levels(a, b); return [c.level, ...c.reasons.map((r) => r.rule)]; };
-    expect(found(must(), apply(must(), off('v:Visit', visit()), rule('v:Visit', visit('should'))))).toEqual(['minor', 'restriction-relaxed']);
+    expect(found(must(), apply(must(), off('v:Visit', visit()), rule('v:Visit', visit('should'))))).toEqual(['major', 'restriction-relaxed']);
     expect(found(should(), apply(should(), off('v:Visit', visit('should')), rule('v:Visit', visit())))).toEqual(['major', 'advice-made-required']);
     expect(found(base(), should())).toEqual(['minor', 'advice-changed']);
     expect(found(should(), base())).toEqual(['minor', 'advice-changed']);

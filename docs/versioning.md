@@ -142,7 +142,7 @@ Levels follow [classify.ts, `CLASSIFICATION_RULES`](../packages/core/src/classif
 | `cardinality-added` | Other restriction added (`min`, `max`, `exactly`) | major | [318–321](../packages/core/src/classify.ts#L318-L321) |
 | `restriction-removed` | Restriction removed, including the old side of a replacement | major | [323](../packages/core/src/classify.ts#L323) |
 | `advice-changed` | Advice (`should` or `may`) added, removed, or changed from one to the other | minor | [classify.ts](../packages/core/src/classify.ts) |
-| `restriction-relaxed` | The same restriction goes from must to advice | minor | [classify.ts](../packages/core/src/classify.ts) |
+| `restriction-relaxed` | The same restriction goes from must to advice | major | [classify.ts](../packages/core/src/classify.ts) |
 | `advice-made-required` | The same restriction goes from advice to must | major | [classify.ts](../packages/core/src/classify.ts) |
 | `profile-set` | Ontology marked as a profile | major (minor when it had no must rules about borrowed classes) | [classify.ts](../packages/core/src/classify.ts) |
 | `profile-cleared` | Ontology no longer a profile | major (minor when it has no such rules) | [classify.ts](../packages/core/src/classify.ts) |

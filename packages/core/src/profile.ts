@@ -42,25 +42,31 @@ export function ruleHolder(g: OntologyGraph, cls: string, strength?: RuleStrengt
   return holder.value;
 }
 
+/** Drops an annotation property's bare declaration once nothing uses it. One that the file describes is the file's own. */
+function undeclareUnused(g: OntologyGraph, p: string): void {
+  if (!g.store.countQuads(null, nn(p), null, null) && g.store.countQuads(nn(p), null, null, null) === 1) g.store.removeQuad(nn(p), nn(RDF_TYPE), nn(T.AnnotationProperty));
+}
+
 /** Removes a rule class and the rules on it, and the annotation properties once nothing uses them. */
 export function removeRuleClass(g: OntologyGraph, iri: string): void {
   for (const q of g.store.getQuads(nn(iri), null, null, null)) {
     g.store.removeQuad(q);
     removeBlankSubtree(g.store, q.object as Term);
   }
-  for (const p of [RULES_FOR, RULE_SEVERITY]) if (!g.store.countQuads(null, nn(p), null, null)) g.store.removeQuad(nn(p), nn(RDF_TYPE), nn(T.AnnotationProperty));
+  for (const p of [RULES_FOR, RULE_SEVERITY]) undeclareUnused(g, p);
 }
 
-/** Drops the rule classes that no longer hold a rule. */
-export function tidyRuleClasses(g: OntologyGraph): void {
-  for (const r of g.ruleClasses()) if (!g.ruleNodes(r.target).some((n) => n.holder === r.iri)) removeRuleClass(g, r.iri);
+/** Drops those of `were`, the rule classes before an edit, that the edit left without a rule. */
+export function tidyRuleClasses(g: OntologyGraph, were: Iterable<string>): void {
+  for (const iri of were) if (!g.store.getObjects(nn(iri), nn(P.subClassOf), null).some((o) => o.termType === 'BlankNode')) removeRuleClass(g, iri);
 }
 
 /** Puts a class's rules where they belong now: after a rename, or when the ontology becomes a profile or stops being one. */
 export function rehomeRules(g: OntologyGraph, cls: string, which: 'all' | 'musts' = 'all'): void {
   const nodes = g.ruleNodes(cls).filter((n) => which === 'all' || !n.strength);
+  const were = g.ruleClasses(cls).map((r) => r.iri);
   for (const n of nodes) g.store.removeQuad(nn(n.holder), nn(P.subClassOf), n.node as never);
-  tidyRuleClasses(g);
+  tidyRuleClasses(g, were);
   for (const n of nodes) g.store.addQuad(nn(ruleHolder(g, cls, n.strength)), nn(P.subClassOf), n.node as never);
 }
 
@@ -72,7 +78,7 @@ export function setProfile(g: OntologyGraph, on: boolean): string[] {
     declareAnnotationProperties(g.store, [PROFILE.p]);
   } else {
     g.store.removeQuad(...mark);
-    if (!g.store.countQuads(null, nn(PROFILE.p), null, null)) g.store.removeQuad(nn(PROFILE.p), nn(RDF_TYPE), nn(T.AnnotationProperty));
+    undeclareUnused(g, PROFILE.p);
   }
   const held = new Set(g.ruleClasses().filter((r) => !r.strength).map((r) => r.target));
   for (const q of g.store.getQuads(null, nn(P.subClassOf), null, null)) {

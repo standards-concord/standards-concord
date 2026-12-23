@@ -20,13 +20,15 @@ The OWL is ordinary OWL 2 DL and says something true: places described as this p
 
 - **Everywhere else a rule belongs to the class it is about.** `view()` folds rule classes away, so shapes, LinkML, code, comparisons and Browse show the rule on `schema:Place`. Marking an ontology changes no shape. Advice changes only `sh:severity`.
 - **Musts about the ontology's own classes stay plain claims**, and so do all musts in an ontology that isn't a profile. Files change only when someone marks the ontology or adds advice.
-- **Marking is a change request** (`setProfile`). It is major if rules about borrowed classes stop, or start, being claims. Must to advice is minor, and advice to must is major.
+- **Marking is a change request** (`setProfile`). It is major if rules about borrowed classes stop, or start, being claims. Changing a must to advice is major, as removing it is, and so is making advice a must. Adding, changing or removing advice is minor.
 - **The logic check assumes a profile's rules**, so it still finds two that contradict each other. The published file doesn't assume them.
 - **Data that breaks only advice is valid.** The app and the JSON report list a warning. The SHACL report keeps to the standard, where any result means `sh:conforms false`.
 
 ## Limits
 
 Profile marking moves rules only. A named superclass, equivalent or disjoint class, domain, range or characteristic stated about a borrowed term is still a claim about everyone's data. Lint warns about each one (`profile-claim`). In SPARQL and the downloaded files, rule classes appear as the classes they are.
+
+An imported class counts as a rule class only if it looks exactly like one: named as above, holding a rule, saying nothing else and used nowhere else. Any other class that has a `sh:targetClass` stays an ordinary class.
 
 ## Rejected
 

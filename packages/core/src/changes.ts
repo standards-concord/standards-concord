@@ -58,7 +58,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r.target]));
       applyOne(g, op, ctx, warnings, touched);
       for (const t of touched) if (ruleClasses.has(t)) fail(`<${t}> only holds rules about <${ruleClasses.get(t)}>; change the rules of <${ruleClasses.get(t)}> instead`);
-      tidyRuleClasses(g);
+      tidyRuleClasses(g, ruleClasses.keys());
       // Whatever an edit names or builds (a new term, a rename's destination, every class in a
       // disjointness), it may not end up changing the recorded provenance properties.
       const data = (iri: string) => RECORD_DATES.has(iri) && hasType(g.store, iri, T.DatatypeProperty);

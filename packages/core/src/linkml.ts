@@ -290,6 +290,15 @@ export function toLinkML(graph: OntologyGraph): string {
 
 /* ------------------------------------------------------------------------ */
 
+/** The advice Concord wrote on a class, in full. */
+function adviceIn(note: string, cls: string): Restriction[] {
+  try {
+    const rules: unknown = JSON.parse(note);
+    if (Array.isArray(rules)) return rules as Restriction[];
+  } catch { /* reported below */ }
+  throw new Error(`The owl_advice annotation of ${cls} isn't a JSON list of rules`);
+}
+
 /** Imports the OWL-expressible subset of a LinkML schema. */
 export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   const doc = YAML.parse(yamlText) as Obj;
@@ -460,7 +469,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   const advice = Object.entries(classes).flatMap(([cn, c]) => {
     const note = annotationOf(c, 'owl_advice');
     const recommended = Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => u?.recommended).map(([sn]): Restriction => ({ property: slotIri(sn), kind: 'min', cardinality: 1, strength: 'should' }));
-    return (note ? (JSON.parse(note) as Restriction[]) : recommended).map((restriction): ChangeOp => ({ op: 'addRestriction', classIri: classIri(cn), restriction }));
+    return (note ? adviceIn(note, cn) : recommended).map((restriction): ChangeOp => ({ op: 'addRestriction', classIri: classIri(cn), restriction }));
   });
   const out = applyChangeOps(g, advice).graph;
   if (annotationOf(doc, 'owl_profile') === 'true') setProfile(out, true);

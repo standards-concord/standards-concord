@@ -51,8 +51,8 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'import-added', level: 'minor', description: 'An owl:imports was added (check with the reasoner that no new unsatisfiable classes appear).' },
   { id: 'individual-assertion-added', level: 'minor', description: 'A type or property assertion was added to an existing individual.' },
   { id: 'advice-changed', level: 'minor', description: 'Advice (a "should" or "may" rule) was added to, removed from or changed on an existing class: it makes no logical claim, and data that breaks it still conforms.' },
-  { id: 'restriction-relaxed', level: 'minor', description: 'A rule that was a must is now advice: data that conformed still does. If something the reasoner entailed depended on it, the reasoner comparison adds entailment-removed.' },
   // MAJOR
+  { id: 'restriction-relaxed', level: 'major', description: 'A rule that was a must is now advice. Like removing the rule, this takes away something that data, code and the reasoner could rely on.' },
   { id: 'advice-made-required', level: 'major', description: 'A rule that was advice is now a must: existing data that didn\'t follow it fails validation.' },
   { id: 'profile-set', level: 'major', description: 'The ontology became a profile: its rules about other vocabularies\' classes are no longer claims about everything in them, only about data that follows the profile, so what followed from them is retracted. Minor if it had no such rules.' },
   { id: 'profile-cleared', level: 'major', description: 'The ontology stopped being a profile: its rules about other vocabularies\' classes became claims about everything in them. Minor if it has no such rules.' },
