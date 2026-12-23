@@ -6,7 +6,7 @@ import { accountForIdentity } from '../src/auth.js';
 import { clock, DAY_MS } from '../src/clock.js';
 import { get, openDb, put } from '../src/db.js';
 import { template } from '../src/services/governance.js';
-import { addReview, createChangeRequest, getCR, tick } from '../src/services/changeRequests.js';
+import { addReview, createChangeRequest, getCR, submit, tick, updateOps, withdraw } from '../src/services/changeRequests.js';
 import { createProject, ensureContributor, getProject, members, removeMember, rolesFor, setRoles, updateProject } from '../src/services/ontologies.js';
 import { advanceOwnershipTransfer, changeMemberRoles, leaveOrRemove, ownershipTick, transferOwnership, transferVoteRule, transferVoteResult } from '../src/services/ownership.js';
 import { defaultStartupTasks } from '../src/startup.js';
@@ -344,6 +344,18 @@ describe('simulated members leave when a real person comes to own the group', ()
     const passer = await person('Passer-by');
     await ensureContributor(await getProject(g.id), passer.user);
     expect(await rolesFor(g.id, passer.user.id)).toEqual(['contributor']);
+    // An agent's request is checked where the change is made, not only on the page's route.
+    await expect(createChangeRequest(await getProject(g.id), persona, { title: 'Add Rota', description: '', kind: 'feature', origin: { type: 'agent', agentName: 'Any' }, ops: [{ op: 'addClass', localName: 'Rota', label: 'Rota', definition: 'A list of who is on duty when.' }], submit: true })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('and can no longer change or withdraw what they had proposed', async () => {
+    const g = await withPersonas();
+    const persona = (await get<User>('users', `sim-Editor-${g.id}`))!;
+    const cr = await createChangeRequest(await getProject(g.id), persona, { title: 'Add Rota', description: '', kind: 'feature', origin: { type: 'direct' }, ops: [{ op: 'addClass', localName: 'Rota', label: 'Rota', definition: 'A list of who is on duty when.' }] });
+    await accountForIdentity({ provider: 'github', subject: `authored-${g.id}`, name: 'Now Real' }, g.owner.user);
+    await expect(submit(cr, persona)).rejects.toMatchObject({ status: 403 });
+    await expect(updateOps(cr, persona, { title: 'Else' })).rejects.toMatchObject({ status: 403 });
+    await expect((async () => withdraw(cr, persona))()).rejects.toMatchObject({ status: 403 });
   });
 
   // An objection or a request for changes outlasts its author's membership, and only they can lift it.

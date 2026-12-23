@@ -654,7 +654,9 @@ export function ChangeRequestPage() {
                           <>
                             <div className="flex flex-wrap items-center gap-1.5">
                               <strong className="font-medium">{nameOf(item.r.userId)}</strong>
-                              {item.r.stale ? (
+                              {item.r.withdrawnAt && !item.r.autopilot ? (
+                                <Badge tone="neutral" title="Taken back when they left the group as a simulated member, so it no longer counts.">{DECISION[item.r.decision].label} · withdrawn</Badge>
+                              ) : item.r.stale ? (
                                 <Badge tone="neutral" title="Given before this was resubmitted or its edits changed, so it no longer counts.">
                                   {DECISION[item.r.decision].label} · earlier round
                                 </Badge>
@@ -671,7 +673,9 @@ export function ChangeRequestPage() {
                         {item.kind === 'vote' && (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <strong className="font-medium">{nameOf(item.v.userId)}</strong> voted
-                            {voteStanding(item.v, cr.editsVersion) === 'earlier' ? (
+                            {item.v.withdrawnAt && !item.v.autopilot ? (
+                              <Badge tone="neutral" title="Taken back when they left the group as a simulated member, so it no longer counts.">{item.v.choice} · withdrawn</Badge>
+                            ) : voteStanding(item.v, cr.editsVersion) === 'earlier' ? (
                               <Badge tone="neutral" title="Cast before the edits changed, so it no longer counts.">{item.v.choice} · earlier edits</Badge>
                             ) : voteStanding(item.v, cr.editsVersion) === 'earlier-still-counts' ? (
                               <Badge tone="danger" title="Cast before the edits changed. A vote against stands until the voter changes it.">{item.v.choice} · earlier edits, still counts</Badge>

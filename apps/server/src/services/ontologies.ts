@@ -99,8 +99,7 @@ async function syncOwners(ontologyId: string) {
   const p = await get<OntologyProject>('ontologies', ontologyId);
   if (!p) return;
   const ownerIds = await ownersOf(ontologyId, p.ownerIds);
-  if (isDeepStrictEqual(ownerIds, p.ownerIds)) return;
-  await put('ontologies', { ...p, ownerIds });
+  if (!isDeepStrictEqual(ownerIds, p.ownerIds)) await put('ontologies', { ...p, ownerIds });
   await retireSimulatedMembers(ontologyId);
 }
 

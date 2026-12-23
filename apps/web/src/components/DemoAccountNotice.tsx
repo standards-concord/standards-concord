@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { DemoAccountInfo, SessionInfo } from '@concord/shared';
 import { useSession } from '../lib/session';
 import { SolidSignIn } from './SolidSignIn';
-import { OAuthButtons } from './TesterStatus';
+import { OAuthButtons } from './OAuthButtons';
 import { Button, Dialog, cx } from './ui';
 
 /** A demo account of this browser's own (a simulated member is shared by everyone, so there is nothing to lose). */

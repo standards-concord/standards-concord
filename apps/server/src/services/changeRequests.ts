@@ -50,7 +50,7 @@ import { nudgeRunsSoon } from './appGithub.js';
 import { decisionOrder, evaluate, reviewsInRound, votesOnEdits } from './governance.js';
 import { triageBudgetAvailable, withTriageBudget } from './budget.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
-import { competencyTests, getProject, members, requireRole, rolesFor, updateProject } from './ontologies.js';
+import { competencyTests, getProject, mayTakePart, members, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { OWN_TEST, SOURCE_GONE, sourcesPublic, withConsentLock } from './useCases.js';
 import { ontologyStore } from './ontologyStore.js';
 import { describeOp, proposalToOps, toLocalName } from './proposals.js';
@@ -170,6 +170,8 @@ async function setStatus(cr: ChangeRequest, status: ChangeRequestStatus, message
   cr.status = status;
   cr.statusSince = clock.iso();
   if (status === 'review') cr.reviewStartedAt = cr.statusSince;
+  // Held for an editor to approve what it publishes only while it waits for that.
+  if (status !== 'needs-work') cr.heldForPublication = undefined;
   cr.timeline.push(ev('status', message, actorId));
   await syncUseCasesForCR(cr);
 }); }
@@ -232,6 +234,8 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   let analysis = input.analysis;
   let title = input.title;
   let aiDrafting = input.aiDrafting;
+  // Every way of proposing a change comes through here (agents' included).
+  await mayTakePart(project, author);
   const working = await ontologyStore.working(project);
 
   if (!input.ops && input.naturalLanguage) {
@@ -751,6 +755,7 @@ export async function submit(cr: ChangeRequest, actor: User) {
   const check = async (c: ChangeRequest) => {
     if (c.authorId !== actor.id && !(await rolesFor(c.ontologyId, actor.id)).some((r) => ['steward', 'editor', 'owner'].includes(r)))
       throw new HttpError(403, 'Only the author or an editor can submit this');
+    await mayTakePart(await getProject(c.ontologyId), actor);
     if (!['draft', 'needs-work'].includes(c.status)) throw new HttpError(409, `Cannot submit a request that is ${c.status}`);
     if (!await sourcesPublic(c)) throw new HttpError(409, SOURCE_GONE);
   };
@@ -765,7 +770,7 @@ export async function submit(cr: ChangeRequest, actor: User) {
         // counting and reviewers are asked again, so nothing merges on them. Objections stand, and
         // votes stay with the edits they were cast on.
         c.round = roundOf(c) + 1;
-        const objections = (await roundState(c)).counted.filter((r) => r.decision === 'object').length;
+        const objections = (await roundState(c)).counted.filter((r) => r.decision === 'object' && !r.withdrawnAt).length;
         c.timeline.push(
           ev('status', `resubmitted: earlier approvals and requests for changes no longer count, and reviewers are asked to review again${objections ? ` (${objections === 1 ? 'an objection stands' : `${objections} objections stand`} until withdrawn)` : ''}`, actor.id),
         );
@@ -808,6 +813,8 @@ export async function updateOps(cr: ChangeRequest, actor: User, patch: EditsPatc
 
 async function canEdit(cr: ChangeRequest, actor: User) {
   if (cr.authorId !== actor.id) await requireRole(cr.ontologyId, actor, ['editor', 'steward', 'owner'], 'edit this change request');
+  // Being its author isn't enough for a simulated member who has left: anyone can act as them.
+  await mayTakePart(await getProject(cr.ontologyId), actor);
   if (['merged', 'released', 'rejected', 'withdrawn'].includes(cr.status)) throw new HttpError(409, `Cannot edit a ${cr.status} request`);
 }
 
@@ -1391,6 +1398,7 @@ async function mergeBlocker(cr: ChangeRequest): Promise<{ status: ChangeRequestS
 export function withdraw(cr: ChangeRequest, actor: User) {
   return locked(cr, async (c) => {
     if (c.authorId !== actor.id) await requireRole(c.ontologyId, actor, ['steward', 'owner'], 'withdraw someone else’s request');
+    await mayTakePart(await getProject(c.ontologyId), actor);
     if (['merged', 'released'].includes(c.status)) throw new HttpError(409, 'Already merged');
     await setStatus(c, 'withdrawn', 'withdrew this request', actor.id);
     return await save(c);

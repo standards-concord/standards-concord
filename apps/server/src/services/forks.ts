@@ -721,7 +721,8 @@ export async function proposeFork(fork: OntologyFork, user: User | undefined, in
         .filter(Boolean)
         .join('\n\n');
 
-    // Take a lease on the fork first (a conditional save), so no edit, sync, close or other
+    await ensureContributor(p, user);
+    // Take a lease on the fork next (a conditional save), so no edit, sync, close or other
     // proposal, in this process or another, starts while the change request is being made.
     f.proposing = { until: Date.now() + PROPOSE_LEASE_MS };
     const claimed = await save(f, from);
@@ -741,7 +742,6 @@ export async function proposeFork(fork: OntologyFork, user: User | undefined, in
         }
       }
     };
-    await ensureContributor(p, user);
     // An open request from this fork, including one an interrupted proposal created but never
     // recorded on the fork: it is updated, not duplicated.
     const existing = await openCR(f);
