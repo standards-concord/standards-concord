@@ -61,6 +61,31 @@ export function toLinkML(graph: OntologyGraph): string {
   const isLocal = (iri: string) => !!ns && iri.startsWith(ns);
   const pref = m.preferredPrefix ?? (Object.entries(graph.prefixes).find(([, n]) => n === ns)?.[0] || 'ont');
 
+  const localClasses = v.classes.filter((k) => isLocal(k.iri) || k.restrictions.length);
+  const knownClass = new Set(localClasses.map((k) => k.iri));
+  /** Element names. This ontology's terms keep theirs; another vocabulary's term takes its prefix when the name is taken. */
+  const naming = (style: (local: string) => string) => {
+    const given = new Map<string, string>();
+    const taken = new Set<string>();
+    return (iri: string): string => {
+      const known = given.get(iri);
+      if (known) return known;
+      const base = style(localName(iri));
+      const prefix = compactIRI(iri, graph.prefixes).match(/^([A-Za-z][\w-]*):/)?.[1];
+      let n = base;
+      if (taken.has(n) && !isLocal(iri) && prefix) n = style(`${prefix}-${localName(iri)}`).replace(/-/g, '_');
+      for (let i = 2; taken.has(n); i++) n = `${base}_${i}`;
+      taken.add(n);
+      given.set(iri, n);
+      return n;
+    };
+  };
+  const name = naming((s) => s);
+  for (const t of [...v.classes, ...v.conceptSchemes, ...(v.datatypes ?? [])]) if (isLocal(t.iri)) name(t.iri);
+  // LinkML convention: slots are snake_case; slot_uri keeps the OWL IRI.
+  const slotName = naming(snakeCase);
+  for (const p of [...v.objectProperties, ...v.datatypeProperties]) if (isLocal(p.iri)) slotName(p.iri);
+
   // Enumerations: classes defined as owl:oneOf.
   const enumMembers = new Map<string, string[]>();
   for (const k of v.classes) {
@@ -69,11 +94,6 @@ export function toLinkML(graph: OntologyGraph): string {
       if (head) enumMembers.set(k.iri, (readList(s, head) ?? []).map((t) => t.value));
     }
   }
-  const localClasses = v.classes.filter((k) => isLocal(k.iri));
-  const knownClass = new Set(localClasses.map((k) => k.iri));
-  const name = (iri: string) => localName(iri);
-  // LinkML convention: slots are snake_case; slot_uri keeps the OWL IRI.
-  const slotName = (iri: string) => snakeCase(localName(iri));
 
   // External classes referenced as ranges get stub classes so the schema stays closed.
   const stubs = new Map<string, Obj>();
@@ -86,6 +106,9 @@ export function toLinkML(graph: OntologyGraph): string {
   };
 
   const props = [...v.objectProperties, ...v.datatypeProperties].filter((p) => isLocal(p.iri));
+  // Properties and classes of other vocabularies come in where a restriction uses them, or the restriction would be lost.
+  const restricted = new Set([...v.classes].flatMap((k) => k.restrictions.map((r) => r.property)));
+  props.push(...[...v.objectProperties, ...v.datatypeProperties].filter((p) => !isLocal(p.iri) && restricted.has(p.iri)));
   const propByIri = new Map(props.map((p) => [p.iri, p]));
   const domainOf = (p: PropertyView): string[] => {
     const out = [...p.domain];
@@ -310,7 +333,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     if (el.description) add(iri, P.definition, langLit(String(el.description)));
     for (const a of (el.aliases as string[] | undefined) ?? []) add(iri, P.altLabel, langLit(a));
     for (const c of (el.comments as string[] | undefined) ?? []) add(iri, P.comment, langLit(c));
-    add(iri, P.isDefinedBy, nn(id));
+    if (iri.startsWith(ns)) add(iri, P.isDefinedBy, nn(id));
     if (el.deprecated) {
       add(iri, P.deprecated, typedLit('true', NS.xsd + 'boolean'));
       add(iri, P.historyNote, langLit(String(el.deprecated)));
@@ -322,9 +345,8 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   for (const [cn, c] of Object.entries(classes)) {
     // Stub classes for external terms are referenced, not defined.
     const iri = classIri(cn);
-    const external = !iri.startsWith(ns);
     add(iri, RDF_TYPE, nn(T.Class));
-    if (external) continue;
+    if (!iri.startsWith(ns) && !c.slots && !c.slot_usage) continue;
     annotate(iri, c, cn);
     for (const parent of [c.is_a, ...((c.mixins as string[]) ?? [])].filter(Boolean) as string[]) add(iri, P.subClassOf, nn(classIri(parent)));
     for (const sn of (c.slots as string[] | undefined) ?? []) {

@@ -30,6 +30,8 @@ export interface PropShape {
   minCount?: number;
   maxCount?: number;
   hasValue?: Term;
+  /** An object property with no class to check: its values still have to be things, not text or numbers. */
+  resource?: boolean;
   /** The value type is only the property's global range (from its domain), not a restriction on this class. */
   fromRange?: boolean;
   /**
@@ -133,8 +135,9 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       // Membership supplies the code-list range; independent restrictions still apply below.
       if (r && p.range.length === 1 && !p.codeList) {
         if (isDatatype(graph, r)) ps.datatype = r;
-        else ps.cls = r;
-        ps.fromRange = true;
+        // Everything is an owl:Thing, and data never says so.
+        else if (r !== NS.owl + 'Thing') ps.cls = r;
+        if (ps.datatype || ps.cls) ps.fromRange = true;
       }
       if (p.characteristics.includes('functional')) ps.maxCount = 1;
     }
@@ -146,6 +149,8 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
         ps.codeType = { datatype: NS.xsd + 'anyURI' };
       }
       combineDatatypes(k.iri, ps, defs, notes);
+      const checked = ps.cls || ps.in || ps.hasValue || ps.qualified.length;
+      if (!checked && props.get(ps.path)?.kind === 'objectProperty') ps.resource = true;
     }
     shapes.push({
       iri: shapeIri.get(k.iri)!,
@@ -222,6 +227,7 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
       if (ps.in) add(b, SH + 'in', writeList(out, ps.in.map(nn)));
       if (ps.datatype) add(b, SH + 'datatype', nn(ps.datatype));
       if (ps.cls) add(b, SH + 'class', nn(ps.cls));
+      if (ps.resource) add(b, SH + 'nodeKind', nn(SH + 'BlankNodeOrIRI'));
       if (ps.values) {
         const vc = ps.values;
         if (vc.datatypes.length === 1) add(b, SH + 'datatype', nn(vc.datatypes[0]));
@@ -511,18 +517,20 @@ const SHORT_FORM_DATATYPES = new Set([
 ]);
 
 /**
- * Writes other datatypes (xsd:anyURI, xsd:date, custom datatypes) as
+ * Writes node kinds and other datatypes (xsd:anyURI, xsd:date, custom datatypes) as
  * `datatype=…`, so they read back as datatypes, not classes. Only whole
  * tokens outside string literals, in property lines, are touched; the
  * round-trip check in toShaclc catches anything else.
  */
 function explicitDatatypes(text: string, store: Store, prefixes: Record<string, string>): string {
-  const tokens = new Set<string>();
+  const tokens = new Map<string, string>();
   for (const dt of new Set(store.getObjects(null, nn(SH + 'datatype'), null).map((o) => o.value))) {
     if (SHORT_FORM_DATATYPES.has(dt)) continue;
-    tokens.add(`<${dt}>`);
-    for (const [p, ns] of Object.entries({ ...prefixes, xsd: NS.xsd, rdf: NS.rdf })) if (dt.startsWith(ns)) tokens.add(`${p}:${dt.slice(ns.length)}`);
+    tokens.set(`<${dt}>`, `datatype=<${dt}>`);
+    for (const [p, ns] of Object.entries({ ...prefixes, xsd: NS.xsd, rdf: NS.rdf })) if (dt.startsWith(ns)) tokens.set(`${p}:${dt.slice(ns.length)}`, `datatype=${p}:${dt.slice(ns.length)}`);
   }
+  // shaclc-parse reads the short form of this one as two node kinds.
+  if (store.countQuads(null, nn(SH + 'nodeKind'), nn(SH + 'BlankNodeOrIRI'), null)) tokens.set('BlankNodeOrIRI', 'nodeKind=sh:BlankNodeOrIRI');
   if (!tokens.size) return text;
   return text
     .split('\n')
@@ -530,8 +538,8 @@ function explicitDatatypes(text: string, store: Store, prefixes: Record<string, 
     .join('\n');
 }
 
-/** Prefixes `datatype=` to whole tokens in `tokens`, skipping string literals, the insides of IRIs and the first token (the path). */
-function rewriteTokens(line: string, tokens: Set<string>): string {
+/** Replaces whole tokens with their form in `tokens`, skipping string literals, the insides of IRIs and the first token (the path). */
+function rewriteTokens(line: string, tokens: Map<string, string>): string {
   let out = '';
   let i = 0;
   let first = true;
@@ -559,7 +567,7 @@ function rewriteTokens(line: string, tokens: Set<string>): string {
     if (c === '<') j = line.indexOf('>', i) < 0 ? line.length : line.indexOf('>', i) + 1;
     else while (j < line.length && !/[\s"'|]/.test(line[j])) j++;
     const tok = line.slice(i, j);
-    out += !first && tokens.has(tok) ? `datatype=${tok}` : tok;
+    out += (!first && tokens.get(tok)) || tok;
     first = false;
     i = j;
   }
