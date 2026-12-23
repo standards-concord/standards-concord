@@ -215,8 +215,9 @@ function compareDatatypes(a: DatatypeView | undefined, b: DatatypeView | undefin
 
 /** Concord's own records of when a term changed: never read as facts. */
 const RECORDED = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
+/** Whether anything but the ontology itself and its classes, datatypes and properties has a value for it. */
 const usedByIndividual = (g: OntologyGraph | undefined, property: string): boolean =>
-  !!g && g.store.getQuads(null, null, null, null).some((q) => q.predicate.value === property && q.subject.termType === 'NamedNode' && g.kindsOf(q.subject.value).has('individual'));
+  !!g && g.store.getQuads(null, property, null, null).some((q) => q.subject.value !== g.ontologyIRI && ![...g.kindsOf(q.subject.value)].some((k) => k === 'class' || k === 'datatype' || k.endsWith('Property')));
 
 export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after?: OntologyGraph, opts: ClassifyOptions = {}): ChangeClassification {
   const prefixes = { ...(before?.prefixes ?? {}), ...(after?.prefixes ?? {}) };

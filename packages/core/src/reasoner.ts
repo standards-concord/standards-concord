@@ -567,7 +567,7 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
   for (const q of store.getQuads(null, null, null, null)) {
     const o = q.object as Term;
     const p = q.predicate.value;
-    if (RECORD_DATES.has(p) && q.subject.termType === 'NamedNode') {
+    if (RECORD_DATES.has(p) && q.subject.termType === 'NamedNode' && (o as any).datatype?.value === NS.xsd + 'date') {
       // Concord's record of when the term was made, not data: read as data, it would break the ontology's own rule for
       // dates that data carries (its individuals may hold a date where records must hold a date and time).
       store.removeQuad(q);

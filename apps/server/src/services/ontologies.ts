@@ -98,7 +98,7 @@ export async function createProject(
   } else if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
   else {
     // Every page that lists ontologies writes this address, so one that can't be written would break them all.
-    if (input.namespace !== undefined && !(/^(https?:\/\/|urn:)/i.test(input.namespace) && isSafeNamespace(input.namespace))) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
+    if (input.namespace !== undefined && !(/^(https?:\/\/|urn:)[^/#?]/i.test(input.namespace) && isSafeNamespace(input.namespace))) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
     const iri = input.namespace ? input.namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
     graph = OntologyGraph.empty({
       iri,
@@ -155,7 +155,7 @@ async function uniqueSlug(base: string) {
   const all = await list<OntologyProject>('ontologies');
   const taken = new Set(['fed', ...all.map((o) => o.slug)]);
   // The address made from it may be one that someone typed for another ontology.
-  const addresses = new Set(all.map((o) => o.ontologyIRI));
+  const addresses = new Set(all.flatMap((o) => [o.ontologyIRI, o.namespace.replace(/[#/]$/, '')]));
   let s = base;
   for (let i = 2; taken.has(s) || addresses.has(`https://w3id.org/odi/${s}`); i++) s = `${base}-${i}`;
   return s;

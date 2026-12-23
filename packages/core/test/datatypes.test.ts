@@ -166,6 +166,9 @@ describe('reusing terms of other vocabularies', () => {
     ], { date: '2026-12-23' }).graph;
     expect(await g.toTurtle()).toMatch(/journal:firstNote a[^;]*;[\s\S]*?dcterms:created "2026-12-23"/);
     expect((await validate(g)).reasoner.consistent).toBe(true);
+    // Only Concord's own dates are left out: data that breaks the rule is still found.
+    const wrong = await OntologyGraph.fromTurtle(`${await g.toTurtle()}\njournal:firstNote dcterms:created "soon" .`);
+    expect((await validate(wrong)).reasoner.consistent).toBe(false);
   });
 
   it('is major when individuals already use the term, because their values become facts', () => {

@@ -91,7 +91,7 @@ it('refuses a file it can’t start from, and an address another ontology here a
   expect((await request(app).post('/api/ontologies').send({ title: 'x', description: 'x', prefix: 'x', turtle: turtle('https://example.org/none#') })).status).toBe(401);
 });
 
-it.each(['https://example.org/my journal#', 'https://example.org/a"b#', 'javascript:alert(1)#', 'journal#'])('refuses the namespace %s, and the list of ontologies still works', async (namespace) => {
+it.each(['https://example.org/my journal#', 'https://example.org/a"b#', 'javascript:alert(1)#', 'journal#', 'https://#'])('refuses the namespace %s, and the list of ontologies still works', async (namespace) => {
   // The first of these used to be saved, and then the ontology list and the public catalogue failed for everyone.
   const owner = await person('steward');
   const made = await owner.agent.post('/api/ontologies').send({ title: 'Bad address', description: 'x', prefix: 'bad', namespace });
