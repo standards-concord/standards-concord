@@ -15,14 +15,14 @@ import type {
   User,
 } from '@concord/shared';
 import { ROLE_INFO, roleWord } from '@concord/shared';
-import { clock } from '../clock.js';
+import { clock, ontologyOffset } from '../clock.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import { GOVERNANCE_TEMPLATES, template } from './governance.js';
 import { ontologyStore } from './ontologyStore.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { getUser, logActivity } from './users.js';
+import { getUser, logActivity, memberProfile } from './users.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { filterAsync } from '../asyncList.js';
 import { closureFingerprint, hostedImportClosure } from './importClosure.js';
@@ -376,8 +376,10 @@ export async function summary(p: OntologyProject, { withHealth = true, withGraph
     if (u.withdrawnAt || u.visibility === 'private') return false;
     return (u.visibility === 'public' && u.status !== 'archived' && u.status !== 'draft') || group;
   });
+  const clockOffsetMs = ontologyOffset(p.id);
   return {
     ...p,
+    ...(clockOffsetMs && { clockOffsetMs }),
     stats: {
       ...(view && {
         classes: view.classes.length,
@@ -405,6 +407,8 @@ export async function membersWithUsers(ontologyId: string, viewer?: User) {
     if (a.actorId && a.at > (active.get(a.actorId) ?? '')) active.set(a.actorId, a.at);
   }
   return (await Promise.all((await members(ontologyId))
-    .map(async (m) => ({ ...m, lastActiveAt: active.get(m.userId), user: (await getUser(m.userId))! }))))
-    .filter((m) => m.user);
+    .map(async (m) => {
+      const user = await getUser(m.userId);
+      return user ? [{ ...m, lastActiveAt: active.get(m.userId), user: memberProfile(user) }] : [];
+    }))).flat();
 }

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { policyRoleLabel, type GovernanceEvaluation, type GovernancePolicy, type User } from '@concord/shared';
+import { policyRoleLabel, type GovernanceEvaluation, type GovernancePolicy, type MemberProfile } from '@concord/shared';
 import { ArrowRight, CircleCheck, CircleX, Clock, Hourglass, ShieldAlert, Vote as VoteIcon } from 'lucide-react';
 import { duration, formatDate, pct } from '../lib/format';
 import { useSession } from '../lib/session';
@@ -36,7 +36,7 @@ export function GovernancePanel({
 }: {
   g: GovernanceEvaluation;
   roleLabels?: GovernancePolicy['roleLabels'];
-  userById?: (id: string) => User | undefined;
+  userById?: (id: string) => MemberProfile | undefined;
   /** The viewer's available actions, shown with the blockers and next step rather than in a separate card. */
   actions?: ReactNode;
   /** Show the approval detail straight away, e.g. when the panel itself is already behind a disclosure. */

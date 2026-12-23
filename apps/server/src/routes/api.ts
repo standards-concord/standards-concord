@@ -9,10 +9,10 @@ import * as invites from '../services/invites.js';
 import * as ownership from '../services/ownership.js';
 import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, usedBy, validate } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
-import type { ChangeRequestKind, DemoAccountInfo, GovernancePolicy, Meeting, Membership, OntologyProject, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
+import type { ChangeRequestKind, DemoAccountInfo, GovernancePolicy, Meeting, Membership, OntologyClock, OntologyProject, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
 import { PUBLIC_NOTICE_VERSION, ROLE_INFO } from '@concord/shared';
 import { adminLoginFor, adminLoginsKept, endAdminLogin, providers, requireUser, SESSION_COOKIE, sessionHandle, setSessionCookie } from '../auth.js';
-import { clock } from '../clock.js';
+import { clock, nowFor, ontologyOffset } from '../clock.js';
 import { config } from '../config.js';
 import { transaction, get, HttpError, list, put } from '../db.js';
 import { filterAsync } from '../asyncList.js';
@@ -76,7 +76,7 @@ import * as requirements from '../services/requirements.js';
 import { releaseTrace, useCaseDetail, useCasesForCR } from '../services/useCaseDetail.js';
 import { fairContext } from '../services/fairResolution.js';
 import { hostedImportClosure } from '../services/importClosure.js';
-import { advanceClock, DEMO_SLUG, resetAll, seedDemo, step } from '../services/simulation.js';
+import { advanceClock, DEMO_SLUG, maySimulate, resetAll, seedDemo, step } from '../services/simulation.js';
 import { recordEntries } from '../services/record.js';
 import * as useCases from '../services/useCases.js';
 import * as waiting from '../services/waiting.js';
@@ -114,7 +114,6 @@ async function sessionInfo(user?: User, token?: unknown): Promise<SessionInfo> {
     llm: { provider: llm.provider, model: llm.model },
     solid: { enabled: !!config.solid.serverUrl, serverUrl: config.solid.serverUrl },
     meetBot: await meetBot.meetBotInfo(),
-    clockOffsetMs: clock.offsetMs,
     now: clock.iso(),
     ...(mayResetDemo(user) && { canResetDemo: true }),
   };
@@ -348,7 +347,7 @@ export function apiRouter(): Router {
     const p = await project(req);
     // Who is in the working group, and who made each commit, is for signed-in users.
     const signedIn = !!req.user;
-    res.json({ ...(await summaryFor(req, p)), members: signedIn ? await membersWithUsers(p.id, req.user) : [], versions: await ontologyStore.versions(p), history: signedIn ? await crs.withRequesters(p.id, await ontologyStore.log(p, 30)) : [], ...(signedIn && await hasRealOwner(p) && { realOwner: true }) });
+    res.json({ ...(await summaryFor(req, p)), members: signedIn ? await membersWithUsers(p.id, req.user) : [], versions: await ontologyStore.versions(p), history: signedIn ? await crs.withRequesters(p.id, await ontologyStore.log(p, 30)) : [], ...(signedIn && await hasRealOwner(p) && { realOwner: true }), ...(await maySimulate(p, req.user) && { canFastForward: true }) });
   });
 
   r.patch('/ontologies/:id', async (req, res) => {
@@ -1134,21 +1133,27 @@ export function apiRouter(): Router {
   mountGithubApp(r);
 
   /* ------------------------------ simulation ------------------------- */
+  // The ontology to simulate, the demo unless another is named: refused for one other people really use.
+  const simulated = async (req: Request) => {
+    const user = requireUser(req);
+    const p = await mustFindProject(optStr(req.body?.ontologyId) ?? DEMO_SLUG);
+    if (!(await maySimulate(p, user))) throw new HttpError(403, 'Only the demo, or a group you run with a demo account, can be simulated');
+    return p;
+  };
   r.post('/simulation/step', async (req, res) => {
     demoOnly();
     // It acts as simulated members and returns their activity, so only for signed-in testers.
-    requireUser(req);
-    const id = optStr(req.body?.ontologyId) ?? DEMO_SLUG;
+    const p = await simulated(req);
     // The same projection as the activity feed: nothing about use cases or calls this tester may not see.
-    res.json({ events: await useCases.visibleActivity(await step((await mustFindProject(id)).id, req.user?.id), req.user) });
+    res.json({ events: await useCases.visibleActivity(await step(p.id, req.user?.id), req.user) });
   });
   r.post('/simulation/clock', async (req, res) => {
     demoOnly();
-    requireUser(req);
+    const p = await simulated(req);
     const days = Number(req.body?.advanceDays);
     if (!Number.isFinite(days) || days <= 0 || days > 60) throw new HttpError(400, 'advanceDays must be between 0 and 60');
-    await advanceClock(days);
-    res.json(await sessionInfo(req.user, req.cookies?.[SESSION_COOKIE]));
+    await advanceClock(days, p.id);
+    res.json({ ontologyId: p.id, clockOffsetMs: ontologyOffset(p.id), now: nowFor(p.id).toISOString() } satisfies OntologyClock);
   });
   r.post('/simulation/reset', async (req, res) => {
     demoOnly();

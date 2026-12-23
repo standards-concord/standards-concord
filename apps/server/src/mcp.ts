@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Request, Response } from 'express';
 import * as z from 'zod';
+import { onOntologyClock } from './clock.js';
 import { config } from './config.js';
 import { list } from './db.js';
 import { reportGap, sparql } from './services/agents.js';
@@ -73,7 +74,7 @@ function buildServer(user: User, agentName: string) {
     const p = await resolve(ref);
     if (!p) return fail(`No ontology called "${ref}". Call list_ontologies to see what exists.`);
     try {
-      return (await fn(p)) as never;
+      return (await onOntologyClock(p.id, () => fn(p))) as never;
     } catch (err) {
       return fail((err as Error).message);
     }
@@ -253,7 +254,8 @@ function buildServer(user: User, agentName: string) {
     async ({ id }) => {
       try {
         const cr = await getCR(id);
-        return json(await summariseCR(cr.id, (await resolve(cr.ontologyId))!, user));
+        const p = (await resolve(cr.ontologyId))!;
+        return json(await onOntologyClock(p.id, () => summariseCR(cr.id, p, user)));
       } catch {
         return fail(`No change request ${id}`);
       }

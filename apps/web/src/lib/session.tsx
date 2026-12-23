@@ -9,9 +9,21 @@ interface SessionCtx {
   error: unknown;
   refresh: () => Promise<SessionInfo | undefined>;
   setSession: (s: SessionInfo) => void;
-  /** Simulated "now" in ms (server clock incl. fast-forward offset). */
+  /** The server's time in ms: on an ontology's pages, the time on that ontology's own clock. */
   now: () => number;
+  /** The clock of the ontology whose pages are open (OntologyLayout sets it). */
+  ontologyClock?: OntologyClockHere;
+  setOntologyClock: (c: OntologyClockHere | undefined) => void;
   isDemo: boolean;
+}
+
+export interface OntologyClockHere {
+  id: string;
+  /** How far it has been fast-forwarded. */
+  offsetMs: number;
+  /** Whether the person may fast-forward it. */
+  canMove: boolean;
+  demo: boolean;
 }
 
 const Ctx = createContext<SessionCtx | null>(null);
@@ -306,16 +318,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [show, fetchSession]);
 
+  const [ontologyClock, setOntologyClock] = useState<OntologyClockHere>();
+  const ahead = ontologyClock?.offsetMs ?? 0;
   const now = useCallback(() => {
-    if (!session) return Date.now();
-    const base = Date.parse(session.now);
-    if (Number.isNaN(base)) return Date.now() + (session.clockOffsetMs ?? 0);
-    return base + (Date.now() - fetchedAt.current);
-  }, [session]);
+    const base = session ? Date.parse(session.now) : NaN;
+    if (Number.isNaN(base)) return Date.now() + ahead;
+    return base + (Date.now() - fetchedAt.current) + ahead;
+  }, [session, ahead]);
 
   const isDemo = !!session?.user && (session.user.simulated || session.user.providers?.some((p) => p.provider === 'demo'));
 
-  const value = useMemo(() => ({ session, loading, error, refresh, setSession, now, isDemo: !!isDemo }), [session, loading, error, refresh, setSession, now, isDemo]);
+  const value = useMemo(() => ({ session, loading, error, refresh, setSession, now, ontologyClock, setOntologyClock, isDemo: !!isDemo }), [session, loading, error, refresh, setSession, now, ontologyClock, isDemo]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

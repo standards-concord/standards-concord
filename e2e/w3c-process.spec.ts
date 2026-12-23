@@ -150,8 +150,7 @@ test('a change with no objection is accepted when the Call for Consensus ends, a
   await page.reload();
   await actions(page).getByRole('button', { name: 'Object' }).click();
   await expect(actions(page)).toContainText('You previously chose “object”.');
-  const clock = await page.request.post('/api/simulation/clock', { data: { advanceDays: 8 } });
-  expect(clock.ok(), await clock.text()).toBeTruthy();
+  await tick(page, 8);
 
   await signInAsPersona(page, 'Aisha Rahman');
   await page.goto(a);
@@ -189,10 +188,15 @@ test('a change with no objection is accepted when the Call for Consensus ends, a
   await expect(passed).toBeVisible();
 });
 
-// Run the governance tick now (the server's own runs once a minute) by moving the shared clock forward.
+// Run the governance tick now (the server's own runs once a minute) by moving this group's clock forward, which only
+// those running it may do.
 async function tick(page: Page, advanceDays = 0.01) {
-  const res = await page.request.post('/api/simulation/clock', { data: { advanceDays } });
+  const cookies = await page.context().cookies();
+  await asChair(page);
+  const res = await page.request.post('/api/simulation/clock', { data: { advanceDays, ontologyId } });
   expect(res.ok(), await res.text()).toBeTruthy();
+  await page.context().clearCookies();
+  await page.context().addCookies(cookies);
 }
 
 type ReleaseRow = { id: string; version: string; status: string; createdBy: string; governance?: { outcome: string } };

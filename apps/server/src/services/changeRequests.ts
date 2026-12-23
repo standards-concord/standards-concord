@@ -37,7 +37,7 @@ import type {
   Vote,
 } from '@concord/shared';
 import { canCastVote, policyRoleWord, releaseVoteHoldMessage } from '@concord/shared';
-import { clock } from '../clock.js';
+import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, putFenced, transaction } from '../db.js';
 import { newId } from '../ids.js';
 import { ontologyDigest, requestText } from '../llm/context.js';
@@ -125,9 +125,10 @@ function locked<T>(cr: ChangeRequest, fn: (cr: ChangeRequest) => Promise<T> | T)
  * Holds an ontology's consent lock (no use case can be withdrawn or hidden meanwhile, see
  * useCases.withConsentLock) and then its working-draft lock. Always taken in that order, so nothing
  * waits for one while holding the other the other way round. Both may already be held: they nest.
+ * What it does runs on the ontology's own clock, whatever asked for it (a request, an app's report, the tick).
  */
 export function withOntologyLocks<T>(ontologyId: string, fn: () => Promise<T>): Promise<T> {
-  return withConsentLock(ontologyId, () => withWorkingDraftLock({ id: ontologyId }, fn));
+  return onOntologyClock(ontologyId, () => withConsentLock(ontologyId, () => withWorkingDraftLock({ id: ontologyId }, fn)));
 }
 
 /**
@@ -221,7 +222,7 @@ export function checkEditCount(ops: readonly unknown[] | undefined) {
 
 export function createChangeRequest(project: OntologyProject, author: User, input: CreateInput): Promise<ChangeRequest> {
   checkEditCount(input.ops);
-  return withTriageBudget(author, () => createNow(project, author, input));
+  return onOntologyClock(project.id, () => withTriageBudget(author, () => createNow(project, author, input)));
 }
 
 async function createNow(project: OntologyProject, author: User, input: CreateInput): Promise<ChangeRequest> {
@@ -694,7 +695,7 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
     validationProblems: validationUnderPolicy(cr, project.governance)?.processFailures,
     checksPassed: validationUnderPolicy(cr, project.governance)?.checksPassed,
     couldNotCheck: couldNotCheck(cr),
-    now: clock.now(),
+    now: nowFor(cr.ontologyId),
     voteClosed: opts.voteClosed,
     // A "no" standing from earlier edits, or autopilot's vote, can't settle the vote early: the voter hasn't been asked about these edits, or autopilot may take it back.
     provisionalVoteIds: currentVotes.filter((v) => v.autopilot || voteVersion(cr, v) !== editsVersionOf(cr)).map((v) => v.id),

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type ApprovalRule, canCastVote, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, type Release, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
-import { addDays, clock, DAY_MS } from '../clock.js';
+import { addDays, clock, DAY_MS, onOntologyClock, ontologyOffset } from '../clock.js';
 import { get, list, listWhere, put, transaction } from '../db.js';
 import { listCRs, roundState, sayIsCurrent } from './changeRequests.js';
 import { effectiveRule, voteOnlyIfOpposed } from './governance.js';
@@ -140,12 +140,14 @@ export async function waitingIn(project: OntologyProject, user: User, known?: Kn
 
 interface Placed {
   item: WaitingItem;
-  /** Time left on the ontology's own clock (clocks can differ between ontologies in the demo). */
+  /** Time left on the ontology's own clock (clocks differ between ontologies in the demo). */
   left: number;
 }
 const bySoonest = (a: Placed, b: Placed) => a.left - b.left || b.item.since.localeCompare(a.item.since);
 
-async function itemsIn(project: OntologyProject, user: User, { roles, own, seen }: Known): Promise<Placed[]> {
+const itemsIn = (project: OntologyProject, user: User, known: Known): Promise<Placed[]> => onOntologyClock(project.id, () => findItems(project, user, known));
+
+async function findItems(project: OntologyProject, user: User, { roles, own, seen }: Known): Promise<Placed[]> {
   const now = clock.iso();
   const out: Placed[] = [];
   const add = (item: Omit<WaitingItem, 'ontologyId' | 'ontologyTitle' | 'remindedAt'>) => {
@@ -265,6 +267,20 @@ const seenBy = async (userId: string) => new Map((await list<SeenDoc>('kv', seen
 export const rolesByOntology = async (userId: string) =>
   new Map((await listWhere<Membership>('memberships', 'userId', userId)).filter((m) => m.roles.length).map((m) => [m.ontologyId, m.roles]));
 
+/** A list across ontologies is in real time, so a deadline on a fast-forwarded one says how long is really left. */
+function inRealTime(item: WaitingItem): WaitingItem {
+  const ahead = ontologyOffset(item.ontologyId);
+  if (!ahead) return item;
+  const at = (iso: string) => new Date(Date.parse(iso) - ahead).toISOString();
+  return {
+    ...item,
+    since: at(item.since),
+    deadline: item.deadline && at(item.deadline),
+    remindedAt: item.remindedAt && at(item.remindedAt),
+    news: item.news && { ...item.news, at: at(item.news.at) },
+  };
+}
+
 /** What needs this person everywhere they hold a role or have proposed a change, the soonest to close first. */
 export async function waitingFor(user: User): Promise<WaitingItem[]> {
   const [roles, authored, seen] = await Promise.all([rolesByOntology(user.id), listWhere<ChangeRequest>('changeRequests', 'authorId', user.id), seenBy(user.id)]);
@@ -276,5 +292,5 @@ export async function waitingFor(user: User): Promise<WaitingItem[]> {
       return project ? itemsIn(project, user, { roles: roles.get(id) ?? [], own: own.get(id), seen }) : [];
     }),
   );
-  return found.flat().sort(bySoonest).map((x) => x.item);
+  return found.flat().sort(bySoonest).map((x) => inRealTime(x.item));
 }

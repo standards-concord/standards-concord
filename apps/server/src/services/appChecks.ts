@@ -18,7 +18,7 @@ import type {
   User,
   Vote,
 } from '@concord/shared';
-import { clock } from '../clock.js';
+import { clock, onOntologyClock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, remove, transaction } from '../db.js';
 import { newId } from '../ids.js';
 import { addReview, addVote, advance, changeCR, getCR, listCRs, mergeContext, peopleWhoSpoke, reviewsFor, sayIsCurrent, votesFor } from './changeRequests.js';
@@ -594,7 +594,9 @@ const followUpId = (appId: string, target: unknown) => (target === 'baseline' ? 
  * request's lock only if the follow-up still holds it, and autopilot and reconcile bring things
  * to how they should be now. The follow-up goes only if no newer result replaced it meanwhile.
  */
-async function finishFollowUp(f: FollowUp): Promise<{ autopilot?: AutopilotResult }> {
+const finishFollowUp = (f: FollowUp): Promise<{ autopilot?: AutopilotResult }> => onOntologyClock(f.ontologyId, () => finishNow(f));
+
+async function finishNow(f: FollowUp): Promise<{ autopilot?: AutopilotResult }> {
   let autopilot: AutopilotResult | undefined;
   if (f.crId && !(await get('changeRequests', f.crId))) {
     await remove('appFollowUps', f.id);

@@ -100,7 +100,7 @@ export async function runDue(opts: { force?: boolean; now?: () => number; renewE
   // write to the database, which would refuse.
   if (config.readOnly) return { ran: [], failed: [] };
   const now = opts.now ?? Date.now;
-  // The demo's governance clock, as another instance may have moved it.
+  // The ontologies' clocks, as another instance may have moved them.
   if (config.demoMode) await syncClock();
   const list = await jobs();
   const isDue = (s: SchedulerState | undefined, j: ScheduledJob) => opts.force || now() - (s?.lastRun[j.name] ?? 0) >= j.every - 1000;

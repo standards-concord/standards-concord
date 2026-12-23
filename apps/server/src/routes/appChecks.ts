@@ -1,6 +1,7 @@
 import type { Request, Router } from 'express';
 import { FORMAT_INFO } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
+import { onOntologyClock } from '../clock.js';
 import { requireUser } from '../auth.js';
 import { HttpError } from '../db.js';
 import * as apps from '../services/appChecks.js';
@@ -63,10 +64,10 @@ export function mountAppChecks(r: Router) {
   r.get('/app-checks/pending', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const { app, by } = await caller(req, req.query.appId);
-    res.json(await apps.pending(app, req.query.all === '1' || req.query.all === 'true', req.query.commit, by));
+    res.json(await onOntologyClock(app.ontologyId, () => apps.pending(app, req.query.all === '1' || req.query.all === 'true', req.query.commit, by)));
   });
   r.post('/app-checks', async (req, res) => {
     const { app, by } = await caller(req, req.body?.appId);
-    res.json(await apps.report(app, req.body ?? {}, by));
+    res.json(await onOntologyClock(app.ontologyId, () => apps.report(app, req.body ?? {}, by)));
   });
 }

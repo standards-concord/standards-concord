@@ -281,14 +281,23 @@ function SimulateStep() {
   const w = useWalkthrough();
   const demo = useDemoOntology();
   const ontologies = useOntologies();
-  const { session, setSession, now } = useSession();
+  const { session, now, ontologyClock, setOntologyClock } = useSession();
+  const [moved, setMoved] = useState<number>();
   const [events, setEvents] = useState<ActivityItem[]>([]);
   const step = useAction(async () => {
     if (!demo) return;
     const r = await api.simulationStep(demo.id);
     setEvents((prev) => [...(r.events ?? []), ...prev]);
   });
-  const clock = useAction(async (days: number) => setSession(await api.advanceClock(days)));
+  // Only the demo's clock moves, wherever the guide is open. On the demo's own pages, theirs moves with it.
+  const demoOpen = !!demo && ontologyClock?.id === demo.id;
+  const demoMs = (demoOpen ? ontologyClock?.offsetMs : moved) ?? demo?.clockOffsetMs ?? 0;
+  const clock = useAction(async (days: number) => {
+    if (!demo) return;
+    const { clockOffsetMs } = await api.advanceClock(days, demo.id);
+    setMoved(clockOffsetMs);
+    if (demoOpen) setOntologyClock({ ...ontologyClock!, offsetMs: clockOffsetMs });
+  });
   const [confirmingReset, setConfirmingReset] = useState(false);
   const reset = useAction(async () => {
     await api.resetSimulation();
@@ -305,14 +314,14 @@ function SimulateStep() {
         <Button variant="primary" icon={Play} loading={step.pending} onClick={() => void step.run()} disabled={!demo}>
           Simulate the others
         </Button>
-        <Button icon={FastForward} loading={clock.pending} onClick={() => void clock.run(1)}>
+        <Button icon={FastForward} loading={clock.pending} onClick={() => void clock.run(1)} disabled={!demo}>
           +1 day
         </Button>
-        <Button icon={FastForward} onClick={() => void clock.run(7)} disabled={clock.pending}>
+        <Button icon={FastForward} onClick={() => void clock.run(7)} disabled={clock.pending || !demo}>
           +7 days
         </Button>
       </div>
-      <p className="text-xs text-muted">Simulated time: {formatDate(new Date(now()).toISOString(), true)}</p>
+      <p className="text-xs text-muted">Simulated time: {formatDate(new Date(now() - (ontologyClock?.offsetMs ?? 0) + demoMs).toISOString(), true)}, in the demo</p>
       <InlineError error={step.error || clock.error} />
       {events.length > 0 && (
         <div className="max-h-72 overflow-y-auto rounded-lg border border-line bg-surface p-1">

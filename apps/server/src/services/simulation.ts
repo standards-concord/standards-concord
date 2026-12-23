@@ -5,7 +5,7 @@ import { FORMAT_INFO, serialize, stampRelease, XSD } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
 import type { ActivityItem, ChangeRequest, Federation, FederationMember, Meeting, OntologyProject, Release, TranscriptLine, UseCase, User } from '@concord/shared';
 import { canVoteOnRelease } from '@concord/shared';
-import { clock, DAY_MS, saveClock, syncClock } from '../clock.js';
+import { advanceOntologyClock, clock, DAY_MS, forgetOntologyClock, onOntologyClock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, list, put, remove, transaction, type Collection } from '../db.js';
 import { newId } from '../ids.js';
@@ -17,7 +17,7 @@ import { reportGap } from './agents.js';
 import { baselineRevision, createApp as createConnectedApp, finishFollowUps, reportAs, revisionOf, startRunAs } from './appChecks.js';
 import { addReview, addVote, createChangeRequest, getCR, governanceFor, hasRespondedThisRound, hasVotedOnTheseEdits, merge, submit, tick as crTick, validationUnderPolicy } from './changeRequests.js';
 import { canApprove, canVote } from './governance.js';
-import { createProject, getProject, rolesFor, setRoles, updateProject } from './ontologies.js';
+import { createProject, getProject, hasRealOwner, rolesFor, setRoles, updateProject } from './ontologies.js';
 import { createFork, editFork } from './forks.js';
 import { ontologyStore } from './ontologyStore.js';
 import { releasePageFiles } from '../public/routes.js';
@@ -206,7 +206,7 @@ async function clearUnfinishedSeed(partial: OntologyProject) {
 /**
  * Clears the demo ontology, and only that: the ontology, the rows that belong to it and its history. Accounts (the
  * personas too, which the next seed reuses), sessions, other ontologies, feedback, private data and the server's
- * own records (the import marker, leases, start-up records, spending, the clock) are kept. The rows go in one
+ * own records (the import marker, leases, start-up records, spending, other ontologies' clocks) are kept. The rows go in one
  * transaction, so a writer meanwhile either comes before (and its row, if it is the demo's, goes too) or after (and
  * finds no demo).
  */
@@ -240,6 +240,7 @@ async function clearDemo(demo: OntologyProject) {
       if (d.id !== SEED_STATE && !d.id.startsWith('lease:') && (d.ontologyId === demo.id || d.id.includes(demo.id))) await remove('kv', d.id);
     await remove('ontologies', demo.id);
   });
+  await forgetOntologyClock(demo.id);
 }
 
 async function seedHistory() {
@@ -603,7 +604,9 @@ async function personaReaction(p: PersonaSpec, cr: ChangeRequest, compact: (iri:
  * Advance the simulated working group by one "beat": a few personas react to
  * open change requests and vote on open releases. The tester's own user is never moved.
  */
-export async function step(ontologyId: string, testerId?: string, maxActions = 3): Promise<ActivityItem[]> {
+export const step = (ontologyId: string, testerId?: string, maxActions = 3): Promise<ActivityItem[]> => onOntologyClock(ontologyId, () => stepNow(ontologyId, testerId, maxActions));
+
+async function stepNow(ontologyId: string, testerId: string | undefined, maxActions: number): Promise<ActivityItem[]> {
   const since = clock.iso();
   const people = await ensurePersonas();
   const actors = [...people.values()].filter((u) => u.id !== testerId);
@@ -654,11 +657,20 @@ export async function step(ontologyId: string, testerId?: string, maxActions = 3
   return (await listActivity(ontologyId, 50)).filter((a) => a.at >= since);
 }
 
-/** Fast-forward the governance clock (review periods, voting windows) and run the lifecycle sweep. */
-export async function advanceClock(days: number) {
-  await syncClock();
-  clock.advance(days * DAY_MS);
-  await saveClock();
+/**
+ * Who may simulate an ontology: fast-forward its clock and have the simulated members act. The demo is anyone's to
+ * play with. A group of demo accounts is trying Concord out, so whoever runs it may. A group run by a real person is
+ * never simulated, by its owner either: its votes and release dates are a record others rely on.
+ */
+export async function maySimulate(p: OntologyProject, user: User | undefined): Promise<boolean> {
+  if (!config.demoMode || !user) return false;
+  if (p.demo) return true;
+  return !(await hasRealOwner(p)) && (await rolesFor(p.id, user.id)).some((r) => r === 'owner' || r === 'steward');
+}
+
+/** Fast-forward one ontology's clock (review periods, voting windows) and run the lifecycle sweep. */
+export async function advanceClock(days: number, ontologyId: string) {
+  await advanceOntologyClock(ontologyId, days * DAY_MS);
   return runTick();
 }
 

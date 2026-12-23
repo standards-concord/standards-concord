@@ -1,6 +1,6 @@
 import type { ApprovalRule, GovernancePolicy, Membership, OntologyProject, OwnershipTransferView, Role, User, Vote } from '@concord/shared';
 import { canCastVote, policyRoleLabel } from '@concord/shared';
-import { addDays, clock } from '../clock.js';
+import { addDays, clock, onOntologyClock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, transaction } from '../db.js';
 import { newId } from '../ids.js';
 import { reconcile as reconcileAutopilot } from './appChecks.js';
@@ -212,7 +212,7 @@ async function onOpen(ontologyId: string, transferId: string | undefined, fn?: (
 }
 
 /** After members change, and from the governance tick: ends a transfer whose vote, deadline or people have moved on. */
-export const advanceOwnershipTransfer = async (ontologyId: string): Promise<boolean> => await onOpen(ontologyId, undefined);
+export const advanceOwnershipTransfer = (ontologyId: string): Promise<boolean> => onOntologyClock(ontologyId, () => onOpen(ontologyId, undefined));
 
 /** The governance tick: every open transfer. One that fails is logged and tried again next time. */
 export async function ownershipTick(): Promise<number> {

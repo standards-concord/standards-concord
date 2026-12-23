@@ -194,14 +194,16 @@ function OfflineBanner() {
 }
 
 function DemoBanner() {
-  const { session, setSession, now, isDemo } = useSession();
+  const { session, now, isDemo, ontologyClock: at, setOntologyClock } = useSession();
   const w = useWalkthrough();
   const nav = useNavigate();
   useTick(30_000);
-  const clock = useAction(async (days: number) => setSession(await api.advanceClock(days)));
+  const clock = useAction(async (days: number) => {
+    if (at) setOntologyClock({ ...at, offsetMs: (await api.advanceClock(days, at.id)).clockOffsetMs });
+  });
   if (!isDemo || !session?.user) return null;
   const roles = w.myRoles.length ? w.myRoles.map(roleLabel).join(', ') : 'participant';
-  const offsetDays = Math.round((session.clockOffsetMs ?? 0) / 86400e3);
+  const offsetDays = Math.round((at?.offsetMs ?? 0) / 86400e3);
   return (
     <div className="border-b border-accent/20 bg-accent-soft text-sm">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-1.5 sm:px-6">
@@ -218,8 +220,9 @@ function DemoBanner() {
             switch role
           </button>
         </div>
-        <Popover
-          label="Simulated clock. Show fast-forward controls"
+        {/* Each ontology has its own clock, so there is one to show only on an ontology's pages. */}
+        {at && (at.canMove || offsetDays > 0) && <Popover
+          label={at.canMove ? 'Simulated clock. Show fast-forward controls' : 'Simulated clock'}
           align="right"
           className="px-2 py-0.5 text-muted hover:bg-surface/60 hover:text-fg"
           trigger={
@@ -231,17 +234,20 @@ function DemoBanner() {
           }
         >
           <p className="font-medium">Simulated governance clock</p>
-          <p className="mt-1 text-xs text-muted">Review periods and votes run on this clock. Fast-forward it to see what happens when deadlines pass. Everyone in the demo shares it.</p>
-          <div className="mt-3 flex gap-2">
+          <p className="mt-1 text-xs text-muted">
+            Review periods and votes in this ontology run on this clock. {at.canMove ? 'Fast-forward it to see what happens when deadlines pass.' : 'Its owner or a steward has fast-forwarded it.'}{' '}
+            {at.demo ? 'Everyone trying the demo shares it.' : 'It moves for everyone in this group, and for no other ontology.'}
+          </p>
+          {at.canMove && <div className="mt-3 flex gap-2">
             <Button size="sm" icon={FastForward} disabled={clock.pending} onClick={() => void clock.run(1)} title="Fast-forward the simulated clock by one day">
               1 day
             </Button>
             <Button size="sm" icon={FastForward} disabled={clock.pending} onClick={() => void clock.run(7)} title="Fast-forward the simulated clock by seven days">
               7 days
             </Button>
-          </div>
+          </div>}
           {clock.error ? <p className="mt-2 text-xs text-danger">Couldn’t change the clock</p> : null}
-        </Popover>
+        </Popover>}
       </div>
     </div>
   );

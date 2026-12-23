@@ -1,4 +1,4 @@
-import type { GovernanceEvaluation, User, Vote } from '@concord/shared';
+import type { GovernanceEvaluation, MemberProfile, Vote } from '@concord/shared';
 import { CircleCheck, CircleX, ShieldAlert } from 'lucide-react';
 import { formatDate, pct, roleLabel } from '../lib/format';
 import { acceptedOnSilence } from '../lib/governanceRules';
@@ -36,7 +36,7 @@ export function ApprovalRecord({
   outcome: 'approved' | 'rejected';
   decidedAt?: string;
   votes?: Vote[];
-  userById?: (id: string) => User | undefined;
+  userById?: (id: string) => MemberProfile | undefined;
   subject?: 'change' | 'release';
   /** `unavailable` for a decision re-checked against today's policy: its review and vote dates weren't kept, so none are shown. */
   timing?: 'recorded' | 'unavailable';

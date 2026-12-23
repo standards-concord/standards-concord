@@ -175,7 +175,7 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
   // Small groups have no search box, so nothing typed into it earlier may go on filtering them.
   const searchable = ontology.members.length > 12;
   const query = searchable ? memberSearch.trim().toLocaleLowerCase() : '';
-  const shown = ontology.members.filter((m) => !query || [m.user?.name, m.user?.organisation, m.user?.email].some((v) => v?.toLocaleLowerCase().includes(query)));
+  const shown = ontology.members.filter((m) => !query || [m.user?.name, m.user?.organisation].some((v) => v?.toLocaleLowerCase().includes(query)));
 
   return (
     <CollapsibleCard
@@ -197,7 +197,7 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
               <div className="text-sm font-medium">
                 {m.user?.name ?? m.userId} {ontology.ownerIds.includes(m.userId) && <Crown className="inline size-3.5 text-warn" />}
               </div>
-              <div className="text-xs text-muted">{m.user?.organisation ?? m.user?.email}</div>
+              <div className="text-xs text-muted">{m.user?.organisation}</div>
             </div>
             <div className="flex flex-[2] flex-wrap items-center gap-1">
               {editing === m.userId ? (

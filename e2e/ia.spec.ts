@@ -256,7 +256,8 @@ test.describe('progressive disclosure', () => {
       if (route.request().method() === 'POST') reviewed = route.request().postDataJSON();
       const d = await (await page.request.get(`/api/change-requests/${target.id}`)).json();
       // Stamp the approval with the demo clock, which runs ahead of real time, as the server would.
-      const at = ((await (await page.request.get('/api/session')).json()) as { now: string }).now;
+      const { clockOffsetMs = 0 } = (await (await page.request.get(`/api/ontologies/${demo.id}`)).json()) as { clockOffsetMs?: number };
+      const at = new Date(Date.now() + clockOffsetMs).toISOString();
       expect(at >= (d.opsUpdatedAt ?? d.createdAt), 'the mock approval comes after the latest edits').toBe(true);
       const reviews = reviewed ? [{ id: 'rev-odi', changeRequestId: target.id, userId: me.user.id, roles: ['odi'], decision: 'approve', at }] : [];
       await route.fulfill({ json: { ...asVoting(d), reviews, votes: [] } });

@@ -68,6 +68,9 @@ export interface User {
   createdAt: string;
 }
 
+/** A person as the other people in Concord see them: no email address, sign-ins or WebID. */
+export type MemberProfile = Pick<User, 'id' | 'name' | 'avatarUrl' | 'simulated' | 'organisation' | 'persona'>;
+
 /**
  * Roles within one ontology's lifecycle. A person can hold several.
  * - owner: accountable for the ontology; can transfer ownership.
@@ -476,6 +479,10 @@ export interface FederationDetail extends Federation {
 
 
 export interface OntologySummary extends OntologyProject {
+  /** How far this ontology's clock has been fast-forwarded (demo mode only). Absent when it is on real time. */
+  clockOffsetMs?: number;
+  /** One ontology's page: whether the caller may fast-forward its clock (POST /api/simulation/clock). */
+  canFastForward?: boolean;
   /** In the list of ontologies: the roles the signed-in caller holds here. Absent when they hold none. */
   myRoles?: Role[];
   /** Counts a caller may not see are left out: activity for signed-out callers, and the graph's while its working draft waits for approval. */
@@ -1998,7 +2005,10 @@ export interface ActivityItem {
   type: string;
   message: string;
   link?: string;
+  /** When it happened, on its ontology's clock. */
   at: string;
+  /** The real time it happened, where the ontology had been fast-forwarded. */
+  recordedAt?: string;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -2035,6 +2045,13 @@ export interface DemoAccountInfo {
   ontologies: { id: string; title: string; owner: boolean }[];
 }
 
+/** An ontology's clock after it was fast-forwarded (POST /api/simulation/clock). */
+export interface OntologyClock {
+  ontologyId: string;
+  clockOffsetMs: number;
+  now: string;
+}
+
 export interface SessionInfo {
   user?: User;
   /**
@@ -2053,8 +2070,7 @@ export interface SessionInfo {
   llm: { provider: 'anthropic' | 'simulated'; model: string };
   solid: { enabled: boolean; serverUrl?: string };
   meetBot: MeetBotInfo;
-  /** Simulated clock offset in ms (demo mode lets testers fast-forward time). */
-  clockOffsetMs: number;
+  /** The server's time. An ontology that has been fast-forwarded is ahead of it (OntologySummary.clockOffsetMs). */
   now: string;
   /** Whether this person may reset the demo ontology (POST /api/simulation/reset). */
   canResetDemo?: boolean;
@@ -2198,8 +2214,8 @@ export interface SessionInfo {
  *                                                    -> { check?, stale, autopilot? }   (Bearer app token)
  *
  * Simulation (alpha walkthrough)
- *  POST /api/simulation/step {ontologyId}            -> { events: ActivityItem[] }  (simulated people act: comment, vote, add use case)
- *  POST /api/simulation/clock {advanceDays}          -> SessionInfo   (fast-forward the governance clock)
+ *  POST /api/simulation/step {ontologyId?}           -> { events: ActivityItem[] }  (simulated people act: comment, vote, add use case)
+ *  POST /api/simulation/clock {advanceDays, ontologyId?} -> OntologyClock (fast-forward one ontology's clock, the demo's unless named; the demo, or a group of demo accounts by its owner or steward)
  *  POST /api/simulation/reset                        -> {ok}   (clears and re-seeds the demo ontology only; administrators, or SessionInfo.canResetDemo)
  *
  * Activity

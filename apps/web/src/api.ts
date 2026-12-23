@@ -44,6 +44,7 @@ import type {
   InterviewSession,
   MeetBotInfo,
   Meeting,
+  MemberProfile,
   Membership,
   OntologySummary,
   OwnershipTransferView,
@@ -60,6 +61,7 @@ import type {
   Invite,
   InviteInput,
   InviteLookup,
+  OntologyClock,
   SessionInfo,
   TermEditInput,
   TermView,
@@ -181,7 +183,7 @@ function qs(params: Record<string, string | number | undefined | null>) {
 
 /* ---------------------------------------------------------------- types */
 
-export type MemberWithUser = Membership & { user: User; lastActiveAt?: string };
+export type MemberWithUser = Membership & { user: MemberProfile; lastActiveAt?: string };
 export type OntologyDetail = OntologySummary & { members: MemberWithUser[]; /** An owner signs in with an account of their own, so simulated members can't be added. */ realOwner?: boolean };
 export type UsedBy = { iri: string; label?: string; via: string };
 export type TermDetail = TermView & { usedBy: UsedBy[] };
@@ -528,7 +530,7 @@ export const api = {
 
   // Simulation
   simulationStep: (ontologyId: string) => post<{ events: ActivityItem[] }>('/api/simulation/step', { ontologyId }),
-  advanceClock: (advanceDays: number) => post<SessionInfo>('/api/simulation/clock', { advanceDays }),
+  advanceClock: (advanceDays: number, ontologyId: string) => post<OntologyClock>('/api/simulation/clock', { advanceDays, ontologyId }),
   resetSimulation: () => post<{ ok: true }>('/api/simulation/reset'),
 
   // Activity

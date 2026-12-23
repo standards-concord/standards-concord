@@ -48,7 +48,7 @@ Suggested tasks, shown as a checklist in the walkthrough panel:
 The walkthrough panel has two buttons:
 
 - **Let the others act**: the simulated people review, comment and vote on open requests, in character.
-- **Fast-forward time**: moves the governance clock on by a few days so review periods end, votes close, approved changes merge and releases are drafted automatically.
+- **Fast-forward time**: moves the demo’s clock on by a few days so review periods end, votes close, approved changes merge and releases are drafted automatically. Other ontologies keep their own clocks and aren’t affected.
 
 This is how the lifecycle runs without meetings: proposal, automatic classification and validation, asynchronous review, a vote only where the policy needs one, merge, release.
 

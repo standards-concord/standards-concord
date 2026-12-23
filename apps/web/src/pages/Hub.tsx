@@ -176,7 +176,7 @@ function OntologyCard({ o, heading: Heading }: { o: OntologySummary; heading: 'h
             <span>Version {o.currentVersion}</span>
             {(o.stats.openChangeRequests ?? 0) > 0 && <span>{plural(o.stats.openChangeRequests!, 'open change')}</span>}
           </span>
-          <span className="text-xs text-subtle">Updated {relativeTime(o.updatedAt, now())}</span>
+          <span className="text-xs text-subtle">Updated {relativeTime(o.updatedAt, now() + (o.clockOffsetMs ?? 0))}</span>
         </div>
       </Card>
     </Link>

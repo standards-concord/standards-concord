@@ -16,7 +16,7 @@ import type { ChangeLevel, ClassificationReason, OutputFormat } from '@concord/c
 import { hierarchyInWorker } from '../reasoner/pool.js';
 import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleasePlan, ReleaseDetail, ReleaseListItem, User, Vote } from '@concord/shared';
 import { canVoteOnRelease, policyRoleWord } from '@concord/shared';
-import { clock } from '../clock.js';
+import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, inTransaction, list, mustGet, put, transaction } from '../db.js';
 import { releasePageFiles, releaseRequirements, REQUIREMENTS_SNAPSHOT, snapshotFile } from '../public/routes.js';
@@ -214,7 +214,7 @@ export async function releaseGovernance(r: Release, until?: string) {
     votes: (await list<Vote>('votes', r.id)).filter((v) => !until || v.at <= until),
     members: await members(r.ontologyId),
     validationOk: true,
-    now: clock.now(),
+    now: nowFor(r.ontologyId),
   });
 }
 
@@ -324,7 +324,9 @@ function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: Chang
  * runs first, outside it (it can take a while, and the transaction holds the writer lock); inside, contents it has
  * not compared (a merge landed in between) are compared again outside, a few times, before settling for a note.
  */
-export async function draftRelease(stale: OntologyProject, actor: User | undefined, notes?: string): Promise<Release> {
+export const draftRelease = (stale: OntologyProject, actor: User | undefined, notes?: string): Promise<Release> => onOntologyClock(stale.id, () => draftNow(stale, actor, notes));
+
+async function draftNow(stale: OntologyProject, actor: User | undefined, notes?: string): Promise<Release> {
   for (let attempt = 1; ; attempt++) {
     const before = await getProject(stale.id);
     const changes = await pendingChanges(before.id);
@@ -400,7 +402,9 @@ async function openVoteIfNeeded(r: Release): Promise<Release> { return transacti
   return r;
 }); }
 
-export async function voteOnRelease(stale: Release, actor: User, choice: Vote['choice'], comment?: string) {
+export const voteOnRelease = (stale: Release, actor: User, choice: Vote['choice'], comment?: string) => onOntologyClock(stale.ontologyId, () => voteNow(stale, actor, choice, comment));
+
+async function voteNow(stale: Release, actor: User, choice: Vote['choice'], comment?: string) {
   // The vote only counts on the release as it is stored now, checked in the same transaction it is written in:
   // a vote begun before the release was published (or closed) is refused, not recorded against it.
   const decided = await transaction(async () => {
@@ -434,7 +438,9 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
   return Object.assign(stale, await advanceRelease(r));
 }
 
-export async function advanceRelease(stale: Release): Promise<Release> {
+export const advanceRelease = (stale: Release): Promise<Release> => onOntologyClock(stale.ontologyId, () => decideNow(stale));
+
+async function decideNow(stale: Release): Promise<Release> {
   // Decided and written in one transaction, from the stored release and its votes as they are now.
   const decide = () => transaction(async () => {
     const now = await mustGet<Release>('releases', stale.id);

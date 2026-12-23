@@ -50,8 +50,8 @@ test('restricted activity cannot reorder the member summary for an outside viewe
   await owner.restore();
   for (const p of [author, peer]) await addMember(page, o.id, p.id, ['member']);
   await addMember(page, o.id, outsider.id, ['contributor']);
+  expect((await page.request.post('/api/simulation/clock', { data: { advanceDays: 1, ontologyId: o.id } })).ok()).toBeTruthy();
   await peer.restore();
-  expect((await page.request.post('/api/simulation/clock', { data: { advanceDays: 1 } })).ok()).toBeTruthy();
   await change(page, o); // Public, attributed activity places the peer first among voting members.
   await outsider.restore();
   await page.goto(`/o/${o.id}/governance`);
@@ -59,8 +59,9 @@ test('restricted activity cannot reorder the member summary for an outside viewe
   await expect(summary).toHaveAccessibleDescription(new RegExp(`${peer.name}.*${author.name}`));
   const descriptionId = await summary.getAttribute('aria-describedby');
   const outsideSummary = (await page.locator(`[id="${descriptionId}"]`).innerText()).replace(/\s+/g, ' ').trim();
+  await owner.restore();
+  expect((await page.request.post('/api/simulation/clock', { data: { advanceDays: 1, ontologyId: o.id } })).ok()).toBeTruthy();
   await author.restore();
-  expect((await page.request.post('/api/simulation/clock', { data: { advanceDays: 1 } })).ok()).toBeTruthy();
   const interview = await page.request.post(`/api/ontologies/${o.id}/interviews`, { data: {} });
   expect(interview.ok()).toBeTruthy();
   const { useCaseId } = await interview.json();
