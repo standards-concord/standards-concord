@@ -99,12 +99,10 @@ test('a personal token lets an agent use every tool, and revoking it cuts the ag
     expect((await release({})).content[0].text).toContain('nothing to release');
     // On an ontology where the person is only an editor, it can't.
     const theirs = async (args: object) => (await client.callTool({ name: 'release_ontology', arguments: { ontology: 'volunteering', ...args } })) as Text;
-    const plan = await theirs({});
-    if (!plan.isError) {
-      const refused = await theirs({ version: JSON.parse(plan.content[0].text).version });
-      expect(refused.isError).toBe(true);
-      expect(refused.content[0].text).toMatch(/steward|owner/i);
-    }
+    const plan = JSON.parse((await theirs({})).content[0].text);
+    const refused = await theirs({ version: plan.version });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/steward|owner/i);
 
     // The token now shows when it was last used.
     await page.goto('/connect#tokens');

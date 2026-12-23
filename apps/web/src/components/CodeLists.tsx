@@ -97,7 +97,7 @@ export function useFormLifetime() {
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    ref.current?.querySelector<HTMLInputElement>('input')?.focus();
+    (ref.current?.querySelector<HTMLElement>('input') ?? ref.current?.querySelector<HTMLElement>('select, textarea'))?.focus();
     return () => { alive.current = false; };
   }, []);
   return { ref, alive };

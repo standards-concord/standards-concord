@@ -318,14 +318,14 @@ function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: Chang
  * runs first, outside it (it can take a while, and the transaction holds the writer lock); inside, contents it has
  * not compared (a merge landed in between) are compared again outside, a few times, before settling for a note.
  */
-export async function draftRelease(stale: OntologyProject, actor: User | undefined, notes?: string): Promise<Release> {
+export async function draftRelease(stale: OntologyProject, actor: User | undefined, notes?: string, keepWritten = false): Promise<Release> {
   for (let attempt = 1; ; attempt++) {
     const before = await getProject(stale.id);
     const changes = await pendingChanges(before.id);
     if (changes.length) await releaseEntailments(before, changes, 'compare');
     if (process.env.VITEST !== undefined) await releaseTesting.afterCompare?.();
     try {
-      return await draftWith(stale, actor, notes, attempt < DRAFT_TRIES);
+      return await draftWith(stale, actor, notes, attempt < DRAFT_TRIES, keepWritten);
     } catch (e) {
       if (!(e instanceof ContentsMoved)) throw e;
     }
@@ -337,11 +337,12 @@ export const releaseTesting: { afterCompare?: () => Promise<void>; comparing?: (
 /** The release's contents changed between comparing them and drafting: compare again, outside the transaction. */
 class ContentsMoved extends Error {}
 
-async function draftWith(stale: OntologyProject, actor: User | undefined, notes: string | undefined, retry: boolean): Promise<Release> { return transaction(async () => {
+async function draftWith(stale: OntologyProject, actor: User | undefined, notes: string | undefined, retry: boolean, keepWritten: boolean): Promise<Release> { return transaction(async () => {
   if (process.env.VITEST !== undefined) releaseTesting.drafting?.();
   const project = await getProject(stale.id);
   if (actor) await requireRole(project.id, actor, ['steward', 'owner'], 'draft a release');
   let existing = (await listReleases(project.id)).find((r) => r.status === 'draft' || r.status === 'voting');
+  if (keepWritten && existing?.notesBy) throw new HttpError(409, `Somebody wrote the notes of the v${existing.version} draft. Open it in Concord to redraft or publish it, so they aren’t lost.`);
   const crs = await pendingChanges(project.id);
   if (!crs.length && !releasableAsImported(project)) throw new HttpError(409, 'There are no merged changes waiting to be released');
   // Before anything is written: contents the reasoner hasn't compared yet are compared outside the transaction.

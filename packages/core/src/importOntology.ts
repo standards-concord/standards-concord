@@ -78,8 +78,12 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   if (!isSafeNamespace(namespace)) fail('Concord couldn’t tell which namespace the ontology’s own terms are in. Give the namespace.');
   // A profile can define nothing of its own, only rules for other vocabularies' terms (one started empty here can be
   // released that way), so a namespace the file's own header states needs no terms in it.
+  // But not when its terms are next to it (http for https, / for #): then the header is wrong.
   const stated = headers.length ? objects(store, headers[0], NS.vann + 'preferredNamespaceUri')[0]?.value : undefined;
-  if (namespace !== stated && !own.some((iri) => iri.startsWith(namespace))) fail(`None of the file’s terms are in <${namespace}>. Give the namespace its own terms use.`);
+  const bare = (iri: string) => iri.replace(/^https?:/, '').replace(/[#/]+$/, '');
+  const near = [namespace, ...headers].map(bare);
+  const profile = namespace === stated && !isWellKnown(namespace) && !own.some((iri) => near.includes(bare(namespaceOf(iri))));
+  if (!profile && !own.some((iri) => iri.startsWith(namespace))) fail(`None of the file’s terms are in <${namespace}>. Give the namespace its own terms use.`);
 
   const iri = headers[0] ?? namespace.replace(/[#/]$/, '');
   if (!looksLikeIRI(iri)) fail(`The ontology’s own address <${iri.slice(0, 80)}> isn’t a full one.`);

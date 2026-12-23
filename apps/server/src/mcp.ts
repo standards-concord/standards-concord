@@ -212,7 +212,7 @@ function buildServer(user: User, agentName: string) {
       inputSchema: {
         ontology: ontologyArg,
         version: z.string().optional().describe('The version to release, as the first call gave it. If something else was merged meanwhile and the number changed, nothing is released.'),
-        notes: z.string().max(5000).optional().describe('Release notes. Left out, Concord writes them from the changes.'),
+        notes: z.string().max(5000).optional().describe('Release notes. Left out, Concord writes them from the changes. They never replace notes a person wrote.'),
       },
       // A published version can't be taken back.
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
@@ -221,11 +221,14 @@ function buildServer(user: User, agentName: string) {
       withProject(ontology, async (p) => {
         const plan = await releasePlan(p);
         if (!plan.changeRequestIds.length && !plan.asImported) return fail(`Nothing has been merged since version ${p.currentVersion}, so there is nothing to release.`);
-        if (!version) return json({ status: 'not released', version: plan.version, level: plan.level, changeRequests: plan.changeRequestIds, current: p.currentVersion });
+        const open = (await listReleases(p.id)).find((r) => ['draft', 'voting'].includes(r.status));
+        const already = open && { status: open.status, version: open.version, notes: open.notes, notesWrittenByHand: !!open.notesBy, sameChanges: open.changeRequestIds.join() === plan.changeRequestIds.join() };
+        if (!version) return json({ status: 'not released', version: plan.version, level: plan.level, changeRequests: plan.changeRequestIds, current: p.currentVersion, alreadyDrafted: already });
         if (version !== plan.version) return fail(`The next release would be ${plan.version}, not ${version}. Nothing was released.`);
         // One already drafted or voted on for these same changes is published as it stands, with the notes people gave it.
-        const drafted = (await listReleases(p.id)).find((r) => ['draft', 'voting'].includes(r.status) && r.version === version && r.changeRequestIds.join() === plan.changeRequestIds.join());
-        const draft = drafted && (drafted.status === 'voting' || notes === undefined) ? drafted : await draftRelease(p, user, notes);
+        const drafted = already?.sameChanges && open?.version === version && (open.status === 'voting' || notes === undefined) ? open : undefined;
+        if (drafted && notes !== undefined) return fail(`The vote on ${version} is already open, so its notes can't change.`);
+        const draft = drafted ?? await draftRelease(p, user, notes, true);
         const url = link(`/o/${p.id}/releases`);
         if (draft !== drafted && draft.status === 'voting') return json({ status: 'voting', version: draft.version, next: 'The working group votes on this release. Concord publishes it when the vote passes.', url });
         const r = await publishRelease(draft, user, version);

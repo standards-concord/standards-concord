@@ -438,11 +438,12 @@ export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerO
   }
   let r: SparqOwlDlResult;
   let store: Store;
+  let weakened: string[];
   const t0 = now();
   try {
     const checked = await checkCopy(graph, checkOwlDl, opts.budget, false);
     r = checked.r;
-    store = checked.copy.store;
+    ({ store, weakened } = checked.copy);
   } catch (e) {
     return none('unknown', `sparq failed: ${(e as Error).message}`);
   }
@@ -453,6 +454,8 @@ export async function entailedHierarchy(graph: OntologyGraph, opts: OwlReasonerO
     const kind = r.classification && typeof r.classification === 'object' ? r.classification.unknown : 'unknown';
     return { ...none('unknown', `sparq could not finish classifying every class (${kind === 'ResourceBudget' ? 'it ran out of its work budget' : kind})`), checkMs };
   }
+  // What follows from such a rule is missing on one side, so comparing would report changes nobody made.
+  if (weakened.length) return { ...none('unknown', `class rules about ${weakened.map((p) => compactIRI(p, graph.prefixes)).join(', ')} had to be left out of the logic check or made weaker for it`), checkMs };
   const unsat = new Set(r.unsatisfiable.filter((c) => c !== T.Nothing));
   // The asserted named edges plus sparq's unasserted entailments; closed again here so the result
   // never depends on which pairs sparq counts as asserted.
@@ -576,7 +579,7 @@ export function directInferred(graph: OntologyGraph, entailed: [string, string][
 
 const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
 
-interface ReasonerCopy { store: Store; replaced: string[]; leftOut: string[]; annotationRules: string[]; bigNumbers: string[] }
+interface ReasonerCopy { store: Store; replaced: string[]; leftOut: string[]; annotationRules: string[]; bigNumbers: string[]; /** Properties whose rules' absence can change which classes sit under which. */ weakened: string[] }
 
 /**
  * Copy of the graph in which datatypes outside the OWL 2 datatype map (e.g. xsd:date)
@@ -633,11 +636,16 @@ function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
   const leftOut = new Set(plain.map((s) => s.value));
   const annotationRules = new Set<string>();
   const bigNumbers = new Set<string>();
+  const weakened = new Set<string>();
   for (const q of store.getQuads(null, NS.owl + 'onProperty', null, null)) {
     const p = q.object.value;
     if (logicalProps.has(p) || !(BUILTIN_ANNOTATIONS.has(p) || annotationProps.has(p) || leftOut.has(p))) continue;
     if (!leftOut.has(p)) annotationRules.add(p);
-    if (store.has(q) && q.subject.termType === 'BlankNode') removeAxiom(store, q.subject as Term);
+    if (!store.has(q) || q.subject.termType !== 'BlankNode') continue;
+    // "Every X has a label" on its own adds nothing to the logic. Inside a definition, the rest of the axiom goes with it.
+    const holders = store.getQuads(null, null, q.subject, null);
+    if (holders.some((h) => h.predicate.value !== P.subClassOf || h.subject.termType !== 'NamedNode')) weakened.add(p);
+    removeAxiom(store, q.subject as Term);
   }
   for (const p of NUMBERS) for (const q of store.getQuads(null, p, null, null)) {
     if (!store.has(q) || q.subject.termType !== 'BlankNode' || !(Number(q.object.value) > maxNumber)) continue;
@@ -651,7 +659,7 @@ function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
       store.addQuad(q.subject as any, nn(least), typedLit(String(Math.min(maxNumber + 1, MAX_NUMBER)), NS.xsd + 'nonNegativeInteger'));
     } else removeAxiom(store, q.subject as Term);
   }
-  return { store, replaced: [...replaced].sort(), leftOut: [...leftOut].sort(), annotationRules: [...annotationRules].sort(), bigNumbers: [...bigNumbers].sort() };
+  return { store, replaced: [...replaced].sort(), leftOut: [...leftOut].sort(), annotationRules: [...annotationRules].sort(), bigNumbers: [...bigNumbers].sort(), weakened: [...weakened, ...bigNumbers].sort() };
 }
 
 /** The properties that hold the number of a "how many" rule. */

@@ -58,6 +58,12 @@ test('a class can need exactly one rdfs:label, a string, and the rule can be tak
   expect(view.classes.find((c: { iri: string }) => c.iri === `${ns}Room`).label).toBe('room');
   expect(view.datatypeProperties.map((p: { iri: string }) => p.iri)).toEqual([`${ns}door`]);
 
+  // The form takes the keyboard, and gives it back when cancelled.
+  await page.getByRole('button', { name: 'Add a rule' }).click();
+  await expect(page.getByRole('combobox', { name: 'Property' })).toBeFocused();
+  await page.getByRole('form', { name: 'Add a rule to room' }).getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('button', { name: 'Add a rule' })).toBeFocused();
+
   await page.locator('summary').filter({ hasText: 'Logical rules' }).click();
   await page.getByRole('button', { name: 'Remove the rule rdfs:label exactly 1' }).click();
   await page.getByRole('form', { name: 'Remove a rule from room' }).getByRole('button', { name: 'Propose change' }).click();

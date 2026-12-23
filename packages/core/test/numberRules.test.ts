@@ -1,6 +1,6 @@
 /** "How many" rules with numbers that say nothing (0) or are very large. */
 import { describe, expect, it } from 'vitest';
-import { applyChangeOps, entailedHierarchy, OntologyGraph, owlReasoner, toShacl, toShaclc, validate } from '../src/index.js';
+import { applyChangeOps, entailedHierarchy, entailmentReasons, OntologyGraph, owlReasoner, toShacl, toShaclc, validate } from '../src/index.js';
 import type { ChangeOp, Restriction } from '../src/index.js';
 
 const E = 'https://example.org/fleet#';
@@ -49,7 +49,7 @@ describe('large numbers', () => {
       // "Exactly 30" is only too much for a relationship.
       if (cardinality > 64 || property === 'fleet:seat') expect(r.explanation).toContain(`Class rules with large numbers about ${property}`);
       expect((await validate(g)).passed).toBe(true);
-      expect((await entailedHierarchy(g)).status).toBe('complete');
+      expect((await entailedHierarchy(g)).status).toBe(r.explanation ? 'unknown' : 'complete');
       expect(await toShacl(g)).toContain(`${kind === 'max' ? 'sh:maxCount' : 'sh:minCount'} ${cardinality}`);
     }
   }, 60_000);
@@ -63,6 +63,16 @@ describe('large numbers', () => {
     ]);
     expect((await owlReasoner(other)).unsatisfiable).toEqual([E + 'Both']);
   });
+
+  // The weaker copy of one version was compared with the full copy of the other, so a release said a subclass was lost.
+  it('two versions are not compared when a rule was left out of either', async () => {
+    const before = model([{ kind: 'max', cardinality: 3 }]);
+    const after = applyChangeOps(before, [{ op: 'addClass', localName: 'Coach', label: 'coach', definition: 'A bus for long trips.' }, { op: 'addRestriction', classIri: 'fleet:Coach', restriction: { property: 'fleet:seat', kind: 'exactly', cardinality: 30 } }]).graph;
+    expect((await entailmentReasons(before, after)).map((r) => r.rule)).toEqual(['entailment-unchecked']);
+    // A rule about a label says nothing the logic could use, so it doesn't stop the comparison.
+    const labelled = applyChangeOps(before, [{ op: 'addRestriction', classIri: 'fleet:Bus', restriction: { property: 'rdfs:label', kind: 'exactly', cardinality: 1 } }]).graph;
+    expect(await entailmentReasons(before, labelled)).toEqual([]);
+  }, 60_000);
 
   it('numbers it can reason with are not left out', async () => {
     expect((await owlReasoner(model([{ kind: 'max', cardinality: 64 }]))).explanation).toBeUndefined();

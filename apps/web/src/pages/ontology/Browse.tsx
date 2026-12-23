@@ -104,6 +104,7 @@ function TermDetailPanel({
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
   const editId = useId();
   const refocusEdit = useRef(false);
+  const refocusRule = useRef(false);
   useEffect(() => {
     setEditing(false);
     setLimiting(false);
@@ -114,6 +115,10 @@ function TermDetailPanel({
     if (!editing && refocusEdit.current) document.getElementById(editId)?.focus();
     refocusEdit.current = false;
   }, [editing, editId]);
+  useEffect(() => {
+    if (!ruling && refocusRule.current) document.getElementById(`${editId}-rule`)?.focus();
+    refocusRule.current = false;
+  }, [ruling, editId]);
   // Members arriving from "Report a problem" on the public page (?report=1) land with the form open.
   const [params, setParams] = useSearchParams();
   useEffect(() => {
@@ -156,7 +161,7 @@ function TermDetailPanel({
       </Card>
     );
   if (ruling && current && t.kind === 'class') {
-    const form = { cls: t, onCancel: () => setRuling(undefined), onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
+    const form = { cls: t, onCancel: () => { refocusRule.current = true; setRuling(undefined); }, onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
     return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : <RemoveRuleForm rule={ruling} {...form} />}</Card>;
   }
   const isClass = t.kind === 'class' && model.classes.has(t.iri);
@@ -269,7 +274,7 @@ function TermDetailPanel({
       {isClass && (
         <Section title="Properties" count={slotCount} defaultOpen>
           <PropertyTable iri={t.iri} model={model} label={label} onSelect={onSelect} compact={compact} />
-          {session?.user && <Button size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling('add')}>Add a rule</Button>}
+          {session?.user && <Button id={`${editId}-rule`} size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling('add')}>Add a rule</Button>}
         </Section>
       )}
 

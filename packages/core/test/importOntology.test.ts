@@ -58,6 +58,9 @@ j:Entry a owl:Class .`, opts);
 <https://example.org/profile> a owl:Ontology ; vann:preferredNamespaceUri "https://example.org/profile#"^^xsd:anyURI . schema:Place a owl:Class .`;
     expect((await importOntology(profile, { ...opts, prefix: 'profile' })).graph.namespace).toBe('https://example.org/profile#');
     await expect(importOntology(profile, { ...opts, prefix: 'profile', namespace: 'https://other.org/x#' })).rejects.toThrow(/None of the file’s terms/);
+    // A header that misspells the namespace of the file's own terms, or claims a well-known one, is still refused.
+    for (const [own, stated] of [['https://example.org/profile#', 'http://example.org/profile#'], ['https://example.org/profile/', 'https://example.org/profile#'], ['https://example.org/profile#', 'https://elsewhere.org/p#'], ['https://example.org/a#', 'https://schema.org/']])
+      await expect(importOntology(profile.replace('https://example.org/profile#', stated).replace('schema:Place a', `<${own}Place> a`), { ...opts, prefix: 'profile' }), stated).rejects.toThrow(/None of the file’s terms/);
   });
 
   it('refuses what it cannot start from, and says why', async () => {
