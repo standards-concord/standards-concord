@@ -78,6 +78,8 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     }));
   const src = source === undefined ? undefined : Array.isArray(source) ? source : [source];
 
+  const currentBase = (iri: string) => graph.view().datatypes?.find((d) => d.iri === iri)?.base;
+
   // Reused terms come before anything that refers to them.
   for (const t of terms) {
     if (t.action !== 'reuse') continue;
@@ -130,7 +132,7 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     }
     const set = { label: t.label, definition: t.definition, comment: t.comment, altLabels: t.altLabels };
     if (Object.values(set).some((v) => v !== undefined)) ops.push({ op: 'updateAnnotations', iri, set: JSON.parse(JSON.stringify(set)) });
-    if (t.kind === 'datatype' && (t.values || t.facets)) ops.push({ op: 'setDatatype', iri, base: r(t.base ?? 'xsd:string'), values: t.values, facets: t.facets });
+    if (t.kind === 'datatype' && (t.values || t.facets)) ops.push({ op: 'setDatatype', iri, base: t.base ? r(t.base) : (currentBase(iri) ?? NS.xsd + 'string'), values: t.values, facets: t.facets });
     if (t.superClasses) ops.push({ op: 'setSuperClasses', iri, superClasses: t.superClasses.map((x) => r(x)) });
     if (t.domain || t.range) ops.push({ op: 'setDomainRange', iri, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)) });
     for (const restriction of restrictions(t)) ops.push({ op: 'addRestriction', classIri: iri, restriction });

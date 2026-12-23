@@ -164,6 +164,8 @@ const datatypeOf = (g: OntologyGraph | undefined, iri: string): DatatypeView | u
   return t?.kind === 'datatype' ? t : undefined;
 };
 
+const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+
 /** Whether a datatype's new definition allows more values, fewer, or can't be put in one direction. */
 function compareDatatypes(a: DatatypeView | undefined, b: DatatypeView | undefined): 'narrowed' | 'widened' | 'changed' {
   if (!a || !b || a.expressions || b.expressions || !a.base || a.base !== b.base) return 'changed';
@@ -192,6 +194,8 @@ function compareDatatypes(a: DatatypeView | undefined, b: DatatypeView | undefin
     if ((xi !== undefined && xe !== undefined) || (yi !== undefined && ye !== undefined)) return 'changed';
     const p = xi ?? xe;
     const q = yi ?? ye;
+    // Dates, or numbers written like 1.0E2: which way they moved isn't worked out here.
+    if ([p, q].some((v) => v !== undefined && !PLAIN_NUMBER.test(v))) return 'changed';
     if (p === undefined || q === undefined) step(p === undefined ? 1 : -1);
     else step(sign * compareDecimals(q, p) || Number(ye !== undefined) - Number(xe !== undefined));
   }

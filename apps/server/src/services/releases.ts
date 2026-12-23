@@ -83,15 +83,18 @@ async function releaseContents(project: OntologyProject, changes: ChangeRequest[
   const ruled = maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
   const entailments = await releaseEntailments(project, changes, opts.asking ?? 'compare', opts.working);
   const level = maxLevel([ruled, ...(entailments ?? []).map((r) => r.level)]);
-  const version = bumpVersion(project.currentVersion, level);
+  const version = bumpVersion(countsFrom(project), level);
   return { changeRequestIds: changes.map((c) => c.id), level, version, versionIRI: versionIRI(project, version), entailments };
 }
+
+/** The version the next release counts on from: the last one here or, before any, the one an imported file said it was. */
+const countsFrom = (project: OntologyProject) => (project.currentVersion !== '0.0.0' ? project.currentVersion : project.importedVersion ?? project.currentVersion);
 
 /** The release that drafting now would make, for the Draft a release dialog: its number and level, and why. */
 export async function releasePlan(project: OntologyProject): Promise<ReleasePlan> {
   const changes = await pendingChanges(project.id);
   const changesLevel = maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
-  if (!changes.length) return { changeRequestIds: [], changesLevel, level: changesLevel, version: bumpVersion(project.currentVersion, changesLevel) };
+  if (!changes.length) return { changeRequestIds: [], changesLevel, level: changesLevel, version: bumpVersion(countsFrom(project), changesLevel) };
   const { changeRequestIds, level, version, entailments } = await releaseContents(project, changes);
   return { changeRequestIds, changesLevel, level, version, ...(entailments ? { entailments } : {}) };
 }

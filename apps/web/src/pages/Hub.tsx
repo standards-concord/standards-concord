@@ -42,6 +42,7 @@ function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const readFile = async (file?: File) => {
     setFileError(undefined);
     if (!file) return;
+    setForm((f) => ({ ...f, turtle: '' }));
     // The server's limit is on the whole request, so a little under it.
     if (file.size > 3_500_000) return setFileError('That file is larger than 3.5 MB, which is more than Concord can take.');
     const turtle = await file.text();

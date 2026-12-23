@@ -378,7 +378,7 @@ export async function preview(project: OntologyProject, ops: ChangeOp[], tests: 
   const classification = entailmentsCanRaise(rules.level) ? withEntailments(rules, await entailmentReasons(before, after, { hierarchy: hierarchyInWorker })) : rules;
   // The request's own tests are marked as such, so readers can tell them from use cases' questions.
   const cqs = [...await competencyTests(project.id), ...(tests ?? []).map((t) => ({ ...t, source: OWN_TEST }))];
-  const checked = await validate(after, { cqs, reasoner: 'owl', owlReasoner: reasonInWorker, fair: await fairContext(after.ontologyIRI, project.id), imports: await hostedImportClosure(after) });
+  const checked = await validate(after, { cqs, reasoner: 'owl', owlReasoner: reasonInWorker, fair: await fairContext(after.ontologyIRI, project.id), imports: await hostedImportClosure(after), before });
   // Across federations: advisory, except that breaking one the ontology committed to (or not being able to check it) fails the change.
   const federations = await federationImpact(project, after);
   const withFederations: ValidationReport = federations.length

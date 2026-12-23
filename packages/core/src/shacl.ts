@@ -81,6 +81,8 @@ export interface DerivedShapes {
   /** IRI of the shapes graph (`<ontology>/shapes`), when the ontology has an IRI. */
   shapesIRI?: string;
   shapesNs: string;
+  /** Namespace of the ontology's own terms. */
+  namespace: string;
   prefixes: Record<string, string>;
   title?: string;
   source?: string;
@@ -169,6 +171,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
     notes,
     shapesIRI: graph.ontologyIRI ? `${ont}/shapes` : undefined,
     shapesNs,
+    namespace: graph.namespace,
     prefixes: { ...graph.prefixes, sh: SH, [`${pref}sh`]: shapesNs },
     title: v.metadata.title ?? ont,
     source: v.metadata.versionIRI ?? ont,

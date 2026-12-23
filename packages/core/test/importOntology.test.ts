@@ -9,7 +9,8 @@ schema:Place a owl:Class . schema:name a owl:DatatypeProperty . schema:text a ow
 
 describe('starting from an ontology file', () => {
   it('adds the header a file leaves out, in the namespace of its own terms, not the vocabulary it reuses most', async () => {
-    const g = await importOntology(bare, opts);
+    const { graph: g, version } = await importOntology(bare, opts);
+    expect(version).toBeUndefined();
     expect(g.ontologyIRI).toBe('https://example.org/journal');
     expect(g.namespace).toBe('https://example.org/journal#');
     expect(g.metadata()).toMatchObject({ title: 'Journal', description: 'Entries a person writes.', versionInfo: '0.1.0', preferredPrefix: 'journal' });
@@ -20,14 +21,15 @@ describe('starting from an ontology file', () => {
   });
 
   it('keeps the header, licence and IRIs the file has', async () => {
-    const g = await importOntology(
+    const { graph: g, version } = await importOntology(
       `${head}<https://example.org/journal> a owl:Ontology ; dcterms:title "Their title"@en ; dcterms:description "Theirs."@en ; owl:versionInfo "2.3.0" ; dcterms:license <https://example.org/licence> .
 j:Entry a owl:Class .`, opts);
+    expect(version).toBe('2.3.0');
     expect(g.metadata()).toMatchObject({ title: 'Their title', description: 'Theirs.', versionInfo: '2.3.0', license: 'https://example.org/licence', versionIRI: 'https://example.org/journal/2.3.0' });
   });
 
   it('gives a graph that changes apply to', async () => {
-    const { graph } = applyChangeOps(await importOntology(bare, opts), [{ op: 'addClass', localName: 'Notebook', label: 'notebook', definition: 'A collection of entries.' }]);
+    const { graph } = applyChangeOps((await importOntology(bare, opts)).graph, [{ op: 'addClass', localName: 'Notebook', label: 'notebook', definition: 'A collection of entries.' }]);
     expect(graph.term('https://example.org/journal#Notebook')?.kind).toBe('class');
     expect((await validate(graph)).lint.filter((l) => l.severity === 'error' && l.code.startsWith('header'))).toEqual([]);
   });

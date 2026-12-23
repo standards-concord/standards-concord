@@ -15,6 +15,7 @@
  */
 import type { Literal, Store, Term } from 'n3';
 import { NS } from './ns.js';
+import { patternUnrunnable } from './patterns.js';
 import { nn, objects, readList } from './rdf.js';
 import { derives, XSD_BASE } from './xsdTypes.js';
 
@@ -290,6 +291,8 @@ function facetSpace(facet: string, value: Term, root: string | undefined): Value
       if (f !== 'minLength') out.maxLength = n;
       return out;
     case 'pattern':
+      // One the engine can't compile would check nothing while seeming to.
+      if (patternUnrunnable(value.value)) break;
       out.patterns.push(xsdToXPathPattern(value.value));
       return out;
     case 'minInclusive':

@@ -365,6 +365,8 @@ export interface Issue {
   code: string;
   message: string;
   iri?: IRI;
+  /** An error the ontology had before the change being checked, given as a warning: the change isn't what is wrong. */
+  existing?: true;
   /** Best-practice source, e.g. "OBO principle 6", "OOPS! P11", "FAIR F1". */
   reference?: string;
 }

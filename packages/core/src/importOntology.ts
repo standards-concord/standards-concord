@@ -20,13 +20,19 @@ export interface ImportOntologyOptions {
   namespace?: string;
 }
 
+export interface ImportedOntology {
+  graph: OntologyGraph;
+  /** The semantic version the file says it is, if it does. */
+  version?: string;
+}
+
 /** The file can't be started from; the message says why, for the person who gave it. */
 export class ImportOntologyError extends Error {}
 
 /** Everything up to and including the last # or /. */
 const namespaceOf = (iri: string) => /^[^]*[#/]/.exec(iri)?.[0] ?? '';
 
-export async function importOntology(text: string, opts: ImportOntologyOptions): Promise<OntologyGraph> {
+export async function importOntology(text: string, opts: ImportOntologyOptions): Promise<ImportedOntology> {
   const fail = (message: string): never => {
     throw new ImportOntologyError(message);
   };
@@ -87,5 +93,6 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   for (const [p, ns] of Object.entries(g.prefixes)) if (p === '' && ns === namespace) delete g.prefixes[p];
   if (g.prefixes[prefix] !== undefined && g.prefixes[prefix] !== namespace) fail(`The file uses the prefix “${prefix}” for <${g.prefixes[prefix]}>. Choose another prefix for this ontology.`);
   g.prefixes[prefix] = namespace;
-  return new OntologyGraph(g.store, g.prefixes);
+  const version = /^v?\d+(\.\d+){0,2}(?![\d.])/.test(meta.versionInfo?.trim() ?? '') ? meta.versionInfo!.trim() : undefined;
+  return { graph: new OntologyGraph(g.store, g.prefixes), version };
 }

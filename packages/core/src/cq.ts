@@ -2,7 +2,7 @@
  * Competency questions (Grüninger & Fox): SPARQL queries run against the ontology
  * plus example data in an in-memory Oxigraph store, and whole-ontology validation.
  */
-import type { CompetencyQuestionResult, CqExpected, FairContext, ReasonerResult, ValidationReport } from './types.js';
+import type { CompetencyQuestionResult, CqExpected, FairContext, Issue, ReasonerResult, ValidationReport } from './types.js';
 import type { OntologyGraph } from './graph.js';
 import { writeNTriples } from './turtle.js';
 import { lint } from './lint.js';
@@ -86,6 +86,11 @@ export interface ValidateOptions {
    * ontology imports anything, the reasoner runs on the ontology together with its imports.
    */
   imports?: ImportClosure;
+  /**
+   * The ontology before the change being checked. Lint errors it already has are warnings here, so an ontology
+   * brought in with some can still be changed, and fixed bit by bit. Errors the change adds still fail it.
+   */
+  before?: OntologyGraph;
 }
 
 /**
@@ -94,7 +99,9 @@ export interface ValidateOptions {
  * cannot classify every class, validation does not pass: the gate fails closed.
  */
 export async function validate(graph: OntologyGraph, opts: ValidateOptions = {}): Promise<ValidationReport> {
-  const issues = lint(graph, { strict: true });
+  const key = (i: Issue) => JSON.stringify([i.code, i.iri, i.message]);
+  const had = new Set(opts.before ? lint(opts.before, { strict: true }).filter((i) => i.severity === 'error').map(key) : []);
+  const issues = lint(graph, { strict: true }).map((i): Issue => (i.severity === 'error' && had.has(key(i)) ? { ...i, severity: 'warning', existing: true } : i));
   const fair = fairCheck(graph, opts.fair);
   const reason = (g: OntologyGraph) => (opts.reasoner === 'structural' ? Promise.resolve(structuralReasoner(g)) : (opts.owlReasoner ?? owlReasoner)(g));
   const withImports = opts.imports && (opts.imports.imported.length > 0 || opts.imports.unresolved.length > 0) ? await checkImports(graph, opts.imports, reason) : undefined;

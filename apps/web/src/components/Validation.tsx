@@ -85,6 +85,7 @@ export function LintIssues({ report, label }: { report: ValidationReport; label:
                 <div className="min-w-0">
                   <p>{i.message}</p>
                   {i.iri && <p className="mt-0.5 text-xs text-muted">{label(i.iri)}</p>}
+                  {i.existing && <p className="mt-0.5 text-xs text-muted">Already in the working draft, so it doesn’t hold up this change.</p>}
                 </div>
               </li>
             ))}

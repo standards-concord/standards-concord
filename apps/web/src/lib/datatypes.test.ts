@@ -27,6 +27,13 @@ describe('the datatype form', () => {
     expect(formCovers({ base: `${XSD}string` })).toBe(false);
   });
 
+  it('stops being a number datatype when the values listed are not numbers', () => {
+    const limits = { ...limitsOf({ base: `${XSD}decimal`, facets: { minInclusive: '1' } }), kind: 'values' as const };
+    expect(definitionFrom({ ...limits, values: 'low\nhigh' }, `${XSD}decimal`).base).toBe(`${XSD}string`);
+    expect(definitionFrom({ ...limits, values: '1\n2.5' }, `${XSD}decimal`).base).toBe(`${XSD}decimal`);
+    expect(definitionFrom({ ...limits, values: '1\n2.5' }, `${XSD}integer`).base).toBe(`${XSD}string`);
+  });
+
   it('says what is wrong', () => {
     const p = (l: Partial<typeof blankLimits>) => datatypeProblem({ ...blankLimits, ...l });
     expect(p({})).toBe('List at least one value.');
@@ -35,6 +42,7 @@ describe('the datatype form', () => {
     expect(p({ kind: 'numbers', min: '1.5', whole: 'yes' })).toBe('“1.5” isn’t a whole number.');
     expect(p({ kind: 'numbers', min: '5', max: '1' })).toMatch(/higher than/);
     expect(p({ kind: 'text', pattern: '(' })).toMatch(/valid regular expression/);
+    expect(p({ kind: 'text', pattern: '^[A-Z]{2}$' })).toMatch(/leave out \^ and \$/);
     expect(p({ kind: 'text', minLength: '1' })).toBeUndefined();
   });
 });

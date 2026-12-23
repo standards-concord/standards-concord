@@ -16,7 +16,7 @@
  *   wrapper members, imported helpers or JavaScript words.
  */
 import { NS, localName } from './ns.js';
-import type { DerivedShapes, PropShape } from './shacl.js';
+import type { DerivedNodeShape, DerivedShapes, PropShape } from './shacl.js';
 import { XSD_BASE } from './xsdTypes.js';
 
 export { XSD_BASE };
@@ -141,7 +141,9 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
   // Class names, unique and clear of everything else the module defines.
   const taken = new Set<string>();
   const names = new Map<string, string>();
-  for (const s of shapes) names.set(s.iri, allocate(identifierFrom(localName(s.targetClass), 'pascal'), taken, RESERVED_CLASSES));
+  // The ontology's own classes first, so reusing another vocabulary's Person never renames the Person apps already import.
+  const isOwn = (s: DerivedNodeShape) => s.targetClass.startsWith(derived.namespace);
+  for (const s of [...shapes.filter(isOwn), ...shapes.filter((x) => !isOwn(x))]) names.set(s.iri, allocate(identifierFrom(localName(s.targetClass), 'pascal'), taken, RESERVED_CLASSES));
 
   type Raw = Omit<CodeProperty, 'name'>;
   type ValueType = Pick<CodeProperty, 'node' | 'datatype' | 'iri'>;

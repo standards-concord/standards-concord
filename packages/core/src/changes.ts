@@ -7,7 +7,8 @@
  */
 import type { Store, Term } from 'n3';
 import { derivesFrom, safeIri } from './codemodel.js';
-import { valueSpace } from './valuespace.js';
+import { patternProblem } from './patterns.js';
+import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
 import { NS, RDF_TYPE, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
@@ -644,6 +645,11 @@ function checkedDatatype(d: DatatypeDefinition, ex: (i: string) => string): Data
   const root = valueSpace(base, new Map()).root;
   const text = root === NS.xsd + 'string' || root === NS.xsd + 'anyURI';
   const numeric = [NS.xsd + 'decimal', NS.xsd + 'double', NS.xsd + 'float'].includes(root ?? '');
+  // A byte of 1000 is no byte at all: the reasoner would call the whole ontology inconsistent.
+  const inBuiltinRange = (values: (string | undefined)[]) => {
+    const { min, max } = valueSpace(base, new Map());
+    for (const v of values) if (v !== undefined && ((min && compare(v, min.value) < 0) || (max && compare(v, max.value) > 0))) fail(`${v} is outside what <${base}> can hold`);
+  };
   const facets = Object.entries(d.facets ?? {}).filter(([, v]) => v !== undefined && v !== '');
   if (d.values !== undefined) {
     if (facets.length) fail('list the values or set facets, not both');
@@ -653,6 +659,7 @@ function checkedDatatype(d: DatatypeDefinition, ex: (i: string) => string): Data
     if (!text && !numeric) fail(`values can be listed for text and numbers, not for <${base}>`);
     if (numeric && d.values.some((v) => !NUMBER.test(v))) fail('every value of a number datatype must be a plain number such as 4 or 0.5');
     if (derivesFrom(base, NS.xsd + 'integer') && d.values.some((v) => !/^[+-]?\d+$/.test(v))) fail('every value of a whole-number datatype must be a whole number');
+    if (numeric) inBuiltinRange(d.values);
     return { base, values: [...d.values] };
   }
   if (!facets.length) fail('say which values the datatype allows: list them, or set at least one bound, length or pattern');
@@ -661,11 +668,8 @@ function checkedDatatype(d: DatatypeDefinition, ex: (i: string) => string): Data
     if (name === 'pattern') {
       if (!text) fail('a pattern needs a text datatype');
       if (typeof v !== 'string' || v.length > 500) fail('the pattern must be text of at most 500 characters');
-      try {
-        new RegExp(`^(?:${v})$`, 'u');
-      } catch {
-        fail(`"${v}" is not a valid pattern`);
-      }
+      const problem = patternProblem(v as string);
+      if (problem) fail(problem);
     } else if (name.endsWith('Length')) {
       if (!text) fail(`${name} needs a text datatype`);
       if (!Number.isSafeInteger(v) || (v as number) < 0) fail(`${name} must be a whole number, 0 or more`);
@@ -677,6 +681,13 @@ function checkedDatatype(d: DatatypeDefinition, ex: (i: string) => string): Data
   }
   const f = Object.fromEntries(facets) as NonNullable<DatatypeDefinition['facets']>;
   for (const side of ['min', 'max'] as const) if (f[`${side}Inclusive`] !== undefined && f[`${side}Exclusive`] !== undefined) fail(`set ${side}Inclusive or ${side}Exclusive, not both`);
+  if (numeric) {
+    const [min, max] = [f.minInclusive ?? f.minExclusive, f.maxInclusive ?? f.maxExclusive];
+    const order = min !== undefined && max !== undefined ? compare(min, max) : -1;
+    if (order > 0 || (order === 0 && (f.minExclusive !== undefined || f.maxExclusive !== undefined))) fail('no number is within those bounds');
+    inBuiltinRange([f.minInclusive, f.maxInclusive]);
+  }
+  if ((f.minLength ?? 0) > (f.maxLength ?? Infinity)) fail('no text has those lengths: minLength is more than maxLength');
   return { base, facets: f };
 }
 

@@ -302,6 +302,8 @@ export function apiRouter(): Router {
     const b = req.body ?? {};
     // The description is written into the ontology's header, and a header without one fails every change's checks.
     // It has no length limit of its own, as when it is edited: the JSON body limit applies.
+    // A file that got lost on the way must not quietly make an empty ontology.
+    if (b.turtle !== undefined && !optStr(b.turtle)) throw new HttpError(400, 'turtle must be the ontology file’s text');
     const p = await createProject(
       { title: str(b.title, 'title', 200), description: str(b.description, 'description', Infinity), prefix: str(b.prefix, 'prefix', 20), namespace: optStr(b.namespace), domain: optStr(b.domain), governanceTemplate: b.governanceTemplate, creditCreator: b.creditCreator === true, turtle: optStr(b.turtle), license: optStr(b.license) },
       user,

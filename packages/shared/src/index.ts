@@ -273,6 +273,8 @@ export interface OntologyProject {
   currentVersion: string; // latest released version, '0.0.0' if never released
   /** Upstream version declared by the original Turtle seed, if supplied. */
   seedVersionIRI?: string;
+  /** Version an imported ontology file said it was. Never published here, but the first release counts on from it. */
+  importedVersion?: string;
   ownerIds: string[];
   governance: GovernancePolicy;
   github?: { repo: string; branch: string; path: string };

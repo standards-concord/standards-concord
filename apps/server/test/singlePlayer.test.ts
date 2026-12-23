@@ -80,3 +80,25 @@ it('refuses a file it can’t start from, and an address another ontology here a
   expect(clash.body.error).toMatch(/already uses/);
   expect((await request(app).post('/api/ontologies').send({ title: 'x', description: 'x', prefix: 'x', turtle: turtle('https://example.org/none#') })).status).toBe(401);
 });
+
+it('an imported file with mistakes in it can still be changed, keeps its own title and prefix, and its version is counted on from', async () => {
+  // Used to send every change to Needs work for errors the file came with, and to release 0.1.0 after the file's 2.3.0.
+  const owner = await person('steward');
+  const ns = `https://example.org/legacy${++n}#`;
+  const file = `${turtle(ns)}
+@prefix dcterms: <http://purl.org/dc/terms/> . @prefix vann: <http://purl.org/vocab/vann/> .
+<${ns.slice(0, -1)}> a owl:Ontology ; dcterms:title "Real title"@en ; vann:preferredNamespacePrefix "real${n}" ; owl:versionInfo "2.3.0" ; owl:versionIRI <${ns.slice(0, -1)}/v/2.3.0> .
+x:has_part a owl:ObjectProperty ; rdfs:comment "No definition, and an underscore."@en .`;
+  const made = await owner.agent.post('/api/ontologies').send({ title: 'Typed title', description: 'Typed.', prefix: 'typed', governanceTemplate: 'solo-maintainer', turtle: file, license: 'https://creativecommons.org/licenses/by/4.0/' });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  expect(made.body).toMatchObject({ title: 'Real title', prefix: `real${n}`, description: 'Typed.' });
+  const cr = await propose(owner.agent, made.body.id, [{ op: 'addClass', localName: 'Notebook', label: 'notebook', definition: 'A collection of entries.' }]);
+  expect((await approve(owner.agent, cr)).body.status).toBe('merged');
+  const draft = await owner.agent.post(`/api/ontologies/${made.body.id}/releases`).send({});
+  expect(draft.body.version).toBe('2.4.0');
+  expect((await owner.agent.post(`/api/releases/${draft.body.id}/publish`).send({})).status).toBe(200);
+  const ttl = await request(app).get(`/def/${made.body.slug}/2.4.0.ttl`);
+  expect(ttl.text).toMatch(/owl:priorVersion <[^>]*\/v\/2\.3\.0>/);
+  // A file that got lost on the way doesn't quietly make an empty ontology.
+  for (const lost of ['', 3, null]) expect((await owner.agent.post('/api/ontologies').send({ title: 'Lost', description: 'Lost.', prefix: 'lost', turtle: lost })).status).toBe(400);
+});

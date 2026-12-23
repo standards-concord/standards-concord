@@ -883,7 +883,8 @@ async function decide(cr: ChangeRequest, userId: string, stage: Stage, spokeIn?:
   // Only people whose say counts at this stage get one from autopilot, yes or no.
   if (stage === 'voting' && !canVote(rule, roles)) return none('their role doesn’t vote on this change');
   if (stage === 'review') {
-    if (cr.authorId === userId) return none('authors can’t approve their own change');
+    // Whoever rewrote the edits is an author too. Where a policy lets authors approve their own, they do it themselves.
+    if (cr.authorId === userId || cr.revisedBy?.includes(userId)) return none('authors can’t approve their own change');
     if (!rule.approverRoles.some((r) => roles.includes(r))) return none('their role’s approvals don’t count for this change, so autopilot will vote if it goes to a vote');
   }
   const names = (as: AppDoc[]) => as.map((a) => a.name).join(', ');

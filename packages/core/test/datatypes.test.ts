@@ -78,7 +78,7 @@ describe('defining datatypes', () => {
     ['a base that is not built in', { base: E + 'Entry' }, /built-in/],
     ['a bound on text', { values: undefined, facets: { minInclusive: '1' } }, /needs a number datatype/],
     ['a pattern on a number', { base: X + 'integer', values: undefined, facets: { pattern: '1' } }, /needs a text datatype/],
-    ['a broken pattern', { values: undefined, facets: { pattern: '(' } }, /not a valid pattern/],
+    ['a broken pattern', { values: undefined, facets: { pattern: '(' } }, /valid regular expression/],
     ['half a whole number', { base: X + 'integer', values: undefined, facets: { minInclusive: '0.5' } }, /whole number/],
     ['a value that is not a number', { base: X + 'decimal', values: ['one'] }, /plain number/],
     ['two lower bounds', { base: X + 'decimal', values: undefined, facets: { minInclusive: '1', minExclusive: '1' } }, /not both/],
@@ -213,4 +213,48 @@ it('hands datatypes upstream before the properties that use them', () => {
   expect(plan.ops.map((o) => o.op)).toEqual(['addDatatype', 'addDatatypeProperty']);
   const next = applyChangeOps(target, plan.ops).graph;
   expect(next.term('https://example.org/core#mood')).toMatchObject({ range: ['https://example.org/core#MoodValue'] });
+});
+
+describe('found in review of the first version', () => {
+  it('reusing another vocabulary’s Person never renames the Person class apps already import', async () => {
+    // Used to give Person to foaf:Person, whose IRI sorts first, and rename our own to Person2, in a minor release.
+    const g = apply(empty(), { op: 'addClass', localName: 'Person', label: 'person', definition: 'A human being.' }, { op: 'reuseTerm', iri: 'http://aaa.example/Person', kind: 'class', label: 'outside person' },
+      { op: 'addDatatypeProperty', localName: 'nick', label: 'nick', definition: 'A short name.', range: ['xsd:string'] },
+      { op: 'addRestriction', classIri: 'http://aaa.example/Person', restriction: { property: 'journal:nick', kind: 'exactly', cardinality: 1 } });
+    const shacl = await toShacl(g);
+    const shapeOf = (iri: string) => shacl.split(/\n\n/).find((b) => new RegExp(`sh:targetClass (<${iri}>|${compactIRI(iri, g.prefixes)}) `).test(b))!;
+    expect(shapeOf(`${E}Person`)).toContain('sh:codeIdentifier "Person"');
+    expect(shapeOf('http://aaa.example/Person')).toContain('sh:codeIdentifier "Person2"');
+  });
+
+  it('classifies bounds it cannot compare as numbers, instead of failing', async () => {
+    const file = (facet: string, base: string) => OntologyGraph.fromTurtle(`@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix xsd: <${X}> . @prefix j: <${E}> .
+<https://example.org/journal> a owl:Ontology . j:T a rdfs:Datatype ; owl:equivalentClass [ a rdfs:Datatype ; owl:onDatatype xsd:${base} ; owl:withRestrictions ( [ xsd:maxInclusive "${facet}"^^xsd:${base} ] ) ] .`);
+    for (const [a, b, base] of [['1.0E2', '90', 'double'], ['2026-01-01', '2027-01-01', 'date']]) {
+      const [before, after] = [await file(a, base), await file(b, base)];
+      expect(classifyChange(diffOntologies(before, after), before, after)).toMatchObject({ level: 'major', reasons: [expect.objectContaining({ rule: 'datatype-changed' })] });
+    }
+  });
+
+  it.each([
+    ['a value the base cannot hold', { base: `${X}byte`, values: ['1000'] }, /outside what/],
+    ['a bound the base cannot hold', { base: `${X}nonNegativeInteger`, facets: { minInclusive: '-5' } }, /outside what/],
+    ['bounds the wrong way round', { base: `${X}decimal`, facets: { minInclusive: '5', maxInclusive: '1' } }, /no number is within/],
+    ['bounds with nothing between', { base: `${X}decimal`, facets: { minInclusive: '5', maxExclusive: '5.0' } }, /no number is within/],
+    ['lengths the wrong way round', { base: `${X}string`, facets: { minLength: 5, maxLength: 1 } }, /minLength is more/],
+  ])('refuses %s', (_, d, why) => {
+    expect(() => apply(empty(), { op: 'addDatatype', localName: 'T', label: 't', definition: 'A test.', ...d })).toThrow(why);
+  });
+
+  it('errors the ontology already had are warnings on a change; ones the change adds still fail it', async () => {
+    const before = await OntologyGraph.fromTurtle((await model().toTurtle()) + `\n<${E}has_part> a <http://www.w3.org/2002/07/owl#ObjectProperty> ; <http://www.w3.org/2000/01/rdf-schema#label> "has part"@en .`);
+    const errors = async (g: OntologyGraph) => (await validate(g, { before, reasoner: 'structural' })).lint.filter((i) => i.severity === 'error');
+    const good = apply(before, { op: 'addClass', localName: 'Notebook', label: 'notebook', definition: 'A collection of entries.' });
+    expect((await validate(good, { reasoner: 'structural' })).lint.filter((i) => i.severity === 'error').length).toBeGreaterThan(0);
+    expect(await errors(good)).toEqual([]);
+    expect((await validate(good, { before, reasoner: 'structural' })).lint).toContainEqual(expect.objectContaining({ iri: `${E}has_part`, severity: 'warning', existing: true }));
+    const bad = await OntologyGraph.fromTurtle((await good.toTurtle()) + `\n<${E}has_page> a <http://www.w3.org/2002/07/owl#ObjectProperty> .`);
+    expect((await errors(bad)).every((i) => i.iri === `${E}has_page`)).toBe(true);
+    expect((await errors(bad)).length).toBeGreaterThan(0);
+  });
 });

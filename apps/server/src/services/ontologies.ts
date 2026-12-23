@@ -85,9 +85,10 @@ export async function createProject(
   const slug = input.slug ?? await uniqueSlug(slugify(input.title));
   const prefix = input.prefix.replace(/[^A-Za-z0-9_-]/g, '').toLowerCase() || 'ex';
   let graph: Graph;
+  let importedVersion: string | undefined;
   if (input.turtle) {
     try {
-      graph = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license });
+      ({ graph, version: importedVersion } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license }));
       if (input.creditCreator === true && !graph.metadata().creators.length) setMetadata(graph, { creators: [owner.name] });
     } catch (err) {
       if (err instanceof ImportOntologyError) throw new HttpError(400, err.message);
@@ -110,19 +111,25 @@ export async function createProject(
     });
   }
   const now = clock.iso();
+  // A file's own title, description and prefix win over what was typed, which only fills gaps: the listing says the same as the file.
+  const own = input.turtle ? graph.metadata() : undefined;
+  const title = own?.title ?? input.title;
+  const description = own?.description ?? input.description;
   const project: OntologyProject = {
     id: newId('ont'),
     slug,
-    title: input.title,
-    description: input.description,
+    title,
+    description,
     namespace: graph.namespace,
-    prefix,
+    prefix: own?.preferredPrefix ?? prefix,
     ontologyIRI: graph.ontologyIRI,
     stage: input.seedTurtle || input.turtle ? 'drafting' : 'discovery',
     // Made under the approval rules: nothing it publishes predates them.
     publishedWithApproval: true,
     currentVersion: '0.0.0',
-    seedVersionIRI: input.seedTurtle ? graph.metadata().versionIRI : undefined,
+    // An imported file's version, where it says one: the first release follows on from it.
+    seedVersionIRI: input.seedTurtle || importedVersion ? graph.metadata().versionIRI : undefined,
+    ...(importedVersion && { importedVersion }),
     ownerIds: [owner.id],
     governance: template(input.governanceTemplate),
     createdAt: now,
@@ -130,7 +137,7 @@ export async function createProject(
     domain: input.domain,
     demo: input.demo,
   };
-  const readme = `# ${input.title}\n\n${input.description}\n\n- Ontology IRI: <${graph.ontologyIRI}>\n- Namespace: \`${prefix}:\` <${graph.namespace}>\n${graph.metadata().license === 'https://creativecommons.org/licenses/by/4.0/' ? '- Licence: CC BY 4.0\n' : ''}\nManaged with Concord. The working draft is \`ontology.ttl\`; released versions are in \`releases/<version>/\` and tagged \`v<version>\`.\n`;
+  const readme = `# ${title}\n\n${description}\n\n- Ontology IRI: <${graph.ontologyIRI}>\n- Namespace: \`${project.prefix}:\` <${graph.namespace}>\n${graph.metadata().license === 'https://creativecommons.org/licenses/by/4.0/' ? '- Licence: CC BY 4.0\n' : ''}\nManaged with Concord. The working draft is \`ontology.ttl\`; released versions are in \`releases/<version>/\` and tagged \`v<version>\`.\n`;
   await ontologyStore.init(project, await graph.toTurtle(), readme);
   await put('ontologies', project);
   await setRoles(project.id, owner.id, ['owner', 'steward', 'editor', 'member']);

@@ -1,4 +1,5 @@
 import type { DatatypeDefinition, DatatypeFacets } from '@concord/core/types';
+import { patternProblem } from '@concord/core/patterns';
 
 /** The New datatype form's fields, and the datatype definitions they stand for. */
 
@@ -17,7 +18,12 @@ const listed = (text: string) => text.split('\n').map((v) => v.trim()).filter(Bo
 
 /** The built-in datatype: the one being edited where it still fits, otherwise the plain one for the kind. */
 export function baseOf(l: DatatypeLimits, current?: string): string {
-  if (l.kind !== 'numbers') return current && (current === `${XSD}anyURI` || l.kind === 'values') ? current : `${XSD}string`;
+  if (l.kind === 'values') {
+    const number = /#(decimal|double|float|integer|(non)?(Positive|Negative|positive|negative)Integer|(unsigned)?(long|int|short|byte|Long|Int|Short|Byte))$/.exec(current ?? '');
+    const fits = !number || listed(l.values).every((v) => (/^(decimal|double|float)$/.test(number[1]) ? NUMBER : /^[+-]?\d+$/).test(v));
+    return current && fits ? current : `${XSD}string`;
+  }
+  if (l.kind === 'text') return current === `${XSD}anyURI` ? current : `${XSD}string`;
   if (l.whole) return current && /#(integer|nonNegativeInteger|positiveInteger|int|long|short)$/.test(current) ? current : `${XSD}integer`;
   return current && /#(decimal|double|float)$/.test(current) ? current : `${XSD}decimal`;
 }
@@ -40,11 +46,7 @@ export function datatypeProblem(l: DatatypeLimits): string | undefined {
   if (!min && !max && !l.pattern) return 'Give a length or a pattern.';
   for (const v of [min, max]) if (v && !/^\d+$/.test(v)) return `“${v}” isn’t a length.`;
   if (min && max && Number(min) > Number(max)) return 'The shortest length is longer than the longest.';
-  try {
-    new RegExp(`^(?:${l.pattern})$`, 'u');
-  } catch {
-    return 'The pattern isn’t a valid regular expression.';
-  }
+  return l.pattern ? patternProblem(l.pattern) : undefined;
 }
 
 export function definitionFrom(l: DatatypeLimits, current?: string): DatatypeDefinition {

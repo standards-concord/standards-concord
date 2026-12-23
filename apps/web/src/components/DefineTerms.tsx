@@ -52,7 +52,7 @@ function LimitFields({ value, onChange }: { value: DatatypeLimits; onChange: (v:
             {text('minLength', 'Shortest length', { inputMode: 'numeric' })}
             {text('maxLength', 'Longest length', { inputMode: 'numeric' })}
           </div>
-          <Field label="Pattern (optional)" hint="A regular expression the whole text must match, e.g. [A-Z]{2}[0-9]{4}">
+          <Field label="Pattern (optional)" hint="A regular expression for the whole text, without ^ or $, e.g. [A-Z]{2}[0-9]{4}">
             <Input value={value.pattern} onChange={(e) => set({ pattern: e.target.value })} spellCheck={false} />
           </Field>
         </>
