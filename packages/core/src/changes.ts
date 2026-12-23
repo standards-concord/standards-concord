@@ -274,7 +274,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       requireClass(onClass);
       const lists = objects(s, onClass, P.subClassOf).filter((o) => {
         const r = o.termType === 'BlankNode' ? g.restrictionOf(o) : undefined;
-        return r?.kind === 'only' && r.property === property && g.term(r.filler ?? '')?.kind === 'conceptScheme';
+        return r?.kind === 'only' && r.property === property && (g.term(r.filler ?? '')?.kind === 'conceptScheme' || !!listNamedBy(g, o));
       });
       if (scheme === null && !lists.length) fail(`<${onClass}> has no code list for <${property}>`);
       for (const node of lists) {
@@ -862,12 +862,20 @@ export function writeRestriction(g: OntologyGraph, r: Restriction): Term {
   return b;
 }
 
+/** The code list an "only" restriction names, also one this ontology doesn't declare (restrictionOf gives that as an expression). */
+function listNamedBy(g: OntologyGraph, node: Term): string | undefined {
+  const values = objects(g.store, node, NS.owl + 'allValuesFrom')[0];
+  return values?.termType === 'BlankNode' ? g.codeListOf(values) : undefined;
+}
+
 function findRestriction(g: OntologyGraph, cls: string, r: Restriction): Term | undefined {
   const want = restrictionKey(r);
   return objects(g.store, cls, P.subClassOf).find((o) => {
     if (o.termType !== 'BlankNode') return false;
-    const have = g.restrictionOf(o);
-    if (!have) return false;
+    const read = g.restrictionOf(o);
+    if (!read) return false;
+    const list = read.fillerExpression ? listNamedBy(g, o) : undefined;
+    const have = list ? { ...read, filler: list, fillerExpression: undefined } : read;
     // Unqualified "min 1" equals "min 1 owl:Thing".
     const norm = (x: Restriction) => restrictionKey(x.filler === T.Thing ? { ...x, filler: undefined } : x);
     return norm(have) === want || norm(have) === norm(r);

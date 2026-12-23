@@ -591,9 +591,15 @@ function owl2DatatypesOnly(graph: OntologyGraph): { store: Store; replaced: stri
     }
   }
   for (const s of store.getSubjects(RDF_TYPE, T.RdfsClass, null)) if (s.termType === 'NamedNode' && store.countQuads(s, nn(RDF_TYPE), nn(T.Datatype), null) === 0) store.addQuad(s, nn(RDF_TYPE), nn(T.Class));
-  // A property typed only rdf:Property (no OWL type, not even a characteristic such as transitive) has no place in OWL's logic, so it takes no part, and the caveat says so.
-  const plain = store.getSubjects(RDF_TYPE, NS.rdf + 'Property', null)
-    .filter((s) => s.termType === 'NamedNode' && !store.getObjects(s, RDF_TYPE, null).some((t) => t.value.startsWith(NS.owl)));
-  for (const s of plain) store.addQuad(s, nn(RDF_TYPE), nn(T.AnnotationProperty));
+  // rdf:Property alone, or with a type that says nothing of what kind it is (owl:DeprecatedProperty), has no place in
+  // OWL's logic, so it takes no part and the caveat says so. A characteristic only object properties have settles it.
+  const plain: Term[] = [];
+  for (const s of store.getSubjects(RDF_TYPE, NS.rdf + 'Property', null)) {
+    const is = (...types: string[]) => types.some((t) => store.countQuads(s, nn(RDF_TYPE), nn(t), null) > 0);
+    if (s.termType !== 'NamedNode' || is(T.ObjectProperty, T.DatatypeProperty, T.AnnotationProperty)) continue;
+    if (is(...['Transitive', 'Symmetric', 'Asymmetric', 'Reflexive', 'Irreflexive', 'InverseFunctional'].map((c) => `${NS.owl}${c}Property`))) store.addQuad(s, nn(RDF_TYPE), nn(T.ObjectProperty));
+    else if (!is(NS.owl + 'FunctionalProperty')) plain.push(s);
+  }
+  for (const s of plain) store.addQuad(s as any, nn(RDF_TYPE), nn(T.AnnotationProperty));
   return { store, replaced: [...replaced].sort(), leftOut: plain.map((s) => s.value).sort() };
 }

@@ -184,6 +184,11 @@ it('an imported ontology that says its version still goes to the vote that new t
   const owner = await person('steward');
   const ns = `https://example.org/voted${++n}#`;
   const made = await owner.agent.post('/api/ontologies').send({ title: `Voted ${n}`, description: 'Voted.', prefix: `vo${n}`, governanceTemplate: 'membership-vote', turtle: `${turtle(ns)}\n<${ns.slice(0, -1)}> a owl:Ontology ; owl:versionInfo "2.0.0" .`, license: 'https://creativecommons.org/licenses/by/4.0/' });
+  // A small change merged first doesn't make the release a small one.
+  const other = await person('contributor');
+  const reworded = await propose(other.agent, made.body.id, [{ op: 'updateAnnotations', iri: `${ns}Entry`, set: { comment: 'Kept private.' } }]);
+  await approve(owner.agent, reworded);
+  expect((await owner.agent.get(`/api/change-requests/${reworded.id}`)).body).toMatchObject({ status: 'merged', classification: { level: 'patch' } });
   const draft = await owner.agent.post(`/api/ontologies/${made.body.id}/releases`).send({});
   expect(draft.body, JSON.stringify(draft.body)).toMatchObject({ status: 'voting', version: '2.1.0' });
   expect((await owner.agent.post(`/api/releases/${draft.body.id}/publish`).send({})).status).toBe(409);

@@ -1,3 +1,4 @@
+import { DataFactory } from 'n3';
 import { describe, expect, it } from 'vitest';
 import { OntologyGraph, applyChangeOps, importOntology, owlReasoner, toLinkML, toShacl, toShaclc, validate } from '../src/index.js';
 
@@ -72,10 +73,10 @@ it('an ontology with classes and properties typed only in RDFS is reasoned over,
   const file = (more: string) => `@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> . @prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix x: <https://example.org/x#> .
 x:A a rdfs:Class . x:B a owl:Class ; rdfs:subClassOf x:A . x:T a rdfs:Class, rdfs:Datatype .
 x:p a rdf:Property ; rdfs:range x:A . x:q a rdf:Property, owl:ObjectProperty .
-x:t a rdf:Property, owl:TransitiveProperty . x:i a rdf:Property, owl:InverseFunctionalProperty . x:f a rdf:Property, owl:FunctionalProperty . x:a a x:A ; x:f x:b . x:b a x:A . ${more}`;
+x:t a rdf:Property, owl:TransitiveProperty . x:i a rdf:Property, owl:InverseFunctionalProperty . x:f a rdf:Property, owl:FunctionalProperty . x:s a rdf:Property, owl:SymmetricProperty . x:old a rdf:Property, owl:DeprecatedProperty . x:a a x:A ; x:f x:b . x:b a x:A . ${more}`;
   const ok = await owlReasoner(await OntologyGraph.fromTurtle(file('')));
   expect(ok).toMatchObject({ engine: 'sparq', checked: 'complete', consistent: true, unsatisfiable: [] });
-  expect(ok.explanation).toMatch(/rdf:Property .*: x:p\.$/);
+  expect(ok.explanation).toMatch(/rdf:Property .*: x:old, x:p\.$/);
   const bad = await owlReasoner(await OntologyGraph.fromTurtle(file('x:B owl:disjointWith x:A .')));
   expect(bad.unsatisfiable).toEqual(['https://example.org/x#B']);
   // Only the reasoner's copy says owl:Class.
@@ -97,6 +98,10 @@ it('a class rule that names a code list whose codes are not in the file is noted
   const file = (more: string) => `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix skos: <http://www.w3.org/2004/02/skos/core#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix x: <https://example.org/x#> .
 <https://example.org/x> a owl:Ontology . x:p a owl:ObjectProperty . skos:Concept a owl:Class .
 x:E a owl:Class ; rdfs:subClassOf [ a owl:Restriction ; owl:onProperty x:p ; owl:allValuesFrom [ a owl:Class ; owl:intersectionOf ( skos:Concept [ a owl:Restriction ; owl:onProperty skos:inScheme ; owl:hasValue <https://other.example/S> ] ) ] ] . ${more}`;
+  const g0 = await OntologyGraph.fromTurtle(file('')), rule = { property: 'https://example.org/x#p', kind: 'only' as const, filler: 'https://other.example/S' };
+  g0.store.addQuad(DataFactory.quad(DataFactory.namedNode(rule.filler), DataFactory.namedNode('http://www.w3.org/2000/01/rdf-schema#label'), DataFactory.literal('S')) as never);
+  expect(applyChangeOps(g0, [{ op: 'removeRestriction', classIri: 'https://example.org/x#E', restriction: rule }]).graph.view().classes.find((c) => c.iri.endsWith('#E'))?.restrictions).toEqual([]);
+  expect(applyChangeOps(g0, [{ op: 'setCodeList', property: rule.property, scheme: null, onClass: 'https://example.org/x#E' }]).graph.view().classes.find((c) => c.iri.endsWith('#E'))?.restrictions).toEqual([]);
   for (const more of ['', '<https://other.example/S> a skos:ConceptScheme .']) {
     const g = await OntologyGraph.fromTurtle(file(more));
     const shapes = await toShacl(g);

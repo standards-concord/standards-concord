@@ -152,7 +152,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       const everywhere = props.get(ps.path)?.codeList;
       const named = [...(everywhere ? [everywhere] : []), ...(lists.get(ps.path) ?? [])];
       // Another vocabulary's list whose codes aren't here can't say which values are allowed. An empty list of this ontology's own allows none.
-      const codeLists = named.filter((list) => isOwn(list) || v.concepts.some((c) => c.inScheme.includes(list)));
+      const codeLists = named.filter((list) => (isOwn(list) && schemes.has(list)) || v.concepts.some((c) => c.inScheme.includes(list)));
       for (const list of named) if (!codeLists.includes(list)) notes.push(`${compactIRI(k.iri, graph.prefixes)}, ${compactIRI(ps.path, graph.prefixes)}: the code list ${compactIRI(list, graph.prefixes)} has no codes in this ontology, so values are not checked against it.`);
       if (codeLists.length) {
         // The list names every allowed value. Data that uses a code doesn't also say what type the code is.

@@ -180,7 +180,7 @@ export function toLinkML(graph: OntologyGraph): string {
   const slots: Obj = {};
   for (const p of props) {
     const functional = p.characteristics.includes('functional');
-    const range = p.codeList ? { range: name(p.codeList) } : p.range.length === 1 ? rangeOf(p.range[0]) : {};
+    const range = p.codeList ? (schemes.has(p.codeList) ? { range: name(p.codeList) } : {}) : p.range.length === 1 ? rangeOf(p.range[0]) : {};
     const anyOf = (p.rangeExpressions ?? []).length || p.range.length > 1
       ? (() => {
           const members: string[] = [];

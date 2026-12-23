@@ -40,9 +40,10 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
   const [notes, setNotes] = useState('');
   const crs = (merged.data ?? []).filter((c) => c.status === 'merged' && !c.releaseId);
   const changesLevel = crs.reduce<ChangeLevel>((acc, c) => (ORDER.indexOf(c.classification?.level ?? 'patch') > ORDER.indexOf(acc) ? c.classification!.level : acc), 'patch');
-  const asImported = !crs.length && (plan.data ? !!plan.data.asImported : !!ontology.startedFromFile && ontology.currentVersion === '0.0.0');
+  const firstFromFile = !!ontology.startedFromFile && ontology.currentVersion === '0.0.0';
+  const asImported = !crs.length && (plan.data ? !!plan.data.asImported : firstFromFile);
   // Without the plan (the request failed), the changes' own level: drafting still works, and the server reasons then.
-  const level = plan.data?.level ?? (asImported ? 'minor' : changesLevel);
+  const level = plan.data?.level ?? (firstFromFile && changesLevel === 'patch' ? 'minor' : changesLevel);
   const next = plan.data?.version ?? bumpVersion(ontology.currentVersion !== '0.0.0' ? ontology.currentVersion : ontology.importedVersion ?? '0.0.0', level);
   const raised = !!plan.data && plan.data.level !== plan.data.changesLevel;
   const planned = !!plan.data || !!plan.error;
