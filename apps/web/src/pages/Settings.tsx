@@ -6,6 +6,7 @@ import { useAdvancedFeatures } from '../lib/advanced';
 import { formatDate, titleCase } from '../lib/format';
 import { Page } from '../components/Shell';
 import { GitHubIcon, GoogleIcon, SolidIcon } from '../components/badges';
+import { WaitingFeedCard } from '../components/Waiting';
 import { CollapsibleCard } from '../components/Disclosure';
 import { Avatar, Badge, Card, CardHeader, CopyButton, PageHeader, AnchorButton, Toggle } from '../components/ui';
 
@@ -101,6 +102,8 @@ export function SettingsPage() {
             )}
           </div>
         </CollapsibleCard>
+
+        <WaitingFeedCard />
 
         <Card>
           <CardHeader level={2} icon={SlidersHorizontal} title="Advanced features" subtitle="Tools most people won’t need. Saved in this browser." />

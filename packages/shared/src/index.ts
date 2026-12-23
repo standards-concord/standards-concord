@@ -89,6 +89,36 @@ export type Role =
   | 'agent'
   | 'odi';
 
+/** One thing that needs this person, or is news to them (GET /api/me/waiting). */
+export interface WaitingItem {
+  /** Stable for as long as it is the same ask: a new review round or a reopened vote gets a new one. */
+  id: string;
+  ontologyId: string;
+  ontologyTitle: string;
+  kind: 'change' | 'release';
+  /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news only). */
+  action: string;
+  /** What it is asked about: "#12: Add shifts", "release v1.2.0". */
+  subject: string;
+  why: string;
+  /** Path in the web app. */
+  link: string;
+  /** When it started waiting, on the ontology's clock. */
+  since: string;
+  /** When a review period or vote closes, if this one does. */
+  deadline?: string;
+  /** When its reminder fell due: set from then until the deadline, if the ontology's policy has reminders on. */
+  remindedAt?: string;
+  /** What others said about the person's own change since they last opened it. */
+  news?: { id: string; text: string; at: string };
+}
+/** The person's private feed. `url` is only given once, when it is made. */
+export interface WaitingFeedStatus {
+  on: boolean;
+  createdAt?: string;
+  url?: string;
+}
+
 export type InviteState = 'active' | 'used up' | 'expired' | 'revoked';
 /** Public invitation record. The server alone keeps its secret's hash. */
 export interface Invite {
@@ -216,7 +246,7 @@ export interface GovernancePolicy {
     autoDraftRelease: boolean;
     /** Hold merges until a voting release is published or rejected. Missing means on. */
     holdMergesDuringReleaseVote?: boolean;
-    /** Nudge reviewers/voters when actions are pending. */
+    /** Add a second entry to people's private feeds shortly before a review or vote they are asked for closes (services/waiting.ts). */
     reminders: boolean;
     /**
      * Let members put their say on autopilot: when their application's checks pass
@@ -412,6 +442,8 @@ export interface FederationDetail extends Federation {
 
 
 export interface OntologySummary extends OntologyProject {
+  /** In the list of ontologies: the roles the signed-in caller holds here. Absent when they hold none. */
+  myRoles?: Role[];
   /** Counts a caller may not see are left out: activity for signed-out callers, and the graph's while its working draft waits for approval. */
   stats: {
     classes?: number;
@@ -1996,6 +2028,7 @@ export interface SessionInfo {
  *  GET  /api/personas                              -> User[] (simulated personas available for demo login)
  *
  * Ontologies
+ *  GET  /api/me/waiting [?ontologyId=]             -> WaitingItem[]
  *  GET  /api/ontologies                            -> OntologySummary[]
  *  POST /api/ontologies {title, description, prefix, namespace?, domain?, governanceTemplate?} -> OntologySummary
  *  GET  /api/ontologies/:id                        -> OntologySummary & { members: (Membership & {user: User})[] }

@@ -9,6 +9,7 @@ import { useAction, useTick } from '../lib/hooks';
 import { formatDate, roleLabel } from '../lib/format';
 import { Logo } from './badges';
 import { Avatar, Button, buttonClasses, cx, LinkButton } from './ui';
+import { WaitingCount } from './Waiting';
 import { WalkthroughDock } from './WalkthroughDock';
 import { useOffline } from '../lib/offline';
 import { Popover } from './Disclosure';
@@ -254,7 +255,7 @@ export function Shell({ children }: { children: ReactNode }) {
         Skip to main content
       </a>
       <header className="app-header sticky top-0 z-30 border-b border-line backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-7xl items-center gap-2 px-4 sm:gap-3 sm:px-6">
           <Link to="/" className="flex min-w-0 items-center gap-2.5" aria-label="Concord: home">
             <Logo className="shrink-0" />
             <span className="app-brand-name truncate text-sm font-semibold tracking-tight">
@@ -264,6 +265,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </Link>
           <div className="flex-1" />
           <OntologySwitcher />
+          <WaitingCount />
           <NavLink to="/feedback" className={({ isActive }) => buttonClasses('subtle', 'sm', cx('ui-button-header', isActive && 'pointer-events-none opacity-60'))}>
             <MessageSquareHeart className="size-3.5" aria-hidden />
             <span className="hidden sm:inline">Give feedback</span>

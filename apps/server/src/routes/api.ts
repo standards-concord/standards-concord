@@ -76,6 +76,8 @@ import { fairContext } from '../services/fairResolution.js';
 import { hostedImportClosure } from '../services/importClosure.js';
 import { advanceClock, DEMO_SLUG, resetAll, seedDemo, step } from '../services/simulation.js';
 import * as useCases from '../services/useCases.js';
+import * as waiting from '../services/waiting.js';
+import * as waitingFeed from '../services/waitingFeed.js';
 import { approveRequest, denyRequest, describeRequest, disconnect, listConnections } from '../oauth.js';
 import { createAgentToken, createUser, deleteAgentToken, destroySession, getUser, listActivity, logActivity, listAgentTokens, personas, publicReporter } from '../services/users.js';
 import { claimPublicReport, convertPublicReport, dismissPublicReport, getPublicReport, listPublicReports, releasePublicReport, removePublicReport } from '../public/report.js';
@@ -294,7 +296,9 @@ export function apiRouter(): Router {
 
   r.get('/ontologies', async (req, res) => {
     const all = await list<import('@concord/shared').OntologyProject>('ontologies');
-    res.json(await Promise.all(all.map((p) => summaryFor(req, p))));
+    // The caller's own roles, so the home page can list their ontologies first.
+    const mine = req.user ? await waiting.rolesByOntology(req.user.id) : new Map<string, Role[]>();
+    res.json(await Promise.all(all.map(async (p) => ({ ...(await summaryFor(req, p)), ...(mine.has(p.id) && { myRoles: mine.get(p.id) }) }))));
   });
 
   r.post('/ontologies', async (req, res) => {
@@ -1233,6 +1237,28 @@ export function apiRouter(): Router {
   r.post('/transcribe', express.raw({ type: ['audio/*', 'application/octet-stream'], limit: config.bodyLimits.audio }), async (req, res) => {
     if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'Send audio as the request body');
     res.json({ text: await transcribe(req.body, req.header('content-type') ?? 'audio/webm') });
+  });
+
+  /* -------------------------- waiting for you ------------------------- */
+  // What needs this person, in every ontology they have a part in, or in one (services/waiting.ts).
+  r.get('/me/waiting', async (req, res) => {
+    const user = requireUser(req);
+    const id = optStr(req.query.ontologyId);
+    res.json(id ? await waiting.waitingIn(await mustFindProject(id), user) : await waiting.waitingFor(user));
+  });
+  // The author has seen their change's history up to this many entries, so replies up to there aren't news.
+  r.post('/change-requests/:id/seen', async (req, res) => {
+    await waiting.markSeen(await crs.getCR(String(req.params.id)), requireUser(req), Number(req.body?.entries));
+    res.status(204).end();
+  });
+  r.get('/me/feed', async (req, res) => res.json(await waitingFeed.feedStatus(requireUser(req).id)));
+  r.post('/me/feed', async (req, res) => {
+    requireJson(req, 'the request');
+    res.status(201).json(await waitingFeed.createFeed(requireUser(req).id));
+  });
+  r.delete('/me/feed', async (req, res) => {
+    await waitingFeed.removeFeed(requireUser(req).id);
+    res.status(204).end();
   });
 
   /* ------------------------------- profile --------------------------- */

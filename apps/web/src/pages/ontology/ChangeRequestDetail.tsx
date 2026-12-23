@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { aiDrafter, canCastVote, policyRoleLabel, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
 import { ArrowLeft, Check, CircleSlash, ClipboardList, GitMerge, Lightbulb, MessageSquare, Send, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X, Minus, History, Scale, PenLine, ScanSearch, FileDiff, Sparkles } from 'lucide-react';
@@ -391,6 +391,11 @@ export function ChangeRequestPage() {
   const { id, ontology, view, userById, hasRole } = useOntology();
   const { now, session } = useSession();
   const state = useAsync(() => api.changeRequest(crId), [crId], { keep: `changeRequest|${crId}` });
+  // The author has now seen what others said here, so it stops being news to them (lib/waiting.tsx).
+  const seen = state.data && !state.data.withheld && state.data.authorId === session?.user?.id ? state.data.timeline.length : 0;
+  useEffect(() => {
+    if (seen) api.markSeen(crId, seen).catch(() => undefined); // Tried again the next time it is opened.
+  }, [crId, seen]);
   const [editing, setEditing] = useState<RequestEdit>();
   const saveEdit = useAction(async (patch: RequestPatch) => {
     if (!editing) return;

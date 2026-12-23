@@ -603,7 +603,7 @@ export function GovernanceTab() {
                 <li>{policy.automation.autoTriage ? 'On' : 'Off'}: AI triage of every request on arrival</li>
                 <li>{policy.automation.autoDraftRelease ? 'On' : 'Off'}: draft a release when approved changes accumulate</li>
                 <li>{holdMerges ? 'On' : 'Off'}: hold merges during a release vote</li>
-                <li>{policy.automation.reminders ? 'On' : 'Off'}: nudge reviewers and voters</li>
+                <li>{policy.automation.reminders ? 'On' : 'Off'}: remind people in their private feed before a review or vote closes</li>
                 <li>{policy.automation.appAutopilot !== false ? 'On' : 'Off'}: autopilot, so members can have Concord approve or vote yes for them when their apps pass a change</li>
                 <li>{policy.automation.autoDraftChanges ? 'On' : 'Off'}: draft change requests from new public use cases</li>
                 <li>{policy.requireValidation ? 'On' : 'Off'}: changes that fail validation can never be approved</li>
@@ -656,7 +656,13 @@ export function GovernanceTab() {
                   <Toggle checked={holdMerges} onChange={(v) => edit({ automation: { ...policy.automation, holdMergesDuringReleaseVote: v } })} label="Hold merges during a release vote" />
                   <p className="mt-1 text-xs text-muted">Turn this off to keep merging, but each new merge means you must redraft the release for a fresh decision.</p>
                 </div>
-                <Toggle checked={policy.automation.reminders} onChange={(v) => edit({ automation: { ...policy.automation, reminders: v } })} label="Nudge reviewers and voters when actions are pending" />
+                <div>
+                  <Toggle checked={policy.automation.reminders} onChange={(v) => edit({ automation: { ...policy.automation, reminders: v } })} label="Remind people in their private feed before a review or vote closes" />
+                  <p className="mt-1 pl-11 text-xs text-muted">
+                    A day before it closes, or in the last quarter of a shorter period. It reaches people who turned on the feed in their profile. Concord sends no email, and everyone always
+                    sees what is waiting for them on their home page.
+                  </p>
+                </div>
                 <Toggle
                   checked={policy.automation.appAutopilot !== false}
                   onChange={(v) => edit({ automation: { ...policy.automation, appAutopilot: v } })}

@@ -21,6 +21,8 @@ export const config = {
     '/mcp',
     '/mcp/:path*',
     '/people/:path*',
+    // Personal reminder feeds (the address holds a secret).
+    '/feeds/:path*',
     '/def/:path*',
     '/def.jsonld',
     '/def.ttl',

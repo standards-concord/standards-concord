@@ -1,0 +1,180 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { Page } from '@playwright/test';
+import type { GovernancePolicy, Role } from '@concord/shared';
+import { test, expect, expectNoCrash, settle, signIn, uniq } from './fixtures';
+
+/**
+ * What is waiting for someone, wherever they are in Concord. It used to be shown only on each ontology's own
+ * Overview, without release votes, so a member of several groups had to open each one to find out; an author was
+ * never told that anyone had answered; and the governance setting for reminders did nothing.
+ */
+
+type Who = { id: string; name: string };
+const post = async (page: Page, url: string, data: object = {}) => {
+  const r = await page.request.post(url, { data });
+  expect(r.ok(), `POST ${url}: ${r.status()} ${await r.text()}`).toBeTruthy();
+  return r.json();
+};
+const as = async (page: Page, role: string): Promise<Who> => (await signIn(page, { name: `${role} ${uniq()}`, role })).user;
+const back = (page: Page, who: Who) => page.context().addCookies(cookies.get(who.id)!);
+const cookies = new Map<string, Awaited<ReturnType<ReturnType<Page['context']>['cookies']>>>();
+const remember = async (page: Page, who: Who) => void cookies.set(who.id, (await page.context().cookies()).filter((c) => c.name === 'concord_session'));
+
+/** A group of its own: an author and a member, a change in review, and optionally the first release put to a vote. */
+async function group(page: Page, { releaseVote = false } = {}) {
+  const author = await as(page, 'contributor');
+  await remember(page, author);
+  const member = await as(page, 'contributor');
+  await remember(page, member);
+  const owner = await as(page, 'steward');
+  await remember(page, owner);
+  const title = `Waiting ${uniq()}`;
+  const o = await post(page, '/api/ontologies', { title, description: 'A group with things to decide.', prefix: `w${uniq()}`, governanceTemplate: 'solo-maintainer' });
+  const policy = o.governance as GovernancePolicy;
+  policy.changes.minor = { ...policy.changes.minor, autoMerge: true, reviewPeriodDays: 0 };
+  policy.automation.autoDraftRelease = false;
+  if (releaseVote) policy.releases.minor = { ...policy.releases.minor, vote: { voterRoles: ['member'], quorum: 0.5, threshold: 0.5, durationDays: 7 } };
+  expect((await page.request.put(`/api/ontologies/${o.id}/governance`, { data: { policy } })).ok()).toBeTruthy();
+  for (const [who, roles] of [[author, ['contributor']], [member, ['member']]] as [Who, Role[]][])
+    expect((await page.request.put(`/api/ontologies/${o.id}/members/${who.id}`, { data: { roles } })).ok()).toBeTruthy();
+  const propose = async () => {
+    const word = `Thing${uniq()}`;
+    return post(page, `/api/ontologies/${o.id}/change-requests`, { title: `Add ${word}`, description: 'Why.', submit: true, ops: [{ op: 'addClass', localName: word, label: word.toLowerCase(), definition: 'Something this group keeps track of.' }] });
+  };
+  return { id: o.id as string, title, author, member, owner, propose };
+}
+
+test('a member sees what needs them on the home page and in the masthead, and it goes once they have answered', async ({ page }) => {
+  const g = await group(page);
+  await back(page, g.author);
+  const c = await g.propose();
+  await back(page, g.member);
+  await page.goto('/connect');
+  // The count is on every page, and leads to the list.
+  await page.getByRole('link', { name: /waiting for you$/ }).click();
+  await expect(page).toHaveURL(/\/#waiting$/);
+  const section = page.getByRole('region', { name: /^Waiting for you/ });
+  await expect(section).toBeFocused();
+  const showAll = section.getByRole('button', { name: /^Show all/ });
+  if (await showAll.count()) await showAll.click();
+  const row = section.getByRole('listitem').filter({ hasText: g.title });
+  await expect(row).toContainText('It is open for review.');
+  await row.getByRole('link', { name: `Review #${c.number}: ${c.title}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/changes/${c.id}$`));
+  await page.getByRole('button', { name: 'Object', exact: true }).click();
+  await settle(page);
+  await page.getByRole('link', { name: 'Concord: home' }).click();
+  await expect(page.getByRole('heading', { name: 'Your ontologies' })).toBeVisible();
+  await expect(section.getByRole('listitem').filter({ hasText: g.title })).toHaveCount(0);
+});
+
+test('an author hears about a comment on their change until they open it', async ({ page }) => {
+  const g = await group(page);
+  await back(page, g.author);
+  const c = await g.propose();
+  await page.goto('/');
+  await settle(page);
+  await expect(page.getByTestId('waiting').getByText(g.title)).toHaveCount(0);
+  await back(page, g.member);
+  await post(page, `/api/change-requests/${c.id}/reviews`, { decision: 'comment', comment: 'Could this be shorter?' });
+  await back(page, g.author);
+  await page.goto('/');
+  const row = page.getByTestId('waiting').getByRole('listitem').filter({ hasText: g.title });
+  await expect(row).toContainText(`${g.member.name} commented`);
+  await row.getByRole('link', { name: `Look at #${c.number}: ${c.title}` }).click();
+  await expect(page.getByRole('heading', { name: c.title }).first()).toBeVisible();
+  await settle(page);
+  await page.getByRole('link', { name: 'Concord: home' }).click();
+  await settle(page);
+  await expect(page.getByTestId('waiting').getByText(g.title)).toHaveCount(0);
+  await page.reload();
+  await settle(page);
+  await expect(page.getByTestId('waiting').getByText(g.title)).toHaveCount(0);
+});
+
+test('the Overview asks members to vote on an open release, and stops once they have', async ({ page }) => {
+  // An open release vote was on the Releases page only, so members missed it.
+  const g = await group(page, { releaseVote: true });
+  await back(page, g.owner);
+  const c = await g.propose();
+  await post(page, `/api/change-requests/${c.id}/reviews`, { decision: 'approve', round: 1 });
+  const r = await post(page, `/api/ontologies/${g.id}/releases`);
+  expect(r.status).toBe('voting');
+  await back(page, g.author);
+  await page.goto(`/o/${g.id}`);
+  await settle(page);
+  await expect(page.getByTestId('overview-asks')).toHaveCount(0);
+  await back(page, g.member);
+  await page.goto(`/o/${g.id}`);
+  const asks = page.getByTestId('overview-asks');
+  await expect(asks.getByRole('heading', { name: 'One item is waiting for you' })).toBeVisible();
+  await expect(asks).toContainText(/The vote is open\. +Closes \d/);
+  await asks.getByRole('link', { name: `Vote on release v${r.version}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/releases/${r.id}$`));
+  await page.getByRole('button', { name: 'Yes', exact: true }).click();
+  await settle(page);
+  await page.goto(`/o/${g.id}`);
+  await settle(page);
+  await expect(asks).toHaveCount(0);
+});
+
+test('the home page lists your ontologies before everyone else’s', async ({ page }) => {
+  // Every ontology was in one list, with nothing to say which were yours.
+  const mine = await group(page);
+  const theirs = await group(page);
+  await back(page, mine.member);
+  await page.goto('/');
+  const yours = page.getByRole('region', { name: 'Your ontologies' });
+  await expect(yours.getByRole('heading', { name: mine.title })).toBeVisible();
+  await expect(yours.getByRole('heading', { name: theirs.title })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Others', exact: true }).getByRole('heading', { name: theirs.title })).toBeVisible();
+});
+
+test('a private feed is created, replaced and turned off in the profile, and carries what is waiting', async ({ page, request }) => {
+  const g = await group(page);
+  await back(page, g.author);
+  const c = await g.propose();
+  await back(page, g.member);
+  await page.goto('/settings');
+  const card = page.getByTestId('waiting-feed');
+  await card.getByRole('button', { name: 'Create feed address' }).click();
+  const address = card.getByTestId('new-feed').locator('code');
+  const first = (await address.innerText()).trim();
+  // Through the web app's own address, with no session: as a feed reader would.
+  const feed = await request.get(first);
+  expect(feed.status()).toBe(200);
+  expect(feed.headers()['content-type']).toContain('application/atom+xml');
+  expect(feed.headers()['cache-control']).toContain('no-store');
+  expect(await feed.text()).toContain(`Review #${c.number}: ${c.title}`);
+  // Shown once.
+  await page.reload();
+  await expect(card.getByText(/^Your feed is on, since/)).toBeVisible();
+  await expect(card.getByTestId('new-feed')).toHaveCount(0);
+  page.on('dialog', (d) => void d.accept());
+  await card.getByRole('button', { name: 'Replace address' }).click();
+  await expect(address).toBeVisible();
+  const second = (await address.innerText()).trim();
+  expect(second).not.toBe(first);
+  expect((await request.get(first)).status()).toBe(404);
+  expect((await request.get(second)).status()).toBe(200);
+  await card.getByRole('button', { name: 'Turn off feed' }).click();
+  await expect(card.getByRole('button', { name: 'Create feed address' })).toBeVisible();
+  expect((await request.get(second)).status()).toBe(404);
+});
+
+test('the list, the count and the feed settings fit a phone', async ({ page }) => {
+  const g = await group(page);
+  await back(page, g.author);
+  await g.propose();
+  await back(page, g.member);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const path of ['/#waiting', '/settings']) {
+    await page.goto(path);
+    await settle(page);
+    await expect(page.getByTestId('waiting-count')).toBeVisible();
+    // The count mustn't squeeze the name out of the masthead.
+    expect(await page.locator('.app-brand-name').evaluate((el) => el.scrollWidth - el.clientWidth), 'Concord is not cut off').toBeLessThanOrEqual(0);
+    await expectNoCrash(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), path).toBeLessThanOrEqual(0);
+  }
+});

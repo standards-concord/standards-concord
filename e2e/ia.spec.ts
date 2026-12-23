@@ -247,10 +247,10 @@ test.describe('progressive disclosure', () => {
       const o = await (await route.fetch()).json();
       await route.fulfill({ json: { ...o, governance: { ...o.governance, odiPrivilege: 'final-say' } } });
     });
-    await page.route(new RegExp(`/api/ontologies/${demo.id}/change-requests$`), async (route) => {
-      const list = (await (await route.fetch()).json()) as { id: string }[];
-      await route.fulfill({ json: list.map((c) => (c.id === target.id ? asVoting(c) : c)) });
-    });
+    // The server decides who is asked (apps/server/test/waiting.test.ts covers this case of its rule).
+    await page.route(new RegExp(`/api/me/waiting\\?ontologyId=${demo.id}$`), (route) =>
+      route.fulfill({ json: [{ id: 'w', ontologyId: demo.id, ontologyTitle: demo.title, kind: 'change', action: 'Approve', subject: `#${target.number}: ${target.title}`, why: 'It cannot pass until oversight approves it', link: `/o/${demo.id}/changes/${target.id}`, since: '2026-12-01T00:00:00.000Z' }] }),
+    );
     let reviewed: unknown;
     await page.route(new RegExp(`/api/change-requests/${target.id}(/reviews)?$`), async (route) => {
       if (route.request().method() === 'POST') reviewed = route.request().postDataJSON();
