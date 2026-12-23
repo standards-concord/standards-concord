@@ -213,6 +213,12 @@ function compareDatatypes(a: DatatypeView | undefined, b: DatatypeView | undefin
 /* Classification                                                            */
 /* ------------------------------------------------------------------------ */
 
+/** Concord's own records of when a term changed: never read as facts. */
+const RECORDED = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
+/** Whether anything but the ontology itself and its classes, datatypes and properties has a value for it. */
+const usedByIndividual = (g: OntologyGraph | undefined, property: string): boolean =>
+  !!g && g.store.getQuads(null, property, null, null).some((q) => q.subject.value !== g.ontologyIRI && ![...g.kindsOf(q.subject.value)].some((k) => k === 'class' || k === 'datatype' || k.endsWith('Property')));
+
 export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after?: OntologyGraph, opts: ClassifyOptions = {}): ChangeClassification {
   const prefixes = { ...(before?.prefixes ?? {}), ...(after?.prefixes ?? {}) };
   const c = (iri: string) => compactIRI(iri, prefixes);
@@ -277,7 +283,11 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
     if (t.kind === 'annotationProperty' && (t.change === 'added' || t.change === 'removed') && isWellKnown(t.iri)) continue;
 
     if (t.change === 'added') {
-      if (removed.has(t.iri)) emit('term-kind-changed', t.iri, `${name} changed from ${removed.get(t.iri)!.kind} to ${t.kind}`);
+      const was = removed.get(t.iri);
+      // dcterms:title, declared for the ontology's own header, being reused for data: nothing said about data before.
+      // If an individual already uses it, its value becomes a fact, which a domain or a cardinality can turn on.
+      const reused = was?.kind === 'annotationProperty' && isWellKnown(t.iri) && (RECORDED.has(t.iri) || !usedByIndividual(before, t.iri));
+      if (was && !reused) emit('term-kind-changed', t.iri, `${name} changed from ${was.kind} to ${t.kind}`);
       else if (!renameTargets.has(t.iri)) emit(t.kind === 'concept' ? 'code-added' : t.kind === 'conceptScheme' ? 'code-list-added' : 'term-added', t.iri, `new ${kind} ${name}`);
       continue;
     }

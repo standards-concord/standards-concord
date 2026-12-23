@@ -145,3 +145,28 @@ test('a file with SHACL shapes in it is refused, saying why, on a phone too', as
   await expect(dialog.getByText(/Concord writes the shapes itself/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+// The dialog used to say there was nothing to release until a change had been merged.
+test('an ontology started from a file is released as it is', async ({ page }) => {
+  const u = letters();
+  const ns = `https://example.org/asis-${u}#`;
+  await signIn(page, { name: `As is ${u}`, role: 'steward' });
+  const { id } = await json(await page.request.post('/api/ontologies', {
+    data: { title: `As is ${u}`, description: 'Released as it is.', prefix: `a${u}`.slice(0, 12), governanceTemplate: 'solo-maintainer', license: 'https://creativecommons.org/licenses/by/4.0/', turtle: `${turtle(ns)}\n<${ns.slice(0, -1)}> a owl:Ontology ; owl:versionInfo "2.0.0" .` },
+  }));
+  await page.goto(`/o/${id}/releases`);
+  await expect(page.getByText('Release the ontology as it was in the file, or merge some changes first.')).toBeVisible();
+  await page.getByRole('button', { name: 'Draft the first release' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Draft a release' });
+  await expect(dialog.getByText('This releases the ontology as it was in the file you started from.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Draft v2.1.0' }).click();
+  await expect(page).toHaveURL(/\/releases\/rel_/);
+  await page.goto(`/o/${id}`);
+  await page.getByRole('link', { name: 'Review draft release v2.1.0 (as imported)' }).click();
+  await page.getByRole('button', { name: /^Publish/ }).first().click();
+  await expect(page.getByText('Published', { exact: true }).first()).toBeVisible();
+  await expectNoCrash(page);
+  // Someone who doesn't look after it isn't offered it.
+  await signIn(page, { name: `Reader ${u}`, role: 'member' });
+  expect((await page.request.post(`/api/ontologies/${id}/releases`, { data: {} })).status()).toBe(403);
+});

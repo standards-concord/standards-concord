@@ -80,12 +80,21 @@ async function pendingChanges(ontologyId: string) {
  * finished comparison get an entailment-unchecked note instead; callers compare first, outside it (see draftRelease).
  */
 async function releaseContents(project: OntologyProject, changes: ChangeRequest[], opts: { asking?: Asking; working?: OntologyGraph } = {}) {
-  const ruled = maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
+  const ruled = changesLevelOf(project, changes);
   const entailments = await releaseEntailments(project, changes, opts.asking ?? 'compare', opts.working);
   const level = maxLevel([ruled, ...(entailments ?? []).map((r) => r.level)]);
   const version = bumpVersion(countsFrom(project), level);
   return { changeRequestIds: changes.map((c) => c.id), level, version, versionIRI: versionIRI(project, version), entailments };
 }
+
+/**
+ * An ontology started from a file, before its first release, has something to release with no change merged: the file.
+ * That release is at least minor, with or without changes, whatever version the file says it was: all its terms are new here, so it needs the approval
+ * that new terms need.
+ */
+const releasableAsImported = (project: OntologyProject) => (!!project.startedFromFile || !!project.importedVersion) && project.currentVersion === '0.0.0';
+const changesLevelOf = (project: OntologyProject, changes: ChangeRequest[]): ChangeLevel =>
+  maxLevel([...(releasableAsImported(project) ? ['minor' as const] : []), ...changes.map((c) => c.classification?.level ?? 'minor')]);
 
 /** The version the next release counts on from: the last one here or, before any, the one an imported file said it was. */
 const countsFrom = (project: OntologyProject) => (project.currentVersion !== '0.0.0' ? project.currentVersion : project.importedVersion ?? project.currentVersion);
@@ -93,8 +102,8 @@ const countsFrom = (project: OntologyProject) => (project.currentVersion !== '0.
 /** The release that drafting now would make, for the Draft a release dialog: its number and level, and why. */
 export async function releasePlan(project: OntologyProject): Promise<ReleasePlan> {
   const changes = await pendingChanges(project.id);
-  const changesLevel = maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
-  if (!changes.length) return { changeRequestIds: [], changesLevel, level: changesLevel, version: bumpVersion(countsFrom(project), changesLevel) };
+  const changesLevel = changesLevelOf(project, changes);
+  if (!changes.length) return { changeRequestIds: [], changesLevel, level: changesLevel, version: bumpVersion(countsFrom(project), changesLevel), ...(releasableAsImported(project) && { asImported: true as const }) };
   const { changeRequestIds, level, version, entailments } = await releaseContents(project, changes);
   return { changeRequestIds, changesLevel, level, version, ...(entailments ? { entailments } : {}) };
 }
@@ -211,7 +220,7 @@ export async function releaseApproval(r: Release): Promise<{ governance: Governa
   // No record: re-evaluate with today's policy, but only with the votes cast before the decision.
   const decidedAt = r.status === 'published' ? (r.publishedAt ?? r.statusSince) : r.statusSince;
   const governance = await releaseGovernance(r, decidedAt);
-  // Releases are only drafted from merged changes, so a published release with none is the set-up release.
+  // No record and no changes: the set-up release. (An imported file released as it is has none either, but records its approval.)
   if (r.status === 'published' && !r.changeRequestIds.length) return { governance, approvalSource: 'bootstrap' };
   return { governance, approvalSource: 'current-policy' };
 }
@@ -291,7 +300,8 @@ function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: Chang
   const by = (l: ChangeLevel) => crs.filter((c) => (c.classification?.level ?? 'minor') === l);
   const section = (title: string, items: ChangeRequest[]) =>
     items.length ? `### ${title}\n\n${items.map((c) => `- #${c.number} ${published(c, c.title)}${publishedEdits(c).length ? `\n${publishedEdits(c).slice(0, 6).map((k) => `  - \`${k}\``).join('\n')}` : ''}`).join('\n')}\n` : '';
-  const header = prior === '0.0.0' ? `${version} is the first release.`
+  const header = prior === '0.0.0' && !crs.length ? `${version} is the first release here: the ontology as it was in the file it was started from${project.importedVersion ? `, which said it was version ${project.importedVersion}` : ''}.`
+    : prior === '0.0.0' ? `${version} is the first release.`
     : level === 'major'
       ? `**Breaking release.** ${version} is not backward compatible with ${prior}. Existing data may need migrating; a SPARQL migration script is included as \`migration.rq\`.`
       : `${version} is backward compatible with ${prior}.`;
@@ -333,7 +343,7 @@ async function draftWith(stale: OntologyProject, actor: User | undefined, notes:
   if (actor) await requireRole(project.id, actor, ['steward', 'owner'], 'draft a release');
   let existing = (await listReleases(project.id)).find((r) => r.status === 'draft' || r.status === 'voting');
   const crs = await pendingChanges(project.id);
-  if (!crs.length) throw new HttpError(409, 'There are no merged changes waiting to be released');
+  if (!crs.length && !releasableAsImported(project)) throw new HttpError(409, 'There are no merged changes waiting to be released');
   // Before anything is written: contents the reasoner hasn't compared yet are compared outside the transaction.
   const ruled = maxLevel(crs.map((c) => c.classification?.level ?? 'minor'));
   const key = contentsKey(project, crs);

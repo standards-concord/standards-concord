@@ -301,7 +301,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       anchoredCodes.add(code.iri);
       const children = codes.filter((c) => c.broader.includes(code.iri)).map(branch).join('');
       // The label links to the code's own anchor; the notation (the value data stores) sits beside it.
-      return `<li${anchorAttribute} data-kind="concept"${code.deprecated ? ' class="is-deprecated"' : ''}><div class="code-head"><a class="code-label" href="#${esc(fragment(anchor))}">${esc(nameOf(code))}</a>${code.notation ? ` <code class="notation" title="Code">${esc(code.notation)}</code>` : ''}${code.deprecated ? ` <span class="kind kind-deprecated">Deprecated</span>${code.replacedBy ? ` <span class="code-replaced">use ${ref(code.replacedBy)}</span>` : ''}` : ''}</div>${code.definition ? `<p class="code-def">${esc(code.definition)}</p>` : ''}${children ? `<ul>${children}</ul>` : ''}</li>`;
+      return `<li${anchorAttribute} data-kind="concept"${code.deprecated ? ' class="is-deprecated"' : ''}><div class="code-head"><a class="code-label" href="#${esc(fragment(anchor))}">${esc(nameOf(code))}</a>${code.notation ? ` <code class="notation" title="Code">${esc(code.notation)}</code>` : ''}${code.deprecated ? ` <span class="kind kind-deprecated">Deprecated</span>${code.replacedBy ? ` <span class="code-replaced">use ${ref(code.replacedBy)}</span>` : ''}` : ''}${ownTerm(code, project.namespace, project.ontologyIRI) ? '' : ` <span class="muted">from another vocabulary: ${safeHref(code.iri) ? `<a href="${esc(code.iri)}" rel="noreferrer">${esc(compact(code.iri))}</a>` : esc(compact(code.iri))}</span>`}</div>${code.definition ? `<p class="code-def">${esc(code.definition)}</p>` : ''}${children ? `<ul>${children}</ul>` : ''}</li>`;
     };
     const roots = codes.filter((c) => !c.broader.some((iri) => codeIris.has(iri)));
     const body = roots.map(branch).join('') + codes.filter((c) => !rendered.has(c.iri)).map(branch).join('');
@@ -310,7 +310,8 @@ export function renderOntologyPage(input: OntologyPageInput): string {
 
   // Classes of other vocabularies this ontology puts conditions on. Their own vocabulary documents them, so only
   // the conditions are given here: without them a reader couldn't tell what conforming data needs.
-  const reused = input.view.classes.filter((k) => k.restrictions.length && !index.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
+  const listed = new Set(view.classes.map((k) => k.iri));
+  const reused = input.view.classes.filter((k) => k.restrictions.length && !listed.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
   const reusedClasses = reused.length ? `<section id="${id('sec-reused-classes')}" class="term-group" aria-label="Reused classes"><h2 class="group-title">Reused classes <span class="count">${reused.length}</span></h2>${reused
     .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. In this ontology's data it also has to meet the conditions below.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}</dl></article>`)
     .join('')}</section>` : '';

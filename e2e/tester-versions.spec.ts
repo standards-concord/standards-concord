@@ -51,7 +51,7 @@ test('a signed-out tester picks the version they last tested and gets questions 
   await expect(changed.getByRole('heading', { name: `What’s changed since ${since}` })).toBeVisible();
   await expect(changed.getByText(`${changes.length} changes · you picked it`)).toBeVisible();
   if (changes.length > 5) await changed.getByRole('button', { name: `Show all ${changes.length} changes` }).click();
-  for (const c of changes) await expect(changed.getByRole('listitem', { name: c.title })).toBeVisible();
+  for (const c of changes) await expect(changed.getByRole('listitem', { name: c.title, exact: true })).toBeVisible();
   // Each change can be tried where it lives.
   await expect(changed.getByRole('link', { name: 'Try it: Connect a coding agent in one click' })).toHaveAttribute('href', '/connect');
 

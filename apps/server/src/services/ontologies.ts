@@ -1,4 +1,4 @@
-import { applyImportRules, importOntology, ImportOntologyError, OntologyGraph, setMetadata, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
+import { applyImportRules, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
 import type { ValidationReport } from '@concord/core/types';
 import { fairContext } from './fairResolution.js';
 import type {
@@ -96,11 +96,10 @@ export async function createProject(
       if (err instanceof ImportOntologyError) throw new HttpError(400, err.message);
       throw err;
     }
-    // Two ontologies on one server can't both answer for an address.
-    const clash = (await list<OntologyProject>('ontologies')).find((o) => o.ontologyIRI === graph.ontologyIRI || o.namespace === graph.namespace);
-    if (clash) throw new HttpError(409, `${clash.title} already uses this ontology’s address or namespace on Concord. Fork it, or propose changes to it, instead.`);
   } else if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
   else {
+    // Every page that lists ontologies writes this address, so one that can't be written would break them all.
+    if (input.namespace !== undefined && !(/^(https?:\/\/|urn:)[^/#?]/i.test(input.namespace) && isSafeNamespace(input.namespace))) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
     const iri = input.namespace ? input.namespace.replace(/[#/]$/, '') : `${config.ontologyIriBase}/${slug}`;
     graph = OntologyGraph.empty({
       iri,
@@ -111,6 +110,11 @@ export async function createProject(
       creators: input.creditCreator === true ? [owner.name] : [],
       license: 'https://creativecommons.org/licenses/by/4.0/',
     });
+  }
+  if (!input.seedTurtle) {
+    // Two ontologies on one server can't both answer for an address.
+    const clash = (await list<OntologyProject>('ontologies')).find((o) => o.ontologyIRI === graph.ontologyIRI || o.namespace === graph.namespace);
+    if (clash) throw new HttpError(409, `${clash.title} already uses this ontology’s address or namespace on Concord. Fork it, or propose changes to it, instead.`);
   }
   const now = clock.iso();
   // A file's own title, description and prefix win over what was typed, which only fills gaps: the listing says the same as the file.
@@ -132,6 +136,7 @@ export async function createProject(
     // An imported file's version, where it says one: the first release follows on from it.
     seedVersionIRI: input.seedTurtle ? graph.metadata().versionIRI : importedVersionIRI,
     ...(importedVersion && { importedVersion }),
+    ...(input.turtle && { startedFromFile: true }),
     ownerIds: [owner.id],
     governance: template(input.governanceTemplate),
     createdAt: now,
@@ -150,9 +155,12 @@ export async function createProject(
 async function uniqueSlug(base: string) {
   // "fed" is taken by federation releases (/def/fed/...), and "alpha" by Concord's own tester vocabulary
   // (https://w3id.org/concord/alpha#), which shares the default IRI base.
-  const taken = new Set(['fed', 'alpha', ...(await list<OntologyProject>('ontologies')).map((o) => o.slug)]);
+  const all = await list<OntologyProject>('ontologies');
+  const taken = new Set(['fed', 'alpha', ...all.map((o) => o.slug)]);
+  // The address made from it may be one that someone typed for another ontology.
+  const addresses = new Set(all.flatMap((o) => [o.ontologyIRI, o.namespace?.replace(/[#/]$/, '')]));
   let s = base;
-  for (let i = 2; taken.has(s); i++) s = `${base}-${i}`;
+  for (let i = 2; taken.has(s) || addresses.has(`${config.ontologyIriBase}/${s}`); i++) s = `${base}-${i}`;
   return s;
 }
 

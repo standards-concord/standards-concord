@@ -9,7 +9,7 @@ import type { Literal, Quad, Term } from 'n3';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type { Restriction } from './types.js';
-import { NS, RDF_TYPE, localName } from './ns.js';
+import { NS, RDF_TYPE, compactIRI, localName } from './ns.js';
 import { blankNode, canonical, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
 import { isDatatype } from './changes.js';
 import type { OntologyGraph } from './graph.js';
@@ -123,6 +123,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
   };
   const narrowerOrEqual = (a: ValueType, b: ValueType) =>
     a.datatype && b.datatype ? derivesFrom(a.datatype, b.datatype, bases) : a.cls && b.cls ? isSubClass(a.cls, b.cls) : false;
+  const schemes = new Set(v.conceptSchemes.map((k) => k.iri));
   for (const k of own) {
     const byPath = new Map<string, PropShape>();
     const get = (p: string) => {
@@ -143,11 +144,21 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       }
       if (p.characteristics.includes('functional')) ps.maxCount = 1;
     }
-    for (const r of k.restrictions) applyRestriction(graph, get(r.property), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
+    const lists = new Map<string, string[]>();
+    for (const r of k.restrictions)
+      if (r.kind === 'only' && r.filler && schemes.has(r.filler)) lists.set(r.property, [...(lists.get(r.property) ?? []), r.filler]), get(r.property);
+      else applyRestriction(graph, get(r.property), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
     for (const ps of byPath.values()) {
-      const codeList = props.get(ps.path)?.codeList;
-      if (codeList) {
-        ps.in = v.concepts.filter((c) => c.inScheme.includes(codeList)).map((c) => c.iri).sort();
+      const everywhere = props.get(ps.path)?.codeList;
+      const named = [...(everywhere ? [everywhere] : []), ...(lists.get(ps.path) ?? [])];
+      // Another vocabulary's list whose codes aren't here can't say which values are allowed. An empty list of this ontology's own allows none.
+      const codeLists = named.filter((list) => (isOwn(list) && schemes.has(list)) || v.concepts.some((c) => c.inScheme.includes(list)));
+      for (const list of named) if (!codeLists.includes(list)) notes.push(`${compactIRI(k.iri, graph.prefixes)}, ${compactIRI(ps.path, graph.prefixes)}: the code list ${compactIRI(list, graph.prefixes)} has no codes in this ontology, so values are not checked against it.`);
+      if (codeLists.length) {
+        // The list names every allowed value. Data that uses a code doesn't also say what type the code is.
+        if (ps.fromRange) delete ps.cls;
+        delete ps.fromRange;
+        ps.in = v.concepts.filter((c) => codeLists.every((list) => c.inScheme.includes(list))).map((c) => c.iri).sort();
         ps.codeType = { datatype: NS.xsd + 'anyURI' };
       }
       combineDatatypes(k.iri, ps, defs, notes);
@@ -364,20 +375,25 @@ export async function toShaclc(graph: OntologyGraph, opts: ShaclcOptions = {}): 
 /** shaclc-write's split of an IRI into namespace and local name. */
 const writerNamespace = (iri: string) => /^[^]*[#/]/.exec(iri)?.[0] ?? '';
 
+/** Properties whose SHACL values are part of the syntax: the type of a shape, and a node kind. */
+const SYNTAX = new Set([RDF_TYPE, SH + 'nodeKind']);
+
 /**
  * Swaps every IRI whose local name isn't safe to abbreviate for a placeholder
  * IRI with no namespace, which shaclc-write can only write in full. `restore`
- * puts the real IRIs back into the written text.
+ * puts the real IRIs back into the written text. So is a SHACL term used as a
+ * value (a property whose values are sh:NodeShapes): shaclc-write drops the
+ * `sh:`, and what is left is a keyword or nothing at all.
  */
 function shieldUnsafeIris(store: Store): { quads: Quad[]; restore: (text: string) => string } {
   const nonce = randomBytes(8).toString('hex');
   const swap = new Map<string, string>();
-  const shield = <T extends Term>(t: T): T => {
-    if (t.termType !== 'NamedNode' || SAFE_LOCAL.test(t.value.slice(writerNamespace(t.value).length))) return t;
+  const shield = <T extends Term>(t: T, asValue = false): T => {
+    if (t.termType !== 'NamedNode' || (!(asValue && t.value.startsWith(SH)) && SAFE_LOCAL.test(t.value.slice(writerNamespace(t.value).length)))) return t;
     if (!swap.has(t.value)) swap.set(t.value, `urn:x-concord-iri:${nonce}:${swap.size}`);
     return nn(swap.get(t.value)!) as unknown as T;
   };
-  const quads = store.getQuads(null, null, null, null).map((q) => DataFactory.quad(shield(q.subject), shield(q.predicate), shield(q.object), q.graph));
+  const quads = store.getQuads(null, null, null, null).map((q) => DataFactory.quad(shield(q.subject), shield(q.predicate), shield(q.object, !SYNTAX.has(q.predicate.value)), q.graph));
   const back = new Map([...swap].map(([iri, ph]) => [`<${ph}>`, `<${iri}>`]));
   const restore = (text: string) => (back.size ? text.replace(new RegExp(`<urn:x-concord-iri:${nonce}:\\d+>`, 'g'), (m) => back.get(m) ?? m) : text);
   return { quads, restore };
