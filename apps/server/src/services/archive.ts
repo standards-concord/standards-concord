@@ -1,6 +1,7 @@
 import type { ChangeRequest, Meeting, OntologyProject, Release, User } from '@concord/shared';
 import { clock } from '../clock.js';
 import { type Collection, get, HttpError, list, transaction } from '../db.js';
+import { botActive } from './meetings.js';
 import { findProject, getProject, refuseArchived, requireRole, updateProject } from './ontologies.js';
 import { logActivity } from './users.js';
 
@@ -19,7 +20,8 @@ export async function archiveOntology(id: string, actor: User): Promise<Ontology
   const changes = (await list<ChangeRequest>('changeRequests', id)).filter((c) => UNDER_WAY.includes(c.status)).length;
   if (changes) throw new HttpError(409, `${changes === 1 ? 'A change request is' : `${changes} change requests are`} still being decided. Finish or withdraw ${changes === 1 ? 'it' : 'them'} first.`);
   if ((await list<Release>('releases', id)).some((r) => r.status === 'voting')) throw new HttpError(409, 'A release is being voted on. Wait for the vote to close, then archive.');
-  if ((await list<Meeting>('meetings', id)).some((m) => m.status === 'scheduled' || m.status === 'live')) throw new HttpError(409, 'A meeting is booked or under way. Skip or end it first, or its bot would still join.');
+  // Calls still to come lose their bot by themselves (services/meetBot.ts).
+  if ((await list<Meeting>('meetings', id)).some((m) => m.status === 'live' && botActive(m))) throw new HttpError(409, 'Concord’s bot is in a meeting for this ontology. End the meeting first.');
   const saved = await updateProject({ ...p, archivedAt: clock.iso() });
   await logActivity({ ontologyId: id, actorId: actor.id, type: 'ontology.updated', message: 'archived this ontology', link: `/o/${id}` });
   return saved;
