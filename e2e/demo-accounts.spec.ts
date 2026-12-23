@@ -14,6 +14,8 @@ async function session(page: Page, change: (s: SessionInfo) => SessionInfo) {
     await route.fulfill({ response: res, json: change(await res.json()) });
   });
 }
+// The page asks for its session again after signing out, so a test can end with one of these still being answered.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
 const withOnlyDemoSignIn = (page: Page) => session(page, (s) => ({ ...s, providers: { ...s.providers, google: false, github: false, solid: false } }));
 const withRealSignIn = (page: Page) => session(page, (s) => ({ ...s, providers: { ...s.providers, google: true, github: true } }));
 
