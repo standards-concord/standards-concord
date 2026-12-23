@@ -230,6 +230,7 @@ function describe(g: OntologyGraph, key: string): string {
 
 function keyLabel(key: string, prefixes: Record<string, string>) {
   if (key.startsWith('import:')) return `owl:imports <${key.slice(7)}>`;
+  if (key === 'meta:profile') return 'whether the ontology is a profile';
   if (key.startsWith('meta:')) return `the ontology's ${key.slice(5)}`;
   return compactIRI(key, prefixes);
 }
@@ -249,11 +250,13 @@ function keysPerOp(base: OntologyGraph, ops: ChangeOp[]): string[][] {
   return ops.map((op) => {
     const keys = new Set<string>();
     if (op.op === 'addImport') keys.add(`import:${expand(op.iri, g.prefixes)}`);
+    else if (op.op === 'setProfile') keys.add('meta:profile');
     else if (op.op === 'setMetadata') for (const field of Object.keys(op.set)) if (!STAMPED.has(field)) keys.add(`meta:${field}`);
     try {
       const r = applyChangeOps(g, [op]);
       // The header is compared field by field (meta:/import: keys), never as one term: the fork stamps its own version.
-      for (const t of r.touched) if (t !== base.ontologyIRI) keys.add(t);
+      // Marking a profile moves rules but changes none, so only the mark can conflict.
+      if (op.op !== 'setProfile') for (const t of r.touched) if (t !== base.ontologyIRI) keys.add(t);
       g = r.graph;
     } catch {
       // Recorded edits always applied to their base; if not, fall back to the IRIs the edit names.
@@ -306,6 +309,9 @@ function outstanding(base: OntologyGraph, fork: OntologyGraph, edits: ChangeOp[]
   return { ops, perOp, keys: changed };
 }
 
+/** The properties that mark rule classes and profiles: declared as needed, never edited by anyone. */
+const RULE_WORDS = new Set(['http://www.w3.org/ns/shacl#targetClass', 'http://www.w3.org/ns/shacl#severity', 'http://purl.org/dc/terms/type']);
+
 /**
  * Terms whose content differs between two graphs, from a full triple
  * comparison: named subjects of changed triples, and the terms mentioned by
@@ -323,13 +329,17 @@ function changedTerms(a: OntologyGraph, b: OntologyGraph): string[] {
       // Engine-stamped provenance, and the declarations of the properties it uses.
       const stampedBy = /^http:\/\/purl\.org\/dc\/terms\/(created|modified|contributor|provenance)$/;
       const generated = stampedBy.test(named[2]) || stampedBy.test(named[1]);
-      if (named[1] !== header && !generated) out.add(named[1]);
+      // Rules held on a class of their own belong to the class they are about (docs/profiles.md).
+      const about = (a.ruleClassOf(named[1]) ?? b.ruleClassOf(named[1]))?.target ?? named[1];
+      if (named[1] !== header && !generated && !RULE_WORDS.has(named[1])) out.add(about);
       return;
     }
     for (const m of line.matchAll(/<([^>]+)>/g)) if (m[1] !== header && (a.term(m[1]) || b.term(m[1]))) out.add(m[1]);
   };
   for (const l of la) if (!lb.has(l)) visit(l);
   for (const l of lb) if (!la.has(l)) visit(l);
+  // Marking a profile moves rules without changing what is said of any class.
+  if (a.isProfile !== b.isProfile) for (const k of out) if (describe(a, k) === describe(b, k)) out.delete(k);
   // The header is compared field by field, as the fork's edits to it are keyed.
   const ma = a.metadata() as unknown as Record<string, unknown>;
   const mb = b.metadata() as unknown as Record<string, unknown>;
@@ -396,6 +406,7 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
         for (const c of op.classes) touch(c, 'class');
         break;
       case 'setMetadata':
+      case 'setProfile':
       case 'addImport':
         break;
       default:

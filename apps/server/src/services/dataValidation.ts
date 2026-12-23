@@ -19,7 +19,7 @@ export interface DataValidation {
   version: string;
   /** Where the SHACL shapes used can be fetched. */
   shapes?: string;
-  /** SHACL conformance: true when there are no SHACL results at all. */
+  /** SHACL conformance: true when there are no violations. Warnings and infos are advice. */
   conforms: boolean;
   /** conforms, and no errors in the terms check. */
   valid: boolean;

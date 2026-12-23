@@ -1,4 +1,4 @@
-import { applyImportRules, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
+import { applyImportRules, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, setProfile, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
 import type { ValidationReport } from '@concord/core/types';
 import { fairContext } from './fairResolution.js';
 import type {
@@ -77,6 +77,8 @@ export async function createProject(
     turtle?: string;
     /** Licence address for a `turtle` file that names none. */
     license?: string;
+    /** Start it as a profile: its rules about other vocabularies' classes hold only for data that follows it. */
+    profile?: boolean;
     demo?: boolean;
     slug?: string;
   },
@@ -89,7 +91,7 @@ export async function createProject(
   let importedVersionIRI: string | undefined;
   if (input.turtle) {
     try {
-      ({ graph, version: importedVersion, versionIRI: importedVersionIRI } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license }));
+      ({ graph, version: importedVersion, versionIRI: importedVersionIRI } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license, profile: input.profile }));
       if (input.creditCreator === true && !graph.metadata().creators.length) setMetadata(graph, { creators: [owner.name] });
     } catch (err) {
       if (err instanceof ImportOntologyError) throw new HttpError(400, err.message);
@@ -109,6 +111,7 @@ export async function createProject(
       creators: input.creditCreator === true ? [owner.name] : [],
       license: 'https://creativecommons.org/licenses/by/4.0/',
     });
+    if (input.profile) setProfile(graph, true);
   }
   if (!input.seedTurtle) {
     // Two ontologies on one server can't both answer for an address.

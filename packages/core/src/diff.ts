@@ -188,7 +188,8 @@ export function termDescription(g: OntologyGraph, iri: string): string {
     if (PROVENANCE.has(q.predicate.value)) continue;
     lines.push(`<${q.predicate.value}> ${canonical(store, q.object as Term)}`);
   }
-  for (const r of heldRules(g, iri)) lines.push(`(${r.strength ?? 'profile'}) ${r.line}`);
+  // A profile's rules read as they would in any ontology: whether it is a profile is said once, in its header.
+  for (const r of heldRules(g, iri)) lines.push(r.strength ? `(${r.strength}) ${r.line}` : r.line);
   const referenced = new Set<string>();
   for (const q of store.getQuads(null, null, null, null)) if (q.object.termType === 'BlankNode') referenced.add(q.object.value);
   const needle = `<${iri}>`;

@@ -67,6 +67,7 @@ export const RestrictionSchema = z.object({
   kind: z.enum(['some', 'only', 'min', 'max', 'exactly', 'value']),
   filler: opt(str).describe('CURIE/localName of a class, or an xsd datatype CURIE such as xsd:string'),
   cardinality: opt(z.number()),
+  strength: opt(z.enum(['must', 'should', 'may'])).describe('must (the default): data that breaks it fails. should: advice, data gets a warning but stays valid. may: a suggestion, noted only. To change how strongly an existing rule is meant, repeat it with the new strength'),
 });
 
 export const FacetsSchema = z.object({

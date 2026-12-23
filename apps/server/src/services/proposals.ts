@@ -1,4 +1,4 @@
-import { datatypeText, expandIRI, localName as localNameOf, NS, type OntologyGraph } from '@concord/core';
+import { datatypeText, expandIRI, localName as localNameOf, NS, restrictionKey, type OntologyGraph } from '@concord/core';
 import type { ChangeOp, Restriction } from '@concord/core/types';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import type { ProposedTerm } from '../llm/schemas.js';
@@ -76,7 +76,16 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       kind: x.kind,
       filler: x.filler ? r(x.filler) : undefined,
       cardinality: x.cardinality,
+      ...(x.strength && x.strength !== 'must' && { strength: x.strength }),
     }));
+  /** Adds a class's rules. One that is there already at another strength is swapped for the new one. */
+  const ruleOps = (classIri: string, t: ProposedTerm): ChangeOp[] =>
+    restrictions(t).flatMap((restriction): ChangeOp[] => {
+      const key = (x: Restriction) => restrictionKey({ ...x, strength: undefined, property: expandIRI(x.property, graph.prefixes), filler: x.filler && expandIRI(x.filler, graph.prefixes) });
+      const cls = graph.term(expandIRI(classIri, graph.prefixes));
+      const same = cls?.kind === 'class' ? cls.restrictions.find((x) => key(x) === key(restriction)) : undefined;
+      return [...(same && same.strength !== restriction.strength ? [{ op: 'removeRestriction' as const, classIri, restriction: same }] : []), { op: 'addRestriction', classIri, restriction }];
+    });
   const src = source === undefined ? undefined : Array.isArray(source) ? source : [source];
 
   const currentBase = (iri: string) => graph.view().datatypes?.find((d) => d.iri === iri)?.base;
@@ -94,7 +103,7 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       continue;
     }
     if (!graph.isDeclared(iri)) ops.push({ op: 'reuseTerm', iri, kind: t.kind, label: t.label ?? localNameOf(iri), comment: t.comment });
-    for (const restriction of restrictions(t)) late.push({ op: 'addRestriction', classIri: iri, restriction });
+    late.push(...ruleOps(iri, t));
   }
 
   // Adds first (datatypes, classes, then properties, then individuals) so later references resolve.
@@ -140,12 +149,14 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     if (t.kind === 'datatype' && (t.values || t.facets)) ops.push({ op: 'setDatatype', iri, base: t.base ? r(t.base) : (currentBase(iri) ?? NS.xsd + 'string'), values: t.values, facets: t.facets });
     if (t.superClasses) ops.push({ op: 'setSuperClasses', iri, superClasses: t.superClasses.map((x) => r(x)) });
     if (t.domain || t.range) ops.push({ op: 'setDomainRange', iri, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)) });
-    for (const restriction of restrictions(t)) ops.push({ op: 'addRestriction', classIri: iri, restriction });
+    ops.push(...ruleOps(iri, t));
     if (t.disjointWith?.length) ops.push({ op: 'addDisjointness', classes: [iri, ...t.disjointWith.map((x) => r(x))] });
     if (t.characteristics) ops.push({ op: 'setCharacteristics', iri, characteristics: t.characteristics });
   }
   return { ops, warnings: resolver.warnings };
 }
+
+const strengthText = (r: Restriction) => (r.strength ? ` (advice: ${r.strength})` : '');
 
 /** Human-readable one-liners for a ChangeOp, used in prompts, timelines and agent responses. */
 export function describeOp(op: ChangeOp, compact: (iri: string) => string): string {
@@ -187,9 +198,9 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
     case 'setDomainRange':
       return `Set ${compact(op.iri)} ${op.domain ? `domain ${op.domain.map(compact).join(', ')}` : ''} ${op.range ? `range ${op.range.map(compact).join(', ')}` : ''}`.trim();
     case 'addRestriction':
-      return `Add restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind} ${op.restriction.cardinality ?? ''} ${op.restriction.filler ? compact(op.restriction.filler) : op.restriction.literal ?? ''}`.replace(/\s+/g, ' ');
+      return `Add restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind} ${op.restriction.cardinality ?? ''} ${op.restriction.filler ? compact(op.restriction.filler) : op.restriction.literal ?? ''}`.replace(/\s+/g, ' ').trimEnd() + strengthText(op.restriction);
     case 'removeRestriction':
-      return `Remove restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind}`;
+      return `Remove restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind}${strengthText(op.restriction)}`;
     case 'addDisjointness':
       return `Declare ${op.classes.map(compact).join(', ')} disjoint`;
     case 'removeDisjointness':
@@ -204,6 +215,8 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
       return `Rename ${compact(op.iri)} to ${op.newLocalName} (old IRI deprecated)`;
     case 'setMetadata':
       return `Update ontology metadata: ${Object.keys(op.set).join(', ')}`;
+    case 'setProfile':
+      return op.profile ? 'Make the ontology a profile: rules about other vocabularies’ classes hold only for data that follows it' : 'Stop the ontology being a profile: rules about other vocabularies’ classes are claimed of everything in them';
     case 'addImport':
       return `Import ${op.iri}`;
   }

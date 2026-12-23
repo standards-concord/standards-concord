@@ -11,6 +11,7 @@ export const MODELLING_PRINCIPLES = `Modelling principles for this platform (str
 - When data names a thing with plain rdfs:label or rdfs:comment text, put the rule on the class directly (rdfs:label exactly 1; rdfs:label only xsd:string). Never add or reuse these two as properties.
 - Object properties have a domain and range that are classes; datatype properties have an XSD datatype range (xsd:string, xsd:integer, xsd:decimal, xsd:boolean, xsd:date, xsd:dateTime, xsd:anyURI, xsd:duration).
 - Use existential restrictions ("some") for things every member must have, cardinality only when the use case clearly requires it, and disjointness only between classes that genuinely cannot share members. Universal ("only") restrictions and disjointness on existing classes are breaking changes — avoid them unless asked.
+- A restriction is a must: data that breaks it is invalid. When people say "should", "ideally", "recommended" or "where possible", give the restriction strength "should" (data gets a warning and stays valid) or "may" for a mere suggestion.
 - Never remove or rename released terms; deprecate them with a replacement instead.
 - The ontology must remain logically consistent with no unsatisfiable classes.
 - Keep FAIR in mind: definitions should be understandable without the conversation, and record where a term came from.`;
