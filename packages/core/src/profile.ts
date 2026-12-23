@@ -25,7 +25,11 @@ export function ruleHolder(g: OntologyGraph, cls: string, strength?: RuleStrengt
   // The hyphen keeps these apart from every class name a person can choose.
   const prefix = Object.entries(g.prefixes).find(([p, ns]) => p && ns && cls === ns + localName(cls))?.[0];
   const names = [`${local}-${kind}`, ...(prefix ? [`${prefix}-${local}-${kind}`] : [])];
-  const free = (name: string) => g.store.countQuads(nn(g.namespace + name), null, null, null) === 0;
+  // Free means that nothing even mentions the name: a rule class is one only while nothing refers to it.
+  const free = (name: string) => {
+    const iri = nn(g.namespace + name);
+    return !g.store.countQuads(iri, null, null, null) && !g.store.countQuads(null, iri, null, null) && !g.store.countQuads(null, null, iri, null);
+  };
   let name = names.find(free);
   for (let i = 2; !name; i++) if (free(`${local}-${kind}-${i}`)) name = `${local}-${kind}-${i}`;
   const holder = nn(g.namespace + name);

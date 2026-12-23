@@ -150,6 +150,32 @@ describe('profiles', () => {
   });
 });
 
+describe('a rule class', () => {
+  const profile = () => apply(base(), PROFILE, rule('schema:Place', oneName));
+  // Any of these used to make the class an ordinary one, so data that broke the rule passed.
+  it.each<[string, ChangeOp]>([
+    ['a source', { op: 'updateAnnotations', iri: 'v:Visit', set: { source: [E + 'Place-rules'] } }],
+    ['a mapping', { op: 'updateAnnotations', iri: 'v:Visit', set: { mappings: { [NS.skos + 'closeMatch']: [E + 'Place-rules'] } } }],
+  ])('cannot be switched off by %s that names it', (_, op) => {
+    expect(() => apply(profile(), op)).toThrow(/only holds rules about/);
+  });
+
+  it('takes another name if its usual one is mentioned already', () => {
+    const g = apply(base(), PROFILE, { op: 'updateAnnotations', iri: 'v:Visit', set: { source: [E + 'Place-rules'] } }, rule('schema:Place', oneName));
+    expect(rules(g, S + 'Place')).toHaveLength(1);
+    expect(g.ruleClasses(S + 'Place').map((r) => r.iri)).toEqual([E + 'schema-Place-rules']);
+  });
+
+  it('keeps its name when its only code list is replaced', () => {
+    const list = (localName: string): ChangeOp => ({ op: 'addConceptScheme', localName, label: localName, definition: 'Kinds of place.' });
+    const kind = (scheme: string): ChangeOp => ({ op: 'setCodeList', property: 'v:kind', scheme, onClass: 'schema:Place' });
+    const g = apply(base(), PROFILE, { op: 'addObjectProperty', localName: 'kind', label: 'kind', definition: 'The kind of place.' }, list('Kinds'), list('Kinds2'), kind('v:Kinds'));
+    const after = apply(g, kind('v:Kinds2'));
+    expect(after.ruleClasses().map((r) => r.iri)).toEqual(g.ruleClasses().map((r) => r.iri));
+    expect(rules(after, S + 'Place')).toMatchObject([{ kind: 'only', filler: E + 'Kinds2' }]);
+  });
+});
+
 describe('a class in someone else’s file that has a sh:targetClass', () => {
   // These used to count as rule classes: the app hid them, and the next edit of anything deleted them.
   const file = (cafe: string, rest = '') => OntologyGraph.fromTurtle(`@prefix v: <${E}> . @prefix schema: <${S}> . @prefix owl: <${NS.owl}> . @prefix rdfs: <${NS.rdfs}> . @prefix sh: <${NS.sh}> . @prefix skos: <${NS.skos}> .
@@ -214,6 +240,14 @@ describe('advice', () => {
     expect(await check(must())).toMatchObject({ conforms: false, valid: false, summary: { violations: 1, warnings: 0 } });
     // Advice next to a broken must changes nothing about the failure.
     expect(await check(apply(must(), rule('v:Visit', { property: 'v:note', kind: 'min', cardinality: 2, strength: 'should' })))).toMatchObject({ valid: false, summary: { violations: 1, warnings: 1 } });
+  });
+
+  it('comes back from LinkML when it names a class for a property that has no range', async () => {
+    // The property used to come back as a datatype property, and the import failed.
+    const g = apply(base(), { op: 'addObjectProperty', localName: 'guide', label: 'guide', definition: 'Who showed the visitor round.' }, rule('v:Visit', { property: 'v:guide', kind: 'some', filler: 'schema:Place', strength: 'should' }));
+    const back = await fromLinkML(toLinkML(g));
+    expect(back.kindsOf(E + 'guide').has('objectProperty')).toBe(true);
+    expect(rules(back, E + 'Visit')).toEqual(rules(g, E + 'Visit'));
   });
 
   it('never crowds the real failure out of a limited report', async () => {

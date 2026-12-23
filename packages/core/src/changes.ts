@@ -17,7 +17,7 @@ import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
   RDF_FIRST, RDF_REST, hasType } from './rdf.js';
 import {
-  CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
+  CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, type RuleClass, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
 } from './graph.js';
 
 export class ChangeOpError extends Error {
@@ -48,6 +48,10 @@ export interface ApplyResult {
   touched: string[];
 }
 
+function failRuleClass(r: RuleClass): never {
+  return fail(`<${r.iri}> only holds rules about <${r.target}>; change the rules of <${r.target}>, or link to that class, instead`);
+}
+
 export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: ChangeContext = {}): ApplyResult {
   const g = graph.clone();
   const warnings: string[] = [];
@@ -55,10 +59,15 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
   ops.forEach((op, i) => {
     try {
       const before = aboutRecorded(g);
-      const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r.target]));
+      const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
       applyOne(g, op, ctx, warnings, touched);
-      for (const t of touched) if (ruleClasses.has(t)) fail(`<${t}> only holds rules about <${ruleClasses.get(t)}>; change the rules of <${ruleClasses.get(t)}> instead`);
+      for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
+      // A link to a rule class (a source, a mapping, a fact) would make it an ordinary class, and switch its rules off.
+      for (const r of ruleClasses.values()) if (g.isClassIri(r.iri)) {
+        const now = g.ruleClassOf(r.iri);
+        if (!now || now.strength !== r.strength) failRuleClass(r);
+      }
       // Whatever an edit names or builds (a new term, a rename's destination, every class in a
       // disjointness), it may not end up changing the recorded provenance properties.
       const data = (iri: string) => RECORD_DATES.has(iri) && hasType(g.store, iri, T.DatatypeProperty);
@@ -298,8 +307,10 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
         return r?.kind === 'only' && r.property === property && (g.term(r.filler ?? '')?.kind === 'conceptScheme' || !!listNamedBy(g, node));
       });
       if (scheme === null && !lists.length) fail(`<${onClass}> has no code list for <${property}>`);
-      for (const { holder, node } of lists) {
-        s.removeQuad(nn(holder), nn(P.subClassOf), node as any, defaultGraph());
+      // Made before the old list goes, so that a rule class emptied by that keeps its name.
+      const holder = scheme === null ? undefined : ruleHolder(g, onClass);
+      for (const { holder: old, node } of lists) {
+        s.removeQuad(nn(old), nn(P.subClassOf), node as any, defaultGraph());
         removeBlankSubtree(s, node);
       }
       // Rules of the classes above it hold here too.
@@ -314,7 +325,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const everywhere = g.term(property);
       const outer = everywhere && 'codeList' in everywhere ? everywhere.codeList : undefined;
       if (scheme !== null && outer && outer !== scheme) warnings.push(`<${property}> already takes its values from <${outer}> everywhere, so on <${onClass}> only codes in both lists are allowed`);
-      if (scheme !== null) add(ruleHolder(g, onClass), P.subClassOf, writeRestriction(g, { property, kind: 'only', filler: scheme }));
+      if (holder && scheme !== null) add(holder, P.subClassOf, writeRestriction(g, { property, kind: 'only', filler: scheme }));
       touched.add(onClass);
       return;
     }
