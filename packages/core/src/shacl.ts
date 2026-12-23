@@ -344,6 +344,8 @@ export async function toShaclc(graph: OntologyGraph, opts: ShaclcOptions = {}): 
   nameQualifiedShapes(store, derived.shapesNs);
   // Standard SHACLC has no place for shape names or the shapes graph's label and source.
   const dropped = opts.extended ? [] : [SH + 'name', NS.rdfs + 'label', NS.dcterms + 'source'];
+  // "At least 0" allows anything, and SHACLC writes it by saying nothing.
+  for (const p of ['minCount', 'qualifiedMinCount']) for (const q of store.getQuads(null, nn(SH + p), null, null)) if (Number(q.object.value) === 0) store.removeQuad(q);
   for (const p of dropped) for (const q of store.getQuads(null, nn(p), null, null)) store.removeQuad(q);
 
   const { write } = await import('shaclc-write');
@@ -496,8 +498,8 @@ function rawUnicodeEscapes(text: string): string {
 
 const commentLine = (s: string) => s.replace(/[\r\n\u2028\u2029]+/g, ' ');
 
-/** A local name that is safe to write after a prefix in SHACLC (no path operators, escapes or trailing dots). */
-const SAFE_LOCAL = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+/** A local name that is safe to write after a prefix in SHACLC (no path operators, escapes or trailing dots), and that shaclc-parse reads whole: it drops an underscore and what follows it. */
+const SAFE_LOCAL = /^[A-Za-z][A-Za-z0-9-]*$/;
 
 function namedIris(store: Store): string[] {
   const out = new Set<string>();
