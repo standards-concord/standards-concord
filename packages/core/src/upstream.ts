@@ -22,13 +22,13 @@ const localOf = (iri: string) => iri.replace(/^.*[#/]/, '');
 
 export function upstreamOps(source: OntologyGraph, terms: string[], target: OntologyGraph): UpstreamPlan {
   const v = source.view();
-  const byIri = new Map<string, TermView>([...v.classes, ...v.objectProperties, ...v.datatypeProperties].map((t) => [t.iri, t]));
+  const byIri = new Map<string, TermView>([...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.datatypes ?? [])].map((t) => [t.iri, t]));
   const ns = target.namespace;
   const warnings: string[] = [];
   const mapping: Record<string, string> = {};
   const chosen = terms.filter((t) => {
     if (byIri.has(t)) return true;
-    warnings.push(`${t} isn't a class or property of this federation, so it was left out.`);
+    warnings.push(`${t} isn't a class, property or datatype of this federation, so it was left out.`);
     return false;
   });
   for (const t of chosen) {
@@ -65,11 +65,18 @@ export function upstreamOps(source: OntologyGraph, terms: string[], target: Onto
     ...(t.examples?.length ? { examples: t.examples } : {}),
     mappings: { [NS.skos + 'exactMatch']: [t.iri] },
   });
+  for (const d of chosen) {
+    const t = byIri.get(d)!;
+    if (t.kind !== 'datatype') continue;
+    // Datatypes go first: the properties handed up with them name them as ranges.
+    if (t.base && (t.values || t.facets)) ops.push({ op: 'addDatatype', localName: localOf(d), ...annotations(t), base: t.base, values: t.values, facets: t.facets });
+    else warnings.push(`${localOf(d)}: what it allows can't be written as a list of values or as bounds on a built-in datatype, so it was left out.`);
+  }
   for (const c of ordered) {
     const t = byIri.get(c) as ClassView;
     ops.push({ op: 'addClass', localName: localOf(c), ...annotations(t), subClassOf: kept(t.superClasses, 'superclass', c), disjointWith: kept(t.disjointWith, 'disjoint class', c) });
   }
-  for (const p of chosen.filter((t) => byIri.get(t)!.kind !== 'class')) {
+  for (const p of chosen.filter((t) => 'domain' in byIri.get(t)!)) {
     const t = byIri.get(p) as PropertyView;
     const common = { localName: localOf(p), ...annotations(t), domain: kept(t.domain, 'domain', p), range: kept(t.range, 'range', p) };
     ops.push(t.kind === 'objectProperty' ? { op: 'addObjectProperty', ...common } : { op: 'addDatatypeProperty', ...common });

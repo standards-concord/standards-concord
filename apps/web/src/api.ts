@@ -214,6 +214,10 @@ export type NewOntologyInput = {
   governanceTemplate?: GovernanceTemplateId;
   /** List me as the ontology's creator (public). Off unless set. */
   creditCreator?: boolean;
+  /** Start from this ontology file (Turtle or RDF/XML). */
+  turtle?: string;
+  /** Licence address, for a file that names none. */
+  license?: string;
 };
 export type NewChangeRequestInput = {
   submit?: boolean;

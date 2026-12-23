@@ -96,7 +96,7 @@ function OpForm({ cr, index, namespace, view, independent, label, pending, error
 
 export function ChangeRequestEditDialog({ edit, namespace, view, label, userId, pending, error, onSave, onCancel }: { edit: RequestEdit; namespace: string; view?: OntologyView; label: Labeler; userId?: string; pending: boolean; error: unknown; onSave: (patch: RequestPatch) => void; onCancel: () => void }) {
   const { cr } = edit;
-  const independent = userId !== cr.authorId && !cr.revisedBy?.includes(userId ?? '');
+  const independent = !cr.governance.rule.selfApproval && userId !== cr.authorId && !cr.revisedBy?.includes(userId ?? '');
   const props = { cr, pending, error, onSave, onCancel };
   if (edit.kind === 'title') return <Dialog open onClose={onCancel} title="Edit title and reason"><TitleForm {...props} /></Dialog>;
   const d = describeOp(cr.ops[edit.index], label);

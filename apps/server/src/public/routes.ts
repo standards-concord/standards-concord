@@ -482,7 +482,7 @@ async function serve(req: Request, res: Response) {
     mutable: version === 'draft',
     profiled,
     // The draft is ahead of the latest release: 1.0.0 → 1.1.0-draft.
-    packageVersion: version === 'draft' ? `${latest ? bumpVersion(latest, 'minor') : '0.1.0'}-draft` : version,
+    packageVersion: version === 'draft' ? `${bumpVersion(latest ?? project.importedVersion ?? '0.0.0', 'minor')}-draft` : version,
   });
 }
 

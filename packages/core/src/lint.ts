@@ -62,15 +62,16 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   const ns = graph.namespace;
   const v = graph.view();
   const c = (iri: string) => compactIRI(iri, graph.prefixes);
-  const push = (severity: IssueSeverity, code: string, message: string, iri: string | undefined, reference: string) =>
-    issues.push({ severity, code, message, ...(iri ? { iri } : {}), reference });
+  const push = (severity: IssueSeverity, code: string, message: string, iri: string | undefined, reference: string, terms?: string[]) =>
+    issues.push({ severity, code, message, ...(iri ? { iri } : {}), ...(terms ? { terms } : {}), reference });
   const sev = (strictLevel: IssueSeverity, lenient: IssueSeverity) => (strict ? strictLevel : lenient);
 
   const local = (t: TermView) => !!ns && t.iri.startsWith(ns);
   const classes = v.classes;
   const props = [...v.objectProperties, ...v.datatypeProperties];
-  const coreTerms: TermView[] = [...classes, ...props].filter(local);
-  const deprecated = new Set([...classes, ...props, ...v.individuals, ...v.annotationProperties, ...v.concepts, ...v.conceptSchemes].filter((t) => t.deprecated).map((t) => t.iri));
+  const datatypes = v.datatypes ?? [];
+  const coreTerms: TermView[] = [...classes, ...props, ...datatypes].filter(local);
+  const deprecated = new Set([...classes, ...props, ...datatypes, ...v.individuals, ...v.annotationProperties, ...v.concepts, ...v.conceptSchemes].filter((t) => t.deprecated).map((t) => t.iri));
   const labelOf = (iri: string) => graph.term(iri)?.label;
 
   /* --- annotations ------------------------------------------------------ */
@@ -134,6 +135,12 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   for (const t of classes.filter(local)) {
     if (!isValidLocalName(localName(t.iri), 'class')) {
       push(sev('error', 'warning'), 'naming-class-case', `class ${c(t.iri)} should be UpperCamelCase without spaces or underscores`, t.iri, LINT_REFERENCES.naming);
+    }
+  }
+  for (const t of datatypes.filter(local)) {
+    // Many vocabularies write datatypes as XML Schema does (xsd:dateTime), so either style passes.
+    if (!isValidLocalName(localName(t.iri), 'class') && !isValidLocalName(localName(t.iri), 'property')) {
+      push(sev('error', 'warning'), 'naming-datatype', `datatype ${c(t.iri)} should be letters and digits only`, t.iri, LINT_REFERENCES.naming);
     }
   }
   for (const t of props.filter(local)) {
@@ -203,7 +210,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (!rb) push('info', 'deprecated-without-replacement', `${c(iri)} is deprecated without dcterms:isReplacedBy`, iri, LINT_REFERENCES.deprecated);
     else if (deprecated.has(rb)) push('warning', 'misused-replaced-by', `${c(iri)} is replaced by ${c(rb)}, which is itself deprecated`, iri, LINT_REFERENCES.replacedBy);
   }
-  for (const t of [...classes, ...props, ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
+  for (const t of [...classes, ...props, ...datatypes, ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     if (!t.deprecated && t.replacedBy) push('warning', 'misused-replaced-by', `${c(t.iri)} has dcterms:isReplacedBy but is not deprecated`, t.iri, LINT_REFERENCES.replacedBy);
   }
   if (deprecated.size) {
@@ -264,14 +271,14 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
 
   /* --- labels ----------------------------------------------------------- */
   const byLabel = new Map<string, string[]>();
-  for (const t of [...classes, ...props, ...v.individuals]) {
+  for (const t of [...classes, ...props, ...datatypes, ...v.individuals]) {
     if (t.deprecated || !t.label) continue;
     const key = t.label.trim().toLowerCase();
     byLabel.set(key, [...(byLabel.get(key) ?? []), t.iri]);
   }
   for (const [label, iris] of byLabel) {
     const uniq = [...new Set(iris)];
-    if (uniq.length > 1) push('error', 'label-collision', `label "${label}" is used by ${uniq.map(c).join(', ')}`, uniq[0], LINT_REFERENCES.labelCollision);
+    if (uniq.length > 1) push('error', 'label-collision', `label "${label}" is used by ${uniq.map(c).join(', ')}`, uniq[0], LINT_REFERENCES.labelCollision, uniq);
   }
 
   /* --- punning ------------------------------------------------------------ */

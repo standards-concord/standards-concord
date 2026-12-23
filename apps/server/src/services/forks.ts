@@ -371,6 +371,15 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
       case 'addDatatypeProperty':
         touch(namespace + op.localName, 'datatypeProperty', op.label);
         break;
+      case 'addDatatype':
+        touch(namespace + op.localName, 'datatype', op.label);
+        break;
+      case 'setDatatype':
+        touch(op.iri, 'datatype');
+        break;
+      case 'reuseTerm':
+        touch(op.iri, op.kind, op.label);
+        break;
       case 'addIndividual':
         touch(namespace + op.localName, 'individual', op.label);
         break;

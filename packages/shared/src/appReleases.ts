@@ -53,6 +53,48 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.64.0',
+    date: '2026-12-23',
+    title: 'Look after an ontology on your own, starting from a file you have',
+    changes: [
+      {
+        id: 'start-from-file',
+        type: 'feat',
+        title: 'Start from an ontology you already have',
+        detail: 'New ontology can take an OWL file, in Turtle or RDF/XML. Its terms, addresses and metadata are kept, and the form fills in what the file leaves out. A file with no licence is asked for one, and a file with SHACL shapes in it is refused, because Concord writes the shapes from the ontology.',
+        roles: ['steward'],
+        to: '/',
+        ask: 'Did your own ontology file import cleanly, and was anything lost?',
+      },
+      {
+        id: 'define-datatypes',
+        type: 'feat',
+        title: 'Define datatypes',
+        detail: 'Browse has a New datatype form: a list of allowed values, a range of numbers, or text of a certain length or pattern, which properties can then use. They reach the generated shapes, LinkML, the public page and the agent skill, and changes that stop existing data passing are major.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse?new=datatype',
+        ask: 'Could you say what your data allows with a list, a range or a pattern?',
+      },
+      {
+        id: 'reuse-terms',
+        type: 'feat',
+        title: 'Reuse terms from other vocabularies',
+        detail: 'Reuse a term, on Browse, adds a class or property that another vocabulary defines, such as schema:Place, under its own address. Rules this ontology puts on a reused class now appear in the shapes, LinkML and agent skill it generates. The shapes also now refuse text or a number where a property links to another thing.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse?new=reuse',
+      },
+      {
+        id: 'solo-maintainer',
+        type: 'feat',
+        title: 'A governance policy for one person',
+        detail: 'Under the new Solo maintainer policy the owner can approve their own changes, once the checks pass. Other people’s changes still wait for the owner, and changes an AI drafted still say when nobody but the author reviewed them. Any policy can now let approvers approve what they wrote, one level at a time.',
+        roles: ['steward'],
+        to: '{o}/governance',
+        ask: 'Is it clear who can approve what under Solo maintainer?',
+      },
+    ],
+  },
+  {
     version: '0.63.0',
     date: '2026-12-17',
     title: 'Change and release levels follow what the reasoner entails',

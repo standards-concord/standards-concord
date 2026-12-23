@@ -378,7 +378,7 @@ export async function preview(project: OntologyProject, ops: ChangeOp[], tests: 
   const classification = entailmentsCanRaise(rules.level) ? withEntailments(rules, await entailmentReasons(before, after, { hierarchy: hierarchyInWorker })) : rules;
   // The request's own tests are marked as such, so readers can tell them from use cases' questions.
   const cqs = [...await competencyTests(project.id), ...(tests ?? []).map((t) => ({ ...t, source: OWN_TEST }))];
-  const checked = await validate(after, { cqs, reasoner: 'owl', owlReasoner: reasonInWorker, fair: await fairContext(after.ontologyIRI, project.id), imports: await hostedImportClosure(after) });
+  const checked = await validate(after, { cqs, reasoner: 'owl', owlReasoner: reasonInWorker, fair: await fairContext(after.ontologyIRI, project.id), imports: await hostedImportClosure(after), before });
   // Across federations: advisory, except that breaking one the ontology committed to (or not being able to check it) fails the change.
   const federations = await federationImpact(project, after);
   const withFederations: ValidationReport = federations.length
@@ -1335,6 +1335,8 @@ async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people
   // Counted as approving, but not by their own review: autopilot approved for them.
   const autopilot = new Set(approvedBy.filter((id) => !people.has(id)));
   const writers = new Set([cr.authorId, ...(cr.revisedBy ?? [])]);
+  // Where a policy lets authors approve their own changes, that approval counts there but is nobody else's review.
+  for (const id of writers) people.delete(id);
   for (const v of latestOf(currentVotes).values()) if (v.choice === 'yes' && !writers.has(v.userId)) people.add(v.userId);
   return { people, autopilot };
 }
