@@ -20,7 +20,7 @@ async function setup(seedTurtle?: string) {
   const person = (name: string) => createUser({ name, provider: 'demo', subject: randomUUID() });
   const owner = await person('Version steward');
   const author = await person('Version author');
-  const project = await createProject({ title: `Version test ${randomUUID()}`, description: 'Venue register.', prefix: 'vr', namespace: 'https://example.org/places#', seedTurtle }, owner);
+  const project = await createProject({ title: `Version test ${randomUUID()}`, description: 'Venue register.', prefix: 'vr', namespace: `https://example.org/places-${randomUUID()}#`, seedTurtle }, owner);
   const cr = await createChangeRequest(project, author, {
     title: 'Clarify scope', kind: 'editorial', description: '', origin: { type: 'direct' }, submit: true,
     ops: [{ op: 'setMetadata', set: { description: 'A register of local venues.' } }],
