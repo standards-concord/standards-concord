@@ -2,6 +2,7 @@ import { allTerms, compactIRI, datatypeText, localName, type WorkedExample } fro
 import type { ClassView, ConceptView, DatatypeView, IndividualView, OntologyView, PropertyView, Restriction, TermView } from '@concord/core/types';
 import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
+import { notChecked } from '@concord/shared';
 import type { PublicUseCaseView, PublishedRequirements, RequirementView } from './requirements.js';
 import { PAGE_SCRIPT } from './assets.js';
 import { formatDate, publicPage } from './shell.js';
@@ -628,7 +629,9 @@ const STATUS: Record<string, { label: string; group: StatusGroup }> = {
   rejected: { label: 'Not taken forward', group: 'parked' },
 };
 const statusOf = (s: string) => STATUS[s] ?? { label: s.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase()), group: 'open' as const };
-const REQ_STATUS: Record<string, string> = { met: 'Met', partial: 'Partly met', open: 'Open' };
+const REQ_STATUS: Record<string, string> = { met: 'Met', partial: 'Partly met', unchecked: 'Not checked', open: 'Open' };
+/** What is known about whether a closed use case is really supported. */
+const CHECKED = { questions: 'Covered: every question it asks has a test that passes.', editor: 'Covered: an editor confirmed it.' };
 const ORIGIN_LABEL: Record<string, string> = {
   meeting: 'From a working group call',
   interview: 'From an interview',
@@ -655,12 +658,14 @@ function renderUseCases(input: OntologyPageInput, reqs: PublishedRequirements, r
   const closedHere = ucs.filter((u) => statusOf(u.status).group === 'closed' && u.addressedIn === input.version).length;
 
   const doc = reqs.document;
+  // Documents from before that was checked called a requirement met once its changes were released.
+  const reqStatus = (s: string) => (doc?.covered === undefined ? notChecked(s) : s);
   const reqTable = (rows: RequirementView[]) =>
     rows.length
       ? `<h3 id="${id('sec-requirements')}">Requirements</h3><table class="table reqs"><thead><tr><th>Id</th><th>Requirement</th><th>Use cases</th><th>Status</th></tr></thead><tbody>${rows
           .map(
             (r) =>
-              `<tr id="${esc(id(`req-${anchorSafe(r.id)}`))}"><td><code>${esc(r.id)}</code></td><td>${esc(r.text)}${r.termIris?.length ? `<div class="req-terms muted small">Met by ${r.termIris.map(ref).join(', ')}</div>` : ''}</td><td>${r.useCaseIds.map(ucLink).filter(Boolean).join(', ') || '<span class="muted">None</span>'}</td><td><span class="req req-${esc(anchorSafe(r.status))}">${esc(REQ_STATUS[r.status] ?? r.status)}</span></td></tr>`,
+              `<tr id="${esc(id(`req-${anchorSafe(r.id)}`))}"><td><code>${esc(r.id)}</code></td><td>${esc(r.text)}${r.termIris?.length ? `<div class="req-terms muted small">${reqStatus(r.status) === 'met' ? 'Met by' : 'Terms for it:'} ${r.termIris.map(ref).join(', ')}</div>` : ''}</td><td>${r.useCaseIds.map(ucLink).filter(Boolean).join(', ') || '<span class="muted">None</span>'}</td><td><span class="req req-${esc(anchorSafe(reqStatus(r.status)))}">${esc(REQ_STATUS[reqStatus(r.status)] ?? r.status)}</span></td></tr>`,
           )
           .join('')}</tbody></table>`
       : '';
@@ -706,6 +711,7 @@ function renderUseCases(input: OntologyPageInput, reqs: PublishedRequirements, r
   ${u.description ? `<p>${esc(u.description)}</p>` : ''}
   ${u.actors ? `<p><strong>Who is involved.</strong> ${esc(u.actors)}</p>` : ''}
   ${scenarioList(u)}${cqList(u)}
+  ${st.group !== 'closed' ? '' : u.covered ? `<p class="small">${CHECKED[u.covered]}</p>` : doc?.covered === undefined ? '' : '<p class="small">Its changes are released. Nobody has checked yet that they answer its questions.</p>'}
   ${by || originHtml ? `<p class="uc-meta muted">${[by, originHtml].filter(Boolean).join(' · ')}${u.anonymised ? ' <span class="pill">Anonymised</span>' : ''}</p>` : ''}
 </article>`;
   };

@@ -650,7 +650,7 @@ export const USE_CASE_STATUS_INFO: Record<UseCaseStatus, { label: string; descri
   accepted: { label: 'Accepted', description: 'In scope. Waiting for a change to the ontology.', open: true },
   'in-progress': { label: 'In progress', description: 'A change request proposes the terms it needs.', open: true },
   addressed: { label: 'Addressed', description: 'The change is merged into the working draft and waits for the next release.', open: true },
-  closed: { label: 'Closed', description: 'Covered by a published version of the ontology.', open: false },
+  closed: { label: 'Closed', description: 'Its changes are in a published version, or an editor says it is covered.', open: false },
   deferred: { label: 'Deferred', description: 'In scope, but not for now.', open: false },
   'out-of-scope': { label: 'Out of scope', description: 'The ontology will not cover this.', open: false },
   archived: { label: 'Archived', description: 'Withdrawn or superseded.', open: false },
@@ -731,6 +731,14 @@ export interface UseCase {
   transcriptUrl?: string;
   /** For private use cases: where the author's copy lives in their Solid pod. */
   podUrl?: string;
+  /** Who it quotes, when it was made from a call: names as the transcript has them, and the member each is, if one is. */
+  quotes?: { name: string; userId?: string }[];
+  /** Computed for the viewer: it quotes them, and someone else wrote it up. */
+  quotesYou?: boolean;
+  /** Lines it drew on were removed from its meeting: it went back to its author, to check before sharing it again. */
+  recheck?: { at: string };
+  /** Someone it quotes withdrew their words, so it can't be shared again. */
+  withdrawnFor?: { name: string; userId: string; at: string };
   /** Titles it had before, still kept out of anything published. */
   formerTitles?: string[];
   /**
@@ -774,8 +782,10 @@ export interface UseCaseTrace {
 
 export interface UseCaseDetail extends UseCase {
   trace: UseCaseTrace;
-  /** What the viewer may do. */
-  can: { edit: boolean; triage: boolean; changeVisibility: boolean; withdraw: boolean };
+  /** The people it quotes, other than its author. For its author and the working group. */
+  quoting?: string[];
+  /** What the viewer may do. `editText`: change its words, as its author. `withdrawWords`: take it back because it quotes them. */
+  can: { edit: boolean; editText?: boolean; triage: boolean; changeVisibility: boolean; withdraw: boolean; withdrawWords?: boolean };
 }
 
 /* ------------------------------------------------------------------------ */
@@ -814,6 +824,9 @@ export interface TranscriptLine {
   /** seconds from start */
   t?: number;
 }
+
+/** The speaker of lines that name nobody: minutes, notes and headings, kept as written. */
+export const NOTES_SPEAKER = 'Notes';
 
 export interface MeetingAnalysis {
   summary: string;
@@ -959,8 +972,28 @@ export interface Meeting {
   status: 'scheduled' | 'live' | 'processing' | 'analysed' | 'error';
   createdAt: string;
   createdBy: string;
+  /** The day it was held (YYYY-MM-DD), when someone has said. Otherwise only when it was uploaded is known. */
+  heldOn?: string;
+  /** Lines people have taken out of the transcript since: how many, and when last. Never what they said. */
+  linesRemoved?: { count: number; at: string; by: string };
   /** Use cases that came from this call (computed by the server, filtered to what the viewer can see). */
   useCases?: (UseCaseRef & { sourceLines?: number[]; analysisTitle?: string })[];
+}
+
+/** When a meeting was held, or for an upload nobody has dated, when it was uploaded. */
+export function meetingDate(m: Pick<Meeting, 'heldOn' | 'calendar' | 'source' | 'createdAt'>): { at: string; uploaded?: boolean } {
+  if (m.heldOn) return { at: m.heldOn };
+  if (m.calendar) return { at: m.calendar.start };
+  return m.source === 'upload' || m.source === 'google-drive' ? { at: m.createdAt, uploaded: true } : { at: m.createdAt };
+}
+
+/** One change to a transcript: `was` is the line as the person saw it, so a line that changed meanwhile isn't edited by mistake. */
+export interface TranscriptEdit {
+  index: number;
+  was: string;
+  remove?: boolean;
+  speaker?: string;
+  text?: string;
 }
 
 /** What the co-lead bot can do on this server, for the Meetings page. */
@@ -1677,8 +1710,10 @@ export interface PublicUseCaseBase {
   scenarios: string[];
   competencyQuestions: { question: string; exampleAnswer?: string }[];
   status: Exclude<UseCaseStatus, 'draft' | 'archived'>;
-  /** The version that covers it, once closed. */
+  /** The version it was closed in. */
   coveredIn?: string;
+  /** Why it counts as covered: every question it asks has a test that passes, or an editor said so. Absent: not checked. */
+  covered?: 'questions' | 'editor';
   sourceKind: UseCaseSource | 'synthetic';
 }
 
@@ -1691,8 +1726,12 @@ export interface RequirementItem {
   termIris: string[];
   /** Terms it needs that the ontology doesn't have (yet): it can't be met while any are missing. */
   missingTerms?: string[];
-  status: 'met' | 'partial' | 'open';
+  /** unchecked: changes for it are in, but nobody has checked that they meet it. */
+  status: 'met' | 'partial' | 'unchecked' | 'open';
 }
+
+/** A document from before checks were recorded counted released changes as "met": all that is known is that they are in. */
+export const notChecked = <S extends string>(status: S) => (status === 'met' || status === 'partial' ? 'unchecked' : status) as Exclude<S, 'met' | 'partial'> | 'unchecked';
 
 /**
  * A release's "Use cases and requirements" document: the use cases told as one running
@@ -1721,7 +1760,14 @@ export interface RequirementsDocument {
    */
   unpublished?: { group: number };
   /** Coverage of the public use cases at this version. */
-  coverage: { total: number; closed: number; addressed: number; open: number };
+  coverage: {
+    total: number;
+    closed: number;
+    addressed: number;
+    open: number;
+    /** Those whose questions pass, or an editor confirmed. Absent in documents from before this was checked: not known. */
+    covered?: number;
+  };
   /** Set when serving a published document from which withdrawn use cases were removed. */
   withdrawnNote?: string;
   /**
