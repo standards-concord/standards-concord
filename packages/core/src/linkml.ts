@@ -9,6 +9,7 @@
  *    domain, inverse, is_a); properties whose domain includes a class are listed in its `slots`
  *  - `some` / min ≥ 1 / exactly ≥ 1 restrictions → slot_usage required: true;
  *    max 1 / exactly 1 / functional → multivalued: false; `only` → slot_usage range
+ *  - a must with a message of its own, or that asks for a web address → also in full in the `owl_rules` annotation;
  *  - advice → `recommended: true` where it says a value should be there, and in full in the `owl_advice` annotation;
  *    a profile → the schema's `owl_profile` annotation
  *  - `only` with a set of codes → slot_usage enum_range, an enum of just those codes
@@ -22,7 +23,7 @@ import type { Term } from 'n3';
 import type { ChangeOp, ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, PropertyView, Restriction } from './types.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
-import { blankNode, langLit, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
+import { blankNode, langLit, literal, nn, objects, readList, removeAxiom, typedLit, writeList } from './rdf.js';
 import { DATATYPE_FACETS, OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
 import { applyChangeOps, writeDatatype, writeRestriction } from './changes.js';
 import { setProfile } from './profile.js';
@@ -179,7 +180,7 @@ export function toLinkML(graph: OntologyGraph): string {
       }
       if (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && n >= 1)) u.required = true;
       if ((r.kind === 'max' || r.kind === 'exactly') && n <= 1) u.multivalued = false;
-      if (r.kind === 'only' && r.filler && (schemes.has(r.filler) || graph.term(r.filler)?.kind !== 'conceptScheme')) u.range = schemes.has(r.filler) ? name(r.filler) : rangeOf(r.filler).range;
+      if (r.kind === 'only' && r.filler && (schemes.has(r.filler) || graph.term(r.filler)?.kind !== 'conceptScheme') && !(r.nodeKind && r.filler === T.Thing)) u.range = schemes.has(r.filler) ? name(r.filler) : rangeOf(r.filler).range;
       if ((r.kind === 'some' || r.kind === 'min' || r.kind === 'exactly') && r.filler && r.filler !== p.range[0] && !isBuiltinDatatype(r.filler)) {
         u.range = rangeOf(r.filler).range;
       }
@@ -193,7 +194,10 @@ export function toLinkML(graph: OntologyGraph): string {
     }
     const annotations: Obj = {};
     const advice = k.restrictions.filter((r) => r.strength && (r.oneOf || !r.fillerExpression));
-    if (advice.length) annotations.owl_advice = JSON.stringify(advice.map(({ fillerExpression: _, ...r }) => ({ ...r, property: curie(r.property), ...(r.oneOf && { oneOf: r.oneOf.map(curie) }), ...(r.filler && { filler: curie(r.filler) }) })));
+    const inFull = (rules: Restriction[]) => JSON.stringify(rules.map(({ fillerExpression: _, ...r }) => ({ ...r, property: curie(r.property), ...(r.oneOf && { oneOf: r.oneOf.map(curie) }), ...(r.filler && { filler: curie(r.filler) }) })));
+    if (advice.length) annotations.owl_advice = inFull(advice);
+    const noted = k.restrictions.filter((r) => !r.strength && (r.oneOf || !r.fillerExpression) && (r.messages || r.nodeKind));
+    if (noted.length) annotations.owl_rules = inFull(noted);
     if (local.length > 1) annotations.additional_superclasses = local.slice(1).map(curie).join(' ');
     if (k.superClassExpressions?.length || k.equivalentExpressions?.length) {
       annotations.owl_axioms = [...(k.equivalentExpressions ?? []).map((e) => `EquivalentTo: ${e}`), ...(k.superClassExpressions ?? []).map((e) => `SubClassOf: ${e}`)].join('; ');
@@ -303,13 +307,13 @@ export function toLinkML(graph: OntologyGraph): string {
 
 /* ------------------------------------------------------------------------ */
 
-/** The advice Concord wrote on a class, in full. */
-function adviceIn(note: string, cls: string): Restriction[] {
+/** The rules Concord wrote on a class, in full. */
+function rulesIn(key: string, note: string, cls: string): Restriction[] {
   try {
     const rules: unknown = JSON.parse(note);
     if (Array.isArray(rules)) return rules as Restriction[];
   } catch { /* reported below */ }
-  throw new Error(`The owl_advice annotation of ${cls} isn't a JSON list of rules`);
+  throw new Error(`The ${key} annotation of ${cls} isn't a JSON list of rules`);
 }
 
 /** Imports the OWL-expressible subset of a LinkML schema. */
@@ -378,8 +382,10 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     for (const [pIri, key] of Object.entries(MAPPING_KEYS)) for (const t of (el[key] as string[] | undefined) ?? []) add(iri, pIri, nn(ex(t)));
   };
 
-  // A property with no range of its own is an object property if advice about it names a class or an individual.
-  const adviceNotes = Object.entries(classes).flatMap(([cn, c]) => { const note = annotationOf(c, 'owl_advice'); return note ? [{ cn, rules: adviceIn(note, cn) }] : []; });
+  // A property with no range of its own is an object property if a rule written in full names a class or an individual, or asks for a web address.
+  const notesIn = (key: string) => Object.entries(classes).flatMap(([cn, c]) => { const note = annotationOf(c, key); return note ? [{ cn, rules: rulesIn(key, note, cn) }] : []; });
+  const adviceNotes = notesIn('owl_advice');
+  const ruleNotes = notesIn('owl_rules');
   const isDatatype = (iri: string) => isBuiltinDatatype(iri) || [...typeDefinitions.keys()].some((n) => typeIri(n) === iri) || Object.keys(enums).some((n) => isDatatypeEnum(n) && classIri(n) === iri);
   /** The sets of codes a class's use of a slot is limited to, by the codes' names in the schema. */
   const codeSets = (u: Obj | undefined): [string, Obj | null][][] =>
@@ -389,7 +395,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     });
   const memberIri = (name: string, def: Obj | null) => (def?.meaning ? ex(String(def.meaning)) : ns + name.replace(/[^A-Za-z0-9-]/g, ''));
   const advisedLinks = new Set([
-    ...adviceNotes.flatMap(({ rules }) => rules.filter((r) => r.oneOf || (r.filler && !isDatatype(ex(r.filler)))).map((r) => ex(r.property))),
+    ...[...adviceNotes, ...ruleNotes].flatMap(({ rules }) => rules.filter((r) => r.nodeKind || r.oneOf || (r.filler && !isDatatype(ex(r.filler)))).map((r) => ex(r.property))),
     ...Object.values(classes).flatMap((c) => Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => codeSets(u).length).map(([sn]) => slotIri(sn))),
   ]);
 
@@ -515,7 +521,21 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     const recommended = Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => u?.recommended).map(([sn]): Restriction => ({ property: slotIri(sn), kind: 'min', cardinality: 1, strength: 'should' }));
     return (note?.rules ?? recommended).map((restriction): ChangeOp => ({ op: 'addRestriction', classIri: classIri(cn), restriction }));
   });
-  const out = applyChangeOps(g, advice).graph;
+  const sameCodes = (codes: string[], have: string[] | undefined) => have?.length === new Set(codes).size && have.every((c) => codes.includes(c));
+  // A must in full takes the place of what its slot_usage came to.
+  const musts = ruleNotes.flatMap(({ cn, rules }) => rules.map((r): ChangeOp => {
+    const cls = classIri(cn);
+    const n = r.kind === 'some' ? 1 : r.cardinality ?? 0;
+    const least = ['some', 'min', 'exactly'].includes(r.kind) && n >= 1;
+    const most = ['max', 'exactly'].includes(r.kind) && n <= 1;
+    for (const { node } of g.ruleNodes(cls)) {
+      const have = g.restrictionOf(node);
+      if (have?.property !== ex(r.property)) continue;
+      if ((least && have.kind === 'some') || (most && have.kind === 'max' && have.cardinality === 1) || (r.kind === 'only' && have.kind === 'only' && (r.oneOf ? sameCodes(r.oneOf.map(ex), have.oneOf) : have.filler === ex(r.filler ?? '')))) removeAxiom(s, node);
+    }
+    return { op: 'addRestriction', classIri: cls, restriction: r };
+  }));
+  const out = applyChangeOps(g, [...musts, ...advice]).graph;
   if (annotationOf(doc, 'owl_profile') === 'true') setProfile(out, true);
   return out;
 }

@@ -40,6 +40,7 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'no-op', level: 'patch', description: 'No logical or annotation change.' },
   { id: 'annotation-changed', level: 'patch', description: 'Label, alt label, definition, comment, example, editorial note, source or translation changed on an existing term. Definition rewording must keep the same referents (OBO principle 19); a change of meaning needs a new term.' },
   { id: 'metadata-changed', level: 'patch', description: 'Ontology header metadata changed (title, description, contributors, dates, version annotations).' },
+  { id: 'rule-message-changed', level: 'patch', description: 'A message that a class\'s rule shows when data breaks it was added, reworded or removed. The same data passes and fails.' },
   { id: 'deprecation-without-replacement', level: 'patch', description: 'Informational: a term was deprecated without dcterms:isReplacedBy; consumers have no migration target.' },
   // MINOR
   { id: 'term-added', level: 'minor', description: 'A new class, property or individual was declared (including its own axioms).' },
@@ -52,7 +53,9 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'import-added', level: 'minor', description: 'An owl:imports was added (check with the reasoner that no new unsatisfiable classes appear).' },
   { id: 'individual-assertion-added', level: 'minor', description: 'A type or property assertion was added to an existing individual.' },
   { id: 'advice-changed', level: 'minor', description: 'Advice (a "should" or "may" rule) was added to, removed from or changed on an existing class: it makes no logical claim, and data that breaks it still conforms.' },
+  { id: 'address-not-required', level: 'minor', description: 'A must no longer asks for a property\'s values to have a web address: all data that passed still does.' },
   // MAJOR
+  { id: 'address-required', level: 'major', description: 'A must on an existing class now asks for a property\'s values to have a web address: existing data with nameless values fails validation.' },
   { id: 'restriction-relaxed', level: 'major', description: 'A rule that was a must is now advice. Like removing the rule, this takes away something that data, code and the reasoner could rely on.' },
   { id: 'advice-made-required', level: 'major', description: 'A rule that was advice is now a must: existing data that didn\'t follow it fails validation.' },
   { id: 'profile-set', level: 'major', description: 'The ontology became a profile: its rules about other vocabularies\' classes are no longer claims about everything in them, only about data that follows the profile, so what followed from them is retracted. Minor if it had no such rules.' },
@@ -276,7 +279,7 @@ const usedByIndividual = (g: OntologyGraph | undefined, property: string): boole
 export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after?: OntologyGraph, opts: ClassifyOptions = {}): ChangeClassification {
   const prefixes = { ...(before?.prefixes ?? {}), ...(after?.prefixes ?? {}) };
   const c = (iri: string) => compactIRI(iri, prefixes);
-  const pretty = (v: string) => v.replace(/<([^>\s]+)>/g, (_, iri: string) => c(iri));
+  const pretty = (v: string) => v.replace(/<([a-z][a-z0-9+.-]*:[^>\s]*)>/gi, (_, iri: string) => c(iri));
   const reasons: ClassificationReason[] = [];
   const seen = new Set<string>();
   const emit = (rule: string, iri: string | undefined, message: string, level?: ChangeLevel) => {
@@ -480,6 +483,14 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           else emit('restriction-removed', t.iri, `restriction removed from ${name}: ${pretty(r)}`);
           break;
         }
+        case 'ruleMessages':
+          emit('rule-message-changed', t.iri, `rule message on ${name}: ${list(f.removed) || '∅'} → ${list(f.added) || '∅'}`);
+          break;
+        case 'ruleAddresses':
+          for (const [values, now] of [[f.added, 'now'], [f.removed, 'no longer']] as const) for (const x of values) {
+            emit(isAdvice(x) ? 'advice-changed' : now === 'now' ? 'address-required' : 'address-not-required', t.iri, `${isAdvice(x) ? 'advice on ' : ''}${name} ${now} asks for a web address for each value of ${pretty(x)}`);
+          }
+          break;
         case 'domain': case 'range': {
           const beforeSet = constraintSet(t, f.field, before, 'before', renameMap);
           const afterSet = constraintSet(t, f.field, after, 'after', renameMap);

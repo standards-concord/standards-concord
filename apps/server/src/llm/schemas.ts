@@ -69,6 +69,8 @@ export const RestrictionSchema = z.object({
   oneOf: opt(z.array(str)).describe('For kind only, instead of filler: the codes allowed, as CURIEs of codes already in the ontology, when just some of a code list may be used'),
   cardinality: opt(z.number()),
   strength: opt(z.enum(['must', 'should', 'may'])).describe('must (the default): data that breaks it fails. should: advice, data gets a warning but stays valid. may: a suggestion, noted only. To change how strongly an existing rule is meant, repeat it with the new strength'),
+  message: opt(str).describe('What to tell the person whose data breaks the rule, in English and in their words, such as "Say where the visit was." Without one they see a generated text. To reword an existing rule\'s message, repeat the rule with the new one'),
+  webAddress: opt(z.boolean()).describe('Only for a rule about an object property: true if every value has to have a web address (an IRI) of its own, so a nameless node fails. Repeat an existing rule with true or false to change it'),
 });
 
 export const FacetsSchema = z.object({

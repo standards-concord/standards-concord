@@ -309,8 +309,8 @@ function outstanding(base: OntologyGraph, fork: OntologyGraph, edits: ChangeOp[]
   return { ops, perOp, keys: changed };
 }
 
-/** The properties that mark rule classes and profiles: declared as needed, never edited by anyone. */
-const RULE_WORDS = new Set(['http://www.w3.org/ns/shacl#targetClass', 'http://www.w3.org/ns/shacl#severity', 'http://purl.org/dc/terms/type']);
+/** The properties that mark rule classes and profiles, and that hold a rule's message and address setting: declared as needed, never edited by anyone. */
+const RULE_WORDS = new Set(['http://www.w3.org/ns/shacl#targetClass', 'http://www.w3.org/ns/shacl#severity', 'http://www.w3.org/ns/shacl#message', 'http://www.w3.org/ns/shacl#nodeKind', 'http://purl.org/dc/terms/type']);
 
 /**
  * Terms whose content differs between two graphs, from a full triple
@@ -332,6 +332,12 @@ function changedTerms(a: OntologyGraph, b: OntologyGraph): string[] {
       // Rules held on a class of their own belong to the class they are about (docs/profiles.md).
       const about = (a.ruleClassOf(named[1]) ?? b.ruleClassOf(named[1]))?.target ?? named[1];
       if (named[1] !== header && !generated && !RULE_WORDS.has(named[1])) out.add(about);
+      return;
+    }
+    // What a rule's annotation says is its class's, not every term's that the rule mentions.
+    const source = / <http:\/\/www\.w3\.org\/ns\/shacl#(message|nodeKind)> /.test(line) ? /<http:\/\/www\.w3\.org\/2002\/07\/owl#annotatedSource> <([^>]+)>/.exec(line)?.[1] : undefined;
+    if (source) {
+      out.add((a.ruleClassOf(source) ?? b.ruleClassOf(source))?.target ?? source);
       return;
     }
     for (const m of line.matchAll(/<([^>]+)>/g)) if (m[1] !== header && (a.term(m[1]) || b.term(m[1]))) out.add(m[1]);
@@ -401,6 +407,7 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
         break;
       case 'addRestriction':
       case 'removeRestriction':
+      case 'updateRestriction':
         touch(op.classIri, 'class');
         break;
       case 'addDisjointness':

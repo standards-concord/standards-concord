@@ -153,6 +153,12 @@ const constraintName = (iri: string) =>
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase();
 
+/** What to say about a result: the rule's own words as they were written, or the engine's, made readable. */
+const resultText = (r: DataValidation['results'][number], prefixes: Record<string, string>) =>
+  r.messages?.length ? <span dir="auto" className="break-words whitespace-pre-line">{r.message}</span>
+    : r.constraint === 'http://www.w3.org/ns/shacl#NodeKindConstraintComponent' && r.message?.includes('#IRI>') ? 'Value must have a web address of its own (an IRI)'
+      : r.message ? shortMessage(r.message, prefixes) : constraintName(r.constraint);
+
 /** A result of the check, in the words the Turtle helpers read (the engine's own form). */
 const toRawFinding = (r: DataValidation['results'][number]): RawFinding => ({
   focusNode: r.focusNode,
@@ -935,7 +941,7 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
                       <li key={i} className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-3 py-2">
                         {r.severity !== 'Violation' && <Badge tone={r.severity === 'Warning' ? 'warn' : 'neutral'}>{r.severity}</Badge>}
                         {r.path && <span className="font-mono text-xs text-accent">{short(r.path, prefixes)}</span>}
-                        <span className="min-w-[12rem] flex-1">{r.message ? shortMessage(r.message, prefixes) : constraintName(r.constraint)}</span>
+                        <span className="min-w-[12rem] flex-1">{resultText(r, prefixes)}</span>
                         {r.value && <span className="font-mono text-xs text-muted">value {short(r.value, prefixes)}</span>}
                         <span className="text-xs text-muted" title={r.constraint}>
                           {constraintName(r.constraint)}

@@ -7,6 +7,7 @@ import type { Term } from 'n3';
 import type { RuleStrength } from './types.js';
 import { NS, RDF_TYPE, localName } from './ns.js';
 import { langLit, literal, nn, removeBlankSubtree } from './rdf.js';
+import { liftRuleNotes } from './ruleNotes.js';
 import { OntologyGraph, P, PROFILE, RULES_FOR, RULE_SEVERITY, SEVERITY_IRI, T, declareAnnotationProperties } from './graph.js';
 
 const WORDS: Record<RuleStrength | 'rules', [label: string, comment: string]> = {
@@ -47,7 +48,7 @@ export function ruleHolder(g: OntologyGraph, cls: string, strength?: RuleStrengt
 }
 
 /** Drops an annotation property's bare declaration once nothing uses it. One that the file describes is the file's own. */
-function undeclareUnused(g: OntologyGraph, p: string): void {
+export function undeclareUnused(g: OntologyGraph, p: string): void {
   if (!g.store.countQuads(null, nn(p), null, null) && g.store.countQuads(nn(p), null, null, null) === 1) g.store.removeQuad(nn(p), nn(RDF_TYPE), nn(T.AnnotationProperty));
 }
 
@@ -69,9 +70,14 @@ export function tidyRuleClasses(g: OntologyGraph, were: Iterable<string>): void 
 export function rehomeRules(g: OntologyGraph, cls: string, which: 'all' | 'musts' = 'all'): void {
   const nodes = g.ruleNodes(cls).filter((n) => which === 'all' || !n.strength);
   const were = g.ruleClasses(cls).map((r) => r.iri);
+  const lifted = nodes.map((n) => ({ ...n, putBack: liftRuleNotes(g.store, n.holder, n.node) }));
   for (const n of nodes) g.store.removeQuad(nn(n.holder), nn(P.subClassOf), n.node as never);
   tidyRuleClasses(g, were);
-  for (const n of nodes) g.store.addQuad(nn(ruleHolder(g, cls, n.strength)), nn(P.subClassOf), n.node as never);
+  for (const n of lifted) {
+    const holder = ruleHolder(g, cls, n.strength);
+    g.store.addQuad(nn(holder), nn(P.subClassOf), n.node as never);
+    n.putBack(holder);
+  }
 }
 
 /**
@@ -117,8 +123,10 @@ export function assumeProfile(g: OntologyGraph): OntologyGraph {
   const out = g.clone();
   for (const r of held) {
     for (const { node, holder } of out.ruleNodes(r.target)) if (holder === r.iri) {
+      const putBack = liftRuleNotes(out.store, holder, node);
       out.store.removeQuad(nn(holder), nn(P.subClassOf), node as never);
       out.store.addQuad(nn(r.target), nn(P.subClassOf), node as never);
+      putBack(r.target);
     }
     removeRuleClass(out, r.iri);
   }

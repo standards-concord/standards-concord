@@ -37,6 +37,12 @@ export type RestrictionKind = 'some' | 'only' | 'min' | 'max' | 'exactly' | 'val
 /** How strongly a rule is meant when it isn't a must: advice that data should follow, or something worth mentioning. */
 export type RuleStrength = 'should' | 'may';
 
+/** Text shown when data breaks a rule. `language` is a tag such as "en"; missing when it isn't said. */
+export interface RuleMessage {
+  text: string;
+  language?: string;
+}
+
 export interface Restriction {
   property: IRI;
   kind: RestrictionKind;
@@ -49,6 +55,10 @@ export interface Restriction {
   cardinality?: number;
   /** Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms. */
   strength?: RuleStrength;
+  /** What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims. */
+  messages?: RuleMessage[];
+  /** For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node. */
+  nodeKind?: 'iri';
   /** Addition: Manchester rendering of a complex (anonymous) filler, e.g. "(vol:A or vol:B)". */
   fillerExpression?: string;
 }
@@ -292,6 +302,15 @@ export type ChangeOp =
     }
   | { op: 'addRestriction'; classIri: IRI; restriction: Restriction }
   | { op: 'removeRestriction'; classIri: IRI; restriction: Restriction }
+  /** Changes a rule's message or address setting. What it leaves out stays; an empty list or null clears. */
+  | {
+      op: 'updateRestriction';
+      classIri: IRI;
+      restriction: Restriction;
+      set: { messages?: RuleMessage[]; nodeKind?: 'iri' | null };
+      /** The messages when the edit was proposed. Applying fails if they have changed since. */
+      expect?: { messages?: RuleMessage[] };
+    }
   | { op: 'addDisjointness'; classes: IRI[] }
   | { op: 'removeDisjointness'; classes: IRI[] }
   | { op: 'setCharacteristics'; iri: IRI; characteristics: PropertyCharacteristic[] }
@@ -350,6 +369,10 @@ export interface FieldChange {
     | 'mappings'
     | 'datatype'
     | 'superClassExpressions'
+    /** Messages of the class's rules, each with the rule it is for. */
+    | 'ruleMessages'
+    /** Properties whose values the class's rules want to have a web address. */
+    | 'ruleAddresses'
     | 'equivalentExpressions'
     | 'metadata';
   added: string[];

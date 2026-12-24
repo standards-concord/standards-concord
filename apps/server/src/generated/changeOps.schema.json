@@ -223,6 +223,7 @@
    "additionalProperties": false
   },
   "moveConcept": {
+   "description": "Without `scheme`, null puts the code at the top of every list it is in; with it, only of that one.",
    "type": "object",
    "properties": {
     "op": {
@@ -242,6 +243,10 @@
        "type": "null"
       }
      ]
+    },
+    "scheme": {
+     "type": "string",
+     "format": "iri-or-curie"
     },
     "expect": {
      "type": "object",
@@ -268,6 +273,56 @@
     "op",
     "iri",
     "broader"
+   ],
+   "additionalProperties": false
+  },
+  "addConceptToScheme": {
+   "description": "Puts a code that is in one list in another as well. Without `broader` it sits under a parent it already has there, or at the top.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addConceptToScheme"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "scheme": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "broader": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "scheme"
+   ],
+   "additionalProperties": false
+  },
+  "removeConceptFromScheme": {
+   "description": "Takes a code out of one of the lists it is in. It stays in the others.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "removeConceptFromScheme"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "scheme": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "scheme"
    ],
    "additionalProperties": false
   },
@@ -382,6 +437,14 @@
         "format": "iri-or-curie",
         "description": "Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal."
        },
+       "oneOf": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+       },
        "literal": {
         "type": "string",
         "description": "For `value` restrictions on datatype properties."
@@ -396,6 +459,29 @@
          "may"
         ],
         "description": "Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms."
+       },
+       "messages": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string"
+          },
+          "language": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "text"
+         ],
+         "additionalProperties": false
+        },
+        "description": "What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims."
+       },
+       "nodeKind": {
+        "const": "iri",
+        "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
        },
        "fillerExpression": {
         "type": "string",
@@ -1132,6 +1218,14 @@
        "format": "iri-or-curie",
        "description": "Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal."
       },
+      "oneOf": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+      },
       "literal": {
        "type": "string",
        "description": "For `value` restrictions on datatype properties."
@@ -1146,6 +1240,29 @@
         "may"
        ],
        "description": "Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms."
+      },
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       },
+       "description": "What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims."
+      },
+      "nodeKind": {
+       "const": "iri",
+       "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
       },
       "fillerExpression": {
        "type": "string",
@@ -1199,6 +1316,14 @@
        "format": "iri-or-curie",
        "description": "Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal."
       },
+      "oneOf": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+      },
       "literal": {
        "type": "string",
        "description": "For `value` restrictions on datatype properties."
@@ -1213,6 +1338,29 @@
         "may"
        ],
        "description": "Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms."
+      },
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       },
+       "description": "What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims."
+      },
+      "nodeKind": {
+       "const": "iri",
+       "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
       },
       "fillerExpression": {
        "type": "string",
@@ -1230,6 +1378,165 @@
     "op",
     "classIri",
     "restriction"
+   ],
+   "additionalProperties": false
+  },
+  "updateRestriction": {
+   "description": "Changes a rule's message or address setting. What it leaves out stays; an empty list or null clears.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "updateRestriction"
+    },
+    "classIri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "restriction": {
+     "type": "object",
+     "properties": {
+      "property": {
+       "type": "string",
+       "format": "iri-or-curie"
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "some",
+        "only",
+        "min",
+        "max",
+        "exactly",
+        "value"
+       ]
+      },
+      "filler": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal."
+      },
+      "oneOf": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+      },
+      "literal": {
+       "type": "string",
+       "description": "For `value` restrictions on datatype properties."
+      },
+      "cardinality": {
+       "type": "number"
+      },
+      "strength": {
+       "type": "string",
+       "enum": [
+        "should",
+        "may"
+       ],
+       "description": "Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms."
+      },
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       },
+       "description": "What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims."
+      },
+      "nodeKind": {
+       "const": "iri",
+       "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "fillerExpression": {
+       "type": "string",
+       "description": "Manchester rendering of a complex (anonymous) filler, e.g. \"(vol:A or vol:B)\"."
+      }
+     },
+     "required": [
+      "property",
+      "kind"
+     ],
+     "additionalProperties": false
+    },
+    "set": {
+     "type": "object",
+     "properties": {
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "nodeKind": {
+       "anyOf": [
+        {
+         "const": "iri"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "expect": {
+     "type": "object",
+     "properties": {
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     },
+     "additionalProperties": false,
+     "description": "The messages when the edit was proposed. Applying fails if they have changed since."
+    }
+   },
+   "required": [
+    "op",
+    "classIri",
+    "restriction",
+    "set"
    ],
    "additionalProperties": false
   },

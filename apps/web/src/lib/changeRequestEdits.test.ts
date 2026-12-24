@@ -26,6 +26,7 @@ const cases: ChangeOp[] = [
   { op: 'setDomainRange', iri: old, domain: [old], range: [old] },
   { op: 'addRestriction', classIri: old, restriction: r },
   { op: 'removeRestriction', classIri: old, restriction: r },
+  { op: 'updateRestriction', classIri: old, restriction: r, set: { messages: [{ text: 'Say why', language: 'en' }], nodeKind: 'iri' } },
   { op: 'addDisjointness', classes: [old] },
   { op: 'removeDisjointness', classes: [old] },
   { op: 'setCharacteristics', iri: old, characteristics: ['transitive'] },

@@ -131,6 +131,53 @@ test('a class can allow some codes of a list, and data with the others is refuse
   expect(refused.status()).toBe(401);
 });
 
+test('a rule on codes keeps its message when its codes change, and the message can change alone', async ({ page }) => {
+  test.setTimeout(150_000);
+  const { ns, at, id, shapes } = await start(page);
+  const words = 'An invoice is sent or paid.';
+  await page.goto(at('Invoice'));
+  await chooseSome(page);
+  await picker(page).getByRole('checkbox', { name: 'paid (P)' }).check();
+  await picker(page).getByRole('checkbox', { name: 'sent (S)' }).check();
+  await addForm(page).getByRole('textbox', { name: 'Message', exact: true }).fill(words);
+  await addForm(page).getByRole('button', { name: 'Propose change' }).click();
+  await approveOwn(page, 'major');
+
+  const rules = async () => {
+    await page.goto(at('Invoice'));
+    await page.locator('summary').filter({ hasText: 'Logical rules' }).click();
+  };
+  const change = page.getByRole('form', { name: 'Change a rule of invoice' });
+  await rules();
+  await expect(page.getByText(`Message: “${words}”`)).toBeVisible();
+  await page.getByRole('button', { name: /^Change the rule status/ }).click();
+  await expect(change.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(words);
+  await expect(change.getByRole('button', { name: 'Propose change' })).toBeDisabled();
+  await picker(page).getByRole('checkbox', { name: 'lost (L)' }).check();
+  await change.getByRole('button', { name: 'Propose change' }).click();
+  await approveOwn(page, 'minor');
+  expect(await shapes()).toMatch(/sh:in \(\s*\S+:lost\s+\S+:paid\s+\S+:sent\s*\)/);
+
+  // Whoever uses another code is told in the group's words.
+  await page.goto(`/o/${id}/validate`);
+  await page.getByLabel('Version to validate against').selectOption('draft');
+  await page.getByRole('textbox', { name: 'Data to validate' }).fill(`@prefix r: <${ns}> .\n<https://example.org/it> a r:Invoice ; r:status r:draft .`);
+  await expect(page.getByRole('list', { name: /^Problems found/ })).toContainText(words);
+
+  await rules();
+  await page.getByRole('button', { name: /^Change the message of the rule status/ }).click();
+  const reword = page.getByRole('form', { name: 'Change the message of a rule on invoice' });
+  await reword.getByRole('textbox', { name: 'Message', exact: true }).fill('An invoice is lost, sent or paid.');
+  await reword.getByRole('button', { name: 'Propose change' }).click();
+  await openRequest(page);
+  await expect(page.getByRole('button', { name: /^Level: patch/ })).toBeVisible();
+  await approve(page);
+  await expect(page.getByRole('button', { name: /^Status: Merged/ })).toBeVisible();
+  expect(await shapes()).toContain('An invoice is lost, sent or paid.');
+  expect(await shapes()).toMatch(/:lost\s+\S+:paid\s+\S+:sent/);
+  await expectNoCrash(page);
+});
+
 test('allowed codes can be chosen as advice, and the rule removed, on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   const { at, shapes } = await start(page);

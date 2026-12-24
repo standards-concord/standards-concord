@@ -27,7 +27,8 @@ const SH = NS.sh;
 
 import { DATA_FORMATS, type DataFormat } from './dataFormats.js';
 import { allTerms, searchTerms } from './termIndex.js';
-import type { TermView } from './types.js';
+import type { RuleMessage, TermView } from './types.js';
+import { messageLiteral, messagesOf } from './ruleNotes.js';
 import { storeRevision } from './storeRevision.js';
 
 export { DATA_FORMATS, DATA_MEDIA_TYPES, dataFormatForFile, dataFormatForMediaType, sniffDataFormat } from './dataFormats.js';
@@ -360,7 +361,10 @@ export interface ShaclResult {
   constraint: string;
   /** The named node shape the constraint belongs to, when there is one. */
   shape?: string;
+  /** The rule's own message where it has one (the English one, if there are several), or the validator's. */
   message?: string;
+  /** The rule's own message in every language it has, when it has one. */
+  messages?: RuleMessage[];
 }
 
 export interface ShaclReport {
@@ -425,8 +429,8 @@ function derivedStructure(shapes: Store): boolean {
     if (!alternatives?.length) return false;
     for (const a of alternatives) mark(a, 'value');
   }
-  // A batch writes blank nodes as IRIs, so only the node kind that takes both reads the same there.
-  for (const q of shapes.getQuads(null, SH + 'nodeKind', null, null)) if (q.object.value !== SH + 'BlankNodeOrIRI') return false;
+  // A batch writes blank nodes as IRIs. sh:IRI is told them apart by their prefix (see `batches`); the other kinds aren't.
+  for (const q of shapes.getQuads(null, SH + 'nodeKind', null, null)) if (q.object.value !== SH + 'BlankNodeOrIRI' && q.object.value !== SH + 'IRI') return false;
   for (const q of shapes.getQuads(null, SH + 'path', null, null)) if (q.object.termType !== 'NamedNode') return false;
   for (const q of shapes.getQuads(null, null, null, null)) {
     if (!q.predicate.value.startsWith(SH)) continue;
@@ -461,7 +465,9 @@ export class ShapesValidator {
      * shapes. Undefined when the shapes use more than the derived shapes do, so that which
      * data a focus node's checks need can't be known without running them.
      */
-    private readonly batching?: { untargetedNT: string; targets: Map<string, string[]> },
+    private readonly batching?: { untargetedNT: string; targets: Map<string, string[]>; addressed: string[] },
+    /** Each shape's own message, by the shape's IRI (internal or not). */
+    private readonly messages: Map<string, RuleMessage[]> = new Map(),
   ) {}
 
   static fromTurtle(turtle: string): ShapesValidator {
@@ -497,7 +503,10 @@ export class ShapesValidator {
       else untargeted.addQuad(s as never, q.predicate, o as never);
     }
     const shapesNT = writeNTriples(working);
-    return new ShapesValidator(shapes, shapesNT, skolems, derivedStructure(shapes) ? { untargetedNT: writeNTriples(untargeted), targets } : undefined);
+    const messages = new Map<string, RuleMessage[]>();
+    for (const s of working.getSubjects(nn(SH + 'message'), null, null)) messages.set(s.value, messagesOf(working.getObjects(s, nn(SH + 'message'), null) as Term[]));
+    const addressed = working.getSubjects(nn(SH + 'nodeKind'), nn(SH + 'IRI'), null).map((s) => s.value);
+    return new ShapesValidator(shapes, shapesNT, skolems, derivedStructure(shapes) ? { untargetedNT: writeNTriples(untargeted), targets, addressed } : undefined, messages);
   }
 
   /**
@@ -568,15 +577,24 @@ export class ShapesValidator {
       return iri && iri.startsWith(blankPrefix) ? `_:${iri.slice(blankPrefix.length)}` : nt;
     };
     // The prefix is new for each run, so it can only appear in a message where the engine wrote a blank node's IRI.
-    const message = r.message && blankPrefix ? r.message.split(`<${blankPrefix}`).map((part, i) => (i === 0 ? part : `_:${part.replace('>', '')}`)).join('') : r.message;
+    let message = r.message && blankPrefix ? r.message.split(`<${blankPrefix}`).map((part, i) => (i === 0 ? part : `_:${part.replace('>', '')}`)).join('') : r.message;
+    let constraint = unwrapIri(r.sourceConstraintComponent) ?? r.sourceConstraintComponent;
+    // Only a batch's own check for nameless nodes uses sh:not (see `batches`); in one run it is the node kind that fails.
+    if (blankPrefix && constraint === SH + 'NotConstraintComponent') {
+      constraint = SH + 'NodeKindConstraintComponent';
+      message = `Value does not have node kind <${SH}IRI>`;
+    }
+    const messages = source ? this.messages.get(source) : undefined;
+    if (messages?.length) message = messages[0].text;
     return {
       focusNode: ntToString(blank(r.focusNode)),
       ...(r.path ? { path: unwrapIri(r.path) ?? r.path } : {}),
       ...(r.value ? { value: blank(r.value) } : {}),
       severity: (r.severity.startsWith(SH) ? r.severity.slice(SH.length) : r.severity) as Severity,
-      constraint: unwrapIri(r.sourceConstraintComponent) ?? r.sourceConstraintComponent,
+      constraint,
       ...(skolem ? (skolem.owner ? { shape: skolem.owner } : {}) : source && !source.startsWith(SKOLEM) ? { shape: source } : {}),
       ...(message ? { message } : {}),
+      ...(messages?.length ? { messages } : {}),
     };
   }
 
@@ -586,7 +604,9 @@ export class ShapesValidator {
    * sh:targetNode) and the shapes with those targets.
    */
   private *batches(data: Quad[], context: Quad[], blankPrefix: string, batchChars: number): Generator<{ data: string; shapes: string }> {
-    const { untargetedNT, targets } = this.batching!;
+    const { untargetedNT, targets, addressed } = this.batching!;
+    // Blank nodes are IRIs here, so a shape that wants an IRI also has to refuse this run's prefix.
+    const named = addressed.map((s) => `<${s}> <${SH}not> _:nameless .\n`).join('') + (addressed.length ? `_:nameless <${SH}pattern> "^${blankPrefix}" .\n` : '');
     const SUB = NS.rdfs + 'subClassOf';
     const all = [...context, ...data];
     const nt = ntWriter(blankPrefix);
@@ -633,7 +653,7 @@ export class ShapesValidator {
     let targetsNT: string[] = [];
     let size = 0;
     const flush = () => {
-      const batch = { data: `${hierarchyNT}\n${[...lines].join('\n')}`, shapes: `${untargetedNT}\n${targetsNT.join('\n')}` };
+      const batch = { data: `${hierarchyNT}\n${[...lines].join('\n')}`, shapes: `${untargetedNT}\n${named}${targetsNT.join('\n')}` };
       lines = new Set();
       targetsNT = [];
       size = 0;
@@ -700,7 +720,8 @@ export class ShapesValidator {
       if (result.value) add(b, SH + 'value', term(result.value));
       add(b, SH + 'sourceConstraintComponent', nn(result.constraint));
       add(b, SH + 'sourceShape', shapeTerm(report.sources[i], result));
-      if (result.message) add(b, SH + 'resultMessage', DataFactory.literal(result.message));
+      if (result.messages) for (const m of result.messages) add(b, SH + 'resultMessage', messageLiteral(m));
+      else if (result.message) add(b, SH + 'resultMessage', DataFactory.literal(result.message));
     });
     return writeTurtle(out, { sh: SH, xsd: NS.xsd, rdf: NS.rdf, rdfs: NS.rdfs, ...prefixes }, { sectionComments: false });
   }
