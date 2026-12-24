@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NS, OntologyGraph, applyChangeOps, fromLinkML, importOntology, toLinkML, toShacl } from '../src/index.js';
+import { NS, OntologyGraph, applyChangeOps, classifyChange, diffOntologies, fromLinkML, importOntology, toLinkML, toShacl } from '../src/index.js';
 import type { ChangeOp, FieldRule } from '../src/index.js';
 
 /** Corners of rules between fields and of properties that take links or text, found by trying random edits and files from elsewhere. */
@@ -100,4 +100,24 @@ describe('files from elsewhere', () => {
 it('keeps dcam:rangeIncludes, which says what a property can hold, out of the data', () => {
   const reuse = (kind: 'objectProperty' | 'datatypeProperty'): ChangeOp => ({ op: 'reuseTerm', iri: 'http://purl.org/dc/dcam/rangeIncludes', kind, label: 'range includes' });
   for (const kind of ['objectProperty', 'datatypeProperty'] as const) expect(() => apply(base(), reuse(kind))).toThrow(/data can't use it/);
+});
+
+describe('the version step when a reuse stops', () => {
+  const step = (a: OntologyGraph, b: OntologyGraph) => { const c = classifyChange(diffOntologies(a, b), a, b); return [c.level, c.reasons.map((r) => r.rule)]; };
+  const stop = (iri: string): ChangeOp => ({ op: 'stopReusingTerm', iri });
+
+  // "No change" was all it said of a property that the ontology's own description uses as well.
+  it('says that a property has gone from the model though the header still uses it', () => {
+    const used = apply(base(), { op: 'reuseTerm', iri: `${NS.dcterms}title`, kind: 'datatypeProperty', label: 'title' });
+    expect(step(used, apply(used, stop(`${NS.dcterms}title`)))).toEqual(['minor', ['reused-term-dropped']]);
+    // With rules of its own it was part of what data is checked against.
+    const ruled = apply(used, { op: 'setDomainRange', iri: `${NS.dcterms}title`, domain: ['v:Thing'], range: [`${X}string`] });
+    expect(step(ruled, base())[0]).toBe('major');
+  });
+
+  // It counted as major, as the removal of the ontology's own terms does.
+  it('is minor for a property that takes links or text too', () => {
+    const used = apply(base(), { op: 'reuseTerm', iri: 'https://schema.org/location', kind: 'eitherProperty', label: 'location' });
+    expect(step(used, apply(used, stop('https://schema.org/location')))).toEqual(['minor', ['reused-term-dropped']]);
+  });
 });
