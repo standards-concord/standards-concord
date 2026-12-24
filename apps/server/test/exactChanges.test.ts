@@ -10,7 +10,7 @@ import { get, list, openDb } from '../src/db.js';
 import { llm } from '../src/llm/provider.js';
 import { triageBudget } from '../src/services/budget.js';
 import { CHANGE_OPERATIONS, shapeProblems } from '../src/services/changeOpSchema.js';
-import { getCR, MAX_EDITS, updateOps } from '../src/services/changeRequests.js';
+import { checkEditCount, getCR, MAX_EDITS, MAX_RULE_CODES, updateOps } from '../src/services/changeRequests.js';
 import { ontologyStore } from '../src/services/ontologyStore.js';
 import { getProject } from '../src/services/ontologies.js';
 import { getUser } from '../src/services/users.js';
@@ -332,4 +332,12 @@ it('a change at the limit, with long definitions, is built up in two calls and m
   expect(merged.body.status, JSON.stringify(merged.body).slice(0, 500)).toBe('merged');
   expect(merged.body.kgcl.join('\n').length).toBeGreaterThan(128 * 1024);
   expect((await ontologyStore.working(await getProject(o.id))).view().classes.length).toBeGreaterThan(MAX_EDITS);
+});
+
+it('refuses rules that list too many codes between them', () => {
+  const rules = (each: number, n: number) => Array.from({ length: n }, () => ({ op: 'addRestriction', restriction: { oneOf: Array(each).fill('x:a') } }));
+  expect(() => checkEditCount(rules(MAX_RULE_CODES / 10, 10))).not.toThrow();
+  expect(() => checkEditCount([...rules(MAX_RULE_CODES / 10, 10), ...rules(1, 1)])).toThrow(/at most 10,000 codes between them, and these list 10,001/);
+  // Whatever an agent sends in its place is refused later, by the check on each operation's shape.
+  expect(() => checkEditCount([null, 3, { restriction: { oneOf: 'x' } }])).not.toThrow();
 });

@@ -12,7 +12,7 @@ import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
-import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_MESSAGE, RULE_NODE_KIND, checkedMessages, messageText, readRuleNotes, statedAxiomNotes, tidyAxiomNotes, writeRuleNotes } from './ruleNotes.js';
+import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_MESSAGE, RULE_NODE_KIND, checkedMessages, messageText, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
@@ -60,18 +60,20 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
   const g = graph.clone();
   const warnings: string[] = [];
   const touched = new Set<string>();
+  const tidyAxiomNotes = watchAxiomNotes(g.store);
   ops.forEach((op, i) => {
     try {
+      // A new rule leaves the codes of those before it as they are; any other edit may change them.
+      g.choices = op.op === 'addRestriction' ? g.choices ?? new Map() : undefined;
       const before = aboutRecorded(g);
       const wasProfile = g.isProfile;
       const marks = new Set(marksOf(g).map((q) => q.predicate.value));
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
-      const notes = statedAxiomNotes(g.store);
       const noteProperties = [RULE_MESSAGE, RULE_NODE_KIND].filter((p) => g.store.countQuads(null, nn(p), null, null));
       applyOne(g, op, ctx, warnings, touched);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
-      tidyAxiomNotes(g.store, notes);
+      tidyAxiomNotes();
       for (const p of noteProperties) undeclareUnused(g, p);
       // Only setProfile unmarks a profile: an edit that declares, removes or renames the mark's property leaves it marked.
       if (op.op === 'renameTerm' && wasProfile) for (const q of marksOf(g)) if (!marks.has(q.predicate.value)) g.store.removeQuad(q);
@@ -100,6 +102,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       throw new ChangeOpError((e as Error).message, i);
     }
   });
+  g.choices = undefined;
   return { graph: g, warnings, touched: [...touched].sort() };
 }
 
@@ -681,10 +684,9 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const iri = requireTerm(ex(op.classIri));
       if (!g.isClassIri(iri)) fail(`<${iri}> is not a class`);
       const r = newRestriction(op.restriction);
-      if (findRestriction(g, iri, r)) fail(`the class already has this restriction${r.messages || r.nodeKind ? '; use updateRestriction to change its message or address setting' : ''}`);
-      for (const strength of [undefined, 'should', 'may'] as const) {
-        if (findRestriction(g, iri, { ...r, strength })) fail(`the class already has this restriction as ${strength ? `advice ("${strength}")` : 'a must'}; remove that one first`);
-      }
+      const strengths = findRestrictions(g, iri, r).map((x) => x.strength);
+      if (strengths.includes(r.strength)) fail(`the class already has this restriction${r.messages || r.nodeKind ? '; use updateRestriction to change its message or address setting' : ''}`);
+      if (strengths.length) fail(`the class already has this restriction as ${strengths[0] ? `advice ("${strengths[0]}")` : 'a must'}; remove that one first`);
       for (const { code, by } of unusableCodes(g, iri, r)) warnings.push(`<${code}> still isn't allowed for <${r.property}> on <${iri}>, because it isn't in ${by.list ? `the code list <${by.list}>` : `the codes another rule on <${by.cls}> allows`}`);
       addRule(iri, r);
       touched.add(iri);
@@ -698,8 +700,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const { messages, nodeKind } = op.set ?? {};
       if (messages === undefined && nodeKind === undefined) fail('set needs messages or nodeKind');
       const now = readRuleNotes(s, found.holder, found.node);
-      const said = (m: RuleMessage[] | undefined) => checkedMessages(m ?? []).map(messageText).join(' ');
-      if (op.expect?.messages && said(op.expect.messages) !== (now.messages ?? []).map(messageText).join(' ')) fail(`the rule's message has changed since this edit was proposed`);
+      if (op.expect?.messages && !sameMessages(op.expect.messages, now.messages ?? [])) fail(`the rule's message has changed since this edit was proposed`);
       const next = {
         messages: messages === undefined ? now.messages : checkedMessages(messages),
         nodeKind: nodeKind === undefined ? now.nodeKind : nodeKind ?? undefined,
@@ -1081,21 +1082,21 @@ export function unusableCodes(g: OntologyGraph, cls: string, rule: Restriction):
   if (!rule.oneOf) return [];
   const s = g.store;
   const inList = (code: string, list: string) => s.countQuads(nn(code), nn(P.inScheme), nn(list), null) > 0;
-  const limits: { list?: string; codes?: string[]; cls: string }[] = [];
+  const limits: { list?: string; codes?: Set<string>; cls: string }[] = [];
   const property = g.kindsOf(rule.property).has('objectProperty') ? g.propertyView(rule.property, 'objectProperty').codeList : undefined;
   if (property) limits.push({ list: property, cls });
   const above = new Set([cls]);
   for (const c of above) for (const o of objects(s, c, P.subClassOf)) if (o.termType === 'NamedNode') above.add(o.value);
   for (const c of above) for (const { node, strength } of g.ruleNodes(c)) {
-    const r = strength ? undefined : g.restrictionOf(node);
-    if (r?.kind !== 'only' || r.property !== rule.property || (c === cls && restrictionKey(r) === restrictionKey(rule))) continue;
-    if (r.oneOf) limits.push({ codes: r.oneOf, cls: c });
+    const r = strength ? undefined : g.restrictionOf(node, rule.property);
+    if (r?.kind !== 'only' || (c === cls && restrictionKey(r) === restrictionKey(rule))) continue;
+    if (r.oneOf) limits.push({ codes: new Set(r.oneOf), cls: c });
     else if (r.filler && g.kindsOf(r.filler).has('conceptScheme')) limits.push({ list: r.filler, cls: c });
   }
   // Another vocabulary's list whose codes aren't here can't say which codes it holds (as for the shapes).
   const known = limits.filter((l) => !l.list || l.list.startsWith(g.namespace) || subjects(s, P.inScheme, l.list).length);
   return rule.oneOf.flatMap((code) => {
-    const by = known.find((l) => (l.list ? !inList(code, l.list) : !l.codes!.includes(code)));
+    const by = known.find((l) => (l.list ? !inList(code, l.list) : !l.codes!.has(code)));
     return by ? [{ code, by: { list: by.list, cls: by.cls } }] : [];
   });
 }
@@ -1133,11 +1134,15 @@ function listNamedBy(g: OntologyGraph, node: Term): string | undefined {
 }
 
 function findRestriction(g: OntologyGraph, cls: string, r: Restriction): { holder: string; node: Term } | undefined {
+  return findRestrictions(g, cls, r).find((x) => x.strength === r.strength);
+}
+
+/** The class's rules that say the same as `r`, however strictly they are meant. */
+function findRestrictions(g: OntologyGraph, cls: string, { strength: _, ...r }: Restriction): ReturnType<OntologyGraph['ruleNodes']> {
   const want = restrictionKey(r);
-  return g.ruleNodes(cls).find(({ node, strength }) => {
-    const simple = g.restrictionOf(node);
-    if (!simple) return false;
-    const read = { ...simple, ...(strength && { strength }) };
+  return g.ruleNodes(cls).filter(({ node }) => {
+    const read = g.restrictionOf(node, r.property);
+    if (!read) return false;
     const list = read.fillerExpression ? listNamedBy(g, node) : undefined;
     const have = list ? { ...read, filler: list, fillerExpression: undefined } : read;
     // Unqualified "min 1" equals "min 1 owl:Thing".

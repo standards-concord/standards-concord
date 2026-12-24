@@ -326,6 +326,9 @@ export function CodeEditForm({ term, onCancel, onProposed }: { term: ConceptView
   // A code can't be under one that is in none of its lists.
   const form = { ...entered, parent: baseline.lists.every((s) => entered.lists.includes(s)) || listsOf(entered.parent).some((s) => entered.lists.includes(s)) ? entered.parent : '' };
   const changed = fields.filter((f) => !same(f, form, baseline));
+  // A new parent takes over only in the lists it is in, so the old one can keep its place in another.
+  const parentLists = isCode && baseline.parent ? listsOf(baseline.parent).filter((s) => baseline.lists.includes(s) && form.lists.includes(s)) : [];
+  const staysIn = form.parent && form.parent !== baseline.parent && !parentLists.some((s) => listsOf(form.parent).includes(s)) ? parentLists[0] : undefined;
   const rewords = changed.includes('definition') && !!baseline.definition && !!form.definition.trim();
   const valid = (changed.length > 0 || deprecating) && form.label.trim() && (!isCode || form.lists.length > 0) && (!rewords || intent) && (!deprecating || deprecationReason.trim()) && !refreshed?.unresolved.length;
   const codes = isCode ? (view.data!.concepts ?? []).filter((c) => c.inScheme.some((s) => form.lists.includes(s))) : [];
@@ -374,6 +377,7 @@ export function CodeEditForm({ term, onCancel, onProposed }: { term: ConceptView
       {!form.lists.length && <p className="text-xs text-danger">A code needs to be in at least one list.</p>}
       {baseline.lists.some((s) => !form.lists.includes(s)) && form.lists.length > 0 && <p className="rounded-md bg-warn-soft px-3 py-2 text-sm">Data that takes its values from the list you unticked can no longer use this code. This is a <LevelBadge level="major" /> change.</p>}
       <Field hint={parentList ? `This code has several parents. This is the one in “${label(parentList)}”.` : undefined} label={<>Parent<ChangedMark on={changed.includes('parent')} /></>}><Select value={form.parent} onChange={(e) => setForm({ ...entered, parent: e.target.value })}><option value="">Top level</option>{parents.filter((c) => !excluded.has(c.iri)).map((c) => <option key={c.iri} value={c.iri}>{label(c.iri)}</option>)}</Select></Field>
+      {staysIn && <p className="text-sm text-muted">“{label(baseline.parent)}” stays its parent in “{label(staysIn)}”, which “{label(form.parent)}” isn't in.</p>}
       {changed.includes('parent') && <p className="rounded-md bg-warn-soft px-3 py-2 text-sm">Moving this code changes its place in the list. This is a <LevelBadge level="major" /> change.</p>}
     </>}
     <ListEditor field="altLabels" noun="alternative label" items={form.altLabels} changed={changed.includes('altLabels')} onChange={(altLabels) => setForm({ ...entered, altLabels })} />

@@ -129,5 +129,7 @@ it('gives a rule on codes its message, and keeps it when the rule becomes advice
   expect(said.ops).toMatchObject([{ op: 'updateRestriction' }]);
   const kept = { oneOf: [E + 'done', E + 'planned'], messages: [{ text: 'Planned or done?', language: 'en' }] };
   expect(said.rules).toMatchObject([kept]);
+  // Other codes take the old ones' place, and the message stays.
+  expect(after(said.graph, { oneOf: ['v:done'] }).rules).toMatchObject([{ ...kept, oneOf: [E + 'done'] }]);
   expect(after(said.graph, { strength: 'should' }).rules).toMatchObject([{ ...kept, strength: 'should' }]);
 });

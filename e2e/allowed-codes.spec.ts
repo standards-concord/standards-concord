@@ -1,5 +1,5 @@
 import type { APIResponse, Page } from '@playwright/test';
-import { expect, expectNoCrash, signIn, test, uniq } from './fixtures';
+import { expect, expectNoCrash, networkQuiet, signIn, test, uniq } from './fixtures';
 
 /** Rules that allow only some codes of a list, and codes that are in several lists. */
 
@@ -175,6 +175,21 @@ test('a rule on codes keeps its message when its codes change, and the message c
   await expect(page.getByRole('button', { name: /^Status: Merged/ })).toBeVisible();
   expect(await shapes()).toContain('An invoice is lost, sent or paid.');
   expect(await shapes()).toMatch(/:lost\s+\S+:paid\s+\S+:sent/);
+
+  // The page reads its rules again when its window gets focus. The open form then took its own rule for another one,
+  // and proposed removing the rule before changing its message, which could never be merged.
+  await rules();
+  await page.getByRole('button', { name: /^Change the rule status/ }).click();
+  // The page's own first reads are over, so that the next one is the focus's.
+  await networkQuiet(page);
+  const read = page.waitForResponse((r) => r.request().method() === 'GET' && /\/api\/ontologies\/[^/]+\/view/.test(r.url()));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await (await read).finished();
+  await change.getByRole('textbox', { name: 'Message', exact: true }).fill('Lost, sent or paid.');
+  await expect(change.getByText(/^This replaces/)).toHaveCount(0);
+  const proposed = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/change-requests'));
+  await change.getByRole('button', { name: 'Propose change' }).click();
+  expect((await proposed).postDataJSON().ops.map((o: { op: string }) => o.op)).toEqual(['updateRestriction']);
   await expectNoCrash(page);
 });
 
@@ -231,6 +246,23 @@ test('a code can be in several lists', async ({ page }) => {
   await edit.getByRole('button', { name: 'Propose change' }).click();
   await approveOwn(page, 'major');
   expect(await inLists('lost')).toEqual(['Endings']);
+
+  // A parent in one of its lists stays when the new one is only in the other, and the form says so.
+  await page.goto(at('paid'));
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const paid = page.getByRole('form', { name: 'Edit paid' });
+  await paid.getByLabel(/^Parent/).selectOption({ label: 'sent' });
+  await paid.getByRole('button', { name: 'Propose change' }).click();
+  await approveOwn(page, 'major');
+  await page.goto(at('paid'));
+  // Not the copy from before the merge, which the page shows until it has the new one.
+  await networkQuiet(page);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(paid.getByLabel(/^Parent/)).toHaveValue(`${ns}sent`);
+  await paid.getByLabel(/^Parent/).selectOption({ label: 'draft' });
+  await expect(paid.getByText('stays its parent in')).toHaveCount(0);
+  await paid.getByLabel(/^Parent/).selectOption({ label: 'refused' });
+  await expect(paid.getByText('“sent” stays its parent in “statuses”, which “refused” isn\'t in.')).toBeVisible();
   await expectNoCrash(page);
 
   // A contributor's change waits for the owner.
@@ -240,6 +272,7 @@ test('a code can be in several lists', async ({ page }) => {
   await page.getByRole('form', { name: 'Edit sent' }).getByRole('checkbox', { name: 'endings' }).check();
   // Its parent can now be a code of the other list too.
   await page.getByRole('form', { name: 'Edit sent' }).getByLabel(/^Parent/).selectOption({ label: 'refused' });
+  await expect(page.getByText('stays its parent in')).toHaveCount(0);
   await page.getByRole('form', { name: 'Edit sent' }).getByRole('button', { name: 'Propose change' }).click();
   await openRequest(page);
   await expect(page.getByText('Also in “endings”')).toBeVisible();

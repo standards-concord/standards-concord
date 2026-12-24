@@ -69,9 +69,9 @@ export interface PropShape {
   nodeKind?: 'iri';
   /**
    * Checks set by rules with a message of their own, one entry for each such rule. `index` is the place in `qualified`
-   * or `alsoTypes`. A check that isn't here shows the validator's own words.
+   * or `alsoTypes`; `codes` are those that the rule itself allows, which `in` may narrow. A check that isn't here shows the validator's own words.
    */
-  said?: { check: Check; index?: number; messages: RuleMessage[] }[];
+  said?: { check: Check; index?: number; codes?: string[]; messages: RuleMessage[] }[];
 }
 
 /** One derived node shape: the shape for a class the ontology defines, or one it reuses and constrains. */
@@ -187,16 +187,16 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       const rules = k.restrictions.filter((r) => r.property === ps.path && r.strength === ps.strength);
       // The check on codes is about the narrowest sets: a rule is passed over if another allows only some of its codes.
       const sets = [...codeLists.map(codesIn), ...chosen].map((codes) => new Set(codes));
-      const setsCodes = (r: Restriction) => {
+      const codesOf = (r: Restriction) => {
         const codes = r.oneOf ?? (r.filler && codeLists.includes(r.filler) ? codesIn(r.filler) : undefined);
-        return !!ps.in && !!codes && !sets.some((x) => x.size < new Set(codes).size && [...x].every((c) => codes.includes(c)));
+        return ps.in && codes && !sets.some((x) => x.size < new Set(codes).size && [...x].every((c) => codes.includes(c))) ? [...codes].sort() : undefined;
       };
       const types = [ps, ...(ps.alsoTypes ?? [])].flatMap((t) => t.datatype ?? t.cls ?? []);
       const had = ps.maxCount;
       combineDatatypes(k.iri, ps, defs, notes);
       if (rules.some((r) => r.nodeKind) && !(graph.kindsOf(ps.path).has('datatypeProperty') || types.some((t) => isDatatype(graph, t)))) ps.nodeKind = 'iri';
       for (const r of rules) if (r.messages?.length) {
-        const said = checksOf(graph, ps, r, props.get(ps.path)?.range ?? [], types, had !== ps.maxCount, setsCodes(r));
+        const said = checksOf(graph, ps, r, props.get(ps.path)?.range ?? [], types, had !== ps.maxCount, codesOf(r));
         if (said.length) (ps.said ??= []).push(...said.map((s) => ({ ...s, messages: r.messages! })));
         else unshown.push({ classIri: k.iri, rule: r });
       }
@@ -836,11 +836,11 @@ function countsAll(range: string[], filler: string | undefined): boolean {
  * Which checks of the finished property shape a rule set, so that each can show that rule's message. Where rules overlap
  * the strictest is the one checked, so only it is shown. Two that ask the same each show their own.
  */
-function checksOf(graph: OntologyGraph, ps: PropShape, r: Restriction, range: string[], types: string[], emptied: boolean, setsCodes: boolean): { check: Check; index?: number }[] {
-  const out: { check: Check; index?: number }[] = [];
+function checksOf(graph: OntologyGraph, ps: PropShape, r: Restriction, range: string[], types: string[], emptied: boolean, codes: string[] | undefined): { check: Check; index?: number; codes?: string[] }[] {
+  const out: { check: Check; index?: number; codes?: string[] }[] = [];
   const n = r.kind === 'some' ? 1 : r.cardinality ?? 0;
   const [least, most] = [['some', 'min', 'exactly'].includes(r.kind), ['max', 'exactly'].includes(r.kind)];
-  if (setsCodes) out.push({ check: 'in' });
+  if (codes) out.push({ check: 'in', codes });
   else if (r.kind === 'only' && r.filler) {
     if (types.includes(r.filler)) {
       if (ps.cls === r.filler) out.push({ check: 'cls' });
@@ -859,7 +859,7 @@ function checksOf(graph: OntologyGraph, ps: PropShape, r: Restriction, range: st
     const at = ps.qualified.findIndex((q) => (q.shape.cls ?? q.shape.datatype) === r.filler && q.min === (least ? n : undefined) && q.max === (most ? n : undefined));
     if (at >= 0) out.push({ check: 'qualified', index: at });
   }
-  if (r.nodeKind && ps.nodeKind) out.push({ check: 'nodeKind' });
+  if (r.nodeKind && ps.nodeKind) out.push({ check: 'nodeKind', ...(codes && { codes }) });
   return out;
 }
 
@@ -872,9 +872,9 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
   const base: PropShape = { ...ps, qualified: [...ps.qualified], ...(ps.alsoTypes && { alsoTypes: [...ps.alsoTypes] }) };
   const parts = new Map<string, PropShape & { messages: RuleMessage[] }>();
   const taken = { qualified: new Set<number>(), alsoTypes: new Set<number>() };
-  for (const { check, index, messages } of ps.said) {
+  for (const { check, index, codes, messages } of ps.said) {
     // A further type can't share a property shape with the main one.
-    const key = messages.map(messageText).join(' ') + (check === 'alsoTypes' ? ` ${index}` : '');
+    const key = messages.map(messageText).join(' ') + (check === 'alsoTypes' ? ` ${index}` : codes ? ` ${codes.join(' ')}` : '');
     if (!parts.has(key)) parts.set(key, { path: ps.path, ...(ps.strength && { strength: ps.strength }), qualified: [], messages });
     const part = parts.get(key)!;
     if (check === 'qualified') {
@@ -883,11 +883,17 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
     } else if (check === 'alsoTypes') {
       Object.assign(part, ps.alsoTypes![index!]);
       taken.alsoTypes.add(index!);
+    } else if (check === 'in' && codes) {
+      // The rule's own codes: a value that only another rule refuses isn't what this message is about.
+      part.in = codes;
     } else {
       Object.assign(part, { [check]: ps[check] });
       delete base[check];
     }
   }
+  // The codes are checked again only if the rules with messages don't come to the same.
+  const own = ps.said.flatMap((x) => (x.codes ? [x.codes] : []));
+  if (own.length && own[0].filter((c) => own.every((codes) => codes.includes(c))).every((c) => ps.in!.includes(c))) delete base.in;
   base.qualified = ps.qualified.filter((_, i) => !taken.qualified.has(i));
   const also = (ps.alsoTypes ?? []).filter((_, i) => !taken.alsoTypes.has(i));
   if (also.length) base.alsoTypes = also;

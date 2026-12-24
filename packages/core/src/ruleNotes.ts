@@ -8,7 +8,7 @@
  * The class and the annotation share the rule's blank node, as OWL 2 requires. Whatever removes or moves a rule has to
  * take its annotation along: `moveRuleNotes` for a move, and `tidyAxiomNotes` after every edit for the rest.
  */
-import type { Literal, Store, Term } from 'n3';
+import type { Literal, Quad, Store, Term } from 'n3';
 import type { Restriction, RuleMessage } from './types.js';
 import { NS, RDF_TYPE } from './ns.js';
 import { blankNode, canonical, cloneStore, literal, nn, removeBlankSubtree } from './rdf.js';
@@ -70,6 +70,16 @@ export function checkedMessages(given: unknown): RuleMessage[] {
   }).sort(messageOrder);
 }
 
+/**
+ * Whether two sets of messages say the same, but for spaces around them and the case of language tags. Imported files
+ * hold messages that `checkedMessages` would refuse, and those have to be recognised for anyone to put them right.
+ */
+export function sameMessages(a: RuleMessage[], b: RuleMessage[]): boolean {
+  if (!Array.isArray(a) || a.length !== b.length) return false;
+  const key = (ms: RuleMessage[]) => ms.map((m) => JSON.stringify([tag(m?.language) ?? '', String(m?.text).trim()])).sort().join();
+  return key(a) === key(b);
+}
+
 /** The annotations of `holder rdfs:subClassOf node`. */
 export function axiomNotes(store: Store, holder: string, node: Term): Term[] {
   if (node.termType !== 'BlankNode') return [];
@@ -124,19 +134,36 @@ export function liftRuleNotes(store: Store, holder: string, node: Term): (to: st
 
 const each = (store: Store, a: Term, p: string) => (store.getObjects(a as never, nn(p), null) as Term[])[0];
 
-/** The annotations whose axiom is stated in the graph. */
-export function statedAxiomNotes(store: Store): Term[] {
-  return (store.getSubjects(nn(ANNOTATED_TARGET), null, null) as Term[]).filter((a) => isStated(store, a));
-}
-
 function isStated(store: Store, a: Term): boolean {
   const [s, p, o] = [ANNOTATED_SOURCE, ANNOTATED_PROPERTY, ANNOTATED_TARGET].map((x) => each(store, a, x));
   return !!s && !!p && !!o && store.countQuads(s as never, p as never, o as never, null) > 0;
 }
 
-/** Removes those of `were`, the annotations of stated axioms before an edit, whose axiom the edit took away. */
-export function tidyAxiomNotes(store: Store, were: Term[]): void {
-  for (const a of were) if (!isStated(store, a)) removeAxiomNote(store, a);
+const NOTE_PARTS = new Set([ANNOTATED_SOURCE, ANNOTATED_PROPERTY, ANNOTATED_TARGET]);
+
+/**
+ * Watches a store that is about to be edited. The function it returns, to call after each edit, removes the annotations
+ * whose axiom that edit took away. It looks only at the axioms edits remove, as a file can annotate tens of thousands.
+ */
+export function watchAxiomNotes(store: Store): () => void {
+  const disturbed = new Map<string, Term>();
+  const note = (a: Term) => { if (!disturbed.has(a.value) && isStated(store, a)) disturbed.set(a.value, a); };
+  const remove = store.removeQuad.bind(store) as (...x: unknown[]) => unknown;
+  (store as unknown as { removeQuad: typeof remove }).removeQuad = (...x) => {
+    const [s, p, o] = x.length > 1 ? (x as Term[]) : [(x[0] as Quad).subject, (x[0] as Quad).predicate, (x[0] as Quad).object];
+    // Before it goes, while it can still be seen that the axiom was stated.
+    if (NOTE_PARTS.has(p.value)) note(s);
+    else for (const a of store.getSubjects(nn(ANNOTATED_SOURCE), s as never, null) as Term[]) {
+      if (each(store, a, ANNOTATED_PROPERTY)?.value === p.value && each(store, a, ANNOTATED_TARGET)?.equals(o)) note(a);
+    }
+    return remove(...x);
+  };
+  return () => {
+    const were = [...disturbed.values()];
+    disturbed.clear();
+    for (const a of were) if (!isStated(store, a)) removeAxiomNote(store, a);
+    disturbed.clear();
+  };
 }
 
 /** Whether anonymous node `a` is the annotation of a rule with a message or address setting. */

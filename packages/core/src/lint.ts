@@ -147,9 +147,11 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     }
   }
   for (const cycle of findCycles(new Map(v.concepts.map((t) => [t.iri, t.broader])))) push('error', 'code-broader-cycle', `broader cycle: ${[...cycle, cycle[0]].map(c).join(' → ')}`, cycle[0], LINT_REFERENCES.skosBroader);
+  graph.choices = new Map();
   for (const k of classes) for (const r of k.restrictions) for (const { code, by } of unusableCodes(graph, k.iri, r)) {
     push('warning', 'rule-code-not-allowed', `a rule on ${c(k.iri)} allows ${c(code)} for ${c(r.property)}, but it isn't in ${by.list ? `the code list ${c(by.list)}, which those values have to come from` : `the codes that another rule on ${c(by.cls)} allows`}, so it can never be used`, k.iri, LINT_REFERENCES.skosScheme);
   }
+  graph.choices = undefined;
   for (const p of v.objectProperties) if (p.codeList && !schemes.has(p.codeList)) push('error', 'property-invalid-code-list', `${c(p.iri)} names a code list that is not a scheme: ${c(p.codeList)}`, p.iri, LINT_REFERENCES.skosScheme);
 
   /* --- naming ------------------------------------------------------------ */

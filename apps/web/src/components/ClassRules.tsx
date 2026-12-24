@@ -122,10 +122,12 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
     : type ? [{ property, kind: 'only', filler: type, ...strength }]
       : needsAddress && !counted.length ? [{ property, kind: 'only', filler: THING, ...strength }] : [];
   const rules = [...counted, ...values].map((r, i, all): Restriction => ({ ...r, ...(said.length && { messages: said }), ...(needsAddress && i === all.length - 1 && { nodeKind: 'iri' }) }));
+  // By what it says: the page reads its rules again whenever the window gets focus.
+  const isChanged = (r: Restriction) => !!change && sameRule(r, change) && r.strength === change.strength;
   const there = (r: Restriction) => cls.restrictions.find((x) => sameRule(x, r) && x.strength === r.strength);
   // The same rule, meant more or less strongly, is swapped for this one. So are the codes a rule as strong as this one allows.
   const swapped = (r: Restriction) => cls.restrictions.filter((x) => (sameRule(x, r) ? x.strength !== r.strength : r.oneOf && x.oneOf && x.kind === 'only' && x.property === r.property && x.strength === r.strength));
-  const replaced = change ? (rules.some((r) => there(r) === change) ? [] : [change]) : rules.flatMap((r) => (there(r) ? [] : swapped(r)));
+  const replaced = change ? (rules.some((r) => isChanged(r)) ? [] : [change]) : rules.flatMap((r) => (there(r) ? [] : swapped(r)));
   /** The messages a rule has now, with these in place of any in the same language. A rule being changed shows all it has, so these are the ones to keep. */
   const over = (old: RuleMessage[] = []) => (change ? said : [...old.filter((m) => !said.some((x) => x.language === m.language)), ...said]);
   const changes = rules.flatMap((r): ChangeOp[] => {

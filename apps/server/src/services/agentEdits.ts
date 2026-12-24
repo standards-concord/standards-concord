@@ -178,7 +178,15 @@ export async function reviseExactChange(id: string, user: User, agentName: strin
             requireVersion(c, input.version);
           },
         });
-      if (input.submit && ['draft', 'needs-work'].includes(now.status)) now = await submit(now, user);
+      if (input.submit && ['draft', 'needs-work'].includes(now.status)) {
+        try {
+          now = await submit(now, user);
+        } catch (e) {
+          if (now === cr) throw e;
+          const saved = await getCR(id);
+          throw new HttpError(e instanceof HttpError ? e.status : 500, `The changes were saved, and change request #${saved.number} is now at version ${contentVersion(saved)}, but it could not be submitted: ${e instanceof HttpError ? e.message : 'something went wrong'}`);
+        }
+      }
       return { cr: now };
     });
   });

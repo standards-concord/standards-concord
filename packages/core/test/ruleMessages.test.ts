@@ -1,9 +1,11 @@
 import { Parser, Store } from 'n3';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   NS, OntologyGraph, ShapesValidator, applyChangeOps, canonicalTriples, checkData, classifyChange, compareGraphs, diffOntologies, fromLinkML, importOntology, lint, owlReasoner,
   prepareOntology, serialize, structuralReasoner, termDescription, toKGCL, toLinkML, toManchester, toShacl, toShaclc, toWrapperClasses,
 } from '../src/index.js';
+import { blankNode, nn } from '../src/rdf.js';
+import { writeRuleNotes } from '../src/ruleNotes.js';
 import type { ChangeOp, Restriction, RuleMessage } from '../src/index.js';
 
 /** docs/profiles.md, "Messages and web addresses": what a rule says to the person whose data breaks it, and that a link's values need an address. */
@@ -423,6 +425,19 @@ describe('a message on a rule that lists the codes it allows', () => {
     const both = apply(g, off('v:Visit', status(['done'])), rule('v:Visit', status(['done', 'lost'], { messages: [DONE] })), rule('v:Visit', status(['done', 'planned'], { messages: [WHERE] })));
     expect((await said(both, 'other')).sort()).toEqual([DONE.text, WHERE.text].sort());
   });
+  it('is not shown for a value its own rule allows', async () => {
+    const g = apply(listed(), off('v:Visit', status(['planned', 'done', 'lost'])),
+      rule('v:Visit', status(['planned', 'done'], { messages: [DONE] })), rule('v:Visit', status(['done', 'lost'], { messages: [WHERE] })));
+    const said = async (x: OntologyGraph, code: string) => (await check(x, `<#a> a v:Visit ; v:status v:${code} .`)).results.map((r) => r.message).sort();
+    expect(await said(g, 'planned')).toEqual([WHERE.text]);
+    expect(await said(g, 'lost')).toEqual([DONE.text]);
+    expect(await said(g, 'done')).toEqual([]);
+    expect(await said(g, 'other')).toEqual([DONE.text, WHERE.text].sort());
+    // With no message on one of them, what it refuses is still refused.
+    const half = apply(g, set('v:Visit', status(['done', 'lost']), { messages: [] }));
+    expect(await said(half, 'planned')).toEqual([expect.not.stringContaining(DONE.text)]);
+    expect(await said(half, 'done')).toEqual([]);
+  });
   it('goes with the rule when a code is renamed or the rule removed', () => {
     const g = apply(listed(), { op: 'renameTerm', iri: 'v:done', newLocalName: 'finished' });
     expect(rules(g, E + 'Visit')[0]).toMatchObject(kept);
@@ -437,5 +452,50 @@ describe('a message on a rule that lists the codes it allows', () => {
     same(g, await reload(g));
     const back = await fromLinkML(await toLinkML(g));
     expect(rules(back, E + 'Visit')).toMatchObject([{ oneOf: [E + 'done', E + 'lost', E + 'planned'], ...kept }]);
+  });
+});
+
+describe('messages and the edits around them', () => {
+  it('lets a message be changed that an imported file has and Concord would refuse', async () => {
+    for (const messages of [[en('x'.repeat(600))], [en('One.'), en('Two.')], [en('  Spaced out. ')], [en(' ')]]) {
+      const g = apply(base(), rule('v:Visit', onePlace));
+      const { holder, node } = g.ruleNodes(E + 'Visit')[0];
+      writeRuleNotes(g.store, holder, node, { messages });
+      const now = rules(g, E + 'Visit')[0].messages!;
+      expect(rules(apply(g, set('v:Visit', onePlace, { messages: [WHERE] }, { messages: now })), E + 'Visit')[0].messages).toEqual([WHERE]);
+      expect(() => apply(g, set('v:Visit', onePlace, { messages: [WHERE] }, { messages: [en('Other.')] }))).toThrow(/has changed since/);
+    }
+  });
+  it('looks only at the annotations of axioms that an edit removes', () => {
+    const g = base();
+    const annotate = (source: string, property: string, target: string) => {
+      const a = blankNode();
+      for (const [p, o] of [[NS.rdf + 'type', OWL + 'Axiom'], [OWL + 'annotatedSource', source], [OWL + 'annotatedProperty', property], [OWL + 'annotatedTarget', target], [NS.rdfs + 'seeAlso', 'https://example.org/why']]) g.store.addQuad(a, nn(p), nn(o));
+    };
+    g.store.addQuad(nn(E + 'Trip'), nn(NS.rdfs + 'subClassOf'), nn(E + 'Visit'));
+    annotate(E + 'Trip', NS.rdfs + 'subClassOf', E + 'Visit');
+    // An annotation of something nobody states was so before the edit, and isn't the edit's to remove.
+    annotate(E + 'Trip', NS.rdfs + 'subClassOf', S + 'Place');
+    expect(annotations(apply(g, { op: 'renameTerm', iri: 'v:Trip', newLocalName: 'Journey' }))).toBe(2);
+    expect(annotations(apply(g, { op: 'setSuperClasses', iri: 'v:Trip', superClasses: [] }))).toBe(1);
+  });
+  it('reads each long set of codes once, however many rules a class has', () => {
+    // Forty rules of 200 codes each took 19 seconds to add and 8 to lint: every rule read all the others, code by code.
+    const names = Array.from({ length: 240 }, (_, i) => `code${i}`);
+    const g = apply(base(), { op: 'addConceptScheme', localName: 'Codes', label: 'codes', definition: 'Codes.' },
+      ...names.map((c): ChangeOp => ({ op: 'addConcept', scheme: 'v:Codes', localName: c, label: c, definition: `Code ${c}.` })),
+      { op: 'addObjectProperty', localName: 'code', label: 'code', definition: 'Its code.' });
+    const quads = vi.spyOn(Store.prototype, 'getQuads');
+    const count = (k: number) => {
+      quads.mockClear();
+      const h = apply(g, ...Array.from({ length: k }, (_, i): ChangeOp => rule('v:Visit', { property: 'v:code', kind: 'only', oneOf: names.slice(i, i + 200).map((c) => `v:${c}`) })));
+      const added = quads.mock.calls.length;
+      lint(h);
+      return [added, quads.mock.calls.length - added];
+    };
+    const [few, many] = [count(5), count(20)];
+    quads.mockRestore();
+    // Four times the rules is about four times the reading, not sixteen.
+    for (const i of [0, 1]) expect(many[i] / few[i]).toBeLessThan(6);
   });
 });

@@ -83,11 +83,21 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     }));
   /** Adds a class's rules. One that is there already at another strength is swapped for the new one, and keeps its message unless given another. */
   const ruleOps = (classIri: string, t: ProposedTerm): ChangeOp[] =>
-    restrictions(t).flatMap((restriction, i): ChangeOp[] => {
+    restrictions(t).flatMap((restriction, i, all): ChangeOp[] => {
       const key = (x: Restriction) => restrictionKey({ ...x, strength: undefined, property: expandIRI(x.property, graph.prefixes), filler: x.filler && expandIRI(x.filler, graph.prefixes), ...(x.oneOf && { oneOf: x.oneOf.map((code) => expandIRI(code, graph.prefixes)) }) });
       const cls = graph.term(expandIRI(classIri, graph.prefixes));
       const same = cls?.kind === 'class' ? cls.restrictions.find((x) => key(x) === key(restriction)) : undefined;
       const { message, webAddress } = t.restrictions![i];
+      // Other codes for the same property, as strictly: these take their place, as in the form.
+      const property = expandIRI(restriction.property, graph.prefixes);
+      const alike = (x: Restriction) => x.oneOf && expandIRI(x.property, graph.prefixes) === property && x.strength === restriction.strength;
+      // Only the first of several proposed at once does so, and a rule that is proposed again stays.
+      const others = !same && restriction.oneOf && cls?.kind === 'class' && all.findIndex(alike) === i ? cls.restrictions.filter((x) => alike(x) && !all.some((y) => key(y) === key(x))) : [];
+      if (others.length) {
+        const said = [...(others[0].messages ?? []).filter((m) => !(message?.trim() && m.language === 'en')), ...(restriction.messages ?? [])];
+        const address = webAddress === undefined ? others[0].nodeKind : restriction.nodeKind;
+        return [...others.map((x): ChangeOp => ({ op: 'removeRestriction', classIri, restriction: x })), { op: 'addRestriction', classIri, restriction: { ...restriction, ...(said.length && { messages: said }), ...(address && { nodeKind: address }) } }];
+      }
       const messages = message?.trim() ? [...(same?.messages ?? []).filter((m) => m.language !== 'en'), ...restriction.messages!] : same?.messages;
       if (same && same.strength === restriction.strength && (message?.trim() || webAddress !== undefined))
         return [{ op: 'updateRestriction', classIri, restriction: same, set: { ...(message?.trim() && { messages }), ...(webAddress !== undefined && { nodeKind: webAddress ? 'iri' as const : null }) } }];

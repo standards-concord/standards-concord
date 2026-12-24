@@ -139,6 +139,8 @@ const RULE_CLASS_SAYS = new Set([RDF_TYPE, P.label, P.comment, P.isDefinedBy, P.
 export class OntologyGraph {
   readonly store: Store;
   readonly prefixes: Record<string, string>;
+  /** The codes rules list, once read, by the rule's node. Set only while nothing can change those that are there. */
+  choices?: Map<string, IRI[] | undefined>;
 
   constructor(store: Store, prefixes: Record<string, string> = {}) {
     this.store = store;
@@ -488,12 +490,15 @@ export class OntologyGraph {
     return out;
   }
 
-  /** Parses an owl:Restriction blank node into the simple `Restriction` form. */
-  restrictionOf(node: Term): Restriction | undefined {
+  /**
+   * Parses an owl:Restriction blank node into the simple `Restriction` form. With `about`, only if it is about that
+   * property, and without spelling out the codes it lists: for looking through many rules.
+   */
+  restrictionOf(node: Term, about?: IRI): Restriction | undefined {
     const s = this.store;
     const one = (p: string) => firstObject(s, node, NS.owl + p);
     const prop = one('onProperty');
-    if (!prop || prop.termType !== 'NamedNode') return undefined;
+    if (!prop || prop.termType !== 'NamedNode' || (about !== undefined && prop.value !== about)) return undefined;
     const r: Restriction = { property: prop.value, kind: 'some' };
     const setFiller = (f: Term | undefined) => {
       if (!f) return;
@@ -501,8 +506,11 @@ export class OntologyGraph {
       const found = r.kind === 'only' ? this.codeListOf(f) : undefined;
       const list = found && hasType(s, found, T.ConceptScheme) ? found : undefined;
       if (f.termType === 'NamedNode' || list) r.filler = list ?? f.value;
-      else r.fillerExpression = manchesterExpr(s, f, this.prefixes);
-      if (r.kind === 'only') r.oneOf = this.choiceOf(f);
+      else {
+        const codes = r.kind === 'only' ? this.choiceOf(f) : undefined;
+        if (!codes || about === undefined) r.fillerExpression = manchesterExpr(s, f, this.prefixes);
+        if (codes) r.oneOf = codes;
+      }
     };
     if (one('someValuesFrom')) { r.kind = 'some'; setFiller(one('someValuesFrom')); }
     else if (one('allValuesFrom')) { r.kind = 'only'; setFiller(one('allValuesFrom')); }
@@ -564,6 +572,12 @@ export class OntologyGraph {
   /** The members of an anonymous owl:oneOf class that only lists IRIs (a rule's chosen codes), sorted. */
   choiceOf(node: Term): IRI[] | undefined {
     if (node.termType !== 'BlankNode') return undefined;
+    if (!this.choices) return this.readChoice(node);
+    if (!this.choices.has(node.value)) this.choices.set(node.value, this.readChoice(node));
+    return this.choices.get(node.value);
+  }
+
+  private readChoice(node: Term): IRI[] | undefined {
     const about = this.store.getQuads(node, null, null, null);
     const heads = about.filter((q) => q.predicate.value === NS.owl + 'oneOf');
     if (heads.length !== 1 || !about.every((q) => q === heads[0] || (q.predicate.value === RDF_TYPE && q.object.value === T.Class))) return undefined;

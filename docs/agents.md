@@ -52,7 +52,7 @@ An agent proposes a change to a standard in one of two ways. Both open an ordina
 
 ### How large a change can be
 
-A change request holds at most 1,000 edits, and a fork 500. To enter a large data model, open a draft with the first few hundred operations and add the rest with `revise_change`. For a model of more than 1,000, propose the classes and code lists first, then the properties and rules once those are merged: a change can only use terms that are in the working draft or in the change itself.
+A change request holds at most 1,000 edits, and a fork 500. Its rules can list at most 10,000 codes between them. To enter a large data model, open a draft with the first few hundred operations and add the rest with `revise_change`. For a model of more than 1,000, propose the classes and code lists first, then the properties and rules once those are merged: a change can only use terms that are in the working draft or in the change itself.
 
 Checking and merging run partly on the server's main thread, and that server answers nothing else during a stall. Measured on a 4-core machine that was busy with other work, with generated models (a mix of classes, properties, rules and codes, and one of classes alone, which is the slowest):
 

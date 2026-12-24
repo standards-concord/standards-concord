@@ -224,10 +224,19 @@ export const MAX_EDITS = 1000;
  */
 export const MAX_FORK_EDITS = 500;
 
-/** Refuses an edit list longer than MAX_EDITS, before any work is done on it. */
+/** The most codes that the rules in one change request may list between them, however few the edits are. */
+export const MAX_RULE_CODES = 10_000;
+
+/** Refuses an edit list longer than MAX_EDITS, or with rules that list too many codes, before any work is done on it. */
 export function checkEditCount(ops: readonly unknown[] | undefined) {
   if (ops && ops.length > MAX_EDITS)
     throw new HttpError(413, `A change request can have at most ${MAX_EDITS} edits, and this one has ${ops.length}. Split it into smaller change requests.`);
+  const codes = (ops ?? []).reduce((n: number, op) => {
+    const listed = (op as { restriction?: { oneOf?: unknown } } | null)?.restriction?.oneOf;
+    return n + (Array.isArray(listed) ? listed.length : 0);
+  }, 0);
+  if (codes > MAX_RULE_CODES)
+    throw new HttpError(413, `The rules in a change request can list at most ${MAX_RULE_CODES.toLocaleString('en-GB')} codes between them, and these list ${codes.toLocaleString('en-GB')}. Give the codes a list of their own, or split it into smaller change requests.`);
 }
 
 export function createChangeRequest(project: OntologyProject, author: User, input: CreateInput): Promise<ChangeRequest> {
