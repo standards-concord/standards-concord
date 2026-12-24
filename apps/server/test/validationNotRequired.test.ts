@@ -60,7 +60,7 @@ it('never merges a change that no longer applies, and does not approve it again 
   await tick();
   const after = await detail(await getCR(second.id));
   expect(after.status).toBe('needs-work');
-  expect(after.governance.unmet[0]).toMatch(/could not be checked against the working draft/);
+  expect(after.governance.unmet[0]).toMatch(/#1 merged first and already changes “shift”, so these edits no longer apply/);
 });
 
 it('never merges a change whose check could not finish', async () => {
