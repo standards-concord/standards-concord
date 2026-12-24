@@ -56,7 +56,7 @@ it('a contributor proposes them, a stranger cannot, and a bad one says why', asy
     expect([body.status, body.classification?.level], JSON.stringify([op, body.validation?.lint])).toEqual(['review', 'major']);
     expect((await propose(request.agent(app), id, [op])).status).toBe(401);
   }
-  for (const [op, why] of [[starts('('), /pattern/], [add({ property: 'v:demo', kind: 'value', literal: 'perhaps' }), /can't be a value/], [add({ property: 'v:demo', kind: 'max', cardinality: 1, addressPattern: '^https://' }), /plain values/]] as const) {
+  for (const [op, why] of [[starts('('), /pattern/], [add({ property: 'v:demo', kind: 'value', literal: 'perhaps' }), /must be .*true.* or .*false/], [add({ property: 'v:demo', kind: 'max', cardinality: 1, addressPattern: '^https://' }), /plain values/]] as const) {
     const { body } = await propose(helper, id, [op]);
     expect(body.status).toBe('needs-work');
     expect(JSON.stringify(body.validation.lint)).toMatch(why);
