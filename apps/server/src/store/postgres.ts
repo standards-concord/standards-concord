@@ -107,6 +107,15 @@ export class PostgresStore implements DocStore {
           });
         await run('SELECT pg_advisory_xact_lock($1)', [WRITER_LOCK]);
         for (const stmt of SCHEMA.split(';').map((s) => s.trim()).filter(Boolean)) await run(stmt);
+        // Row-level security with no policies: the documents stay readable to Concord, which owns the table, and to
+        // no other role. Supabase serves every table in the public schema through its Data API as roles it grants
+        // access to by default, so without this anyone with the project's public key could read them. Turned on
+        // once (ALTER TABLE locks the table), and only when Concord connects as the owner itself: a role that merely belongs to
+        // the owner's could turn it on but would then be shut out too.
+        const { rows } = (await run("SELECT relrowsecurity AS on, pg_get_userbyid(relowner) = current_user AS owns FROM pg_class WHERE oid = 'docs'::regclass")) as {
+          rows: { on: boolean; owns: boolean }[];
+        };
+        if (rows[0] && !rows[0].on && rows[0].owns) await run('ALTER TABLE docs ENABLE ROW LEVEL SECURITY');
       },
       { noWait: false },
     )

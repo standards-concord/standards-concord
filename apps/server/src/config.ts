@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { databaseUrl } from './databaseUrl.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
@@ -60,7 +61,7 @@ export const config = {
    * git's objects stored in the database (services/gitdb.ts), for hosts with no disk (Vercel). Default: `db`
    * when the store is Postgres (DATABASE_URL), otherwise `git`.
    */
-  ontologyStore: ontologyStoreKind(process.env.ONTOLOGY_STORE, !!(process.env.DATABASE_URL ?? process.env.POSTGRES_URL)),
+  ontologyStore: ontologyStoreKind(process.env.ONTOLOGY_STORE, !!(process.env.CONCORD_DATABASE_VAR?.trim() || databaseUrl())), // A missing named variable is reported when the store opens.
   /**
    * ONTOLOGY_IRI_BASE: new ontologies get the IRI <base>/<slug> and the namespace <base>/<slug># unless their owner
    * gives one. The default, https://w3id.org/concord, is a w3id.org directory that redirects every <slug> to its page
