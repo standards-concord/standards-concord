@@ -11,7 +11,7 @@ export type AddedOp = Extract<ChangeOp, { localName: string }>;
 export const isAddedOp = (op: ChangeOp): op is AddedOp => 'localName' in op;
 
 export function draftedNameError(op: AddedOp, name: string, namespace: string, view: OntologyView, ops: ChangeOp[], index: number) {
-  const kind = op.op === 'addClass' || op.op === 'addConceptScheme' || op.op === 'addDatatype' ? 'class' : op.op === 'addObjectProperty' || op.op === 'addDatatypeProperty' ? 'property' : 'individual';
+  const kind = op.op === 'addClass' || op.op === 'addConceptScheme' || op.op === 'addDatatype' ? 'class' : op.op === 'addObjectProperty' || op.op === 'addDatatypeProperty' || op.op === 'addEitherProperty' ? 'property' : 'individual';
   if (!isValidLocalName(name, kind)) return kind === 'class' ? 'Use UpperCamelCase letters and digits, starting with a capital letter.' : kind === 'property' ? 'Use lowerCamelCase letters and digits, starting with a small letter.' : 'Use letters, digits and hyphens, starting with a letter or digit.';
   if (allTerms(view).some((t) => t.iri === namespace + name) || ops.some((o, i) => i !== index && ((isAddedOp(o) && o.localName === name) || (o.op === 'renameTerm' && o.newLocalName === name)))) return 'This IRI is already used. Choose another local name.';
 }
@@ -26,7 +26,7 @@ export function literalFacts(ops: ChangeOp[], namespace: string, view?: Ontology
   const before = ops.map((o) => {
     const snapshot = new Set(literal);
     if (o.op === 'addDatatypeProperty') literal.add(namespace + o.localName);
-    else if (o.op === 'addObjectProperty') literal.delete(namespace + o.localName);
+    else if (o.op === 'addObjectProperty' || o.op === 'addEitherProperty') literal.delete(namespace + o.localName);
     else if (o.op === 'removeTerm') literal.delete(expandIRI(o.iri, prefixes));
     // A rename keeps the old name as a deprecated term of the same kind, so both names hold literal text.
     else if (o.op === 'renameTerm' && literal.has(expandIRI(o.iri, prefixes))) literal.add(namespace + o.newLocalName);
@@ -45,7 +45,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
   const list = (values: string[] | undefined) => values?.map(iri);
   const record = (values: Record<string, string[]>) => Object.fromEntries(Object.entries(values).map(([key, values]) => [iri(key), values.map(iri)]));
   const annotations = <T extends TermAnnotations>(a: T): T => ({ ...a, ...(a.source && { source: list(a.source) }), ...(a.mappings && { mappings: record(a.mappings) }) });
-  const restriction = (r: Restriction): Restriction => ({ ...r, property: iri(r.property), ...(r.filler !== undefined && { filler: iri(r.filler) }), ...(r.oneOf && { oneOf: r.oneOf.map(iri) }),
+  const restriction = (r: Restriction): Restriction => ({ ...r, property: iri(r.property), ...(r.filler !== undefined && { filler: iri(r.filler) }), ...(r.oneOf && { oneOf: r.oneOf.map(iri) }), ...(r.anyOf && { anyOf: r.anyOf.map(iri) }),
     ...(r.fillerExpression !== undefined && { fillerExpression: r.fillerExpression.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|<[^>]*>|[^\s()]+/g, (token) => {
       if (token.startsWith('"') || token.startsWith("'")) return token;
       if (token.startsWith('<')) return `<${iri(token.slice(1, -1))}>`;
@@ -57,9 +57,11 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'addClass': return { ...annotations(op), ...(op.subClassOf && { subClassOf: list(op.subClassOf) }), ...(op.equivalentTo && { equivalentTo: list(op.equivalentTo) }), ...(op.disjointWith && { disjointWith: list(op.disjointWith) }), ...(op.restrictions && { restrictions: op.restrictions.map(restriction) }) };
     case 'addObjectProperty': return { ...annotations(op), ...(op.domain && { domain: list(op.domain) }), ...(op.range && { range: list(op.range) }), ...(op.subPropertyOf && { subPropertyOf: list(op.subPropertyOf) }), ...(op.inverseOf && { inverseOf: iri(op.inverseOf) }), ...(op.codeList && { codeList: iri(op.codeList) }) };
     case 'addDatatypeProperty': return { ...annotations(op), ...(op.domain && { domain: list(op.domain) }), ...(op.range && { range: list(op.range) }), ...(op.subPropertyOf && { subPropertyOf: list(op.subPropertyOf) }) };
+    case 'addEitherProperty': return { ...annotations(op), ...(op.domain && { domain: list(op.domain) }), range: op.range.map(iri) };
+    case 'setPropertyKind': return { ...op, iri: iri(op.iri), ...(op.range && { range: list(op.range) }) };
     case 'addDatatype': return { ...annotations(op), base: iri(op.base) };
     case 'setDatatype': return { ...op, iri: iri(op.iri), base: iri(op.base) };
-    case 'reuseTerm': return { ...op, iri: iri(op.iri) };
+    case 'reuseTerm': return { ...op, iri: iri(op.iri), ...(op.range && { range: list(op.range) }) };
     case 'addIndividual': return { ...annotations(op), types: op.types.map(iri), ...(op.facts && { facts: Object.fromEntries(Object.entries(op.facts).map(([property, values]) => [iri(property), literal(expandIRI(property, prefixes)) ? values : values.map(iri)])) }) };
     case 'addConceptScheme': return annotations(op);
     case 'addConcept': return { ...annotations(op), scheme: iri(op.scheme), ...(op.broader && { broader: iri(op.broader) }) };

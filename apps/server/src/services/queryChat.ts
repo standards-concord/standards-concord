@@ -248,6 +248,7 @@ function labelOf(t: { label?: string; iri: string }) {
 
 function valueTypeOf(p: PropertyView): ValueType {
   if (p.kind === 'objectProperty') return 'resource';
+  if (p.kind === 'eitherProperty') return 'text';
   const r = p.range[0];
   if (r && NUMERIC.has(r)) return 'number';
   if (r === NS.xsd + 'boolean') return 'boolean';
@@ -368,7 +369,7 @@ interface Ctx {
 
 function propsFor(view: OntologyView, cls: ClassView) {
   const scope = ancestors(view, cls.iri);
-  const all = [...view.datatypeProperties, ...view.objectProperties].filter((p) => !p.deprecated && (p.domain.length === 0 || p.domain.some((d) => scope.has(d))));
+  const all = [...view.datatypeProperties, ...view.objectProperties, ...(view.eitherProperties ?? [])].filter((p) => !p.deprecated && (p.domain.length === 0 || p.domain.some((d) => scope.has(d))));
   const own = all.filter((p) => p.domain.some((d) => scope.has(d)));
   const nameProp = own.find((p) => p.kind === 'datatypeProperty' && /\b(title|name)\b/i.test(labelOf(p)));
   return { all, nameProp };

@@ -79,7 +79,7 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
           <div className="flex items-center gap-3 rounded-lg bg-surface-2 p-3 text-sm">
             <span className="font-mono text-muted">v{(asImported && ontology.importedVersion) || ontology.currentVersion}</span> → <span className="font-mono font-semibold">v{next}</span>
             <LevelBadge level={level} />
-            <span className="text-xs text-muted">{raised ? 'raised by the reasoner, see below' : asImported ? `the ontology as it was in the file${ontology.importedAsProfile ? ', made a profile' : ''}` : level !== changesLevel ? 'a first release is at least minor' : 'level = the highest of the included changes'}</span>
+            <span className="text-xs text-muted">{raised ? 'raised by the reasoner, see below' : asImported ? `the ontology as it was in the file${ontology.importedAsProfile ? ', made a profile' : ''}${ontology.importNotes ? ', with changes to keep it valid' : ''}` : level !== changesLevel ? 'a first release is at least minor' : 'level = the highest of the included changes'}</span>
           </div>
           {plan.error ? (
             level !== 'major' && <p className="text-xs text-muted" role="note">The reasoner could not be asked what these changes entail just now. Drafting compares them, and may make the release major.</p>
@@ -87,7 +87,7 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
             <EntailmentReasons reasons={plan.data?.entailments} prior={ontology.currentVersion} />
           )}
           {asImported ? (
-            <p className="text-sm text-muted">No changes have been merged yet. This releases the ontology as it was in the file you started from{ontology.importedAsProfile && ', made a profile. That is a breaking change: its rules about other vocabularies’ classes no longer hold for everyone’s data'}.</p>
+            <p className="text-sm text-muted">No changes have been merged yet. This releases the ontology as it was in the file you started from{ontology.importedAsProfile && ', made a profile. That is a breaking change: its rules about other vocabularies’ classes no longer hold for everyone’s data'}.{ontology.importNotes?.map((n) => <span key={n} className="mt-1 block break-words">{n}</span>)}</p>
           ) : <div>
             <div className="mb-1 text-sm font-medium">Includes {crs.length} merged change{crs.length === 1 ? '' : 's'}</div>
             <ul className="divide-y divide-line rounded-lg border border-line">

@@ -79,7 +79,10 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
       tidyAxiomNotes();
-      if (g.store.countQuads(null, nn(RANGE_INCLUDES), null, null)) declareEitherVocabulary(g.store);
+      if (g.store.countQuads(null, nn(RANGE_INCLUDES), null, null)) {
+        declareEitherVocabulary(g.store);
+        g.prefixes.dcam ??= RANGE_INCLUDES.replace(/[^/]+$/, '');
+      }
       for (const p of noteProperties) undeclareUnused(g, p);
       // Only setProfile unmarks a profile: an edit that declares, removes or renames the mark's property leaves it marked.
       if (op.op === 'renameTerm' && wasProfile) for (const q of marksOf(g)) if (!marks.has(q.predicate.value)) g.store.removeQuad(q);

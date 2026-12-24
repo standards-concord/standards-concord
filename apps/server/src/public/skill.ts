@@ -91,7 +91,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
   const nameOf = (t: TermView) => line(t.label?.trim() || localName(t.iri) || t.iri, 120);
   const byName = (a: TermView, b: TermView) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' });
 
-  const properties = [...view.objectProperties, ...view.datatypeProperties].filter(live);
+  const properties = [...view.objectProperties, ...view.datatypeProperties, ...(view.eitherProperties ?? [])].filter(live);
   const byDomain = new Map<string, PropertyView[]>();
   for (const p of properties) for (const d of p.domain) byDomain.set(d, [...(byDomain.get(d) ?? []), p]);
   const classes = view.classes.filter(live).sort(byName);
@@ -222,7 +222,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     }
   }
 
-  const retired = [...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...(view.datatypes ?? []), ...(view.conceptSchemes ?? []), ...(view.concepts ?? [])].filter((t) => t.deprecated);
+  const retired = [...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...(view.eitherProperties ?? []), ...(view.datatypes ?? []), ...(view.conceptSchemes ?? []), ...(view.concepts ?? [])].filter((t) => t.deprecated);
   if (retired.length) {
     out.push(
       '### Deprecated: never use these in new data',
@@ -275,7 +275,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     const seen = new Set<string>();
     for (const r of k.restrictions) {
       seen.add(r.property);
-      const filler = r.filler ? code(c(r.filler)) : r.oneOf ? oneOf(r.oneOf) : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
+      const filler = r.filler ? code(c(r.filler)) : r.oneOf ? oneOf(r.oneOf) : r.anyOf ? r.anyOf.map((k) => code(c(k))).join(' or ') : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
       const what =
         r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? r.oneOf ? 'only one of the codes' : (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
       facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : r.strength === 'should' ? ' (advised: do this unless you have a reason not to)' : r.strength === 'may' ? ' (optional suggestion)' : ''}${r.nodeKind ? '; each value needs an IRI, not a blank node' : ''}${r.messages ? `; message if broken: “${line(r.messages[0].text, 200)}”` : ''}`);
