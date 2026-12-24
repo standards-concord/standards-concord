@@ -464,6 +464,30 @@ describe.each(backends)('document store on $name', (backend) => {
       expect(await s.list('kv')).toEqual([]);
     });
 
+  if (backend.name !== 'sqlite')
+    it('keeps the documents from every other database role, even one granted SELECT', async () => {
+      // Supabase serves each table in the public schema through its Data API, as roles it grants access to by
+      // default. Without row-level security on docs, anyone holding the project's public key could read every
+      // document (sessions, private files, OAuth tokens).
+      await store.put('kv', { id: 'private' });
+      const raw = store as unknown as { reader(): { query<R>(sql: string): Promise<{ rows: R[] }> } };
+      const exec = <R,>(sql: string) => store.transaction(() => raw.reader().query<R>(sql));
+      const role = `concord_test_reader_${process.pid}_${n++}`;
+      await exec(`CREATE ROLE ${role}`);
+      try {
+        await exec(`GRANT SELECT ON docs TO ${role}`);
+        const seen = await store.transaction(async () => {
+          await raw.reader().query(`SET LOCAL ROLE ${role}`);
+          return (await raw.reader().query<{ n: number }>('SELECT count(*)::int AS n FROM docs')).rows[0].n;
+        });
+        expect(seen).toBe(0);
+        expect(await store.get('kv', 'private')).toEqual({ id: 'private' });
+      } finally {
+        await exec(`DROP OWNED BY ${role}`);
+        await exec(`DROP ROLE ${role}`);
+      }
+    });
+
   if (backend.name === 'postgres')
     it('work left over from a transaction cannot use it while COMMIT is in flight, nor escape a failed COMMIT', async () => {
       // Astra (PR #53 re-review 2): the transaction counted as committed before COMMIT was sent, so a child

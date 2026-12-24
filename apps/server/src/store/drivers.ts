@@ -1,7 +1,40 @@
 import fs from 'node:fs';
+import tls from 'node:tls';
 import { FifoLock } from './lock.js';
 import { asBusy, begin, type PgDriver, type Queryable } from './postgres.js';
 import { BUSY_TIMEOUT_MS, StoreBusyError, TransactionAbortedError } from './types.js';
+
+/** Connection-string parameters that set up TLS. pg lets any of them replace an `ssl` object given beside the URL. */
+const URL_TLS_PARAMS = ['ssl', 'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'sslnegotiation', 'uselibpqcompat'];
+
+/**
+ * How to reach the database. Neon's certificates are from a public authority, so the URL alone does. Some
+ * providers sign theirs with their own authority (Supabase's pooler does): pg would refuse those, since it checks
+ * against Node's built-in authorities only. `ca` (DATABASE_CA_CERT, a PEM) adds that authority to the public ones,
+ * still checking the chain and the host name, so it can be set before, during and after a move between the two
+ * kinds. The URL's own TLS settings are dropped so they can't replace it.
+ */
+export function pgConnectionConfig(
+  connectionString: string,
+  ca: string | undefined = process.env.DATABASE_CA_CERT,
+): { connectionString: string; ssl?: { ca: string[]; rejectUnauthorized: true } } {
+  const pem = ca?.trim().replaceAll('\\n', '\n');
+  if (!pem) return { connectionString };
+  if (!/^-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----$/.test(pem)) {
+    throw new Error('DATABASE_CA_CERT must be a PEM certificate (-----BEGIN CERTIFICATE----- …)');
+  }
+  const url = new URL(connectionString);
+  // TLS where the URL asks for it, and for any remote database whose URL doesn't say: a pasted URL without sslmode
+  // (Supabase's dashboard shows them so) must not quietly send the password and data in the clear. Left alone: a URL
+  // that turns TLS off, and a local database whose URL doesn't ask for it.
+  const mode = url.searchParams.get('sslmode');
+  const ssl = url.searchParams.get('ssl');
+  const asks = mode ? mode !== 'disable' : ssl === 'true' || ssl === '1';
+  const local = ['localhost', '127.0.0.1', '[::1]', ''].includes(url.hostname) || url.searchParams.has('host');
+  if (mode === 'disable' || ssl === 'false' || (!asks && local)) return { connectionString };
+  for (const p of URL_TLS_PARAMS) url.searchParams.delete(p);
+  return { connectionString: url.toString(), ssl: { ca: [...tls.rootCertificates, pem], rejectUnauthorized: true } };
+}
 
 /**
  * node-postgres pool, for Neon (or any Postgres) by connection string. Loaded only when a database URL is set,
@@ -9,8 +42,8 @@ import { BUSY_TIMEOUT_MS, StoreBusyError, TransactionAbortedError } from './type
  */
 export async function nodePostgresDriver(connectionString: string, opts: { max?: number } = {}): Promise<PgDriver> {
   const { default: pg } = await import('pg');
-  const max = opts.max ?? 5; // A function instance handles a few requests at once; Neon's pooler fans connections in on its side.
-  const pool = new pg.Pool({ connectionString, max, idleTimeoutMillis: 10_000, connectionTimeoutMillis: BUSY_TIMEOUT_MS });
+  const max = opts.max ?? 5; // A function instance handles a few requests at once; the provider's pooler fans connections in on its side.
+  const pool = new pg.Pool({ ...pgConnectionConfig(connectionString), max, idleTimeoutMillis: 10_000, connectionTimeoutMillis: BUSY_TIMEOUT_MS });
   // An idle connection the server drops (restart, Neon scaling to zero) emits 'error' on the pool; unhandled,
   // that would crash the process. The pool discards the connection and opens a new one when next needed.
   pool.on('error', (err) => console.warn(`[db] idle connection lost: ${err.message}`));
