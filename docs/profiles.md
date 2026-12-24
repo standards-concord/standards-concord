@@ -48,6 +48,24 @@ Any absolute IRI counts as a web address, `urn:` ones included, and nobody check
 
 An ontology that uses neither has the same files as before.
 
+## Datatypes as values
+
+Some data describes other data. A spreadsheet's column might say `v:valueType xsd:date`: its value is the address of the datatype, not a date. A rule can list the datatypes such a property allows, in the same place as [a rule that lists codes](features.md).
+
+A code has to be an individual, and OWL 2 DL doesn't let a built-in datatype be one. An `owl:oneOf` of `xsd:date` would put the whole ontology outside it. So the rule is stored as `only owl:Thing`, which claims nothing, and the list is kept as annotations on the rule's axiom:
+
+```turtle
+v:Column rdfs:subClassOf _:rule .
+_:rule a owl:Restriction ; owl:onProperty v:valueType ; owl:allValuesFrom owl:Thing .
+[] a owl:Axiom ; owl:annotatedSource v:Column ; owl:annotatedProperty rdfs:subClassOf ; owl:annotatedTarget _:rule ;
+    dcterms:references xsd:date , xsd:string .
+```
+
+- **The data is checked, the logic is not.** The shapes have `sh:in ( xsd:date xsd:string )`, as for codes. The reasoner's copy leaves the annotations out, so it can't notice two such rules that have nothing in common; the shapes then allow no value.
+- **Why `dcterms:references`.** It says only that the rule refers to these datatypes, which is true. `sh:in` would need an RDF list, and OWL 2 DL has no annotation that holds one. An annotation that refers to anything but datatypes, such as a paper, is left alone. As OWL keeps annotations and data apart, an ontology with such a rule can't also use `dcterms:references` as a property of its data.
+- **Built-in datatypes and the ontology's own** can be listed, but not together with codes. Give each its own rule.
+- **Everything else is as for codes**: advice, messages, versions (fewer datatypes is major, more is minor), LinkML, generated code and agents. A code list itself can't hold a datatype, for the reason above.
+
 ## Limits
 
 Profile marking moves rules only. A named superclass, equivalent or disjoint class, domain, range or characteristic stated about a borrowed term is still a claim about everyone's data. Lint warns about each one (`profile-claim`). In SPARQL and the downloaded files, rule classes appear as the classes they are.

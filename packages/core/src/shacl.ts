@@ -602,11 +602,13 @@ function explicitDatatypes(text: string, store: Store, prefixes: Record<string, 
     .join('\n');
 }
 
-/** Replaces whole tokens with their form in `tokens`, skipping string literals, the insides of IRIs and the first token (the path). */
+/** Replaces whole tokens with their form in `tokens`, skipping string literals, the insides of IRIs, lists of values and the first token (the path). */
 function rewriteTokens(line: string, tokens: Map<string, string>): string {
   let out = '';
   let i = 0;
   let first = true;
+  // In a list of values (in=[xsd:date xsd:string]) a datatype is a value, not a check.
+  let listed = false;
   while (i < line.length) {
     const c = line[i];
     if (c === '"' || c === "'") {
@@ -631,7 +633,9 @@ function rewriteTokens(line: string, tokens: Map<string, string>): string {
     if (c === '<') j = line.indexOf('>', i) < 0 ? line.length : line.indexOf('>', i) + 1;
     else while (j < line.length && !/[\s"'|]/.test(line[j])) j++;
     const tok = line.slice(i, j);
-    out += (!first && tokens.get(tok)) || tok;
+    const inside = listed;
+    if (c !== '<') listed = /\[[^\]]*$/.test(tok) || (listed && !tok.includes(']'));
+    out += (!first && !inside && tokens.get(tok)) || tok;
     first = false;
     i = j;
   }

@@ -400,9 +400,12 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     ...Object.values(classes).flatMap((c) => Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => codeSets(u).length).map(([sn]) => slotIri(sn))),
   ]);
 
+  const sameCodes = (codes: string[], have: string[] | undefined) => have?.length === new Set(codes).size && have.every((c) => codes.includes(c));
   /** Codes that a class's rule lists, with a label for any that no enum has. */
   const listed = new Map<string, string>();
-  for (const code of adviceNotes.flatMap(({ rules }) => rules.flatMap((r) => r.oneOf ?? []))) listed.set(ex(code), localName(ex(code)));
+  for (const code of adviceNotes.flatMap(({ rules }) => rules.flatMap((r) => r.oneOf ?? []))) if (!isDatatype(ex(code))) listed.set(ex(code), localName(ex(code)));
+  /** Rules that list datatypes, which are written as edits: they need an annotation too. */
+  const ofDatatypes: { cn: string; rules: Restriction[] }[] = [];
   const slotUsers = new Map<string, Set<string>>();
   for (const [cn, c] of Object.entries(classes)) {
     // Stub classes for external terms are referenced, not defined.
@@ -431,11 +434,17 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
       if (TEXT_ANNOTATIONS.has(slotIri(sn))) continue;
       const slot = slots[sn] ?? {};
       for (const set of codeSets(u)) {
+        const members = [...new Set(set.map(([name, def]) => memberIri(name, def)))].sort();
+        if (members.every(isDatatype)) {
+          const noted = ruleNotes.some((n) => n.cn === cn && n.rules.some((r) => ex(r.property) === slotIri(sn) && sameCodes((r.oneOf ?? []).map(ex), members)));
+          if (!noted) ofDatatypes.push({ cn, rules: [{ property: slotIri(sn), kind: 'only', oneOf: members }] });
+          continue;
+        }
         for (const [name, def] of set) {
           const code = memberIri(name, def);
           listed.set(code, String(def?.description ?? name));
         }
-        add(iri, P.subClassOf, writeRestriction(g, { property: slotIri(sn), kind: 'only', oneOf: [...new Set(set.map(([name, def]) => memberIri(name, def)))].sort() }));
+        add(iri, P.subClassOf, writeRestriction(g, { property: slotIri(sn), kind: 'only', oneOf: members }));
       }
       const rangeName = (u.range ?? slot.range) as string | undefined;
       const filler = isClassRange(rangeName) ? classIri(rangeName!) : !rangeName && advisedLinks.has(slotIri(sn)) ? T.Thing : xsdOf(rangeName);
@@ -522,9 +531,8 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     const recommended = Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => u?.recommended).map(([sn]): Restriction => ({ property: slotIri(sn), kind: 'min', cardinality: 1, strength: 'should' }));
     return (note?.rules ?? recommended).map((restriction): ChangeOp => ({ op: 'addRestriction', classIri: classIri(cn), restriction }));
   });
-  const sameCodes = (codes: string[], have: string[] | undefined) => have?.length === new Set(codes).size && have.every((c) => codes.includes(c));
   // A must in full takes the place of what its slot_usage came to.
-  const musts = ruleNotes.flatMap(({ cn, rules }) => rules.map((r): ChangeOp => {
+  const musts = [...ruleNotes, ...ofDatatypes].flatMap(({ cn, rules }) => rules.map((r): ChangeOp => {
     const cls = classIri(cn);
     const n = r.kind === 'some' ? 1 : r.cardinality ?? 0;
     const least = ['some', 'min', 'exactly'].includes(r.kind) && n >= 1;

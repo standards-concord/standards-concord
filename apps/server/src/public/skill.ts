@@ -265,6 +265,10 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     return live.length > SKILL_LIMITS.codesPerList ? `${shown} and ${live.length - SKILL_LIMITS.codesPerList} more in the shapes above` : shown;
   }
 
+  function isDatatype(iri: string): boolean {
+    return iri.startsWith('http://www.w3.org/2001/XMLSchema#') || iri.startsWith('http://www.w3.org/1999/02/22-rdf-syntax-ns#') || !!input.view.datatypes?.some((d) => d.iri === iri);
+  }
+
   function classEntry(k: ClassView): string[] {
     const codeLists = new Set((input.view.conceptSchemes ?? []).map((s) => s.iri));
     const lines = [`#### ${code(c(k.iri))}: ${nameOf(k)}`, ''];
@@ -277,7 +281,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
       seen.add(r.property);
       const filler = r.filler ? code(c(r.filler)) : r.oneOf ? oneOf(r.oneOf) : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
       const what =
-        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? r.oneOf ? 'only one of the codes' : (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
+        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? r.oneOf ? (r.oneOf.every(isDatatype) ? 'only the address of one of the datatypes' : 'only one of the codes') : (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
       facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : r.strength === 'should' ? ' (advised: do this unless you have a reason not to)' : r.strength === 'may' ? ' (optional suggestion)' : ''}${r.nodeKind ? '; each value needs an IRI, not a blank node' : ''}${r.messages ? `; message if broken: “${line(r.messages[0].text, 200)}”` : ''}`);
     }
     for (const p of byDomain.get(k.iri) ?? []) if (!seen.has(p.iri)) facts.push(`${code(c(p.iri))}${p.range.length ? `: ${p.range.map((x) => code(c(x))).join(' or ')}` : ''}`);

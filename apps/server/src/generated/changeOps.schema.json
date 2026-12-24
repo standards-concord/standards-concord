@@ -443,7 +443,7 @@
          "type": "string",
          "format": "iri-or-curie"
         },
-        "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+        "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
        },
        "literal": {
         "type": "string",
@@ -1224,7 +1224,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
       },
       "literal": {
        "type": "string",
@@ -1322,7 +1322,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
       },
       "literal": {
        "type": "string",
@@ -1421,7 +1421,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
       },
       "literal": {
        "type": "string",

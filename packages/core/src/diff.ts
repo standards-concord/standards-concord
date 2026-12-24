@@ -10,6 +10,7 @@ import type {
 import { compactIRI } from './ns.js';
 import { canonical, objects } from './rdf.js';
 import { P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
+import { RULE_DATATYPE } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, RULE_MESSAGE, RULE_NODE_KIND, isRuleNote, messageText } from './ruleNotes.js';
 import type { OntologyGraph } from './graph.js';
 
@@ -88,7 +89,7 @@ function allTerms(g: OntologyGraph): Map<string, TermView> {
   const m = new Map<string, TermView>();
   for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     // Declared by Concord along with rule classes and the profile mark: not a change anyone made.
-    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, RULE_MESSAGE, RULE_NODE_KIND, PROFILE.p].includes(t.iri)) continue;
+    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, RULE_MESSAGE, RULE_NODE_KIND, RULE_DATATYPE, PROFILE.p].includes(t.iri)) continue;
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;

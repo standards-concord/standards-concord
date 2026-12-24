@@ -16,6 +16,7 @@ import {
 } from './rdf.js';
 import { licenseStatusOf } from './licence.js';
 import { ANNOTATED_SOURCE, readRuleNotes } from './ruleNotes.js';
+import { datatypesOf } from './datatypeChoices.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
 import { REMOTE_REFUSED, noRemoteDocuments } from './jsonld-loader.js';
@@ -517,7 +518,12 @@ export class OntologyGraph {
       }
     };
     if (one('someValuesFrom')) { r.kind = 'some'; setFiller(one('someValuesFrom')); }
-    else if (one('allValuesFrom')) { r.kind = 'only'; setFiller(one('allValuesFrom')); }
+    else if (one('allValuesFrom')) {
+      r.kind = 'only';
+      setFiller(one('allValuesFrom'));
+      const datatypes = r.filler === T.Thing ? datatypesOf(s, node) : [];
+      if (datatypes.length) (delete r.filler, (r.oneOf = datatypes));
+    }
     else if (one('hasValue')) {
       r.kind = 'value';
       const v = one('hasValue')!;

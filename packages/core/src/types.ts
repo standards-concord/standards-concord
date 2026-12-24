@@ -48,7 +48,7 @@ export interface Restriction {
   kind: RestrictionKind;
   /** Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal. */
   filler?: IRI;
-  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in. */
+  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md). */
   oneOf?: IRI[];
   /** For `value` restrictions on datatype properties. */
   literal?: string;
