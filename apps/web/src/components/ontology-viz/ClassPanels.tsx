@@ -1,3 +1,4 @@
+import { addressPatternText } from '@concord/core/address-patterns';
 import { Fragment, useMemo } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { OntologyView } from '@concord/shared';
@@ -92,6 +93,7 @@ function SlotRow({ s, label, onSelect, model, compact }: { s: Slot; label: Label
             {s.address && (
               <li>
                 {s.property.kind === 'eitherProperty' ? 'each link with a web address' : 'each with a web address'}
+                {s.addressPatterns?.map((p) => `, which must ${addressPatternText(p)}`)}
                 {s.address !== s.from && <span> (from {label(s.address)})</span>}
               </li>
             )}

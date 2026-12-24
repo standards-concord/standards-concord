@@ -3,6 +3,7 @@
  * written with the prefixes from their own data, and finds where in their
  * Turtle each problem is (see turtleDoc.ts), so the editor can underline it.
  */
+import { addressPatternText } from '@concord/core/address-patterns';
 import { derivedTypes, primitiveOf } from '@concord/core/xsd-types';
 import { GENERATED_BLANK, RDF, RDF_TYPE, XSD, parseTurtle, termKey, type Placed, type RdfTerm, type Span, type TurtleDoc } from './turtleDoc';
 
@@ -628,6 +629,36 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
     case 'In':
       parts = value ? ['Value ', valuePart, ' isn’t one of the allowed values for ', pathPart] : fallback();
       break;
+    case 'Pattern': {
+      const param = fromShapes('pattern');
+      if (!value || param?.kind !== 'literal' || value.kind === 'blank') parts = fallback();
+      else parts = [value.kind === 'iri' ? 'The web address ' : 'Value ', valuePart, ` has to ${addressPatternText(param.value)}`];
+      break;
+    }
+    case 'HasValue': {
+      const param = fromShapes('hasValue');
+      parts = param ? [focusPart, ' must have the value ', fmt(param), ' for ', pathPart] : fallback();
+      break;
+    }
+    case 'QualifiedMinCount':
+    case 'QualifiedMaxCount': {
+      const fewest = component === 'QualifiedMinCount';
+      // A property can have several counts, each of its own codes. The author's message tells them apart.
+      const all = shapes.candidates(pathIri, `${SH}q${component.slice(1)}`);
+      const mine = all.length === 1 ? all : all.filter((s) => custom && s.params.get(`${SH}message`)?.some((m) => m.kind === 'literal' && m.value === custom));
+      const inner = mine.length === 1 ? mine[0].params.get(`${SH}qualifiedValueShape`)?.[0] : undefined;
+      const members = inner && shapes.shape(inner)?.params.get(`${SH}in`)?.[0];
+      const codes = members ? shapes.list(members) : [];
+      const n = mine.length === 1 ? mine[0].params.get(`${SH}q${component.slice(1)}`)?.[0] : undefined;
+      if (!codes.length || n?.kind !== 'literal') {
+        parts = custom ? [custom] : [focusPart, fewest ? ' has too few values of one kind for ' : ' has too many values of one kind for ', pathPart];
+        break;
+      }
+      const shown: Part[][] = codes.slice(0, 8).map((c) => [fmt(c)]);
+      if (codes.length > 8) shown.push([`${codes.length - 8} more`]);
+      parts = [focusPart, fewest ? ' needs at least ' : ' allows at most ', { strong: n.value }, ' ', pathPart, ' from ', ...joinAlternatives(shown, 'and')];
+      break;
+    }
     case 'Closed':
       parts = [focusPart, ' uses ', pathPart, ', which its shape doesn’t allow'];
       break;
