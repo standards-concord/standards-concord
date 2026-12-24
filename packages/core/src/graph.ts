@@ -6,7 +6,7 @@ import { Parser, Store } from 'n3';
 import { termNamespace } from './termRules.js';
 import type { Quad, Term, Literal } from 'n3';
 import type {
-  ConceptView, ConceptSchemeView, ClassView, DatatypeFacets, DatatypeView, IndividualView, IRI, OntologyMetadata, OntologyView, PropertyCharacteristic,
+  ConceptView, ConceptSchemeView, ClassView, DatatypeFacets, DatatypeView, FieldRule, IndividualView, IRI, OntologyMetadata, OntologyView, PropertyCharacteristic,
   PropertyView, Restriction, RuleStrength, TermAnnotations, TermView,
 } from './types.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, isBuiltinDatatype, isSafeNamespace, isSafePrefix, today } from './ns.js';
@@ -14,7 +14,14 @@ import {
   cloneStore, firstObject, hasType, langLit, manchesterExpr, namedNode, nn, objects, readList,
   subjects, typedLit, quad, defaultGraph,
 } from './rdf.js';
+import { licenseStatusOf } from './licence.js';
 import { ANNOTATED_SOURCE, readRuleNotes } from './ruleNotes.js';
+import { fieldRuleOf } from './fieldRuleGraph.js';
+import { eitherFieldRules } from './eitherFieldRules.js';
+import { heldRuleKey, orderCodes } from './fieldRules.js';
+import { eitherRules, isEither, valueKinds } from './eitherRules.js';
+import { datatypesOf } from './datatypeChoices.js';
+import { inCodeOrder } from './codeSort.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
 import { REMOTE_REFUSED, noRemoteDocuments } from './jsonld-loader.js';
@@ -117,6 +124,9 @@ export const SEVERITY_IRI: Record<RuleStrength, string> = { should: NS.sh + 'War
 /** `<ontology> dcterms:type prof:Profile` marks a profile. */
 export const PROFILE = { p: NS.dcterms + 'type', o: NS.prof + 'Profile' };
 
+/** A code's place in its lists: `v:sent sh:order 2`. */
+export const CODE_ORDER = NS.sh + 'order';
+
 /** The facets a DatatypeDefinition can hold. */
 export const DATATYPE_FACETS = new Set(['minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive', 'minLength', 'maxLength', 'pattern']);
 
@@ -148,6 +158,8 @@ export class OntologyGraph {
   readonly prefixes: Record<string, string>;
   /** The codes rules list, once read, by the rule's node. Set only while nothing can change those that are there. */
   choices?: Map<string, IRI[] | undefined>;
+  /** What the rules between properties say (`fieldRuleKey`) and how strictly, once read, by the rule's node. Set only while nothing can change those that are there. */
+  fieldRuleKeys?: Map<string, { key: string; strength?: RuleStrength } | undefined>;
 
   constructor(store: Store, prefixes: Record<string, string> = {}) {
     this.store = store;
@@ -250,12 +262,12 @@ export class OntologyGraph {
       if (t === T.Class || t === T.RdfsClass) kinds.add('class');
       else if (t === T.ObjectProperty || (Object.values(CHARACTERISTIC_TYPES).includes(t) && t !== CHARACTERISTIC_TYPES.functional)) kinds.add('objectProperty');
       else if (t === T.DatatypeProperty) kinds.add('datatypeProperty');
-      else if (t === T.AnnotationProperty) kinds.add('annotationProperty');
+      else if (t === T.AnnotationProperty) kinds.add(isEither(this.store, iri) ? 'eitherProperty' : 'annotationProperty');
       else if (t === T.NamedIndividual) kinds.add('individual');
       else if (t === T.Datatype) kinds.add('datatype');
     }
     // Only a kind its super-property or range settles: a guess must not reach the checks or the published shapes.
-    if (types.includes(T.RdfProperty) && !['objectProperty', 'datatypeProperty', 'annotationProperty'].some((k) => kinds.has(k as TermView['kind']))) {
+    if (types.includes(T.RdfProperty) && !['objectProperty', 'datatypeProperty', 'annotationProperty', 'eitherProperty'].some((k) => kinds.has(k as TermView['kind']))) {
       const plain = this.plainPropertyKind(iri);
       if (plain) kinds.add(plain);
     }
@@ -330,7 +342,7 @@ export class OntologyGraph {
     if (!severity || severity === NS.sh + 'Violation') return { iri, target };
     const strength = (Object.keys(SEVERITY_IRI) as RuleStrength[]).find((k) => SEVERITY_IRI[k] === severity);
     // Advice is only ever simple rules, so an expression here is someone's own class.
-    return strength && objects(s, iri, P.subClassOf).every((t) => t.termType !== 'BlankNode' || this.restrictionOf(t)) ? { iri, target, strength } : undefined;
+    return strength && objects(s, iri, P.subClassOf).every((t) => t.termType !== 'BlankNode' || this.restrictionOf(t) || fieldRuleOf(s, iri, t)) ? { iri, target, strength } : undefined;
   }
 
   /** Every rule class, or those holding rules for one class. */
@@ -371,7 +383,8 @@ export class OntologyGraph {
     objIris.push(...plain.filter((i) => plainKind.get(i) === 'objectProperty'));
     objIris.sort();
     const dtIris = uniqSorted([...named(T.DatatypeProperty), ...plain.filter((i) => plainKind.get(i) === 'datatypeProperty')]);
-    const apIris = uniqSorted([...named(T.AnnotationProperty), ...plain.filter((i) => plainKind.get(i) === 'annotationProperty')]);
+    const apIris = uniqSorted([...named(T.AnnotationProperty).filter((i) => !isEither(this.store, i)), ...plain.filter((i) => plainKind.get(i) === 'annotationProperty')]);
+    const eitherIris = uniqSorted(named(T.AnnotationProperty)).filter((i) => isEither(this.store, i));
     const datatypeIris = uniqSorted(named(T.Datatype).filter((i) => !isBuiltinDatatype(i)));
     const classSet = new Set(classIris);
     const indIris = uniqSorted([
@@ -387,6 +400,7 @@ export class OntologyGraph {
       objectProperties: objIris.map((i) => this.propertyView(i, 'objectProperty')),
       datatypeProperties: dtIris.map((i) => this.propertyView(i, 'datatypeProperty')),
       annotationProperties: apIris.map((i) => this.propertyView(i, 'annotationProperty')),
+      ...(eitherIris.length && { eitherProperties: eitherIris.map((i) => this.propertyView(i, 'eitherProperty')) }),
       datatypes: datatypeIris.map((i) => this.datatypeView(i)),
       individuals: indIris.map((i) => this.individualView(i)),
       conceptSchemes: named(T.ConceptScheme).sort().map((i) => this.conceptSchemeView(i)),
@@ -402,7 +416,7 @@ export class OntologyGraph {
    */
   listedKinds(iri: string): Set<TermView['kind']> {
     const kinds = this.kindsOf(iri);
-    if (hasType(this.store, iri, T.RdfProperty) && !kinds.has('objectProperty') && !kinds.has('datatypeProperty') && !kinds.has('annotationProperty')) kinds.add('objectProperty');
+    if (hasType(this.store, iri, T.RdfProperty) && !kinds.has('objectProperty') && !kinds.has('datatypeProperty') && !kinds.has('annotationProperty') && !kinds.has('eitherProperty')) kinds.add('objectProperty');
     return kinds;
   }
 
@@ -413,6 +427,7 @@ export class OntologyGraph {
     if (kinds.has('class')) return this.classView(iri);
     if (kinds.has('objectProperty')) return this.propertyView(iri, 'objectProperty');
     if (kinds.has('datatypeProperty')) return this.propertyView(iri, 'datatypeProperty');
+    if (kinds.has('eitherProperty')) return this.propertyView(iri, 'eitherProperty');
     if (kinds.has('annotationProperty')) return this.propertyView(iri, 'annotationProperty');
     if (kinds.has('datatype') && !isBuiltinDatatype(iri)) return this.datatypeView(iri);
     if (kinds.has('individual')) return this.individualView(iri);
@@ -429,6 +444,8 @@ export class OntologyGraph {
     const iri = this.ontologyIRI;
     const lit = (p: string) => this.literalOf(iri, p);
     const all = (p: string) => (iri ? objects(this.store, iri, p).map((t) => this.agentName(t)) : []).sort();
+    const rights = iri ? [NS.dcterms + 'license', NS.dc + 'rights', NS.dcterms + 'rights'].map((p) => objects(this.store, iri, p)) : [];
+    const license = rights.map((values) => pickPreferred(values.filter((t) => !licenseStatusOf(t.value)))).find((x) => x !== undefined);
     return clean({
       iri,
       versionIRI: lit(NS.owl + 'versionIRI'),
@@ -438,7 +455,8 @@ export class OntologyGraph {
       incompatibleWith: iri ? objects(this.store, iri, NS.owl + 'incompatibleWith').map((t) => t.value).sort() : [],
       title: lit(NS.dcterms + 'title') ?? lit(NS.dc + 'title') ?? lit(P.label),
       description: lit(NS.dcterms + 'description') ?? lit(NS.dc + 'description') ?? lit(P.comment),
-      license: lit(NS.dcterms + 'license') ?? lit(NS.dc + 'rights') ?? lit(NS.dcterms + 'rights'),
+      license,
+      licenseStatus: license === undefined ? rights.flat().map((t) => licenseStatusOf(t.value)).find((x) => x) : undefined,
       creators: [...all(NS.dcterms + 'creator'), ...all(NS.dc + 'creator')],
       contributors: [...all(NS.dcterms + 'contributor'), ...all(NS.dc + 'contributor')],
       publisher: lit(NS.dcterms + 'publisher') ?? lit(NS.dc + 'publisher'),
@@ -489,8 +507,18 @@ export class OntologyGraph {
     const restrictions: Restriction[] = [];
     const superExprs: string[] = [];
     const conjuncts: NonNullable<ClassView['superClassConjuncts']> = [];
+    const fieldRules: FieldRule[] = [];
+    /** The codes a rule names, in the order their list has. */
+    const ordered = (codes: string[]) => inCodeOrder(codes.map((code) => ({ iri: code, order: this.placeOf(code) }))).map((c) => c.iri);
     for (const { node, holder, strength } of this.ruleNodes(iri)) {
+      const between = fieldRuleOf(s, holder, node);
+      if (between) {
+        const { messages } = readRuleNotes(s, holder, node);
+        fieldRules.push({ ...between, ...(strength && { strength }), ...(messages && { messages }) });
+        continue;
+      }
       const r = this.restrictionOf(node);
+      if (r?.oneOf) r.oneOf = ordered(r.oneOf);
       if (r) restrictions.push({ ...r, ...(strength && { strength }), ...readRuleNotes(s, holder, node) });
       else if (!strength) {
         const expression = manchesterExpr(s, node, this.prefixes);
@@ -499,6 +527,8 @@ export class OntologyGraph {
         if (parts) conjuncts.push({ expression, ...parts });
       }
     }
+    for (const { rule } of eitherRules(s, iri)) restrictions.push({ ...rule, ...(rule.oneOf && { oneOf: ordered(rule.oneOf) }) });
+    for (const { rule } of eitherFieldRules(s, iri)) fieldRules.push(rule);
     const eq = [...objects(s, iri, P.equivalentClass), ...subjects(s, P.equivalentClass, iri)];
     const disjoint = new Set<string>([
       ...objects(s, iri, P.disjointWith), ...subjects(s, P.disjointWith, iri),
@@ -516,6 +546,7 @@ export class OntologyGraph {
       equivalentClasses: [...new Set(eq.filter((t) => t.termType === 'NamedNode' && t.value !== iri).map((t) => t.value))].sort(),
       disjointWith: [...disjoint].sort(),
       restrictions: restrictions.sort((a, b) => restrictionKey(a).localeCompare(restrictionKey(b))),
+      fieldRules: nonEmpty(fieldRules.sort((a, b) => heldRuleKey(a).localeCompare(heldRuleKey(b))).map((r) => orderCodes(r, ordered))),
       superClassExpressions: superExprs.length ? superExprs.sort() : undefined,
       superClassConjuncts: conjuncts.length ? conjuncts.sort((a, b) => a.expression.localeCompare(b.expression)) : undefined,
       equivalentExpressions: nonEmpty(eq.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
@@ -573,7 +604,12 @@ export class OntologyGraph {
       }
     };
     if (one('someValuesFrom')) { r.kind = 'some'; setFiller(one('someValuesFrom')); }
-    else if (one('allValuesFrom')) { r.kind = 'only'; setFiller(one('allValuesFrom')); }
+    else if (one('allValuesFrom')) {
+      r.kind = 'only';
+      setFiller(one('allValuesFrom'));
+      const datatypes = r.filler === T.Thing ? datatypesOf(s, node) : [];
+      if (datatypes.length) (delete r.filler, (r.oneOf = datatypes));
+    }
     else if (one('hasValue')) {
       r.kind = 'value';
       const v = one('hasValue')!;
@@ -606,7 +642,7 @@ export class OntologyGraph {
       kind,
       ...this.annotations(iri),
       domain: named(dom),
-      range: named(rng),
+      range: kind === 'eitherProperty' ? valueKinds(s, iri) : named(rng),
       codeList,
       domainExpressions: nonEmpty(dom.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
       rangeExpressions: codeList ? undefined : nonEmpty(rng.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
@@ -686,12 +722,31 @@ export class OntologyGraph {
   }
 
   conceptSchemeView(iri: string): ConceptSchemeView {
-    return { iri, kind: 'conceptScheme', ...this.annotations(iri), topConcepts: subjects(this.store, P.topConceptOf, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort() };
+    const named = (p: string) => subjects(this.store, p, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort();
+    // Edits look at lists often, and most have no order: the first code without a place says so.
+    const placed: { iri: string; order: number }[] = [];
+    let ordered = true;
+    for (const t of subjects(this.store, P.inScheme, iri)) {
+      if (t.termType !== 'NamedNode') continue;
+      const order = this.placeOf(t.value);
+      if (!(ordered = order !== undefined)) break;
+      placed.push({ iri: t.value, order: order! });
+    }
+    const codeOrder = ordered && placed.length ? inCodeOrder(placed).map((c) => c.iri) : undefined;
+    const top = new Set(named(P.topConceptOf));
+    return { iri, kind: 'conceptScheme', ...this.annotations(iri), topConcepts: codeOrder && [...top].every((c) => codeOrder.includes(c)) ? codeOrder.filter((c) => top.has(c)) : [...top], ...(codeOrder && { codeOrder }) };
+  }
+
+  /** A code's place in the lists it is in, when it has one. */
+  placeOf(code: string): number | undefined {
+    const places = objects(this.store, code, CODE_ORDER);
+    const n = places.length === 1 && places[0].termType === 'Literal' && places[0].value.trim() ? Number(places[0].value) : NaN;
+    return Number.isFinite(n) ? n : undefined;
   }
 
   conceptView(iri: string): ConceptView {
     const values = (p: string) => objects(this.store, iri, p).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort();
-    return { iri, kind: 'concept', ...this.annotations(iri), notation: this.literalOf(iri, P.notation), inScheme: values(P.inScheme), broader: values(P.broader), topConceptOf: values(P.topConceptOf), narrower: subjects(this.store, P.broader, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort() };
+    return { iri, kind: 'concept', ...this.annotations(iri), notation: this.literalOf(iri, P.notation), ...(this.placeOf(iri) !== undefined && { order: this.placeOf(iri) }), inScheme: values(P.inScheme), broader: values(P.broader), topConceptOf: values(P.topConceptOf), narrower: subjects(this.store, P.broader, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort() };
   }
 
   individualView(iri: string): IndividualView {
@@ -699,7 +754,7 @@ export class OntologyGraph {
     const facts: Record<IRI, string[]> = {};
     for (const q of s.getQuads(nn(iri), null, null, null)) {
       const p = q.predicate.value;
-      if (p === RDF_TYPE || ANNOTATION_PREDICATES.has(p) || hasType(s, p, T.AnnotationProperty)) continue;
+      if (p === RDF_TYPE || ANNOTATION_PREDICATES.has(p) || (hasType(s, p, T.AnnotationProperty) && !isEither(s, p))) continue;
       (facts[p] ??= []).push(q.object.value);
     }
     for (const k of Object.keys(facts)) facts[k].sort();
@@ -734,7 +789,7 @@ export function declareAnnotationProperties(store: Store, preds: string[]): void
 /* ------------------------------------------------------------------------ */
 
 export function restrictionKey(r: Restriction): string {
-  return [r.property, r.kind, r.filler ?? (r.oneOf && `{${[...r.oneOf].sort().join(' ')}}`) ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? '', ...(r.strength ? [r.strength] : [])].join(' ');
+  return [r.property, r.kind, r.filler ?? (r.oneOf && `{${[...r.oneOf].sort().join(' ')}}`) ?? (r.anyOf && `(${[...r.anyOf].sort().join(' or ')})`) ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? '', ...(r.strength ? [r.strength] : [])].join(' ');
 }
 
 function isEnOrPlain(t: Term): boolean {

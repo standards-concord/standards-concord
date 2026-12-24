@@ -210,6 +210,9 @@ const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'sev
 
 /* ------------------------------------------------------------- Shapes */
 
+/** The constraints that a rule between properties becomes. */
+const BETWEEN = ['lessThan', 'lessThanOrEquals', 'equals', 'disjoint', 'or', 'xone'];
+
 /** One shape in the shapes graph: its parameters, read from the shapes Turtle. */
 interface ShapeInfo {
   key: string;
@@ -229,6 +232,8 @@ export class ShapesIndex {
   private readonly shapes = new Map<string, ShapeInfo>();
   private readonly byPath = new Map<string, ShapeInfo[]>();
   private readonly lists = new Map<string, RdfTerm[]>();
+  /** What a rule between properties says, by its message: Concord's shapes for them have both. */
+  readonly between = new Map<string, string | undefined>();
   /** Every sh:message text in the shapes. */
   readonly messages = new Set<string>();
 
@@ -256,6 +261,15 @@ export class ShapesIndex {
         const byPath = this.byPath.get(shape.path);
         if (byPath) byPath.push(shape);
         else this.byPath.set(shape.path, [shape]);
+      }
+    }
+    for (const { params } of this.shapes.values()) {
+      if (!BETWEEN.some((p) => params.has(`${SH}${p}`))) continue;
+      const [says] = params.get(`${SH}description`) ?? [];
+      if (says?.kind !== 'literal') continue;
+      for (const m of params.get(`${SH}message`) ?? []) {
+        const said = m.value.trim();
+        this.between.set(said, this.between.has(said) && this.between.get(said) !== says.value ? undefined : says.value);
       }
     }
     for (const head of first.keys()) {
@@ -551,7 +565,11 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
     }
     return [parts, undefined];
   };
-  switch (component) {
+  const between = custom && BETWEEN.includes(component[0]?.toLowerCase() + component.slice(1)) ? shapes.between.get(custom) : undefined;
+  switch (between === undefined ? component : 'Between') {
+    case 'Between':
+      parts = [between!];
+      break;
     case 'MinCount':
     case 'MaxCount': {
       const param = fromShapes(component === 'MinCount' ? 'minCount' : 'maxCount');

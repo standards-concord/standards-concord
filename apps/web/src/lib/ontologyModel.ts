@@ -2,6 +2,7 @@ import type { OntologyView } from '@concord/shared';
 import type { ClassView, PropertyView, Restriction } from '@concord/core/types';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { datatypeName, localName } from './format';
+import { choiceWords } from './valueKinds';
 
 /**
  * A derived, navigable model of an ontology for the visual views: the class hierarchy
@@ -158,7 +159,7 @@ const minOf = (a: Max, b: Max): Max => (a === '*' ? b : b === '*' ? a : Math.min
 
 export function buildModel(view: OntologyView): OntologyModel {
   const classes = new Map(view.classes.map((c) => [c.iri, c]));
-  const properties = new Map<string, PropertyView>([...view.objectProperties, ...view.datatypeProperties].map((p) => [p.iri, p]));
+  const properties = new Map<string, PropertyView>([...view.objectProperties, ...view.datatypeProperties, ...(view.eitherProperties ?? [])].map((p) => [p.iri, p]));
   // rdfs:label and rdfs:comment are never declared, but a class can have rules about them.
   for (const c of view.classes) for (const { property: iri } of c.restrictions) {
     if (TEXT_ANNOTATIONS.has(iri) && !properties.has(iri)) properties.set(iri, { iri, kind: 'datatypeProperty', domain: [], range: [], superProperties: [], characteristics: [] });
@@ -185,6 +186,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     placedUnder.set(c.iri, placed);
     for (const p of placed) push(treeChildren, p, c.iri);
   }
+  const listLabels = new Map([...(view.conceptSchemes ?? []), ...(view.datatypes ?? [])].map((s) => [s.iri, s.label ?? localName(s.iri)]));
   const codeLabels = new Map([...(view.concepts ?? []), ...view.individuals].map((c) => [c.iri, c.label]));
   const byLabel = (a: string, b: string) => (classes.get(a)?.label ?? a).localeCompare(classes.get(b)?.label ?? b);
   for (const v of children.values()) v.sort(byLabel);
@@ -372,7 +374,7 @@ export function buildModel(view: OntologyView): OntologyModel {
   const keys = new WeakMap<Restriction, string>();
   const restrictionKey = (r: Restriction) => {
     let k = keys.get(r);
-    if (k === undefined) keys.set(r, (k = `${r.kind}|${r.cardinality ?? ''}|${r.filler ?? ''}|${r.fillerExpression ?? ''}|${r.literal ?? ''}`));
+    if (k === undefined) keys.set(r, (k = `${r.kind}|${r.cardinality ?? ''}|${r.filler ?? ''}|${r.fillerExpression ?? r.anyOf?.join(' ') ?? ''}|${r.literal ?? ''}`));
     return k;
   };
   const LOWER = new Set(['some', 'min', 'exactly']);
@@ -409,7 +411,10 @@ export function buildModel(view: OntologyView): OntologyModel {
   /** Combined slot for one property on one class, from the class and all its ancestors. */
   const combine = (cls: string, p: PropertyView, contributions: Contribution[]): Slot => {
     const pr = propRanges(p.iri);
-    let range = [...pr.range];
+    // A “Link or text” property's values are of one of its kinds, so a class narrows a choice rather than adding to a list.
+    const either = p.kind === 'eitherProperty';
+    let choices = either && pr.range.length ? [pr.range] : [];
+    let range = either ? [] : [...pr.range];
     const rangeExpressions = new Set(pr.expressions);
     let min = 0;
     let max: Max = functional(p) ? 1 : '*';
@@ -423,14 +428,19 @@ export function buildModel(view: OntologyView): OntologyModel {
       const n = r.cardinality ?? 0;
       if (r.kind === 'only') {
         // Only there to ask for an address: it says nothing about what the values are.
-        if (r.nodeKind && r.filler === OWL_THING) continue;
+        if (r.nodeKind && r.filler === OWL_THING && !either) continue;
         closed = true;
+        if (either && (r.anyOf || r.filler === OWL_THING || r.filler === RDFS_LITERAL)) {
+          if (choices[0] === pr.range) choices = [];
+          choices.push(r.anyOf ?? [r.filler!]);
+          continue;
+        }
         if (r.filler) range.push(r.filler);
         if (r.oneOf) rangeExpressions.add(`one of ${r.oneOf.map((i) => codeLabels.get(i) ?? localName(i)).join(', ')}`);
         else if (r.fillerExpression) rangeExpressions.add(r.fillerExpression);
         continue;
       }
-      if (isUnqualified(r) && (r.kind === 'min' || r.kind === 'max' || r.kind === 'exactly')) {
+      if (isUnqualified(r) && !(either && r.filler) && (r.kind === 'min' || r.kind === 'max' || r.kind === 'exactly')) {
         if (r.kind !== 'max') min = Math.max(min, n);
         if (r.kind !== 'min') max = minOf(max, n);
         continue;
@@ -443,12 +453,14 @@ export function buildModel(view: OntologyView): OntologyModel {
       qualified.push({ kind, n: kind === 'some' || kind === 'value' ? 1 : n, filler: r.filler, expression: r.fillerExpression, literal: r.literal, on: c.on });
     }
     range = mostSpecific(range);
+    if (range.length || rangeExpressions.size) choices = [];
+    for (const kinds of choices) rangeExpressions.add(choiceWords(kinds, (i) => classes.get(i)?.label ?? listLabels.get(i) ?? localName(i)));
     const conflicts: string[] = [];
 
     // At least n of one filler means at least n in total.
     for (const q of qualified) if (q.kind === 'value' || LOWER.has(q.kind)) min = Math.max(min, q.n);
     // A qualified maximum bounds the total only when every possible value is of that filler.
-    const covers = (f?: string) => !!f && (f === OWL_THING || f === RDFS_LITERAL || (range.length > 0 && range.some((t) => subsumedBy(t, f))));
+    const covers = (f?: string) => !!f && ((!either && (f === OWL_THING || f === RDFS_LITERAL)) || (range.length > 0 && range.some((t) => subsumedBy(t, f))));
     for (const q of qualified) if (UPPER.has(q.kind) && covers(q.filler)) max = minOf(max, q.n);
     for (const q of qualified) if (q.kind !== 'value' && covers(q.filler)) q.implied = true;
 
@@ -467,7 +479,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     min = Math.max(min, distinctNeeded(classLowers));
 
     // Per-type bounds: each range class, and each qualified filler the range doesn't already imply.
-    const targetFillers = [...range.filter((r) => classes.has(r) || isDatatype(r)), ...qualified.filter((q) => !q.implied && q.kind !== 'value' && q.filler).map((q) => q.filler!)];
+    const targetFillers = [...choices.flat().filter((r) => classes.has(r)), ...range.filter((r) => classes.has(r) || isDatatype(r)), ...qualified.filter((q) => !q.implied && q.kind !== 'value' && q.filler).map((q) => q.filler!)];
     // Index the bounds by filler, so each target looks up its subclasses and superclasses
     // rather than comparing every pair of constraints.
     const lowerBy = new Map<string, number>();
@@ -487,7 +499,7 @@ export function buildModel(view: OntologyView): OntologyModel {
         if (n !== undefined) tmax = minOf(tmax, n);
       }
       if (classes.has(f) && rangeClasses.some((r) => disjoint(f, r))) tmax = 0;
-      const t: Target = { filler: f, min: tmin, max: tmax, qualified: !range.includes(f) };
+      const t: Target = { filler: f, min: tmin, max: tmax, qualified: !range.includes(f) && !choices.some((c) => c.includes(f)) };
       if (tmax !== '*' && tmin > tmax) t.conflict = `needs at least ${tmin} but allows at most ${tmax} of this type`;
       targets.push(t);
     }
@@ -633,7 +645,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     // From the class each slot is first stated on, using the same combined constraints as its table.
     for (const c of classes.keys())
       for (const s of ownSlots(c)) {
-        if (s.property.kind !== 'objectProperty') continue;
+        if (s.property.kind !== 'objectProperty' && s.property.kind !== 'eitherProperty') continue;
         // The class itself if it's a target, else its nearest ancestor that is; each with its own bounds.
         const hit = s.targets.find((t) => t.filler === iri) ?? s.targets.find((t) => targets.has(t.filler));
         if (!hit) continue;
@@ -686,7 +698,7 @@ export function qualifiedText(q: Qualified, label: (iri: string) => string) {
 /** A piece of advice in words, e.g. "Should: at least 1". */
 export function adviceText(r: Restriction, label: (iri: string) => string) {
   const any = !r.filler && !r.fillerExpression && r.literal === undefined;
-  const text = r.kind === 'only' ? `only ${(r.oneOf && `one of ${r.oneOf.map(label).join(', ')}`) ?? r.fillerExpression ?? label(r.filler ?? OWL_THING)}` : qualifiedText({ kind: r.kind, n: r.cardinality ?? 1, filler: r.filler, expression: r.fillerExpression, literal: r.literal, on: '' }, label);
+  const text = r.kind === 'only' ? `only ${(r.oneOf && `one of ${r.oneOf.map(label).join(', ')}`) ?? (r.anyOf && choiceWords(r.anyOf, label)) ?? r.fillerExpression ?? label(r.filler ?? OWL_THING)}` : qualifiedText({ kind: r.kind, n: r.cardinality ?? 1, filler: r.filler, expression: r.fillerExpression, literal: r.literal, on: '' }, label);
   const lead = r.strength === 'may' ? 'May' : 'Should';
   if (r.nodeKind && r.kind === 'only' && r.filler === OWL_THING) return `${lead}: each with a web address`;
   return `${lead}: ${any ? text.replace(/ anything$/, '') : text}${r.nodeKind ? ', each with a web address' : ''}`;

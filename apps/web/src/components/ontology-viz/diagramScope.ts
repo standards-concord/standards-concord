@@ -10,12 +10,12 @@ export interface DiagramOptions {
 export const DEFAULT_DIAGRAM_OPTIONS: DiagramOptions = { attributes: true, inherited: false, associations: true, subclasses: true };
 
 /**
- * The classes an object property slot links to, each with its own bounds: the range classes,
+ * The classes a slot links to (an object property, or one that takes links or text), each with its own bounds: the range classes,
  * plus any class named in a qualified restriction (e.g. "0..1 Cat" and "1..* Dog"). If the
  * property's constraints contradict each other, every edge shows the conflict.
  */
 export function slotTargets(model: OntologyModel, s: Slot): { target: string; card: string }[] {
-  if (s.property.kind !== 'objectProperty') return [];
+  if (s.property.kind !== 'objectProperty' && s.property.kind !== 'eitherProperty') return [];
   return s.targets.filter((t) => model.classes.has(t.filler)).map((t) => ({ target: t.filler, card: s.conflict || t.conflict ? 'conflict' : cardText(t.min, t.max) }));
 }
 

@@ -35,6 +35,7 @@ export const CodeListEditSchema = z.object({
     z.object({ op: z.literal('moveConcept'), iri, broader: iri.nullable(), scheme: iri.optional(), previous: z.object({ broader: baselineText.min(1).refine(isIRI, 'Expected an IRI or CURIE').nullable() }).strict().optional() }).strict(),
     z.object({ op: z.literal('addConceptToScheme'), iri, scheme: iri, broader: iri.optional() }).strict(),
     z.object({ op: z.literal('removeConceptFromScheme'), iri, scheme: iri }).strict(),
+    z.object({ op: z.literal('setCodeOrder'), scheme: iri, order: z.array(iri).min(1).max(5000).nullable(), expect: z.array(iri).max(5000).nullable().optional() }).strict(),
     z.object({ op: z.literal('deprecateConcept'), iri, reason: required, replacedBy: iri.optional() }).strict(),
     z.object({ op: z.literal('setCodeList'), property: iri, scheme: iri.nullable(), onClass: iri.optional() }).strict(),
   ])).min(1).max(50),
@@ -45,7 +46,7 @@ export const CodeListEditSchema = z.object({
 function schemeOf(g: OntologyGraph, op: CodeListOp): string | undefined {
   const ex = (iri: string) => expandIRI(iri, g.prefixes);
   if (op.op === 'addConceptScheme') return g.namespace + op.localName;
-  if (op.op === 'addConcept' || op.op === 'reuseConcept' || op.op === 'addConceptToScheme' || op.op === 'removeConceptFromScheme') return ex(op.scheme);
+  if (op.op === 'addConcept' || op.op === 'reuseConcept' || op.op === 'addConceptToScheme' || op.op === 'removeConceptFromScheme' || op.op === 'setCodeOrder') return ex(op.scheme);
   if (op.op === 'setCodeList') {
     if (op.scheme) return ex(op.scheme);
     if (op.onClass) {
@@ -119,6 +120,8 @@ export async function proposeCodeListEdit(project: OntologyProject, user: User, 
     ? `Create the code list “${name}”`
     : addedCodes.length && addedCodes.length === ops.length
       ? `Add ${addedCodes.length} ${addedCodes.length === 1 ? 'code' : 'codes'} to “${name}”`
+      : ops.length === 1 && first.op === 'setCodeOrder'
+        ? first.order ? `Change the order of the codes in “${name}”` : `Stop using a chosen order for the codes in “${name}”`
       : ops.length === 1 && 'iri' in first
         ? `Edit the ${firstTerm?.kind === 'conceptScheme' ? 'code list' : 'code'} “${firstTerm?.label ?? first.iri}”`
         : `Edit the code list “${name}”`;

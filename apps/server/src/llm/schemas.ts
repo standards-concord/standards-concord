@@ -66,12 +66,35 @@ export const RestrictionSchema = z.object({
   property: str.describe('CURIE of an existing property, or localName of a property added in this proposal. rdfs:label and rdfs:comment need no declaration, and take a datatype as filler'),
   kind: z.enum(['some', 'only', 'min', 'max', 'exactly', 'value']),
   filler: opt(str).describe('CURIE/localName of a class, or an xsd datatype CURIE such as xsd:string'),
-  oneOf: opt(z.array(str)).describe('For kind only, instead of filler: the codes allowed, as CURIEs of codes already in the ontology, when just some of a code list may be used'),
+  oneOf: opt(z.array(str)).describe('For kind only, instead of filler: the codes allowed, as CURIEs of codes already in the ontology, when just some of a code list may be used. Or the datatypes allowed, such as xsd:date, when each value of an object property is the address of a datatype'),
+  anyOf: opt(z.array(str)).describe('For kind only, on an eitherProperty, instead of filler: the kinds of value allowed, such as schema:Place and xsd:string'),
   cardinality: opt(z.number()),
   strength: opt(z.enum(['must', 'should', 'may'])).describe('must (the default): data that breaks it fails. should: advice, data gets a warning but stays valid. may: a suggestion, noted only. To change how strongly an existing rule is meant, repeat it with the new strength'),
   message: opt(str).describe('What to tell the person whose data breaks the rule, in English and in their words, such as "Say where the visit was." Without one they see a generated text. To reword an existing rule\'s message, repeat the rule with the new one'),
-  webAddress: opt(z.boolean()).describe('Only for a rule about an object property: true if every value has to have a web address (an IRI) of its own, so a nameless node fails. Repeat an existing rule with true or false to change it'),
+  webAddress: opt(z.boolean()).describe('Only for a rule about an object property or an eitherProperty: true if every value has to have a web address (an IRI) of its own, so a nameless node fails. Repeat an existing rule with true or false to change it'),
 });
+
+const FieldTestSchema = z.object({
+  property: str.describe('CURIE of an existing property, or localName of a property added in this proposal'),
+  is: z.enum(['given', 'notGiven', 'oneOf']),
+  values: opt(z.array(str)).describe('For oneOf: CURIEs of codes for a property that links to things, or else plain values as data has them ("true", "5", "2026-01-31", "closed")'),
+  datatype: opt(str).describe('Only for oneOf on an eitherProperty whose values are text, not codes: their datatype, such as xsd:string'),
+});
+
+/** Flat, as models fill in one object more reliably than a choice of three. */
+export const FieldRuleSchema = z.object({
+  kind: z.enum(['compare', 'group', 'condition']).describe('compare: one value against another. group: how many of several properties are given. condition: when one property is so, another has to be'),
+  property: opt(str).describe('For compare: CURIE or localName of the property whose value is compared'),
+  compare: opt(z.enum(['lessThan', 'lessThanOrEquals', 'equals', 'disjoint'])).describe('For compare: before or less than, not after or not more than, the same as, different from'),
+  other: opt(str).describe('For compare: the property it is compared with, which holds the same kind of value'),
+  count: opt(z.enum(['atLeastOne', 'exactlyOne', 'atMostOne'])).describe('For group'),
+  properties: opt(z.array(str)).describe('For group: 2 to 10 properties'),
+  when: opt(FieldTestSchema).describe('For condition: the first part'),
+  then: opt(FieldTestSchema).describe('For condition: what then has to be so, about a different property'),
+  strength: RestrictionSchema.shape.strength,
+  message: RestrictionSchema.shape.message,
+});
+export type ProposedFieldRule = z.infer<typeof FieldRuleSchema>;
 
 export const FacetsSchema = z.object({
   minInclusive: opt(str).describe('A plain number written as text, such as "-90"'),
@@ -84,11 +107,11 @@ export const FacetsSchema = z.object({
 });
 
 export const ProposedTermSchema = z.object({
-  action: z.enum(['add', 'update', 'deprecate', 'reuse']).describe('reuse declares a term of another vocabulary (such as schema:Place) so this ontology can put restrictions, domains and ranges on it'),
-  kind: z.enum([...TermKind.options, 'datatype']).describe('datatype: a list of allowed literal values, or a built-in datatype with bounds, lengths or a pattern'),
+  action: z.enum(['add', 'update', 'deprecate', 'reuse', 'stop-reusing']).describe('reuse declares a term of another vocabulary (such as schema:Place) so this ontology can put restrictions, domains and ranges on it. stop-reusing takes that back for a reused term nothing here uses'),
+  kind: z.enum([...TermKind.options, 'datatype', 'eitherProperty']).describe('eitherProperty: a property whose value is a link in one place and text in another, or either on one class, such as schema:location. Its range names both, such as schema:Place and xsd:string (owl:Thing for a link to anything). Update an object or datatype property with this kind to make it one. datatype: a list of allowed literal values, or a built-in datatype with bounds, lengths or a pattern'),
   /** For add: the new local name. For update/deprecate: CURIE of the existing term. */
   localName: opt(str),
-  existing: opt(str).describe('CURIE of the existing term (update/deprecate), or CURIE or IRI of the term to reuse'),
+  existing: opt(str).describe('CURIE of the existing term (update/deprecate/stop-reusing), or CURIE or IRI of the term to reuse'),
   label: opt(str),
   definition: opt(str),
   comment: opt(str),
@@ -96,6 +119,7 @@ export const ProposedTermSchema = z.object({
   superClasses: opt(z.array(str)),
   disjointWith: opt(z.array(str)),
   restrictions: opt(z.array(RestrictionSchema)),
+  fieldRules: opt(z.array(FieldRuleSchema)).describe('For classes: rules between two or more properties of the same record, such as a start date before an end date'),
   domain: opt(z.array(str)),
   range: opt(z.array(str)),
   characteristics: opt(z.array(z.enum(['functional', 'inverseFunctional', 'transitive', 'symmetric', 'asymmetric', 'reflexive', 'irreflexive']))),

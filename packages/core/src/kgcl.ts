@@ -5,8 +5,9 @@
  *  - `migrationSparql` produces a SPARQL UPDATE that rewrites instance data from
  *    deprecated/renamed terms to their replacements (gist-style migration queries).
  */
+import { fieldRuleText } from './fieldRules.js';
 import { datatypeText } from './termIndex.js';
-import type { ChangeOp, OntologyDiff, Restriction, RuleMessage } from './types.js';
+import type { ChangeOp, OntologyDiff, FieldRule, Restriction, RuleMessage } from './types.js';
 import { messageText } from './ruleNotes.js';
 import { compactIRI, expandIRI } from './ns.js';
 import type { OntologyGraph } from './graph.js';
@@ -26,7 +27,7 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
   };
   const mint = (local: string) => (namespace ? c(namespace + local) : `:${local}`);
   const restriction = (cls: string, r: Restriction, verb: 'create' | 'delete'): string => {
-    const filler = r.filler ? c(r.filler) : r.oneOf ? `{${r.oneOf.map(c).join(', ')}}` : r.literal !== undefined ? JSON.stringify(r.literal) : '?';
+    const filler = r.filler ? c(r.filler) : r.oneOf ? `{${r.oneOf.map(c).join(', ')}}` : r.anyOf ? `(${r.anyOf.map(c).join(' or ')})` : r.literal !== undefined ? JSON.stringify(r.literal) : '?';
     // KGCL edges between classes denote existential restrictions (X SubClassOf p some Y).
     if (r.kind === 'some' && !r.strength) return `${verb} edge ${cls} ${c(r.property)} ${filler}`;
     const card = r.cardinality !== undefined ? ` ${r.cardinality}` : '';
@@ -40,6 +41,8 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       ...(set.nodeKind !== undefined ? [`# ${set.nodeKind ? 'ask' : 'stop asking'} for a web address for each value: ${rule}`] : []),
     ];
   };
+  // A value may have several lines, and each line here is an edit of its own.
+  const between = (r: FieldRule) => fieldRuleText(r, { label: c, isTime: () => undefined }).replace(/\s+/g, ' ');
   const out: string[] = [];
   for (const op of ops) {
     switch (op.op) {
@@ -62,6 +65,8 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       case 'reuseTerm':
         out.push(`# reuse ${op.kind} ${c(op.iri)} ${q(op.label)}`);
         break;
+      case 'setCodeOrder': out.push(`# ${op.order ? `order the codes of ${c(op.scheme)}: ${op.order.map(c).join(', ')}` : `no order for the codes of ${c(op.scheme)}`}`); break;
+      case 'stopReusingTerm': out.push(`# stop reusing ${c(op.iri)}`); break;
       case 'moveConcept':
         out.push(`# move code ${c(op.iri)} ${op.broader ? `under ${c(op.broader)}` : 'to top level'}${op.scheme ? ` in ${c(op.scheme)}` : ''}`);
         break;
@@ -78,9 +83,10 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       case 'addClass':
       case 'addObjectProperty':
       case 'addDatatypeProperty':
+      case 'addEitherProperty':
       case 'addIndividual': {
         const id = mint(op.localName);
-        const what = { addClass: 'class', addObjectProperty: 'object property', addDatatypeProperty: 'data property', addIndividual: 'individual' }[op.op];
+        const what = { addClass: 'class', addObjectProperty: 'object property', addDatatypeProperty: 'data property', addEitherProperty: 'annotation property', addIndividual: 'individual' }[op.op];
         out.push(`create ${what} ${id} ${q(op.label)}`);
         if (op.definition) out.push(`add definition ${q(op.definition)} to ${id}`);
         for (const a of op.altLabels ?? []) out.push(`create exact synonym ${q(a)} for ${id}`);
@@ -89,8 +95,12 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
           for (const e of op.equivalentTo ?? []) out.push(`create edge ${id} owl:equivalentClass ${c(e)}`);
           for (const d of op.disjointWith ?? []) out.push(`create edge ${id} owl:disjointWith ${c(d)}`);
           for (const r of op.restrictions ?? []) out.push(restriction(id, r, 'create'), ...notes(id, r, r));
+          for (const r of op.fieldRules ?? []) out.push(`# add rule (no KGCL form) to ${id}: ${between(r)}${(r.messages ?? []).map((m) => `, message ${messageText(m)}`).join('')}`);
         } else if (op.op === 'addIndividual') {
           for (const t of op.types) out.push(`create edge ${id} rdf:type ${c(t)}`);
+        } else if (op.op === 'addEitherProperty') {
+          for (const d of op.domain ?? []) out.push(`create edge ${id} rdfs:domain ${c(d)}`);
+          out.push(`# values of ${id} can be links or text: ${op.range.map(c).join(', ')}`);
         } else {
           for (const d of op.domain ?? []) out.push(`create edge ${id} rdfs:domain ${c(d)}`);
           for (const r of op.range ?? []) out.push(`create edge ${id} rdfs:range ${c(r)}`);
@@ -121,9 +131,15 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
         for (const d of op.domain ?? []) out.push(`create edge ${c(op.iri)} rdfs:domain ${c(d)}`);
         for (const r of op.range ?? []) out.push(`create edge ${c(op.iri)} rdfs:range ${c(r)}`);
         break;
+      case 'setPropertyKind':
+        out.push(`# make ${c(op.iri)} ${{ eitherProperty: 'an annotation property whose values can be links or text', objectProperty: 'an object property', datatypeProperty: 'a data property' }[op.kind]}${op.range ? `: ${op.range.map(c).join(', ')}` : ''}`);
+        break;
       case 'addRestriction': out.push(restriction(c(op.classIri), op.restriction, 'create'), ...notes(c(op.classIri), op.restriction, op.restriction)); break;
       case 'updateRestriction': out.push(...notes(c(op.classIri), op.restriction, op.set)); break;
       case 'removeRestriction': out.push(restriction(c(op.classIri), op.restriction, 'delete')); break;
+      case 'addFieldRule': out.push(`# add rule (no KGCL form) to ${c(op.classIri)}: ${between(op.rule)}${(op.rule.messages ?? []).map((m) => `, message ${messageText(m)}`).join('')}`); break;
+      case 'removeFieldRule': out.push(`# remove rule (no KGCL form) from ${c(op.classIri)}: ${between(op.rule)}`); break;
+      case 'updateFieldRule': out.push(`# ${op.set.messages.length ? 'set' : 'remove'} message of rule of ${c(op.classIri)}: ${between(op.rule)}${op.set.messages.length ? `: ${op.set.messages.map(messageText).join(', ')}` : ''}`); break;
       case 'addDisjointness':
         out.push(op.classes.length === 2 ? `create edge ${c(op.classes[0])} owl:disjointWith ${c(op.classes[1])}` : `# add axiom: DisjointClasses(${op.classes.map(c).join(' ')})`);
         break;

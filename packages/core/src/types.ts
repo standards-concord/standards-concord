@@ -48,8 +48,13 @@ export interface Restriction {
   kind: RestrictionKind;
   /** Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal. */
   filler?: IRI;
-  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in. */
+  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md). */
   oneOf?: IRI[];
+  /**
+   * For `only` on a property that takes links or text, instead of a filler: the kinds of value allowed, any of them. Classes,
+   * owl:Thing (a link to anything), datatypes, rdfs:Literal (any text, number or date) and code lists.
+   */
+  anyOf?: IRI[];
   /** For `value` restrictions on datatype properties. */
   literal?: string;
   cardinality?: number;
@@ -62,6 +67,32 @@ export interface Restriction {
   /** Addition: Manchester rendering of a complex (anonymous) filler, e.g. "(vol:A or vol:B)". */
   fillerExpression?: string;
 }
+
+/** One half of a condition: what is asked of one property of the record. */
+export interface FieldTest {
+  property: IRI;
+  /** given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). */
+  is: 'given' | 'notGiven' | 'oneOf';
+  /** For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data. */
+  values?: string[];
+  /** The datatype of `values`, missing for codes. Worked out from the property's range when an edit leaves it out. */
+  datatype?: IRI;
+}
+
+/** A rule between two or more properties of the same record (docs/rules-between-fields.md). */
+export type FieldRule = (
+  /** The value of `property` is before or less than (lessThan), not after or not more than (lessThanOrEquals), the same as (equals) or different from (disjoint) the value of `other`. */
+  | { kind: 'compare'; property: IRI; compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint'; other: IRI }
+  /** How many of these 2 to 10 properties have a value. */
+  | { kind: 'group'; count: 'atLeastOne' | 'exactlyOne' | 'atMostOne'; properties: IRI[] }
+  /** Whenever `when` is so, `then` has to be. They are about different properties. */
+  | { kind: 'condition'; when: FieldTest; then: FieldTest }
+) & {
+  /** Missing for a must. */
+  strength?: RuleStrength;
+  /** What to tell the person whose data breaks the rule, once per language. */
+  messages?: RuleMessage[];
+};
 
 export interface TermAnnotations {
   label?: string;
@@ -95,6 +126,8 @@ export interface ClassView extends TermBase {
   equivalentClasses: IRI[];
   disjointWith: IRI[];
   restrictions: Restriction[];
+  /** Addition: rules between properties of the same record. Absent when there are none. */
+  fieldRules?: FieldRule[];
   /** Addition: anonymous non-restriction superclasses (e.g. unions), in Manchester syntax. */
   superClassExpressions?: string[];
   /**
@@ -112,8 +145,10 @@ export interface ClassView extends TermBase {
 }
 
 export interface PropertyView extends TermBase {
-  kind: 'objectProperty' | 'datatypeProperty' | 'annotationProperty';
+  /** `eitherProperty` takes links or text (docs/either-properties.md). */
+  kind: 'objectProperty' | 'datatypeProperty' | 'annotationProperty' | 'eitherProperty';
   domain: IRI[];
+  /** For an `eitherProperty` a value is of any one of these; for the others, of all of them. */
   range: IRI[];
   superProperties: IRI[];
   inverseOf?: IRI;
@@ -135,11 +170,15 @@ export interface IndividualView extends TermBase {
 export interface ConceptSchemeView extends TermBase {
   kind: 'conceptScheme';
   topConcepts: IRI[];
+  /** All its codes in the order its editors chose. Missing when they chose none. */
+  codeOrder?: IRI[];
 }
 
 export interface ConceptView extends TermBase {
   kind: 'concept';
   notation?: string;
+  /** Its place in the lists it is in (sh:order). A list is in this order when all its codes have one (codeSort.ts). */
+  order?: number;
   inScheme: IRI[];
   broader: IRI[];
   /** Inverse of skos:broader, computed without storing redundant triples. */
@@ -188,6 +227,8 @@ export type CodeListOp =
   | { op: 'addConceptToScheme'; iri: IRI; scheme: IRI; broader?: IRI }
   /** Takes a code out of one of the lists it is in. It stays in the others. */
   | { op: 'removeConceptFromScheme'; iri: IRI; scheme: IRI }
+  /** Puts all the codes of a list in this order; null lets it go back to having none. Applying fails if the order isn't `expect` any more. */
+  | { op: 'setCodeOrder'; scheme: IRI; order: IRI[] | null; expect?: IRI[] | null }
   | { op: 'deprecateConcept'; iri: IRI; reason: string; replacedBy?: IRI }
   /** With `onClass`, only on records of that class: the way to list values for a property of another vocabulary. */
   | { op: 'setCodeList'; property: IRI; scheme: IRI | null; onClass?: IRI };
@@ -204,6 +245,8 @@ export interface OntologyMetadata {
   title?: string;
   description?: string;
   license?: string;
+  /** With no licence: the ontology states none ("none"), or nobody involved knows what it is ("unknown"). Naming a licence ends it. */
+  licenseStatus?: 'none' | 'unknown';
   creators: string[];
   contributors: string[];
   publisher?: string;
@@ -223,6 +266,8 @@ export interface OntologyView {
   objectProperties: PropertyView[];
   datatypeProperties: PropertyView[];
   annotationProperties: PropertyView[];
+  /** Properties whose values may be links or text. Absent when there are none. */
+  eitherProperties?: PropertyView[];
   /** Datatypes the ontology defines. Absent in views saved before Concord listed them. */
   datatypes?: DatatypeView[];
   individuals: IndividualView[];
@@ -251,6 +296,7 @@ export type ChangeOp =
       equivalentTo?: IRI[];
       disjointWith?: IRI[];
       restrictions?: Restriction[];
+      fieldRules?: FieldRule[];
     } & NewTermFields)
   | ({
       op: 'addObjectProperty';
@@ -269,6 +315,13 @@ export type ChangeOp =
       subPropertyOf?: IRI[];
       functional?: boolean;
     } & NewTermFields)
+  /** A property whose values may be links or text: `range` names both kinds (docs/either-properties.md). */
+  | ({ op: 'addEitherProperty'; domain?: IRI[]; range: IRI[] } & NewTermFields)
+  /**
+   * Makes a property take links or text (`eitherProperty`), or only one of them. Its rules move with it. `range` is what the values
+   * can be afterwards; without it, what they were, and any text (or a link to anything) as well.
+   */
+  | { op: 'setPropertyKind'; iri: IRI; kind: 'eitherProperty' | 'objectProperty' | 'datatypeProperty'; range?: IRI[] }
   /** Defines a datatype: a closed list of values, or a built-in datatype narrowed by facets. */
   | ({ op: 'addDatatype' } & NewTermFields & DatatypeDefinition)
   /** Replaces what an existing datatype of this ontology allows. */
@@ -277,7 +330,17 @@ export type ChangeOp =
    * Declares a term another vocabulary defines (schema:Place), so this ontology can say how it uses
    * it: restrictions, domains and derived shapes. The term keeps its IRI and its owner.
    */
-  | { op: 'reuseTerm'; iri: IRI; kind: 'class' | 'objectProperty' | 'datatypeProperty'; label: string; comment?: string }
+  /** Takes back `reuseTerm`. Fails, saying what uses the term, while anything here does. */
+  | { op: 'stopReusingTerm'; iri: IRI }
+  | {
+      op: 'reuseTerm';
+      iri: IRI;
+      kind: 'class' | 'objectProperty' | 'datatypeProperty' | 'eitherProperty';
+      label: string;
+      comment?: string;
+      /** For an `eitherProperty`: what its values can be. Without it, a link to anything or text. */
+      range?: IRI[];
+    }
   | ({
       op: 'addIndividual';
       types: IRI[];
@@ -316,6 +379,19 @@ export type ChangeOp =
       /** The messages when the edit was proposed. Applying fails if they have changed since. */
       expect?: { messages?: RuleMessage[] };
     }
+  /** Adds a rule between properties of a class's records, such as a start before an end. To change one, remove it and add another. */
+  | { op: 'addFieldRule'; classIri: IRI; rule: FieldRule }
+  /** Removes a rule between properties. Its messages play no part in finding it. */
+  | { op: 'removeFieldRule'; classIri: IRI; rule: FieldRule }
+  /** Changes the messages of a rule between properties. An empty list clears them. */
+  | {
+      op: 'updateFieldRule';
+      classIri: IRI;
+      rule: FieldRule;
+      set: { messages: RuleMessage[] };
+      /** The messages when the edit was proposed. Applying fails if they have changed since. */
+      expect?: { messages: RuleMessage[] };
+    }
   | { op: 'addDisjointness'; classes: IRI[] }
   | { op: 'removeDisjointness'; classes: IRI[] }
   | { op: 'setCharacteristics'; iri: IRI; characteristics: PropertyCharacteristic[] }
@@ -351,6 +427,7 @@ export interface FieldChange {
     | 'broader'
     | 'topConceptOf'
     | 'codeList'
+    | 'codeOrder'
     | 'label'
     | 'definition'
     | 'comment'
@@ -362,6 +439,8 @@ export interface FieldChange {
     | 'equivalentClasses'
     | 'disjointWith'
     | 'restrictions'
+    /** Rules between the properties of the class's records. */
+    | 'fieldRules'
     | 'domain'
     | 'range'
     | 'superProperties'

@@ -57,7 +57,7 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `object-range-is-datatype` | error | An object property's range is a datatype. | OWL 2 DL typing constraints |
 | `datatype-not-owl2` | warning (info) | A datatype property's range is an XSD type outside the OWL 2 datatype map (for example `xsd:date`), so a DL reasoner cannot check its values. | OWL 2 Structural Specification §4 (datatype maps); ROBOT `validate-profile --profile DL` |
 | `range-not-class` | warning | An object property's range is declared, but not as a class. | OWL 2 DL typing constraints |
-| `property-kind-conflict` | error | An IRI is declared both an object property and a datatype property. | OWL 2 DL: the two property kinds are disjoint |
+| `property-kind-conflict` | error | An IRI is declared both an object property and a datatype property. Change it to one that takes [links or text](either-properties.md), or choose one kind. | OWL 2 DL: the two property kinds are disjoint |
 | `punning` | warning | An IRI is both an individual and a class or property, or both a class and a property. | OWL 2 punning; OOPS! P31-style ambiguity |
 | `illegal-builtin-use` | error | An axiom (subclass, domain, range and so on) is asserted about a term in the OWL, RDF, RDFS or XSD namespaces. | ROBOT report `illegal_use_of_built_in_vocabulary` |
 | `profile-claim` | warning | Strict only. The ontology is a [profile](profiles.md) but states a superclass, equivalent or disjoint class, domain, range or characteristic of another vocabulary's term, which holds for everyone's data. | W3C Profiles Vocabulary; OWL 2 semantics of class axioms |
@@ -88,13 +88,16 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `code-missing-pref-label` | error | A concept has no `skos:prefLabel`. | SKOS Reference §5 (Lexical Labels) |
 | `skos-multiple-pref-labels` | warning | A concept or scheme has two `skos:prefLabel`s in the same language. | SKOS Reference §5, integrity condition S14 |
 | `code-missing-definition` | warning | A concept or scheme has no definition. | SKOS Reference §7 (Documentation Properties) |
+| `code-duplicate-label` | warning | Two non-deprecated codes in one list share a label (case-insensitive). Codes in different lists may ("other"). | SKOS Reference §5 (Lexical Labels) |
 | `code-list-empty` | warning | A concept scheme has no concepts. | SKOS Reference §4 (Concept Schemes) |
+| `code-order-incomplete` | info | Some codes of a list have a place in its order and others don't, so the order isn't used. | SHACL §2.3.2.2 (sh:order) |
 | `code-missing-scheme` | error | A concept is in no scheme. | SKOS Reference §4 |
 | `code-invalid-scheme` | error | A concept's `skos:inScheme` value is not a concept scheme. | SKOS Reference §4 |
 | `code-duplicate-notation` | error | Two concepts in one scheme share a `skos:notation`. | SKOS Reference §6 (Notations) |
 | `code-invalid-broader` | error | A concept's `skos:broader` value is not a concept that shares a scheme with it. A concept that is also a class or property (a taxonomy term, as in DPV) may have broader terms in other schemes. | SKOS Reference §8 (Semantic Relations) |
 | `code-broader-cycle` | error | `skos:broader` forms a cycle. | SKOS Reference §8 |
-| `rule-code-not-allowed` | warning | A rule allows a code that the property's code list, or another rule about the property on the class or a broader one, leaves out, so it can never be used. | SKOS Reference §4 |
+| `rule-code-not-allowed` | warning | A rule allows a code that the property's code list, or another rule about the property on the class or a broader one, leaves out, so it can never be used. The same for a code that a [rule between fields](rules-between-fields.md) names. | SKOS Reference §4 |
+| `rule-cannot-compare` | error | A [rule between fields](rules-between-fields.md) compares two properties whose values can't be compared, such as a date with a date and time, so all data that has both breaks it. Concord refuses to add one, but an imported file can have one. | SHACL §4.5 (Property Pair Constraint Components) |
 | `property-invalid-code-list` | error | An object property is linked to a code list that is not a concept scheme. | SKOS Reference §4 |
 
 ### Ontology header
@@ -105,6 +108,7 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `header-missing-title` | error (warning) | No `dcterms:title`. | Garijo & Poveda-Villalón (2020); ROBOT report `missing_ontology_title` |
 | `header-missing-description` | error (warning) | No `dcterms:description`. | Garijo & Poveda-Villalón (2020); ROBOT report `missing_ontology_description` |
 | `header-missing-license` | error (warning) | No `dcterms:license`. | Garijo & Poveda-Villalón (2020); ROBOT report `missing_ontology_license`; OOPS! P41 (no licence declared) |
+| `header-license-not-stated` | warning | The header says that the ontology has no licence, or that nobody knows it (`dcterms:rights` with SPDX's `none` or `noassertion`). | Garijo & Poveda-Villalón (2020); FAIR R1.1; OOPS! P41 |
 | `header-missing-creator` | warning | No `dcterms:creator`. | Garijo & Poveda-Villalón (2020) |
 | `header-missing-versionIRI` | warning | No `owl:versionIRI`. Concord adds one at release. | Garijo & Poveda-Villalón (2020) |
 | `header-missing-versionInfo` | warning | No `owl:versionInfo`. Concord adds one at release. | Garijo & Poveda-Villalón (2020) |

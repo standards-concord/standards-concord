@@ -44,9 +44,32 @@ This is OWL 2's way to say something about an axiom. The rule is still asserted,
 - **For versions**, a message is a patch. Asking for an address is major and no longer asking is minor; on advice, either is minor.
 - **Elsewhere**: LinkML keeps both in an `owl_rules` annotation, which only Concord reads. Generated code has them in its comments and doesn't check addresses itself.
 
-Any absolute IRI counts as a web address, `urn:` ones included, and nobody checks that it opens. A message is plain text of up to 500 characters, with no placeholders for the value found. Domains, ranges and characteristics can't carry a message, only rules on a class.
+Any absolute IRI counts as a web address, `urn:` ones included, and nobody checks that it opens. A message is plain text of up to 500 characters, with no placeholders for the value found. Domains, ranges and characteristics can't carry a message, only rules on a class. A property that takes [links or text](either-properties.md) keeps its rules, with their messages, strength and web address, in a form of its own.
 
 An ontology that uses neither has the same files as before.
+
+## Rules between fields
+
+Rules about two or more properties of a record (start before end, an email or a phone, a closing date when the status is closed) are held in the same places and take the same strengths and messages. [Rules between fields](rules-between-fields.md) says how each is written.
+
+## Datatypes as values
+
+Some data describes other data. A spreadsheet's column might say `v:valueType xsd:date`: its value is the address of the datatype, not a date. A rule can list the datatypes such a property allows, in the same place as [a rule that lists codes](features.md).
+
+A code has to be an individual, and OWL 2 DL doesn't let a built-in datatype be one. An `owl:oneOf` of `xsd:date` would put the whole ontology outside it. So the rule is stored as `only owl:Thing`, which claims nothing, and the list is kept as annotations on the rule's axiom:
+
+```turtle
+v:Column rdfs:subClassOf _:rule .
+_:rule a owl:Restriction ; owl:onProperty v:valueType ; owl:allValuesFrom owl:Thing .
+[] a owl:Axiom ; owl:annotatedSource v:Column ; owl:annotatedProperty rdfs:subClassOf ; owl:annotatedTarget _:rule ;
+    dcterms:references xsd:date , xsd:string .
+```
+
+- **The data is checked, the logic is not.** The shapes have `sh:in ( xsd:date xsd:string )`, as for codes. The reasoner's copy leaves the annotations out, so it can't notice two such rules that have nothing in common; the shapes then allow no value.
+- **Why `dcterms:references`.** It says only that the rule refers to these datatypes, which is true. `sh:in` would need an RDF list, and OWL 2 DL has no annotation that holds one. An annotation that refers to anything but datatypes, such as a paper, is left alone. As OWL keeps annotations and data apart, an ontology with such a rule can't also use `dcterms:references` as a property of its data.
+- **Built-in datatypes and the ontology's own** can be listed, but not together with codes. Give each its own rule.
+- **On a property that takes links or text**, the rule is kept as that property's other rules are ([either-properties.md](either-properties.md)), with a `sh:hasValue` for each datatype and no `dcterms:references`.
+- **Everything else is as for codes**: advice, messages, versions (fewer datatypes is major, more is minor), LinkML, generated code and agents. A code list itself can't hold a datatype, for the reason above.
 
 ## Limits
 
