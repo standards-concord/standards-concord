@@ -8,7 +8,7 @@ import { DataFactory, Store } from 'n3';
 import type { Literal, Quad, Term } from 'n3';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
-import type { Restriction, RuleMessage, RuleStrength } from './types.js';
+import type { PropertyView, Restriction, RuleMessage, RuleStrength } from './types.js';
 import { NS, RDF_TYPE, compactIRI, localName } from './ns.js';
 import { blankNode, canonical, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
 import { messageLiteral, messageText } from './ruleNotes.js';
@@ -130,7 +130,10 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
   const props = new Map([...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? [])].map((p) => [p.iri, p]));
   // This ontology's own classes, and classes of other vocabularies it declares and says something about: a
   // restriction, or a property of its own on them. A term that is only mentioned gets no shape.
-  const ownDomains = new Set([...props.values()].filter((p) => !p.deprecated && p.iri.startsWith(graph.namespace)).flatMap((p) => domainMembers(graph, p.iri)));
+  const domains = new Map([...props.keys()].map((iri) => [iri, new Set(domainMembers(graph, iri))]));
+  const ownDomains = new Set([...props.values()].filter((p) => !p.deprecated && p.iri.startsWith(graph.namespace)).flatMap((p) => [...domains.get(p.iri)!]));
+  const ofClass = new Map<string, PropertyView[]>();
+  for (const p of props.values()) if (!p.deprecated) for (const c of domains.get(p.iri)!) ofClass.set(c, [...(ofClass.get(c) ?? []), p]);
   const isOwn = (iri: string) => iri.startsWith(graph.namespace);
   const own = v.classes.filter((k) => !k.deprecated && (isOwn(k.iri) || k.restrictions.length > 0 || k.fieldRules || ownDomains.has(k.iri)));
   const shapeIri = shapeNames(shapesNs, own.map((k) => k.iri), graph);
@@ -167,8 +170,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       return byPath.get(key)!;
     };
     // Properties whose (named) domain is this class: value type from the range.
-    for (const p of props.values()) {
-      if (p.deprecated || !domainMembers(graph, p.iri).includes(k.iri)) continue;
+    for (const p of ofClass.get(k.iri) ?? []) {
       const ps = get(p.iri);
       if (p.kind === 'eitherProperty') continue;
       const r = p.range[0];
@@ -196,7 +198,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       const either = props.get(ps.path)?.kind === 'eitherProperty' ? props.get(ps.path)! : undefined;
       if (either) {
         const mine = k.restrictions.filter((r) => r.property === ps.path && r.strength === ps.strength);
-        const inDomain = !ps.strength && domainMembers(graph, ps.path).includes(k.iri);
+        const inDomain = !ps.strength && domains.get(ps.path)!.has(k.iri);
         for (const rule of addEitherChecks(ps, mine, inDomain ? either.range : undefined, {
           isDatatype: (iri) => isDatatype(graph, iri),
           narrowerOrEqual,

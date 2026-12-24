@@ -254,6 +254,17 @@ describe('properties as the values a rule allows', () => {
 });
 
 describe('the JSON Schema', () => {
+  it('holds codes to how an address has to look, in words that a strict validator takes', async () => {
+    // The schema used to say what an object with that address would be, where only text is allowed, so strict validators refused all of it.
+    const g = apply(loans(), add({ property: I('type'), kind: 'only', oneOf: [I('buy'), I('home'), I('refinance')] }), add({ property: I('type'), kind: 'max', cardinality: 2, addressPattern: 'buy$' }));
+    const c = await checksOf(g);
+    for (const [codes, ok] of [[['buy'], true], [['refinance'], false], [['buy', 'refinance'], false]] as const) {
+      const doc: Json = { '@id': 'https://d.example/1', '@type': 'Loan', type_: codes.map(I) };
+      expect(c.json(doc).length === 0, codes.join()).toBe(ok);
+      expect((await c.shacl(doc)).length === 0, codes.join()).toBe(ok);
+    }
+  });
+
   it('refuses the same documents as the shapes', async () => {
     const g = apply(loans(),
       add({ property: I('proof'), kind: 'max', cardinality: 1, addressPattern: HTTP }),

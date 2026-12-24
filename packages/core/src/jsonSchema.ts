@@ -372,6 +372,8 @@ class Writer {
   /** An address that a rule's pattern lets through, on its own or as the `@id` of a record in place. */
   private addressLooks(p: DataProperty, pattern: string): Schema {
     const ecma = ecmaPattern(pattern);
+    // A code is only ever its address, and a strict validator refuses a schema that asks what an object of it would be.
+    if (ecma && p.kind === 'code') return { type: 'string', pattern: ecma };
     return ecma ? { anyOf: [{ type: 'string', pattern: ecma }, { type: 'object', properties: { '@id': { type: 'string', pattern: ecma } }, required: ['@id'] }] } : this.missed(p, `that addresses match the pattern ${pattern}, which JavaScript has no way to write`);
   }
 
