@@ -154,6 +154,7 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
             </span>
           </span>
         </label>
+        {!fromFile && <p className="text-sm text-muted">Licence: Creative Commons Attribution 4.0, so anyone may use the standard if they give credit. You can change it, and say whose standard it is, under Ontology details.</p>}
         {templates.error ? <InlineError error={templates.error} /> : null}
         {chosen && <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{chosen.description}</p>}
         <InlineError error={create.error} />

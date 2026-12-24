@@ -16,6 +16,7 @@ import { Disclosure } from '../../components/Disclosure';
 import { ValidationDetails } from '../../components/Validation';
 import { ImportsSection } from '../../components/Imports';
 import { EditOntologyDetailsDialog } from '../../components/OntologyDetails';
+import { licenceName, WhoseDialog } from '../../components/WhoseStandard';
 import { ProfileDialog } from '../../components/ProfileSetting';
 import { PROFILE_HINT } from '../../lib/profile';
 import { Avatar, Button, ErrorCard, Loading } from '../../components/ui';
@@ -40,6 +41,9 @@ export function OverviewTab() {
   const [hiddenSteps, setHiddenSteps] = useLocalStorage(`concord:first-steps:${me ?? 'guest'}:${o.id}`, false);
   const [editingDetails, setEditingDetails] = useState(false);
   const [settingProfile, setSettingProfile] = useState(false);
+  const [settingWhose, setSettingWhose] = useState(false);
+  const mayEdit = !o.archivedAt && hasRole('owner', 'steward', 'editor');
+  const metadata = view.data?.metadata;
   const firstSteps = !!me && !o.archivedAt && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
   const validation = useAsync(() => api.validation(id, 'working'), [id], { keep: `validation|${id}|working` });
   const changes = useAsync(() => api.changeRequests(id), [id], { keep: `changeRequests|${id}|` });
@@ -153,6 +157,14 @@ export function OverviewTab() {
                   {me && <Button variant="ghost" size="sm" className="ml-1" onClick={() => setSettingProfile(true)}>{view.data.metadata.profile ? 'Stop being a profile' : 'Make it a profile'}</Button>}
                 </Row>
               )}
+              {metadata && (
+                <>
+                  {(metadata.publisher || mayEdit) && <Row term="Publisher">{metadata.publisher ?? <span className="text-muted">Not said yet, so the public page doesn’t say whose standard this is.</span>}</Row>}
+                  {metadata.creators.length > 0 && <Row term="Creators">{metadata.creators.join(', ')}</Row>}
+                  {metadata.contributors.length > 0 && <Row term="Contributors">{metadata.contributors.join(', ')}</Row>}
+                  <Row term="Licence">{metadata.license ? licenceName(metadata.license) : <span className="text-muted">None chosen</span>}</Row>
+                </>
+              )}
               <Row term="Created">{formatDate(o.createdAt)}</Row>
               {o.github && (
                 <Row term="Published to">
@@ -162,8 +174,9 @@ export function OverviewTab() {
                 </Row>
               )}
             </dl>
-            {(hasRole('owner', 'steward') || (firstSteps && hiddenSteps)) && <div className="mt-3 flex flex-wrap items-center gap-3">
+            {(mayEdit || hasRole('owner', 'steward') || (firstSteps && hiddenSteps)) && <div className="mt-3 flex flex-wrap items-center gap-3">
               {hasRole('owner', 'steward') && <Button variant="ghost" size="sm" onClick={() => setEditingDetails(true)}>Edit details</Button>}
+              {mayEdit && metadata && <Button variant="ghost" size="sm" onClick={() => setSettingWhose(true)}>Change publisher, credits or licence</Button>}
               {firstSteps && hiddenSteps && <button type="button" className={proseLink} onClick={() => setHiddenSteps(false)}>Show first steps</button>}
             </div>}
           </Disclosure>
@@ -301,6 +314,7 @@ export function OverviewTab() {
         </section>
       </div>
 
+      {settingWhose && metadata && <WhoseDialog metadata={metadata} onClose={() => setSettingWhose(false)} />}
       {settingProfile && <ProfileDialog onClose={() => setSettingProfile(false)} />}
       {editingDetails && <EditOntologyDetailsDialog key={o.id} ontology={o} onClose={() => setEditingDetails(false)} onSaved={async (details) => {
         forgetKept(`ontology|${details.id}`);
