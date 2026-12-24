@@ -145,9 +145,15 @@ export function ErrorCard({ error, onRetry, title, className }: { error: unknown
 }
 
 export function InlineError({ error }: { error: unknown }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  // A long dialog scrolls inside itself, with its buttons always in view: an error at the end of it was out of sight,
+  // so pressing the button seemed to do nothing.
+  useEffect(() => {
+    if (error && ref.current?.closest('dialog, [role="dialog"]')) ref.current.scrollIntoView({ block: 'nearest' });
+  }, [error]);
   if (!error) return null;
   return (
-    <p role="alert" className="flex items-start gap-1.5 text-sm text-danger">
+    <p ref={ref} role="alert" className="flex items-start gap-1.5 text-sm text-danger">
       <CircleAlert className="mt-0.5 size-4 shrink-0" />
       {errorMessage(error)}
     </p>

@@ -625,6 +625,7 @@ export function BrowseTab() {
   // The Graph view was removed (the Diagram shows the same model, with each class's data): old links open the Diagram.
   const mode: Mode = raw === 'graph' || raw === 'diagram' ? 'diagram' : 'tree';
   const canvas = mode !== 'tree';
+  const [proposing, setProposing] = useState(0);
   const [q, setQ] = useState('');
   // Typing stays responsive on a large ontology: the results catch up with the box when React has time.
   const debounced = useDeferredValue(q.trim());
@@ -757,6 +758,8 @@ export function BrowseTab() {
       )}
       {session?.user && (
         <div className="mt-3 flex flex-wrap gap-1">
+          {/* Classes and properties are proposed on the diagram, which people reading the list had no way to know. */}
+          <Button size="sm" variant="ghost" icon={Plus} onClick={() => { setProposing((n) => n + 1); update((p) => { p.delete('new'); p.set('view', 'diagram'); }); }}>New class or property</Button>
           {([['code-list', 'New code list'], ['datatype', 'New datatype'], ['reuse', 'Reuse a term']] as const).map(([what, text]) => (
             <Button key={what} size="sm" variant="ghost" icon={Plus} onClick={() => update((p) => { p.delete('term'); p.delete('view'); p.set('new', what); })}>{text}</Button>
           ))}
@@ -856,7 +859,7 @@ export function BrowseTab() {
           </div>
         </div>
       ) : (
-        <DiagramProposals key={`${session?.user?.id ?? 'guest'}:${id}`} userId={session?.user?.id} ontologyId={id} view={view.data!} label={label} selected={selected} onSelect={selectOnCanvas}>
+        <DiagramProposals key={`${session?.user?.id ?? 'guest'}:${id}`} userId={session?.user?.id} ontologyId={id} view={view.data!} label={label} selected={selected} onSelect={selectOnCanvas} open={proposing}>
           {(proposals) => (
             <div className={cx('grid gap-4', showNav ? 'lg:grid-cols-[280px_1fr]' : 'grid-cols-1')}>
               {showNav && <div id="browse-nav">{nav}</div>}
