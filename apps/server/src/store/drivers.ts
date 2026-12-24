@@ -24,10 +24,14 @@ export function pgConnectionConfig(
     throw new Error('DATABASE_CA_CERT must be a PEM certificate (-----BEGIN CERTIFICATE----- …)');
   }
   const url = new URL(connectionString);
-  // Only where the URL asks for TLS (as Neon's and Supabase's do): a local database without TLS stays as it is.
+  // TLS where the URL asks for it, and for any remote database whose URL doesn't say: a pasted URL without sslmode
+  // (Supabase's dashboard shows them so) must not quietly send the password and data in the clear. Left alone: a URL
+  // that turns TLS off, and a local database whose URL doesn't ask for it.
   const mode = url.searchParams.get('sslmode');
   const ssl = url.searchParams.get('ssl');
-  if (!(mode ? mode !== 'disable' : ssl === 'true' || ssl === '1')) return { connectionString };
+  const asks = mode ? mode !== 'disable' : ssl === 'true' || ssl === '1';
+  const local = ['localhost', '127.0.0.1', '[::1]', ''].includes(url.hostname) || url.searchParams.has('host');
+  if (mode === 'disable' || ssl === 'false' || (!asks && local)) return { connectionString };
   for (const p of URL_TLS_PARAMS) url.searchParams.delete(p);
   return { connectionString: url.toString(), ssl: { ca: [...tls.rootCertificates, pem], rejectUnauthorized: true } };
 }

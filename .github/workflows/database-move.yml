@@ -3,7 +3,7 @@ name: Move the database
 # Copies Concord's data from the production database to another Postgres database connected to the same Vercel
 # project, and checks the copy (docs/database-move.md). Run by hand only: Actions → Move the database → Run workflow.
 #
-#   check  counts in both databases, the target's certificate chain, whether the site is read-only. Changes nothing.
+#   check  counts in both databases, the target's certificate chain, whether the site is read-only. Changes no data.
 #   copy   the copy itself: only into an empty target, and only while the site is read-only (CONCORD_READ_ONLY).
 #
 # The database URLs come from the project's Production variables, pulled with VERCEL_TOKEN as the deploy workflow
@@ -67,10 +67,11 @@ jobs:
           ca=$(val DATABASE_CA_CERT) || exit 1
           [ -n "$src" ] || { echo "::error::$SOURCE_VAR is empty or not in Production (a Sensitive variable can't be pulled)."; exit 1; }
           [ -n "$tgt" ] || { echo "::error::$TARGET_VAR is empty or not in Production (a Sensitive variable can't be pulled)."; exit 1; }
-          # Masked whole and in parts: connection errors print the user and host on their own.
+          # Masked whole and in parts: connection errors can print the user and host on their own.
           for url in "$src" "$tgt"; do
             echo "::add-mask::$url"
-            node -e 'const u = new URL(process.argv[1]); for (const p of [u.password, u.username, decodeURIComponent(u.password), decodeURIComponent(u.username)]) if (p.length >= 4) console.log(p)' "$url" 2>/dev/null | sort -u | while read -r part; do echo "::add-mask::$part"; done
+            parts=$(node -e 'const u = new URL(process.argv[1]); const d = (x) => { try { return decodeURIComponent(x); } catch { return x; } }; for (const p of [u.password, u.username, u.hostname, d(u.password), d(u.username)]) if (p.length >= 4) console.log(p)' "$url" 2>/dev/null) || { echo "::error::A database URL doesn't parse as a URL."; exit 1; }
+            while read -r part; do [ -z "$part" ] || echo "::add-mask::$part"; done <<<"$parts"
           done
           { echo "SOURCE_URL=$src"; echo "TARGET_URL=$tgt"; } >> "$GITHUB_ENV"
           if [ -n "$ca" ]; then { echo "DATABASE_CA_CERT<<CA_EOF"; printf '%b\n' "$ca"; echo "CA_EOF"; } >> "$GITHUB_ENV"; fi

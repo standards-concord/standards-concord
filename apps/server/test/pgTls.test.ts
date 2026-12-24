@@ -37,9 +37,9 @@ describe('pgConnectionConfig', () => {
     expect(pgConnectionConfig('postgres://h/db?sslmode=require', PEM.replaceAll('\n', '\\n')).ssl?.ca.at(-1)).toBe(PEM);
   });
 
-  it('leaves a URL that asks for no TLS alone, so a local database still connects', () => {
-    for (const url of ['postgres://localhost/db', 'postgres://localhost/db?sslmode=disable']) expect(pgConnectionConfig(url, PEM)).toEqual({ connectionString: url });
-    expect(pgConnectionConfig('postgres://h/db?ssl=true', PEM).ssl?.ca.at(-1)).toBe(PEM);
+  it('requires TLS of a remote database even when its URL doesn’t ask, and leaves local or sslmode=disable alone', () => {
+    for (const url of ['postgres://localhost/db', 'postgres://127.0.0.1:5432/db', 'postgres://db.example.org/db?sslmode=disable']) expect(pgConnectionConfig(url, PEM)).toEqual({ connectionString: url });
+    expect(pgConnectionConfig('postgres://u:p@db.example.org:5432/postgres', PEM).ssl?.ca.at(-1)).toBe(PEM);
   });
 
   it('refuses something that is not a PEM certificate rather than connecting unverified', () => {

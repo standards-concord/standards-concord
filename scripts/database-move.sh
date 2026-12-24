@@ -4,7 +4,8 @@
 # the target, and verify the copy against it. Run by .github/workflows/database-move.yml, or by hand.
 #
 #   SOURCE_URL=postgres://… TARGET_URL=postgres://… bash scripts/database-move.sh check
-#       counts in both, the target's certificate chain, whether the site is read-only. Changes nothing.
+#       counts in both, the target's certificate chain, whether the site is read-only. Changes no data (opening a
+#       database creates Concord's empty table there if it has none, as the app's first request would).
 #   SOURCE_URL=… TARGET_URL=… bash scripts/database-move.sh copy
 #       the copy, only into an empty target and only while SITE (if set) is read-only, ending with "Verified:".
 #
@@ -80,7 +81,7 @@ if ! DATABASE_URL=$SOURCE_URL CONCORD_DATABASE_VAR= node --import tsx src/migrat
 fi
 summary "$work/export.log"
 echo "== Copy into the target, and verify"
-DATABASE_URL=$TARGET_URL CONCORD_DATABASE_VAR= node --import tsx src/migrate/cli.ts copy --from "$work/export" >"$work/copy.log" 2>&1 || true
+DATABASE_URL=$TARGET_URL CONCORD_DATABASE_VAR= node --import tsx src/migrate/cli.ts copy --from "$work/export" --from-database >"$work/copy.log" 2>&1 || true
 summary "$work/copy.log"
 notes=$(grep -c '^  note:' "$work/copy.log" || true)
 [ "$notes" = 0 ] || echo "($notes notes withheld from this public log)"

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { closeDb, openDb } from '../db.js';
 import { openStore } from '../store/index.js';
-import { copyDatabase, exportHistories, exportPrivateFiles, exportRows, importHistories, importPrivateFiles, verifyImport } from './index.js';
+import { copyDatabase, exportHistories, FROM_DATABASE, exportPrivateFiles, exportRows, importHistories, importPrivateFiles, verifyImport } from './index.js';
 import { databaseUrl } from '../databaseUrl.js';
 
 /**
@@ -13,6 +13,8 @@ import { databaseUrl } from '../databaseUrl.js';
  *                                                                            Solid server whose data directory is /pods)
  *                                                                            -> DATABASE_URL, verified
  *   node --import tsx src/migrate/cli.ts verify --from /data [--pods /pods]   verify again, without copying
+ *   … copy --from /export --from-database   /export is what `export` wrote from another database (its private files
+ *                                            already hold what the VM's pods had): no pods directory needed
  *   node --import tsx src/migrate/cli.ts export --to /restore  DATABASE_URL -> SQLite and repositories in /restore
  *   node --import tsx src/migrate/cli.ts counts                 how many documents each collection has (no values)
  *
@@ -41,11 +43,13 @@ if (command === 'counts') {
   process.exit();
 }
 const usage = () => {
-  console.error('usage: cli.ts copy --from <data dir> [--pods <Solid server data dir>] | verify --from <data dir> [--pods <Solid server data dir>] | export --to <empty dir> | counts');
+  console.error('usage: cli.ts copy|verify --from <data dir> [--pods <Solid server data dir> | --from-database] | export --to <empty dir> | counts');
   process.exit(2);
 };
 if (!dir || !['copy', 'verify', 'export'].includes(command) || flag !== (command === 'export' ? '--to' : '--from')) usage();
-if (rest.length || (podsFlag !== undefined && (command === 'export' || podsFlag !== '--pods' || !podsDir))) usage();
+if (rest.length) usage();
+if (podsFlag !== undefined && (command === 'export' || (podsFlag === '--pods' ? !podsDir : podsFlag !== '--from-database' || podsDir !== undefined))) usage();
+const pods = podsFlag === '--from-database' ? FROM_DATABASE : podsDir;
 if (!databaseUrl()) {
   console.error('Set DATABASE_URL to the Postgres database to copy into (or export from).');
   process.exit(2);
@@ -73,9 +77,9 @@ try {
         const h = await importHistories(dir);
         console.log(`Imported ${h.ontologies} histories (${h.objects} objects read).`);
         for (const n of h.notes) console.log(`  note: ${n}`);
-        console.log(`Imported ${(await importPrivateFiles(dir, podsDir)).files} private files${podsDir ? ' (with the pods’)' : ''}.`);
+        console.log(`Imported ${(await importPrivateFiles(dir, pods)).files} private files${typeof pods === 'string' ? ' (with the pods’)' : ''}.`);
       }
-      const m = await verifyImport(source, dir, podsDir);
+      const m = await verifyImport(source, dir, pods);
       console.log(`Verified: ${m.ontologies} ontologies, ${m.objects} objects.`);
       for (const n of m.notes) console.log(`  note: ${n}`);
     } finally {
