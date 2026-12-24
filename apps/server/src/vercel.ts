@@ -3,6 +3,7 @@ import type express from 'express';
 import { config } from './config.js';
 import { setKeepAlive } from './keepAlive.js';
 import type { StartupTask } from './startup.js';
+import { databaseUrl } from './databaseUrl.js';
 
 /**
  * Concord as a Vercel function (step 5; built by scripts/vercel-build.mjs). Every request reaches this handler, on
@@ -58,7 +59,7 @@ export function createHandler(opts: {
   setKeepAlive(opts.waitUntil);
   let ready: Promise<express.Express> | undefined;
   const boot = async () => {
-    if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) throw new Error('DATABASE_URL is not set: Concord on Vercel needs Postgres (Neon).');
+    if (!databaseUrl()) throw new Error('DATABASE_URL is not set: Concord on Vercel needs Postgres.');
     if (config.ontologyStore !== 'db') throw new Error('ONTOLOGY_STORE must be db on Vercel: there is no lasting disk for git repositories.');
     const [{ openDb }, { importVerified }, { createApp }] = await Promise.all([import('./db.js'), import('./migrate/index.js'), import('./app.js')]);
     await openDb();

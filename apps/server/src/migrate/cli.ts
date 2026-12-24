@@ -3,6 +3,7 @@ import path from 'node:path';
 import { closeDb, openDb } from '../db.js';
 import { openStore } from '../store/index.js';
 import { copyDatabase, exportHistories, exportPrivateFiles, exportRows, importHistories, importPrivateFiles, verifyImport } from './index.js';
+import { databaseUrl } from '../databaseUrl.js';
 
 /**
  * The cutover tool (docs/cutover.md). The database it writes to or reads from is DATABASE_URL (Neon).
@@ -24,7 +25,7 @@ const usage = () => {
 };
 if (!dir || !['copy', 'verify', 'export'].includes(command) || flag !== (command === 'export' ? '--to' : '--from')) usage();
 if (rest.length || (podsFlag !== undefined && (command === 'export' || podsFlag !== '--pods' || !podsDir))) usage();
-if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) {
+if (!databaseUrl()) {
   console.error('Set DATABASE_URL to the Postgres database to copy into (or export from).');
   process.exit(2);
 }
