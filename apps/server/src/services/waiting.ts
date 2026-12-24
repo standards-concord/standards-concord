@@ -2,6 +2,7 @@
 import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, oversightMustApprove, type Release, releaseVote, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
 import { addDays, clock, DAY_MS, onOntologyClock, ontologyOffset } from '../clock.js';
 import { get, list, listWhere, put, transaction } from '../db.js';
+import { holdOf } from '../public/holds.js';
 import { listCRs, roundState, sayIsCurrent } from './changeRequests.js';
 import { effectiveRule, voteOnlyIfOpposed } from './governance.js';
 import { rolesFor } from './ontologies.js';
@@ -241,6 +242,30 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     }
     // No vote counts once the merged changes differ from the ones voted on.
     if (upToDate) await releaseAsk(r, link);
+  }
+
+  // With no record yet, the versions are read from the ontology's files: one that can't be read must not cost
+  // the person their whole list.
+  const unrecorded = (err: unknown) => {
+    if (project.publishedWithApproval) throw err;
+    return undefined;
+  };
+  // Its public pages stay closed until someone who can publish approves what each held version says.
+  const hold = canPublish && !project.archivedAt ? await holdOf(project).catch(unrecorded) : undefined;
+  if (hold?.versions.length) {
+    const [version] = hold.versions;
+    const one = hold.versions.length === 1;
+    add({
+      // One ask however many are held: approving some leaves it as it was, and another version being held makes it new.
+      id: `${project.id}:held:${hold.versions.length + (hold.approved?.length ?? 0)}`,
+      kind: 'publication',
+      action: 'Approve',
+      subject: one ? `what ${version === 'draft' ? 'the working draft' : `v${version}`} publishes` : `what ${hold.versions.length} versions publish`,
+      why: `${one ? 'It is' : 'They are'} not public until an owner or steward approves exactly what ${one ? 'it publishes' : 'each one publishes'}`,
+      link: `/o/${project.id}/governance`,
+      // Until the hold is written down, it has no date of its own.
+      since: project.publishedWithApproval ? (hold.addedAt ?? hold.since) : project.createdAt,
+    });
   }
 
   const transfer = roles.length ? await transferForViewer(project.id, user) : null;

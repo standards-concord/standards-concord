@@ -76,7 +76,7 @@ export async function holdLegacy(project: OntologyProject) { return transaction(
 export async function holdReleaseIfDraftHeld(project: OntologyProject, version: string): Promise<boolean> { return transaction(async () => {
   const hold = await holdOf(project);
   if (!hold?.versions.includes('draft') || hold.versions.includes(version)) return false;
-  await put('kv', { ...hold, versions: [...hold.versions, version] });
+  await put('kv', { ...hold, versions: [...hold.versions, version], addedAt: clock.iso() });
   return true;
 }); }
 

@@ -53,6 +53,29 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.70.1',
+    date: '2026-12-24',
+    title: 'Held versions are waiting for you',
+    changes: [
+      {
+        id: 'waiting-held-versions',
+        type: 'fix',
+        title: 'Versions held from the public are listed as waiting for you',
+        detail: 'A version published before Concord asked for approval stays closed to the public until an owner or steward approves it. Only Governance said so. Now it is also on the home page, on the ontology’s Overview and in your feed.',
+        roles: ['steward'],
+        to: '/#waiting',
+      },
+      {
+        id: 'overview-new-owner',
+        type: 'fix',
+        title: 'Overview names the owner you are asked about',
+        detail: 'When a proposed owner was all that waited for you, an ontology’s Overview said “0 changes are waiting for you” and listed nothing. Now it links to the decision.',
+        roles: ['steward', 'odi', 'member'],
+        to: '{o}',
+      },
+    ],
+  },
+  {
     version: '0.70.0',
     date: '2026-12-23',
     title: 'Choose a new ontology’s web address',
