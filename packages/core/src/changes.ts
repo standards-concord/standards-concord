@@ -9,10 +9,13 @@ import type { Store, Term } from 'n3';
 import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
-import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
+import type { ChangeOp, DatatypeDefinition, FieldRule, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
+import { fieldRuleKey } from './fieldRules.js';
 import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
-import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_MESSAGE, RULE_NODE_KIND, checkedMessages, messageText, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
+import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, RULE_NODE_KIND, RULE_NOTE_PROPERTIES, checkedMessages, messageText, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
+import { checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule } from './fieldRuleEdits.js';
+import { fieldRuleOf } from './fieldRuleGraph.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
@@ -69,7 +72,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       const wasProfile = g.isProfile;
       const marks = new Set(marksOf(g).map((q) => q.predicate.value));
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
-      const noteProperties = [RULE_MESSAGE, RULE_NODE_KIND].filter((p) => g.store.countQuads(null, nn(p), null, null));
+      const noteProperties = RULE_NOTE_PROPERTIES.filter((p) => g.store.countQuads(null, nn(p), null, null));
       applyOne(g, op, ctx, warnings, touched);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
@@ -93,7 +96,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       const after = aboutRecorded(g);
       const allowed = (k: string) => {
         const [s, p, o] = k.split(' ');
-        return DECLARATIONS.has(k) || (p === ON_PROPERTY && data(o)) || (op.op === 'reuseTerm' && data(s) && s === expandIRI(op.iri, g.prefixes));
+        return DECLARATIONS.has(k) || ((p === ON_PROPERTY || RULE_COMPARISONS.includes(p)) && data(o)) || (op.op === 'reuseTerm' && data(s) && s === expandIRI(op.iri, g.prefixes));
       };
       for (const k of after) if (!before.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
       for (const k of before) if (!after.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
@@ -337,6 +340,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     if (notes.messages?.length) usedAnnotations.add(RULE_MESSAGE);
     if (notes.nodeKind) usedAnnotations.add(RULE_NODE_KIND);
   };
+  const newFieldRule = (given: FieldRule): FieldRule => checkedFieldRule(g, given, ex, { known: (iri) => { requireKnown(iri, 'property'); }, warnings });
   const listOnly = (r: Restriction) => {
     if (r.filler && r.kind !== 'only' && r.kind !== 'value' && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
   };
@@ -540,11 +544,14 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const eqs = (op.equivalentTo ?? []).map(ex).map(notRecorded).map(requireClass);
       const disj = (op.disjointWith ?? []).map(ex).map(notRecorded).map(requireClass);
       const restrictions = (op.restrictions ?? []).map(newRestriction);
+      const fieldRules = (op.fieldRules ?? []).map(newFieldRule);
+      if (new Set(fieldRules.map(fieldRuleKey)).size !== fieldRules.length) fail('the same rule between properties is there twice');
       const iri = newTerm(op.localName, 'class', T.Class, op);
       for (const sc of supers) add(iri, P.subClassOf, nn(sc));
       for (const e of eqs) add(iri, P.equivalentClass, nn(e));
       for (const d of disj) add(iri, P.disjointWith, nn(d));
       for (const r of restrictions) addRule(iri, r);
+      for (const r of fieldRules) placeFieldRule(g, iri, r);
       break;
     }
     case 'addObjectProperty':
@@ -720,6 +727,35 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       touched.add(iri);
       break;
     }
+    case 'addFieldRule': {
+      const iri = requireTerm(ex(op.classIri));
+      notRuleClass(iri);
+      if (!g.isClassIri(iri)) fail(`<${iri}> is not a class`);
+      const r = newFieldRule(op.rule);
+      const there = findFieldRules(g, iri, r)[0];
+      if (there) fail(there.strength === r.strength ? 'the class already has this rule; use updateFieldRule to change its message' : `the class already has this rule as ${there.strength ? `advice ("${there.strength}")` : 'a must'}; remove that one first`);
+      placeFieldRule(g, iri, r);
+      touched.add(iri);
+      break;
+    }
+    case 'updateFieldRule':
+    case 'removeFieldRule': {
+      const iri = requireTerm(ex(op.classIri));
+      if (!op.rule || typeof op.rule !== 'object') return void fail('rule is required');
+      const found = findFieldRules(g, iri, checkedFieldRule(g, { ...op.rule, messages: undefined }, ex)).find((x) => x.strength === op.rule.strength);
+      if (!found) return void fail('there is no such rule on the class');
+      if (op.op === 'removeFieldRule') {
+        s.removeQuad(nn(found.holder), nn(P.subClassOf), found.node as any, defaultGraph());
+        removeBlankSubtree(s, found.node);
+      } else {
+        if (op.set?.messages === undefined) return void fail('set needs messages');
+        const now = readRuleNotes(s, found.holder, found.node).messages ?? [];
+        if (op.expect?.messages && !sameMessages(op.expect.messages, now)) fail(`the rule's message has changed since this edit was proposed`);
+        setNotes(found.holder, found.node, { messages: checkedMessages(op.set.messages) });
+      }
+      touched.add(iri);
+      break;
+    }
     case 'addDisjointness': {
       const classes = [...new Set(op.classes.map(ex).map(notRecorded))].map(requireClass);
       if (classes.length < 2) fail('disjointness needs at least two distinct classes');
@@ -804,7 +840,13 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
         warnings.push(`removing <${iri}> also took it out of the codes a rule on <${owner}> allows`);
         touched.add(owner);
       }
+      for (const owner of dropCodeFromFieldRules(g, iri)) {
+        warnings.push(`removing <${iri}> also took it out of the values a rule on <${owner}> names`);
+        touched.add(owner);
+      }
+      const compared = dropComparisonsWith(g, iri);
       const n = removeTerm(g, iri);
+      n.axioms += compared;
       if (n.axioms) warnings.push(`removing <${iri}> also removed ${n.axioms} axiom(s) that referenced it`);
       warnings.push(`<${iri}> was removed outright: this is a breaking (major) change; prefer deprecateTerm`);
       touched.add(iri);
@@ -1044,7 +1086,7 @@ function choicesNaming(g: OntologyGraph, code: string): { cell: Term; set: Term;
       head = before;
     }
     const set = subjects(s, NS.owl + 'oneOf', head)[0];
-    if (!set || !subjects(s, NS.owl + 'allValuesFrom', set).length) return [];
+    if (!set || !subjects(s, NS.owl + 'allValuesFrom', set).length || inFieldRule(g, set)) return [];
     let at: Term | undefined = set;
     for (const seen = new Set<string>(); at?.termType === 'BlankNode' && !seen.has(at.value); ) {
       seen.add(at.value);
@@ -1140,9 +1182,10 @@ function findRestriction(g: OntologyGraph, cls: string, r: Restriction): { holde
 /** The class's rules that say the same as `r`, however strictly they are meant. */
 function findRestrictions(g: OntologyGraph, cls: string, { strength: _, ...r }: Restriction): ReturnType<OntologyGraph['ruleNodes']> {
   const want = restrictionKey(r);
-  return g.ruleNodes(cls).filter(({ node }) => {
+  return g.ruleNodes(cls).filter(({ holder, node }) => {
     const read = g.restrictionOf(node, r.property);
-    if (!read) return false;
+    // A comparison is held on a rule that claims nothing, which isn't one of its own.
+    if (!read || fieldRuleOf(g.store, holder, node)) return false;
     const list = read.fillerExpression ? listNamedBy(g, node) : undefined;
     const have = list ? { ...read, filler: list, fillerExpression: undefined } : read;
     // Unqualified "min 1" equals "min 1 owl:Thing".
@@ -1217,6 +1260,7 @@ function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: stri
   }
   // A rule that lists a code keeps the old name beside the new one, as its code lists do: data with either is still allowed.
   const choices = choicesNaming(g, oldIri);
+  const conditions = fieldRulesWithCode(g, oldIri);
   // Rewrite references (as object and as predicate) everywhere except the old term's own triples.
   for (const q of s.getQuads(null, null, nn(oldIri), null)) {
     if (q.subject.value === oldIri) continue;
@@ -1236,6 +1280,7 @@ function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: stri
     s.addQuad(cell as any, nn(RDF_REST), next);
     s.addQuad(next, nn(RDF_FIRST), nn(oldIri));
   }
+  keepOldCode(g, conditions, oldIri, newIri);
   if (g.isClassIri(newIri)) rehomeRules(g, newIri);
   // The new term is created today; drop any copied created/historyNote/deprecation from the old one.
   for (const p of [P.created, P.deprecated, P.replacedBy, P.historyNote]) {

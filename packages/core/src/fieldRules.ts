@@ -1,0 +1,156 @@
+/**
+ * Rules between the properties of one record (docs/rules-between-fields.md): how each reads in words, and when two say
+ * the same. Plain functions with no RDF, so that the app, the server and the shapes all use the same sentences.
+ * fieldRuleGraph.ts reads and writes them as OWL.
+ */
+import type { FieldRule, FieldTest, IRI, OntologyView } from './types.js';
+import { TEXT_ANNOTATIONS } from './termRules.js';
+import { derives, primitiveOf } from './xsdTypes.js';
+
+const XSD = 'http://www.w3.org/2001/XMLSchema#';
+
+export const COMPARISONS = ['lessThan', 'lessThanOrEquals', 'equals', 'disjoint'] as const;
+export const GROUP_COUNTS = ['atLeastOne', 'exactlyOne', 'atMostOne'] as const;
+export type Comparison = (typeof COMPARISONS)[number];
+
+export const MAX_GROUP = 10;
+export const MAX_TEST_VALUES = 200;
+export const MAX_TEST_VALUE = 500;
+
+/** What kind of values a datatype holds, for comparing them. Undefined for text and for everything that has no order here. */
+export type Order = 'number' | 'date' | 'dateTime' | 'time';
+export function orderOf(datatype: string | undefined): Order | undefined {
+  const root = datatype && primitiveOf(datatype);
+  if (root === XSD + 'decimal' || root === XSD + 'double' || root === XSD + 'float') return 'number';
+  return (['date', 'dateTime', 'time'] as const).find((t) => root === XSD + t);
+}
+
+export const isTime = (datatypes: (string | undefined)[]): boolean | undefined => {
+  const order = datatypes.map(orderOf).find((o) => o);
+  return order && order !== 'number';
+};
+
+export interface FieldRuleWords {
+  /** The name of a property or a code. */
+  label: (iri: IRI) => string;
+  /** Whether a property holds dates or times, which are "before" where a number is "less than". Undefined when nothing says. */
+  isTime: (property: IRI) => boolean | undefined;
+}
+
+/** What a view says about its properties, in the words a rule needs. */
+export function fieldRuleWords(view: Pick<OntologyView, 'datatypeProperties' | 'datatypes'>, label: (iri: IRI) => string): FieldRuleWords {
+  const bases = new Map((view.datatypes ?? []).map((d) => [d.iri, d.base]));
+  const ranges = new Map(view.datatypeProperties.map((p) => [p.iri, p.range]));
+  return { label, isTime: (p) => isTime((ranges.get(p) ?? []).map((r) => bases.get(r) ?? r)) };
+}
+
+const listed = (xs: string[], last: 'and' | 'or') => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}`);
+
+/** The values of a test as people read them: a code's name, “text”, a number, yes or no. */
+export function testValues(t: FieldTest, label: (iri: IRI) => string): string[] {
+  const plain = t.datatype && (orderOf(t.datatype) || t.datatype === XSD + 'boolean');
+  return (t.values ?? []).map((v) => (!t.datatype && /^[a-z][a-z0-9+.-]*:\S+$/i.test(v) ? label(v) : t.datatype === XSD + 'boolean' ? (v === 'true' ? 'yes' : 'no') : plain ? v : `“${v}”`));
+}
+
+/** The rule as a sentence without a full stop: "Start date must be before end date". */
+export function fieldRuleText(rule: FieldRule, words: FieldRuleWords): string {
+  const { label } = words;
+  const must = rule.strength ? 'should' : 'must';
+  const text = () => {
+    if (rule.kind === 'compare') {
+      const time = words.isTime(rule.property) ?? words.isTime(rule.other);
+      const order = (before: string, less: string) => (time === undefined ? `${before} (or ${less})` : time ? before : less);
+      const [is, than] = {
+        lessThan: ['be', order('before', 'less than')], lessThanOrEquals: ['not be', order('after', 'more than')],
+        equals: ['be', 'the same as'], disjoint: ['be', 'different from'],
+      }[rule.compare];
+      return `${label(rule.property)} ${must} ${is} ${than} ${label(rule.other)}`;
+    }
+    if (rule.kind === 'group') {
+      const names = listed(rule.properties.map(label), 'and');
+      return rule.count === 'atMostOne' ? `No more than one of ${names} ${rule.strength ? 'should' : 'may'} be given` : `${rule.count === 'atLeastOne' ? 'At least' : 'Exactly'} one of ${names} ${must} be given`;
+    }
+    const { when, then } = rule;
+    const is = when.is === 'given' ? 'is given' : when.is === 'notGiven' ? 'is not given' : `is ${listed(testValues(when, label), 'or')}`;
+    const be = then.is === 'given' ? 'be given' : then.is === 'notGiven' ? 'not be given' : `be ${listed(testValues(then, label), 'or')}`;
+    return `When ${label(when.property)} ${is}, ${label(then.property)} ${must} ${be}`;
+  };
+  const said = text();
+  // A name starts the sentence, so it gets a capital, but an address or a prefixed name stays as it is.
+  const first = rule.kind === 'compare' && /^\p{Ll}[^:<>]*$/u.test(label(rule.property)) ? said[0].toUpperCase() + said.slice(1) : said;
+  return rule.strength === 'may' ? `${first} (a suggestion)` : first;
+}
+
+const uniqueSorted = (xs: string[]) => [...new Set(xs)].sort();
+const tidyTest = (t: FieldTest): FieldTest => ({ property: t.property, is: t.is, ...(t.is === 'oneOf' && { values: uniqueSorted(t.values ?? []), ...(t.datatype && { datatype: t.datatype }) }) });
+
+/** The one way a rule is written among those that say the same. */
+export function normaliseFieldRule(rule: FieldRule): FieldRule {
+  const rest = { ...(rule.strength && { strength: rule.strength }), ...(rule.messages?.length && { messages: rule.messages }) };
+  if (rule.kind === 'compare') return { kind: 'compare', property: rule.property, compare: rule.compare, other: rule.other, ...rest };
+  if (rule.kind === 'group') return { kind: 'group', count: rule.count, properties: uniqueSorted(rule.properties), ...rest };
+  const [when, then] = [tidyTest(rule.when), tidyTest(rule.then)];
+  const both = uniqueSorted([when.property, then.property]);
+  if (when.is === 'given' && then.is === 'notGiven') return { kind: 'group', count: 'atMostOne', properties: both, ...rest };
+  if (when.is === 'notGiven' && then.is === 'given') return { kind: 'group', count: 'atLeastOne', properties: both, ...rest };
+  if (when.is === 'notGiven' && then.is === 'notGiven') return { kind: 'condition', when: { property: then.property, is: 'given' }, then: { property: when.property, is: 'given' }, ...rest };
+  return { kind: 'condition', when, then, ...rest };
+}
+
+/** What a rule says, as a key: the same for two rules that differ only in strength or messages. */
+export function fieldRuleKey(rule: FieldRule): string {
+  const r = normaliseFieldRule(rule);
+  const test = (t: FieldTest) => [t.property, t.is, ...(t.values ?? [])];
+  if (r.kind === 'group') return JSON.stringify([r.kind, r.count, ...r.properties]);
+  if (r.kind === 'condition') return JSON.stringify([r.kind, test(r.when), test(r.then)]);
+  // The same as, and different from, read the same both ways round.
+  const pair = [r.property, r.other];
+  return JSON.stringify([r.kind, r.compare, ...(r.compare === 'equals' || r.compare === 'disjoint' ? pair.sort() : pair)]);
+}
+
+/** The key of a rule and how strongly it is meant: what tells the rules of a class apart. */
+export const heldRuleKey = (rule: FieldRule) => `${fieldRuleKey(rule)} ${rule.strength ?? 'must'}`;
+
+export const fieldRuleProperties = (rule: FieldRule): IRI[] => (rule.kind === 'compare' ? [rule.property, rule.other] : rule.kind === 'group' ? rule.properties : [rule.when.property, rule.then.property]);
+
+/** The codes a rule names. */
+export const fieldRuleCodes = (rule: FieldRule): IRI[] => (rule.kind === 'condition' ? [rule.when, rule.then].flatMap((t) => (t.datatype ? [] : t.values ?? [])) : []);
+
+/** The rule with every address in it rewritten. `literal` says which properties hold plain values, which are never rewritten. */
+export function mapFieldRule(rule: FieldRule, iri: (i: string) => string, literal: (property: string) => boolean = () => false): FieldRule {
+  const test = (t: FieldTest): FieldTest => ({
+    ...t, property: iri(t.property), ...(t.datatype && { datatype: iri(t.datatype) }),
+    ...(t.values && { values: t.datatype || literal(t.property) ? t.values : t.values.map(iri) }),
+  });
+  if (rule.kind === 'compare') return { ...rule, property: iri(rule.property), other: iri(rule.other) };
+  if (rule.kind === 'group') return { ...rule, properties: rule.properties.map(iri) };
+  return { ...rule, when: test(rule.when), then: test(rule.then) };
+}
+
+/** Whether two properties' values can be compared this way, given the built-in datatype of each. Undefined says nothing against it. */
+export function comparisonProblem(compare: Comparison, a: { link: boolean; datatype?: string; iri: string }, b: { link: boolean; datatype?: string; iri: string }): string | undefined {
+  const ordered = compare === 'lessThan' || compare === 'lessThanOrEquals';
+  if (ordered) {
+    for (const x of [a, b]) {
+      if (x.link) return `<${x.iri}> links to things, which can't be before or after each other`;
+      if (TEXT_ANNOTATIONS.has(x.iri) || (x.datatype && !orderOf(x.datatype))) return `only numbers, dates, dates with times, and times can be before or after each other, and <${x.iri}> holds none of these`;
+    }
+  }
+  if (a.link !== b.link) return `one of <${a.iri}> and <${b.iri}> links to things and the other holds plain values, so they can't be compared`;
+  if (!a.datatype || !b.datatype) return undefined;
+  const kind = (d: string) => orderOf(d) ?? primitiveOf(d);
+  if (kind(a.datatype) !== kind(b.datatype)) return `<${a.iri}> and <${b.iri}> hold different kinds of value, so they can't be compared`;
+  return undefined;
+}
+
+/** What is wrong with a value for a datatype, if it's one whose values Concord can check. */
+export function valueProblem(value: string, datatype: string): string | undefined {
+  const root = primitiveOf(datatype);
+  if (datatype === XSD + 'boolean') return value === 'true' || value === 'false' ? undefined : 'must be "true" or "false"';
+  if (orderOf(datatype) === 'number') {
+    if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value)) return 'must be a plain number such as 4 or 0.5';
+    if (derives(datatype, XSD + 'integer') && !/^[+-]?\d+$/.test(value)) return 'must be a whole number';
+  }
+  if (root === XSD + 'time' && !/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/.test(value)) return 'must be a time such as 09:30:00';
+  return undefined;
+}

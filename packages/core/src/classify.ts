@@ -12,10 +12,12 @@
  * entailments.ts then compares what the two versions entail, when the rules
  * found nothing major.
  */
-import type { ChangeClassification, ChangeLevel, ClassificationReason, DatatypeFacets, DatatypeView, FieldChange, OntologyDiff, TermChange } from './types.js';
+import type { ChangeClassification, ChangeLevel, ClassificationReason, DatatypeFacets, DatatypeView, FieldChange, FieldRule, OntologyDiff, TermChange } from './types.js';
 import { NS, compactIRI, isBuiltinDatatype, isWellKnown } from './ns.js';
 import { P, T } from './graph.js';
 import type { OntologyGraph } from './graph.js';
+import { diffWords } from './diff.js';
+import { fieldRuleKey, fieldRuleText, heldRuleKey, mapFieldRule } from './fieldRules.js';
 import { objects, readList } from './rdf.js';
 import { compare as compareDecimals } from './valuespace.js';
 
@@ -75,6 +77,8 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'restriction-existential-added', level: 'major', description: 'A `some`/`value` restriction was added to an existing class: derived SHACL shapes now require the property, so existing records may fail validation.' },
   { id: 'cardinality-added', level: 'major', description: 'A min/max/exactly cardinality restriction was added to (or tightened on) an existing class.' },
   { id: 'restriction-removed', level: 'major', description: 'A restriction was removed from an existing class: entailments are retracted.' },
+  { id: 'field-rule-added', level: 'major', description: 'A rule between the properties of a record (one before another, at least one of several, one needed when another has a value) was added to an existing class: existing data may fail validation.' },
+  { id: 'field-rule-removed', level: 'major', description: 'A rule between the properties of a record was removed from an existing class: data can no longer be relied on to follow it.' },
   { id: 'property-characteristic-added', level: 'major', description: 'A property was made functional, inverse-functional, transitive, symmetric, asymmetric, reflexive or irreflexive.' },
   { id: 'property-characteristic-removed', level: 'major', description: 'A property characteristic was removed: entailments are retracted.' },
   { id: 'domain-narrowed', level: 'major', description: 'A property domain was replaced by a subclass of the old domain (or added where there was none).' },
@@ -330,7 +334,7 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
             emit('namespace-changed', t.iri, `${k} changed: ${r.map((x) => x.slice(k.length + 1).trim()).join(', ')} → ${a.map((x) => x.slice(k.length + 1).trim()).join(', ') || '∅'}`);
           } else if (k === 'profile') {
             // Rules that are there on both sides are the ones whose meaning changes.
-            const held = [before, after].map((g) => new Set(g?.view().classes.filter((x) => !x.iri.startsWith(g.namespace) && (x.restrictions.some((y) => !y.strength) || x.superClassExpressions)).map((x) => x.iri)));
+            const held = [before, after].map((g) => new Set(g?.view().classes.filter((x) => !x.iri.startsWith(g.namespace) && (x.restrictions.some((y) => !y.strength) || x.superClassExpressions || x.fieldRules?.some((y) => !y.strength))).map((x) => x.iri)));
             const moved = [...held[0]].filter((x) => held[1].has(x)).map(c).join(', ');
             const level = moved || !before || !after ? undefined : 'minor';
             if (a.length) emit('profile-set', t.iri, moved ? `the ontology is now a profile: its rules about ${moved} hold only for data that follows it, and are no longer claimed of everything in those classes` : 'the ontology is now a profile: rules about borrowed classes will hold only for data that follows it', level);
@@ -481,6 +485,29 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           for (const r of f.removed) if (compared.has(r) || f.added.some((a) => bare(a) === bare(r))) continue;
           else if (isAdvice(r)) emit('advice-changed', t.iri, `advice removed from ${name}: ${pretty(r)}`);
           else emit('restriction-removed', t.iri, `restriction removed from ${name}: ${pretty(r)}`);
+          break;
+        }
+        case 'fieldRules': {
+          // Compared as rules, not as text, so that a renamed property or a code kept beside its new name is no change.
+          const held = (g: OntologyGraph | undefined) => {
+            const view = g?.isClassIri(t.iri) ? g.classView(t.iri) : undefined;
+            return (view?.fieldRules ?? []).map((r) => mapFieldRule(r, (iri) => renameMap.get(iri) ?? iri));
+          };
+          const [was, now] = [held(before), held(after)];
+          const [had, has] = [new Set(was.map(heldRuleKey)), new Set(now.map(heldRuleKey))];
+          const words = { ...diffWords(...[after, before].filter((g) => g !== undefined)), label: c };
+          const strengthOf = (rules: FieldRule[], r: FieldRule) => rules.find((x) => fieldRuleKey(x) === fieldRuleKey(r));
+          for (const a of now) {
+            if (had.has(heldRuleKey(a))) continue;
+            const other = strengthOf(was, a);
+            const text = fieldRuleText(a, words);
+            if (!a.strength) emit(other ? 'advice-made-required' : 'field-rule-added', t.iri, other ? `advice about ${name} is now a must: ${text}` : `rule added to ${name}: ${text}`);
+            else if (other && !other.strength) emit('restriction-relaxed', t.iri, `a rule of ${name} is now advice: ${text}`);
+            else emit('advice-changed', t.iri, `advice ${other ? 'changed on' : 'added to'} ${name}: ${text}`);
+          }
+          for (const r of was) if (!has.has(heldRuleKey(r)) && !strengthOf(now, r)) emit(r.strength ? 'advice-changed' : 'field-rule-removed', t.iri, `${r.strength ? 'advice' : 'rule'} removed from ${name}: ${fieldRuleText(r, words)}`);
+          // Without the ontologies there is only the text, which says that something changed.
+          if (!before || !after) for (const x of [...f.added, ...f.removed]) emit(f.added.includes(x) ? 'field-rule-added' : 'field-rule-removed', t.iri, `rule ${f.added.includes(x) ? 'added to' : 'removed from'} ${name}: ${pretty(x)}`);
           break;
         }
         case 'ruleMessages':

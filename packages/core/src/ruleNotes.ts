@@ -10,6 +10,7 @@
  */
 import type { Literal, Quad, Store, Term } from 'n3';
 import type { Restriction, RuleMessage } from './types.js';
+import { COMPARISONS } from './fieldRules.js';
 import { NS, RDF_TYPE } from './ns.js';
 import { blankNode, canonical, cloneStore, literal, nn, removeBlankSubtree } from './rdf.js';
 
@@ -21,6 +22,10 @@ const SUBCLASS = NS.rdfs + 'subClassOf';
 export const RULE_MESSAGE = NS.sh + 'message';
 export const RULE_NODE_KIND = NS.sh + 'nodeKind';
 const IRI_KIND = NS.sh + 'IRI';
+/** What a comparison between two properties is written with (docs/rules-between-fields.md). */
+export const RULE_COMPARISONS = COMPARISONS.map((c) => NS.sh + c);
+/** Every annotation property that Concord writes on a rule. */
+export const RULE_NOTE_PROPERTIES = [RULE_MESSAGE, RULE_NODE_KIND, ...RULE_COMPARISONS];
 const FRAME = new Set([RDF_TYPE, ANNOTATED_SOURCE, ANNOTATED_PROPERTY, ANNOTATED_TARGET]);
 
 export const MAX_MESSAGE = 500;
@@ -168,8 +173,8 @@ export function watchAxiomNotes(store: Store): () => void {
   };
 }
 
-/** Whether anonymous node `a` is the annotation of a rule with a message or address setting. */
-const saysOfRule = (store: Store, a: Term) => store.countQuads(a as never, nn(RULE_MESSAGE), null, null) > 0 || store.countQuads(a as never, nn(RULE_NODE_KIND), null, null) > 0;
+/** Whether anonymous node `a` is the annotation of a rule with a message, address setting or comparison. */
+const saysOfRule = (store: Store, a: Term) => RULE_NOTE_PROPERTIES.some((p) => store.countQuads(a as never, nn(p), null, null) > 0);
 export function isRuleNote(store: Store, a: Term): boolean {
   return a.termType === 'BlankNode' && store.countQuads(a as never, nn(ANNOTATED_TARGET), null, null) > 0 && each(store, a, ANNOTATED_PROPERTY)?.value === SUBCLASS && saysOfRule(store, a);
 }

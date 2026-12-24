@@ -18,6 +18,7 @@ import { writeTurtle } from './turtle.js';
 import { codeModel, derivesFrom, type PropertyInfo } from './codemodel.js';
 import { boundDatatype, datatypeDefinitions, family, intersect, uncheckable, WHOLE_NUMBER_PATTERN } from './valuespace.js';
 import { derivedTypes } from './xsdTypes.js';
+import { type FieldShape, deriveFieldShapes, writeFieldShapes } from './fieldRuleShapes.js';
 export { identifierFrom } from './codemodel.js';
 
 const SH = NS.sh;
@@ -82,6 +83,8 @@ export interface DerivedNodeShape {
   /** Named superclasses that have shapes too. */
   superClasses: string[];
   properties: PropShape[];
+  /** Rules between the properties of a record. Absent when there are none. */
+  fields?: FieldShape[];
 }
 
 export interface DerivedShapes {
@@ -118,8 +121,9 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
   // restriction, or a property of its own on them. A term that is only mentioned gets no shape.
   const ownDomains = new Set([...props.values()].filter((p) => !p.deprecated && p.iri.startsWith(graph.namespace)).flatMap((p) => domainMembers(graph, p.iri)));
   const isOwn = (iri: string) => iri.startsWith(graph.namespace);
-  const own = v.classes.filter((k) => !k.deprecated && (isOwn(k.iri) || k.restrictions.length > 0 || ownDomains.has(k.iri)));
+  const own = v.classes.filter((k) => !k.deprecated && (isOwn(k.iri) || k.restrictions.length > 0 || k.fieldRules || ownDomains.has(k.iri)));
   const shapeIri = shapeNames(shapesNs, own.map((k) => k.iri), graph);
+  const shapeIris = new Set(shapeIri.values());
   const ownIris = new Set(own.map((k) => k.iri));
   const shapes: DerivedNodeShape[] = [];
   const notes: string[] = [];
@@ -210,6 +214,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       label: k.label,
       superClasses: k.superClasses.filter((s) => ownIris.has(s) && s !== k.iri),
       properties: [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path) || ORDER.indexOf(a.strength) - ORDER.indexOf(b.strength)),
+      ...(k.fieldRules && { fields: deriveFieldShapes(graph, k, shapeIri.get(k.iri)!, shapeIris) }),
     });
   }
   return {
@@ -251,9 +256,10 @@ function shapeNames(shapesNs: string, classes: string[], graph: OntologyGraph): 
 /**
  * The shapes as RDF. Each node shape and its main property shapes carry
  * sh:codeIdentifier (SHACL 1.2), the class and accessor names used for the
- * generated JavaScript classes, unless `codeIdentifiers` is false.
+ * generated JavaScript classes, unless `codeIdentifiers` is false. `compact`
+ * leaves out what SHACL's compact syntax has no way to write.
  */
-export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boolean } = {}): Store {
+export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boolean; compact?: boolean } = {}): Store {
   const out = new Store();
   const int = (n: number) => typedLit(String(n), NS.xsd + 'integer');
   const add = (s: Term, p: string, o: Term) => out.addQuad(s as any, nn(p), o as any);
@@ -332,6 +338,7 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
         if (q.max !== undefined) add(qb, SH + 'qualifiedMaxCount', int(q.max));
       }
     }
+    if (s.fields) writeFieldShapes(out, s.iri, s.targetClass, opts.compact ? s.fields.filter((f) => !f.iri) : s.fields);
   }
   return out;
 }
@@ -382,10 +389,10 @@ export interface ShaclcOptions {
  */
 export async function toShaclc(graph: OntologyGraph, opts: ShaclcOptions = {}): Promise<string> {
   const derived = deriveShapes(graph);
-  const store = shaclStore(derived, { codeIdentifiers: false });
+  const store = shaclStore(derived, { codeIdentifiers: false, compact: true });
   nameQualifiedShapes(store, derived.shapesNs);
   // Standard SHACLC has no place for shape names or the shapes graph's label and source.
-  const dropped = opts.extended ? [] : [SH + 'name', NS.rdfs + 'label', NS.dcterms + 'source'];
+  const dropped = opts.extended ? [SH + 'description'] : [SH + 'description', SH + 'name', NS.rdfs + 'label', NS.dcterms + 'source'];
   // "At least 0" allows anything, and SHACLC writes it by saying nothing.
   for (const p of ['minCount', 'qualifiedMinCount']) for (const q of store.getQuads(null, nn(SH + p), null, null)) if (Number(q.object.value) === 0) store.removeQuad(q);
   for (const p of dropped) for (const q of store.getQuads(null, nn(p), null, null)) store.removeQuad(q);
@@ -406,7 +413,8 @@ export async function toShaclc(graph: OntologyGraph, opts: ShaclcOptions = {}): 
   const header = opts.extended
     ? `# SHACL shapes for ${commentLine(derived.title ?? '')}, in SHACL compact syntax with shaclc-write's extended syntax.\n`
     : `# SHACL shapes for ${commentLine(derived.title ?? '')}, in SHACL compact syntax.\n# Shape names and the shapes graph's label are in the Turtle shapes (.shacl.ttl); SHACLC has no place for them.\n`;
-  const notes = noteLines(derived.notes);
+  const left = derived.shapes.flatMap((x) => (x.fields ?? []).filter((f) => f.iri).map((f) => `${compactIRI(x.targetClass, graph.prefixes)}: the rule “${f.text}” is only in the Turtle shapes. SHACLC can't write a choice between properties.`));
+  const notes = noteLines([...derived.notes, ...left]);
   const body = restore(explicitDatatypes(rawUnicodeEscapes(text), new Store(quads), prefixes));
   const out = header + notes + body + (body.endsWith('\n') ? '' : '\n');
 
@@ -451,8 +459,8 @@ const STRING_ESCAPES = { '\\': '\\', "'": "'", '"': '"', n: '\n', r: '\r', t: '\
  * shaclc-parse 2.0.0 unescapes literals with a private N3 lexer method that, in
  * n3 2.x, needs a table of escapes, which shaclc-parse doesn't pass; so any
  * literal with a backslash escape (a newline, a quote) fails to parse. Its IRI
- * rule also leaves out '=', which IRIs may contain. Both are put right for the
- * duration of the (synchronous) parse.
+ * rule also leaves out '=', which IRIs may contain, and it can't read
+ * lessThanOrEquals. All are put right for the duration of the (synchronous) parse.
  */
 export async function parseShaclc(text: string, extended: boolean): Promise<Quad[]> {
   const { parse } = await import('shaclc-parse');
@@ -464,16 +472,21 @@ export async function parseShaclc(text: string, extended: boolean): Promise<Quad
   // The IRIREF rule, which excludes '=' (the SHACLC grammar allows it, as in `?key=value`).
   const iriRule = rules.findIndex((r) => r.source.startsWith('^(?:(<([^=<>'));
   const originalRule = rules[iriRule];
+  // Its rule for parameters tries lessThan first, and so never reads lessThanOrEquals.
+  const paramRule = rules.findIndex((r) => r.source.includes('|lessThan|lessThanOrEquals|'));
+  const originalParam = rules[paramRule];
   const original = lexer._unescape;
   lexer._unescape = function (item, replacements) {
     return original.call(this, item, replacements ?? STRING_ESCAPES);
   };
   if (iriRule >= 0) rules[iriRule] = new RegExp(originalRule.source.replace('^(?:(<([^=<>', '^(?:(<([^<>'), originalRule.flags);
+  if (paramRule >= 0) rules[paramRule] = new RegExp(originalParam.source.replace('|lessThan|lessThanOrEquals|', '|lessThanOrEquals|lessThan|'), originalParam.flags);
   try {
     return parse(text, { extendedSyntax: extended }) as unknown as Quad[];
   } finally {
     lexer._unescape = original;
     if (iriRule >= 0) rules[iriRule] = originalRule;
+    if (paramRule >= 0) rules[paramRule] = originalParam;
   }
 }
 

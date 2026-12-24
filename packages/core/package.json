@@ -12,6 +12,7 @@
     "./reasoner": "./src/reasonTurtle.ts",
     "./data-formats": "./src/dataFormats.ts",
     "./terms": "./src/termIndex.ts",
+    "./field-rules": "./src/fieldRules.ts",
     "./data-check": "./src/dataCheck.ts",
     "./cq-expected": "./src/cqExpected.ts",
     "./patterns": "./src/patterns.ts",

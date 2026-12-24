@@ -5,6 +5,8 @@ export * from './types.js';
 
 // Graph handling
 export { OntologyGraph, restrictionKey } from './graph.js';
+export * from './fieldRules.js';
+export { ruleSentence } from './fieldRuleGraph.js';
 export { allTerms, datatypeText, findTerm, searchTerms, termDetail, usedBy, type TermDetail, type UsedBy } from './termIndex.js';
 export type { EmptyOntologyOptions } from './graph.js';
 export { serialize, FORMAT_INFO } from './serialize.js';

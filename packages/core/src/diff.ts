@@ -10,8 +10,10 @@ import type {
 import { compactIRI } from './ns.js';
 import { canonical, objects } from './rdf.js';
 import { P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
-import { ANNOTATED_SOURCE, RULE_MESSAGE, RULE_NODE_KIND, isRuleNote, messageText } from './ruleNotes.js';
+import { ANNOTATED_SOURCE, RULE_NOTE_PROPERTIES, isRuleNote, messageText } from './ruleNotes.js';
 import type { OntologyGraph } from './graph.js';
+import { type FieldRuleWords, fieldRuleText } from './fieldRules.js';
+import { graphRuleWords } from './fieldRuleGraph.js';
 
 /** Stable string for a restriction, using full IRIs (also used by classification). */
 export function restrictionString(r: Restriction): string {
@@ -30,9 +32,13 @@ export function datatypeFacts(t: DatatypeView): string[] {
   ];
 }
 
+/** The words for rules between fields in a diff: full addresses, and one reading for both sides, so that only a changed rule differs. */
+export const diffWords = (...graphs: OntologyGraph[]): FieldRuleWords => ({ label: (iri) => `<${iri}>`, isTime: (p) => graphs.map((g) => graphRuleWords(g).isTime(p)).find((x) => x !== undefined) });
+
 type FieldName = FieldChange['field'];
 
-function fieldValues(t: TermView): Partial<Record<FieldName, string[]>> {
+/** `words` says which properties hold dates, for rules between fields. */
+function fieldValues(t: TermView, words: FieldRuleWords): Partial<Record<FieldName, string[]>> {
   const one = (v?: string) => (v === undefined ? [] : [v]);
   const base: Partial<Record<FieldName, string[]>> = {
     label: one(t.label),
@@ -53,7 +59,9 @@ function fieldValues(t: TermView): Partial<Record<FieldName, string[]>> {
       equivalentClasses: c.equivalentClasses,
       disjointWith: c.disjointWith,
       restrictions: c.restrictions.map(restrictionString),
-      ruleMessages: c.restrictions.flatMap((r) => (r.messages ?? []).map((m) => `${restrictionString(r)}: ${messageText(m)}`)),
+      fieldRules: (c.fieldRules ?? []).map((r) => fieldRuleText(r, words)),
+      ruleMessages: [...c.restrictions.map((r) => ({ of: restrictionString(r), r })), ...(c.fieldRules ?? []).map((r) => ({ of: fieldRuleText(r, words), r }))]
+        .flatMap(({ of, r }) => (r.messages ?? []).map((m) => `${of}: ${messageText(m)}`)),
       // Asked of the property's values, whichever of the class's rules says it.
       ruleAddresses: c.restrictions.filter((r) => r.nodeKind).map((r) => `<${r.property}>${r.strength ? ` (${r.strength})` : ''}`),
       superClassExpressions: c.superClassExpressions ?? [],
@@ -88,7 +96,7 @@ function allTerms(g: OntologyGraph): Map<string, TermView> {
   const m = new Map<string, TermView>();
   for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     // Declared by Concord along with rule classes and the profile mark: not a change anyone made.
-    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, RULE_MESSAGE, RULE_NODE_KIND, PROFILE.p].includes(t.iri)) continue;
+    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, ...RULE_NOTE_PROPERTIES, PROFILE.p].includes(t.iri)) continue;
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;
@@ -100,9 +108,9 @@ function pretty(v: string, prefixes: Record<string, string>): string {
   return v.replace(/<([a-z][a-z0-9+.-]*:[^>\s]*)>/gi, (_, iri: string) => compactIRI(iri, prefixes));
 }
 
-function compareFields(before: TermView | undefined, after: TermView | undefined): FieldChange[] {
-  const a = before ? fieldValues(before) : {};
-  const b = after ? fieldValues(after) : {};
+function compareFields(before: TermView | undefined, after: TermView | undefined, words: FieldRuleWords): FieldChange[] {
+  const a = before ? fieldValues(before, words) : {};
+  const b = after ? fieldValues(after, words) : {};
   if (before && after && 'codeList' in after && after.codeList) { delete a.range; delete b.range; }
   // Clearing to no range loosens; replacing a list with an ordinary range must
   // still classify that new constraint (it may narrow the data).
@@ -218,6 +226,7 @@ export function diffOntologies(before: OntologyGraph, after: OntologyGraph): Ont
   const prefixes = { ...before.prefixes, ...after.prefixes };
   const a = allTerms(before);
   const b = allTerms(after);
+  const words = diffWords(after, before);
   const terms: TermChange[] = [];
   const meta = metadataChange(before, after);
   if (meta) terms.push(meta);
@@ -226,7 +235,7 @@ export function diffOntologies(before: OntologyGraph, after: OntologyGraph): Ont
     const tb = a.get(key);
     const ta = b.get(key);
     const t = (ta ?? tb)!;
-    const fields = compareFields(tb, ta);
+    const fields = compareFields(tb, ta, words);
     let change: TermChange['change'];
     if (!tb) change = 'added';
     else if (!ta) change = 'removed';

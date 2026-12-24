@@ -63,6 +63,32 @@ export interface Restriction {
   fillerExpression?: string;
 }
 
+/** One half of a condition: what is asked of one property of the record. */
+export interface FieldTest {
+  property: IRI;
+  /** given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). */
+  is: 'given' | 'notGiven' | 'oneOf';
+  /** For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data. */
+  values?: string[];
+  /** The datatype of `values`, missing for codes. Worked out from the property's range when an edit leaves it out. */
+  datatype?: IRI;
+}
+
+/** A rule between two or more properties of the same record (docs/rules-between-fields.md). */
+export type FieldRule = (
+  /** The value of `property` is before or less than (lessThan), not after or not more than (lessThanOrEquals), the same as (equals) or different from (disjoint) the value of `other`. */
+  | { kind: 'compare'; property: IRI; compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint'; other: IRI }
+  /** How many of these 2 to 10 properties have a value. */
+  | { kind: 'group'; count: 'atLeastOne' | 'exactlyOne' | 'atMostOne'; properties: IRI[] }
+  /** Whenever `when` is so, `then` has to be. They are about different properties. */
+  | { kind: 'condition'; when: FieldTest; then: FieldTest }
+) & {
+  /** Missing for a must. */
+  strength?: RuleStrength;
+  /** What to tell the person whose data breaks the rule, once per language. */
+  messages?: RuleMessage[];
+};
+
 export interface TermAnnotations {
   label?: string;
   /** skos:definition — a genus–differentia definition is expected for classes. */
@@ -95,6 +121,8 @@ export interface ClassView extends TermBase {
   equivalentClasses: IRI[];
   disjointWith: IRI[];
   restrictions: Restriction[];
+  /** Addition: rules between properties of the same record. Absent when there are none. */
+  fieldRules?: FieldRule[];
   /** Addition: anonymous non-restriction superclasses (e.g. unions), in Manchester syntax. */
   superClassExpressions?: string[];
   /**
@@ -246,6 +274,7 @@ export type ChangeOp =
       equivalentTo?: IRI[];
       disjointWith?: IRI[];
       restrictions?: Restriction[];
+      fieldRules?: FieldRule[];
     } & NewTermFields)
   | ({
       op: 'addObjectProperty';
@@ -311,6 +340,19 @@ export type ChangeOp =
       /** The messages when the edit was proposed. Applying fails if they have changed since. */
       expect?: { messages?: RuleMessage[] };
     }
+  /** Adds a rule between properties of a class's records, such as a start before an end. To change one, remove it and add another. */
+  | { op: 'addFieldRule'; classIri: IRI; rule: FieldRule }
+  /** Removes a rule between properties. Its messages play no part in finding it. */
+  | { op: 'removeFieldRule'; classIri: IRI; rule: FieldRule }
+  /** Changes the messages of a rule between properties. An empty list clears them. */
+  | {
+      op: 'updateFieldRule';
+      classIri: IRI;
+      rule: FieldRule;
+      set: { messages: RuleMessage[] };
+      /** The messages when the edit was proposed. Applying fails if they have changed since. */
+      expect?: { messages: RuleMessage[] };
+    }
   | { op: 'addDisjointness'; classes: IRI[] }
   | { op: 'removeDisjointness'; classes: IRI[] }
   | { op: 'setCharacteristics'; iri: IRI; characteristics: PropertyCharacteristic[] }
@@ -357,6 +399,8 @@ export interface FieldChange {
     | 'equivalentClasses'
     | 'disjointWith'
     | 'restrictions'
+    /** Rules between the properties of the class's records. */
+    | 'fieldRules'
     | 'domain'
     | 'range'
     | 'superProperties'

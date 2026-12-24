@@ -6,7 +6,7 @@ import { Parser, Store } from 'n3';
 import { termNamespace } from './termRules.js';
 import type { Quad, Term, Literal } from 'n3';
 import type {
-  ConceptView, ConceptSchemeView, ClassView, DatatypeFacets, DatatypeView, IndividualView, IRI, OntologyMetadata, OntologyView, PropertyCharacteristic,
+  ConceptView, ConceptSchemeView, ClassView, DatatypeFacets, DatatypeView, FieldRule, IndividualView, IRI, OntologyMetadata, OntologyView, PropertyCharacteristic,
   PropertyView, Restriction, RuleStrength, TermAnnotations, TermView,
 } from './types.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, isBuiltinDatatype, isSafeNamespace, isSafePrefix, today } from './ns.js';
@@ -15,6 +15,8 @@ import {
   subjects, typedLit, quad, defaultGraph,
 } from './rdf.js';
 import { ANNOTATED_SOURCE, readRuleNotes } from './ruleNotes.js';
+import { fieldRuleOf } from './fieldRuleGraph.js';
+import { heldRuleKey } from './fieldRules.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
 import { REMOTE_REFUSED, noRemoteDocuments } from './jsonld-loader.js';
@@ -288,7 +290,7 @@ export class OntologyGraph {
     if (!severity || severity === NS.sh + 'Violation') return { iri, target };
     const strength = (Object.keys(SEVERITY_IRI) as RuleStrength[]).find((k) => SEVERITY_IRI[k] === severity);
     // Advice is only ever simple rules, so an expression here is someone's own class.
-    return strength && objects(s, iri, P.subClassOf).every((t) => t.termType !== 'BlankNode' || this.restrictionOf(t)) ? { iri, target, strength } : undefined;
+    return strength && objects(s, iri, P.subClassOf).every((t) => t.termType !== 'BlankNode' || this.restrictionOf(t) || fieldRuleOf(s, iri, t)) ? { iri, target, strength } : undefined;
   }
 
   /** Every rule class, or those holding rules for one class. */
@@ -430,7 +432,14 @@ export class OntologyGraph {
     const restrictions: Restriction[] = [];
     const superExprs: string[] = [];
     const conjuncts: NonNullable<ClassView['superClassConjuncts']> = [];
+    const fieldRules: FieldRule[] = [];
     for (const { node, holder, strength } of this.ruleNodes(iri)) {
+      const between = fieldRuleOf(s, holder, node);
+      if (between) {
+        const { messages } = readRuleNotes(s, holder, node);
+        fieldRules.push({ ...between, ...(strength && { strength }), ...(messages && { messages }) });
+        continue;
+      }
       const r = this.restrictionOf(node);
       if (r) restrictions.push({ ...r, ...(strength && { strength }), ...readRuleNotes(s, holder, node) });
       else if (!strength) {
@@ -457,6 +466,7 @@ export class OntologyGraph {
       equivalentClasses: [...new Set(eq.filter((t) => t.termType === 'NamedNode' && t.value !== iri).map((t) => t.value))].sort(),
       disjointWith: [...disjoint].sort(),
       restrictions: restrictions.sort((a, b) => restrictionKey(a).localeCompare(restrictionKey(b))),
+      fieldRules: nonEmpty(fieldRules.sort((a, b) => heldRuleKey(a).localeCompare(heldRuleKey(b)))),
       superClassExpressions: superExprs.length ? superExprs.sort() : undefined,
       superClassConjuncts: conjuncts.length ? conjuncts.sort((a, b) => a.expression.localeCompare(b.expression)) : undefined,
       equivalentExpressions: nonEmpty(eq.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),

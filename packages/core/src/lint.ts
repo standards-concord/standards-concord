@@ -9,6 +9,9 @@ import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLocalName, isWellKnown, localName } from './ns.js';
 import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
+import { fieldRuleProblem, strayCodes } from './fieldRuleEdits.js';
+import { graphRuleWords } from './fieldRuleGraph.js';
+import { fieldRuleText } from './fieldRules.js';
 import { unusableCodes } from './changes.js';
 import { RDF_FIRST, RDF_REST, nn, objects, readList } from './rdf.js';
 import { deriveShapes } from './shacl.js';
@@ -45,6 +48,7 @@ export const LINT_REFERENCES = {
   skosNotation: 'SKOS Reference §6 (Notations)',
   skosDefinition: 'SKOS Reference §7 (Documentation Properties)',
   profile: 'W3C Profiles Vocabulary (prof:Profile): a profile constrains the use of other vocabularies, it does not redefine them',
+  comparison: 'SHACL §4.5 (Property Pair Constraint Components): values with no order between them never satisfy a comparison',
   shapes: 'SHACL §2.1.5 (Declaring Messages for a Shape, sh:message): a shape has the messages people are shown',
   propertyKind: 'OWL 2 DL: an IRI cannot be both an object and a datatype property',
 } as const;
@@ -155,6 +159,15 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   } finally {
     graph.choices = undefined;
   }
+  for (const k of classes) for (const r of k.fieldRules ?? []) {
+    const text = fieldRuleText(r, graphRuleWords(graph, c));
+    const problem = fieldRuleProblem(graph, r);
+    if (problem) push('error', 'rule-cannot-compare', `no data can follow the rule “${text}” of ${c(k.iri)}: ${problem.replace(/<([^>]+)>/g, (_, iri) => c(iri))}`, k.iri, LINT_REFERENCES.comparison);
+    if (r.kind === 'condition') for (const t of [r.when, r.then]) {
+      const stray = strayCodes(graph, t);
+      for (const code of stray?.codes ?? []) push('warning', 'rule-code-not-allowed', `the rule “${text}” of ${c(k.iri)} names ${c(code)}, but it isn't in the code list ${c(stray!.list)}, which the values of ${c(t.property)} have to come from, so it can never be used`, k.iri, LINT_REFERENCES.skosScheme);
+    }
+  }
   for (const p of v.objectProperties) if (p.codeList && !schemes.has(p.codeList)) push('error', 'property-invalid-code-list', `${c(p.iri)} names a code list that is not a scheme: ${c(p.codeList)}`, p.iri, LINT_REFERENCES.skosScheme);
 
   /* --- naming ------------------------------------------------------------ */
@@ -192,6 +205,9 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (p === RDF_TYPE && q.object.termType === 'NamedNode' && q.subject.termType === 'NamedNode') reportUndeclared(q.object.value, `the type of ${c(q.subject.value)}`);
     if (!okRef(p) && p !== RDF_FIRST && p !== RDF_REST) reportUndeclared(p, `a triple about ${q.subject.termType === 'NamedNode' ? c(q.subject.value) : 'an anonymous node'}`);
   }
+
+  // The other property of a comparison is named in an annotation, which the triples above don't show as a use.
+  for (const k of classes) for (const r of k.fieldRules ?? []) if (r.kind === 'compare') reportUndeclared(r.other, `a rule of ${c(k.iri)}`);
 
   /* --- property domain/range ------------------------------------------- */
   for (const p of props) {

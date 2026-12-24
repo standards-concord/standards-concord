@@ -9,6 +9,7 @@
  * single module, so an app can import the classes straight from the ontology's
  * URI, and packaged as an npm tarball for apps that use a bundler.
  */
+import { ruleSentence } from './fieldRuleGraph.js';
 import { Store, DataFactory } from 'n3';
 import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
@@ -364,6 +365,8 @@ function classDoc(graph: OntologyGraph, iri: string): string {
   const about = commentSafe(`<${iri}>${labelOf(graph, iri)}`);
   const said = graph.classView(iri).restrictions.filter((r) => r.messages || r.nodeKind).map((r) => commentSafe(
     `<${r.property}>${r.strength ? ` (advice: ${r.strength})` : ''}: ${[...(r.nodeKind ? ['each value needs a web address (an IRI).'] : []), ...(r.messages ?? []).map(messageText)].join(' ')}`));
+  // The classes read one property at a time, so what is asked of several together is only told.
+  for (const r of graph.classView(iri).fieldRules ?? []) said.push(commentSafe(`${ruleSentence(graph, r)}.${r.messages ? ` ${r.messages.map(messageText).join(' ')}` : ''}`));
   return said.length ? `/**\n * ${about}\n${said.map((x) => ` * - ${x}\n`).join('')} */` : `/** ${about} */`;
 }
 function labelOf(graph: OntologyGraph, iri: string): string {

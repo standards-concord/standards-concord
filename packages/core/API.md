@@ -112,6 +112,13 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   `restriction: { property, kind: 'only', oneOf: [code, …] }` allows only those codes. It is stored as
   `owl:allValuesFrom [ a owl:Class ; owl:oneOf ( … ) ]`; `sh:in` holds the codes that every such rule,
   every list on the class and the property's own list allow. To change the codes, remove the rule and add the new one.
+- `addFieldRule`/`removeFieldRule { classIri, rule }` and `updateFieldRule { classIri, rule, set: { messages }, expect? }`:
+  a rule between properties of the same record (docs/rules-between-fields.md). `rule` is one of
+  `{ kind: 'compare', property, compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint', other }`,
+  `{ kind: 'group', count: 'atLeastOne' | 'exactlyOne' | 'atMostOne', properties }` and
+  `{ kind: 'condition', when: test, then: test }`, where a test is `{ property, is: 'given' | 'notGiven' }` or
+  `{ property, is: 'oneOf', values, datatype? }`. Each can have a `strength` and `messages`. To change what a rule
+  says, remove it and add the new one. `fieldRuleText(rule, words)` gives it as a sentence.
 - `setProfile { profile: boolean }`: marks the ontology as a profile or not.
 - `setCodeList { property, scheme: IRI | null, onClass? }`: object properties only;
   replaces the entire range. Null removes it. With `onClass` the property itself is

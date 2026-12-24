@@ -393,16 +393,19 @@ export interface ValidateOptions {
  * relies on: node shapes with class targets and property shapes; property
  * shapes with a plain property path whose checks read only the focus node's
  * own values for that property and those values' types; and qualified value
- * shapes and alternatives (sh:or) that only check a value's class or datatype. The SHACL predicates
+ * shapes and alternatives (sh:or) that only check the value itself or its class. Rules between
+ * fields are node shapes with alternatives that are property shapes, or sets of them, of the same
+ * focus node, and comparisons of its own values for two properties. The SHACL predicates
  * each kind of shape may use; anything else, anywhere, means one run.
  * (Lengths and patterns: a blank node breaks them in one run and may not in a
  * batch, but the datatype the derived shapes put beside them reports it.)
  */
 const SHAPE_ANNOTATIONS = ['name', 'codeIdentifier', 'description', 'order', 'group', 'severity', 'message', 'deactivated'];
-const ALLOWED: Record<'node' | 'property' | 'value', Set<string>> = {
-  node: new Set(['targetClass', 'property', ...SHAPE_ANNOTATIONS].map((k) => SH + k)),
-  property: new Set(['path', 'datatype', 'class', 'minCount', 'maxCount', 'hasValue', 'in', 'or', 'nodeKind', 'minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive', 'minLength', 'maxLength', 'pattern', 'qualifiedValueShape', 'qualifiedMinCount', 'qualifiedMaxCount', ...SHAPE_ANNOTATIONS].map((k) => SH + k)),
-  value: new Set(['class', 'datatype'].map((k) => SH + k)),
+const ALLOWED: Record<'node' | 'part' | 'property' | 'value', Set<string>> = {
+  node: new Set(['targetClass', 'property', 'or', 'xone', ...SHAPE_ANNOTATIONS].map((k) => SH + k)),
+  part: new Set([SH + 'property']),
+  property: new Set(['path', 'datatype', 'class', 'minCount', 'maxCount', 'hasValue', 'in', 'or', 'nodeKind', 'minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive', 'minLength', 'maxLength', 'pattern', 'qualifiedValueShape', 'qualifiedMinCount', 'qualifiedMaxCount', 'lessThan', 'lessThanOrEquals', 'equals', 'disjoint', ...SHAPE_ANNOTATIONS].map((k) => SH + k)),
+  value: new Set(['class', 'datatype', 'in', 'or', 'minInclusive', 'maxInclusive'].map((k) => SH + k)),
 };
 
 /** Whether shapes have exactly the derived shapes' structure (see ALLOWED). */
@@ -424,10 +427,13 @@ function derivedStructure(shapes: Store): boolean {
   }
   for (const q of shapes.getQuads(null, SH + 'property', null, null)) mark(q.object as Term, 'property');
   for (const q of shapes.getQuads(null, SH + 'qualifiedValueShape', null, null)) mark(q.object as Term, 'value');
-  for (const q of shapes.getQuads(null, SH + 'or', null, null)) {
+  // Read before any alternative is marked: a node shape's are about the focus node, any other's about a value.
+  const ofFocus = new Set([...kinds].filter(([, k]) => k.has('node')).map(([k]) => k));
+  for (const p of ['or', 'xone']) for (const q of shapes.getQuads(null, SH + p, null, null)) {
     const alternatives = readList(shapes, q.object as Term);
     if (!alternatives?.length) return false;
-    for (const a of alternatives) mark(a, 'value');
+    const focus = ofFocus.has(`${q.subject.termType}:${q.subject.value}`);
+    for (const a of alternatives) mark(a, !focus ? 'value' : shapes.countQuads(a as never, SH + 'path', null, null) ? 'property' : 'part');
   }
   // A batch writes blank nodes as IRIs. sh:IRI is told them apart by their prefix (see `batches`); the other kinds aren't.
   for (const q of shapes.getQuads(null, SH + 'nodeKind', null, null)) if (q.object.value !== SH + 'BlankNodeOrIRI' && q.object.value !== SH + 'IRI') return false;
@@ -440,7 +446,7 @@ function derivedStructure(shapes: Store): boolean {
     const [role] = roles;
     if (!ALLOWED[role].has(q.predicate.value)) return false;
     // sh:property only from node shapes: a property shape's values are never checked for their own properties.
-    if (q.predicate.value === SH + 'property' && role !== 'node') return false;
+    if (q.predicate.value === SH + 'property' && role !== 'node' && role !== 'part') return false;
   }
   return true;
 }

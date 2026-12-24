@@ -94,7 +94,8 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `code-duplicate-notation` | error | Two concepts in one scheme share a `skos:notation`. | SKOS Reference §6 (Notations) |
 | `code-invalid-broader` | error | A concept's `skos:broader` value is not a concept that shares a scheme with it. | SKOS Reference §8 (Semantic Relations) |
 | `code-broader-cycle` | error | `skos:broader` forms a cycle. | SKOS Reference §8 |
-| `rule-code-not-allowed` | warning | A rule allows a code that the property's code list, or another rule about the property on the class or a broader one, leaves out, so it can never be used. | SKOS Reference §4 |
+| `rule-code-not-allowed` | warning | A rule allows a code that the property's code list, or another rule about the property on the class or a broader one, leaves out, so it can never be used. The same for a code that a [rule between fields](rules-between-fields.md) names. | SKOS Reference §4 |
+| `rule-cannot-compare` | error | A [rule between fields](rules-between-fields.md) compares two properties whose values can't be compared, such as a date with a date and time, so all data that has both breaks it. Concord refuses to add one, but an imported file can have one. | SHACL §4.5 (Property Pair Constraint Components) |
 | `property-invalid-code-list` | error | An object property is linked to a code list that is not a concept scheme. | SKOS Reference §4 |
 
 ### Ontology header

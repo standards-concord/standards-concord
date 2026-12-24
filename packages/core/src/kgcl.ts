@@ -5,8 +5,9 @@
  *  - `migrationSparql` produces a SPARQL UPDATE that rewrites instance data from
  *    deprecated/renamed terms to their replacements (gist-style migration queries).
  */
+import { fieldRuleText } from './fieldRules.js';
 import { datatypeText } from './termIndex.js';
-import type { ChangeOp, OntologyDiff, Restriction, RuleMessage } from './types.js';
+import type { ChangeOp, OntologyDiff, FieldRule, Restriction, RuleMessage } from './types.js';
 import { messageText } from './ruleNotes.js';
 import { compactIRI, expandIRI } from './ns.js';
 import type { OntologyGraph } from './graph.js';
@@ -40,6 +41,7 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       ...(set.nodeKind !== undefined ? [`# ${set.nodeKind ? 'ask' : 'stop asking'} for a web address for each value: ${rule}`] : []),
     ];
   };
+  const between = (r: FieldRule) => fieldRuleText(r, { label: c, isTime: () => undefined });
   const out: string[] = [];
   for (const op of ops) {
     switch (op.op) {
@@ -89,6 +91,7 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
           for (const e of op.equivalentTo ?? []) out.push(`create edge ${id} owl:equivalentClass ${c(e)}`);
           for (const d of op.disjointWith ?? []) out.push(`create edge ${id} owl:disjointWith ${c(d)}`);
           for (const r of op.restrictions ?? []) out.push(restriction(id, r, 'create'), ...notes(id, r, r));
+          for (const r of op.fieldRules ?? []) out.push(`# add rule (no KGCL form) to ${id}: ${between(r)}${(r.messages ?? []).map((m) => `, message ${messageText(m)}`).join('')}`);
         } else if (op.op === 'addIndividual') {
           for (const t of op.types) out.push(`create edge ${id} rdf:type ${c(t)}`);
         } else {
@@ -124,6 +127,9 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       case 'addRestriction': out.push(restriction(c(op.classIri), op.restriction, 'create'), ...notes(c(op.classIri), op.restriction, op.restriction)); break;
       case 'updateRestriction': out.push(...notes(c(op.classIri), op.restriction, op.set)); break;
       case 'removeRestriction': out.push(restriction(c(op.classIri), op.restriction, 'delete')); break;
+      case 'addFieldRule': out.push(`# add rule (no KGCL form) to ${c(op.classIri)}: ${between(op.rule)}${(op.rule.messages ?? []).map((m) => `, message ${messageText(m)}`).join('')}`); break;
+      case 'removeFieldRule': out.push(`# remove rule (no KGCL form) from ${c(op.classIri)}: ${between(op.rule)}`); break;
+      case 'updateFieldRule': out.push(`# ${op.set.messages.length ? 'set' : 'remove'} message of rule of ${c(op.classIri)}: ${between(op.rule)}${op.set.messages.length ? `: ${op.set.messages.map(messageText).join(', ')}` : ''}`); break;
       case 'addDisjointness':
         out.push(op.classes.length === 2 ? `create edge ${c(op.classes[0])} owl:disjointWith ${c(op.classes[1])}` : `# add axiom: DisjointClasses(${op.classes.map(c).join(' ')})`);
         break;

@@ -18,9 +18,13 @@
  *    (what LinkML has no slot for goes in the `owl_facets` annotation, so importing gives the same datatype)
  *  - owl:deprecated → deprecated (history note text)
  */
+import { fieldRuleCodes, fieldRuleProperties } from './fieldRules.js';
+import { checkedFieldRule, findFieldRules, placeFieldRule } from './fieldRuleEdits.js';
+import { graphRuleWords } from './fieldRuleGraph.js';
+import { fieldRulesNote, linkmlRules } from './fieldRuleLinkml.js';
 import YAML from 'yaml';
 import type { Term } from 'n3';
-import type { ChangeOp, ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, PropertyView, Restriction } from './types.js';
+import type { ChangeOp, ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, FieldRule, PropertyView, Restriction } from './types.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, removeAxiom, typedLit, writeList } from './rdf.js';
@@ -67,7 +71,7 @@ export function toLinkML(graph: OntologyGraph): string {
   const isLocal = (iri: string) => !!ns && iri.startsWith(ns);
   const pref = m.preferredPrefix ?? (Object.entries(graph.prefixes).find(([, n]) => n === ns)?.[0] || 'ont');
 
-  const localClasses = v.classes.filter((k) => isLocal(k.iri) || k.restrictions.length);
+  const localClasses = v.classes.filter((k) => isLocal(k.iri) || k.restrictions.length || k.fieldRules);
   const knownClass = new Set(localClasses.map((k) => k.iri));
   /** Element names. This ontology's terms keep theirs; another vocabulary's term takes its prefix when the name is taken. */
   const naming = (style: (local: string) => string) => {
@@ -114,7 +118,7 @@ export function toLinkML(graph: OntologyGraph): string {
 
   const props = [...v.objectProperties, ...v.datatypeProperties].filter((p) => isLocal(p.iri));
   // Properties and classes of other vocabularies come in where a restriction uses them, or the restriction would be lost.
-  const restricted = new Set([...v.classes].flatMap((k) => k.restrictions.map((r) => r.property)));
+  const restricted = new Set([...v.classes].flatMap((k) => [...k.restrictions.map((r) => r.property), ...(k.fieldRules ?? []).flatMap(fieldRuleProperties)]));
   props.push(...[...v.objectProperties, ...v.datatypeProperties].filter((p) => !isLocal(p.iri) && restricted.has(p.iri)));
   // rdfs:label and rdfs:comment are never declared, but a rule about them needs a slot.
   const declared = new Set(props.map((p) => p.iri));
@@ -159,6 +163,7 @@ export function toLinkML(graph: OntologyGraph): string {
     return out;
   };
 
+  const words = graphRuleWords(graph);
   const classes: Obj = {};
   for (const k of localClasses) {
     if (enumMembers.has(k.iri)) continue;
@@ -198,6 +203,13 @@ export function toLinkML(graph: OntologyGraph): string {
     if (advice.length) annotations.owl_advice = inFull(advice);
     const noted = k.restrictions.filter((r) => !r.strength && (r.oneOf || !r.fillerExpression) && (r.messages || r.nodeKind));
     if (noted.length) annotations.owl_rules = inFull(noted);
+    for (const p of (k.fieldRules ?? []).flatMap(fieldRuleProperties)) if (propByIri.has(p)) slots.add(slotName(p));
+    if (k.fieldRules) annotations.owl_field_rules = fieldRulesNote(k.fieldRules, curie);
+    const rules = linkmlRules(k.fieldRules ?? [], {
+      slot: slotName,
+      many: (p) => { const has = propByIri.get(p); return has?.kind === 'objectProperty' && !has.characteristics.includes('functional') && usage[slotName(p)]?.multivalued !== false; },
+      code: (iri) => codes.get(iri)?.notation ?? name(iri),
+    }, words);
     if (local.length > 1) annotations.additional_superclasses = local.slice(1).map(curie).join(' ');
     if (k.superClassExpressions?.length || k.equivalentExpressions?.length) {
       annotations.owl_axioms = [...(k.equivalentExpressions ?? []).map((e) => `EquivalentTo: ${e}`), ...(k.superClassExpressions ?? []).map((e) => `SubClassOf: ${e}`)].join('; ');
@@ -211,6 +223,7 @@ export function toLinkML(graph: OntologyGraph): string {
       is_a: local[0] ? name(local[0]) : undefined,
       slots: slots.size ? [...slots].sort() : undefined,
       slot_usage: Object.keys(usage).length ? sortObj(usage) : undefined,
+      rules: rules.length ? rules : undefined,
       annotations: Object.keys(annotations).length ? annotations : undefined,
     });
   }
@@ -308,10 +321,10 @@ export function toLinkML(graph: OntologyGraph): string {
 /* ------------------------------------------------------------------------ */
 
 /** The rules Concord wrote on a class, in full. */
-function rulesIn(key: string, note: string, cls: string): Restriction[] {
+function rulesIn<R = Restriction>(key: string, note: string, cls: string): R[] {
   try {
     const rules: unknown = JSON.parse(note);
-    if (Array.isArray(rules)) return rules as Restriction[];
+    if (Array.isArray(rules)) return rules as R[];
   } catch { /* reported below */ }
   throw new Error(`The ${key} annotation of ${cls} isn't a JSON list of rules`);
 }
@@ -386,6 +399,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   const notesIn = (key: string) => Object.entries(classes).flatMap(([cn, c]) => { const note = annotationOf(c, key); return note ? [{ cn, rules: rulesIn(key, note, cn) }] : []; });
   const adviceNotes = notesIn('owl_advice');
   const ruleNotes = notesIn('owl_rules');
+  const fieldNotes = Object.entries(classes).flatMap(([cn, c]) => { const note = annotationOf(c, 'owl_field_rules'); return note ? [{ cn, rules: rulesIn<FieldRule>('owl_field_rules', note, cn) }] : []; });
   const isDatatype = (iri: string) => isBuiltinDatatype(iri) || [...typeDefinitions.keys()].some((n) => typeIri(n) === iri) || Object.keys(enums).some((n) => isDatatypeEnum(n) && classIri(n) === iri);
   /** The sets of codes a class's use of a slot is limited to, by the codes' names in the schema. */
   const codeSets = (u: Obj | undefined): [string, Obj | null][][] =>
@@ -395,6 +409,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     });
   const memberIri = (name: string, def: Obj | null) => (def?.meaning ? ex(String(def.meaning)) : ns + name.replace(/[^A-Za-z0-9-]/g, ''));
   const advisedLinks = new Set([
+    ...fieldNotes.flatMap(({ rules }) => rules.flatMap((r) => (r?.kind === 'condition' ? [r.when, r.then].flatMap((t) => (t.values && !t.datatype ? [ex(t.property)] : [])) : []))),
     ...[...adviceNotes, ...ruleNotes].flatMap(({ rules }) => rules.filter((r) => r.nodeKind || r.oneOf || (r.filler && !isDatatype(ex(r.filler)))).map((r) => ex(r.property))),
     ...Object.values(classes).flatMap((c) => Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => codeSets(u).length).map(([sn]) => slotIri(sn))),
   ]);
@@ -402,6 +417,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   /** Codes that a class's rule lists, with a label for any that no enum has. */
   const listed = new Map<string, string>();
   for (const code of adviceNotes.flatMap(({ rules }) => rules.flatMap((r) => r.oneOf ?? []))) listed.set(ex(code), localName(ex(code)));
+  for (const code of fieldNotes.flatMap(({ rules }) => rules.flatMap(fieldRuleCodes))) listed.set(ex(code), localName(ex(code)));
   const slotUsers = new Map<string, Set<string>>();
   for (const [cn, c] of Object.entries(classes)) {
     // Stub classes for external terms are referenced, not defined.
@@ -536,6 +552,11 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     return { op: 'addRestriction', classIri: cls, restriction: r };
   }));
   const out = applyChangeOps(g, [...musts, ...advice]).graph;
+  for (const { cn, rules } of fieldNotes) for (const r of rules) {
+    // Checked for its shape only: LinkML has fewer datatypes, so what could be compared may no longer look so.
+    const rule = checkedFieldRule(out, r, ex);
+    if (!findFieldRules(out, classIri(cn), rule).length) placeFieldRule(out, classIri(cn), rule);
+  }
   if (annotationOf(doc, 'owl_profile') === 'true') setProfile(out, true);
   return out;
 }

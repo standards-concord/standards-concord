@@ -17,6 +17,7 @@
  * Exact entailment comparison (conservative extension) is undecidable for OWL 2 DL, so this is the
  * practical approximation the design chose.
  */
+import { fieldRuleText } from './fieldRules.js';
 import type { Term } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { NS } from './ns.js';
@@ -113,6 +114,14 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
       if (!r.nodeKind) continue;
       const line = `<${r.property}> web address`;
       all.push(r.strength ? `(${r.strength}) ${line}` : line);
+      if (!r.strength) logical.add(line);
+    }
+    // What a comparison compares is kept in an annotation, but is asked of the data too. Other rules between fields are in the triples.
+    if (t.kind === 'class') for (const r of (t as ClassView).fieldRules ?? []) {
+      const line = fieldRuleText(r, { label: (iri) => `<${iri}>`, isTime: () => undefined });
+      for (const m of r.messages ?? []) all.push(`${line}: ${messageText(m)}`);
+      if (r.kind !== 'compare') continue;
+      all.push(line);
       if (!r.strength) logical.add(line);
     }
     const needle = `<${t.iri}>`;
