@@ -152,7 +152,7 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Code list visitor (signed out) | Read public list hierarchy and code anchors | No proposal controls; Browse redirects to login | code-lists |
 | Every demo tester role | Account button shows the role in brackets; every section, Governance included, is in the nav, with no "Show all sections" toggle; reading the policy | Edit policy for anyone but owners | roles |
 | Platform admin | | Non-admins can't read feedback, and the menu hides it | security |
-| Agent (token or OAuth) | Every MCP tool | Revoked or missing token | agents, oauth |
+| Agent (token or OAuth) | Every MCP tool; exact edits, and revising the drafts it made for its person | Revoked or missing token; revising anyone else's change request | agents, agents-exact-change, oauth |
 
 ## Governance flows
 
@@ -172,6 +172,7 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Bug report (from Changes and from a term) | ✅ | change-requests, browse-basics |
 | Report a problem from the public page (anonymously, or by signing in as a member), held for editors to open as a bug report or dismiss | ✅ | public-page; server side (tokens, limits, claims, versions) in `apps/server/test/report.test.ts` |
 | Changes from agents (`propose_change`, `report_gap`) | ✅ | agents |
+| Exact edits from an agent (`get_change_operations`, `propose_exact_change`, `revise_change`): a wrong operation is named and nothing saved, a dry run, a draft added to in a second call, a stale revision refused after the owner rewords it; the review page shows the edits as sent and who drafted them; its developer's approval doesn't count, the owner's merges it; another person's draft can't be revised, even by the owner's agent | ✅ | agents-exact-change; every operation's schema, newcomers, archived ontologies, revoked tokens, the budget, races and a change at the edit limit in `apps/server/test/exactChanges.test.ts` |
 | An agent starts an ontology from a file (`create_ontology`), and can't claim an address already in use | ✅ | agents |
 | An agent releases an ontology its person owns (`release_ontology`), only the version it was told, and can't release one they only edit; votes: `apps/server/test/singlePlayer.test.ts` | ✅ | agents |
 | Changes from use cases and meetings | ✅ | requirements, meeting-transcripts |

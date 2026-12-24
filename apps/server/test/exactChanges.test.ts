@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -125,6 +126,15 @@ describe('proposing exact edits', () => {
     expect(r.checks).toMatchObject({ passed: true, reasoner: 'consistent' });
     expect(await requests(o.id)).toBe(before);
     expect(await get('memberships', `${o.id}:${reader.id}`)).toBeUndefined();
+  });
+
+  it('takes the example in docs/agents.md, and well-known prefixes an ontology never declared', async () => {
+    const doc = fs.readFileSync(path.join(config.repoRoot, 'docs/agents.md'), 'utf8').match(/```json\n([\s\S]*?)```/)![1];
+    const dev = await person('contributor');
+    expect((await dev.tool('propose_exact_change', JSON.parse(doc))).json).toMatchObject({ saved: false, level: 'minor', checks: { passed: true } });
+    const o = await make(dev);
+    const r = (await dev.tool('propose_exact_change', { ontology: o.slug, ...say, dryRun: true, operations: [{ op: 'addDatatypeProperty', localName: 'writtenAt', label: 'written at', definition: 'When an entry was written.', domain: [`${o.prefix}:Entry`], range: ['xsd:dateTime'] }] })).json;
+    expect(r.checks.passed).toBe(true);
   });
 
   it('names each wrong operation and saves nothing', async () => {

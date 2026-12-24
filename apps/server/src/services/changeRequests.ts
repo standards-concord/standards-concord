@@ -211,10 +211,10 @@ export interface CreateInput {
 
 /**
  * The most edits one change request may hold. Checking and merging a request run partly on the server's main thread,
- * and nothing else is served meanwhile. Measured on a generated data model (docs/agents.md, "How large a change can
- * be"): merging 1,000 edits holds the thread for 1.7 s on a small ontology and 3.2 s on one already holding 1,000 more;
- * 2,000 edits hold it for 4.5 s, and make a dialog on the review page take 5 s to open. A longer list is refused with a
- * request to split it.
+ * and nothing else is served during a stall. Measured with generated models on a busy 4-core machine (docs/agents.md,
+ * "How large a change can be"), the longest stall was 1.5 s for 500 edits, 2.8 s for 1,000 (3.7 s on an ontology already
+ * holding 1,000 more) and 5.9 s for 2,000, where a dialog on the review page also took 5 s to open. A longer list is
+ * refused with a request to split it.
  */
 export const MAX_EDITS = 1000;
 
