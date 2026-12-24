@@ -62,12 +62,14 @@ function failRuleClass(r: RuleClass): never {
   return fail(`<${r.iri}> only holds rules about <${r.target}>; change the rules of <${r.target}>, or link to that class, instead`);
 }
 
-export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: ChangeContext = {}): ApplyResult {
+/** `after` sees what each edit touched, and the graph as it left it (replay.ts). */
+export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: ChangeContext = {}, after?: (i: number, touched: string[], graph: OntologyGraph) => void): ApplyResult {
   const g = graph.clone();
   const warnings: string[] = [];
-  const touched = new Set<string>();
+  const all = new Set<string>();
   const tidyAxiomNotes = watchAxiomNotes(g.store);
   ops.forEach((op, i) => {
+    const touched = new Set<string>();
     try {
       // A new rule leaves the codes of those before it as they are; any other edit may change them.
       g.choices = op.op === 'addRestriction' ? g.choices ?? new Map() : undefined;
@@ -106,13 +108,15 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       };
       for (const k of after) if (!before.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
       for (const k of before) if (!after.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
+      for (const t of touched) all.add(t);
     } catch (e) {
       if (e instanceof ChangeOpError) throw e;
       throw new ChangeOpError((e as Error).message, i);
     }
+    after?.(i, [...touched].sort(), g);
   });
   g.choices = undefined;
-  return { graph: g, warnings, touched: [...touched].sort() };
+  return { graph: g, warnings, touched: [...all].sort() };
 }
 
 class OpFail extends Error {}

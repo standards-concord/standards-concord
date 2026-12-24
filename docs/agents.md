@@ -63,7 +63,7 @@ Checking and merging run partly on the server's main thread, and that server ans
 | 1,000 on top of 1,000 | 5.9 s | 9.3 s | 3.7 s | | | |
 | 2,000 | 8.5–8.6 s | 10–17 s | 5.9 s | 4.2 s | 5.4 s | 2.1 MB |
 
-The page and size columns are for the mixed model, with the page timed on the development build while the machine was idle. A fork is slower because it replays its edits one at a time to see which still matter: 200 edits took 9 s to add and 14 s to propose.
+The page and size columns are for the mixed model, with the page timed on the development build while the machine was idle. A fork replays its edits to see which still matter. On an ontology of 1,000 classes, 200 edits took 3.3 s to add and 3.9 s to propose, and 500 took 4.9 s and 9 s.
 
 After changing the `ChangeOp` type in `packages/core/src/types.ts`, run `node scripts/change-op-schema.mjs`. It regenerates the schema agents are shown and checked against, and a server test fails until it is up to date.
 

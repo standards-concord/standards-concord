@@ -28,6 +28,7 @@ export type { StampOptions } from './version.js';
 
 // Quality
 export { lint } from './lint.js';
+export { replayOps } from './replay.js';
 export { inCodeOrder, isOrdered, sameOrder } from './codeSort.js';
 export { isReused, usesOfReused, type ReuseUse } from './reuse.js';
 export type { LintOptions } from './lint.js';

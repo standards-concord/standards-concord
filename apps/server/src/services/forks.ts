@@ -1,4 +1,4 @@
-import { applyChangeOps, canonicalTriples, ChangeOpError, compactIRI, FORMAT_INFO, sameOrder, setMetadata, termDescription, validate, type OntologyGraph } from '@concord/core';
+import { applyChangeOps, canonicalTriples, ChangeOpError, compactIRI, FORMAT_INFO, replayOps, sameOrder, setMetadata, termDescription, validate, type OntologyGraph } from '@concord/core';
 import type { ChangeOp, OutputFormat, ValidationReport } from '@concord/core/types';
 import type {
   ChangeRequest,
@@ -257,21 +257,16 @@ function expand(iri: string, prefixes: Record<string, string>) {
 
 /** The keys each edit touches, by applying the edits one at a time on the graph they were made against. */
 function keysPerOp(base: OntologyGraph, ops: ChangeOp[]): string[][] {
-  let g = base;
-  return ops.map((op) => {
+  // Recorded edits always applied to their base; for one that doesn't, fall back to the IRIs the edit names.
+  const { graph, steps } = replayOps(base, ops);
+  return ops.map((op, i) => {
     const keys = new Set<string>();
-    if (op.op === 'addImport') keys.add(`import:${expand(op.iri, g.prefixes)}`);
+    if (op.op === 'addImport') keys.add(`import:${expand(op.iri, graph.prefixes)}`);
     else if (op.op === 'setProfile') keys.add('meta:profile');
     else if (op.op === 'setMetadata') for (const field of Object.keys(op.set)) if (!STAMPED.has(field)) keys.add(`meta:${field}`);
-    try {
-      const r = applyChangeOps(g, [op]);
-      // The header is compared field by field (meta:/import: keys), never as one term: the fork stamps its own version.
-      // Marking a profile moves rules but changes none, so only the mark can conflict.
-      if (op.op !== 'setProfile') for (const t of r.touched) if (t !== base.ontologyIRI) keys.add(t);
-      g = r.graph;
-    } catch {
-      // Recorded edits always applied to their base; if not, fall back to the IRIs the edit names.
-    }
+    // The header is compared field by field (meta:/import: keys), never as one term: the fork stamps its own version.
+    // Marking a profile moves rules but changes none, so only the mark can conflict.
+    if (op.op !== 'setProfile') for (const t of steps[i].touched) if (t !== base.ontologyIRI) keys.add(t);
     if (!keys.size) for (const t of termsOf([op], base.namespace)) keys.add(t.iri);
     return [...keys];
   });
@@ -487,21 +482,23 @@ async function rebasePlan(p: OntologyProject, f: OntologyFork, author?: string):
   const keysOf = (op: ChangeOp) => out.perOp[out.ops.indexOf(op)] ?? [];
   if (conflicts.length) return { upstreamHead, upstream, landed, conflicts, remaining };
 
-  let result = upstream;
-  const states = [upstream];
-  for (const op of remaining) {
-    try {
-      result = applyChangeOps(result, [op], { author, date: clock.iso().slice(0, 10), provenance: `${p.slug} fork ${f.slug}` }).graph;
-    } catch (err) {
-      const k = keysOf(op)[0];
-      conflicts.push({ iri: k, curie: k ? label(k) : undefined, message: `“${describeOp(op, label)}” no longer applies to the latest draft: ${(err as Error).message}.`, discard: keysOf(op), discardLabels: keysOf(op).map(label) });
-    }
-    states.push(result);
-  }
-  /** The keys of the edit whose replay changed `k`: what to discard to resolve a conflict on it. */
-  const cause = (k: string) => {
-    for (let i = 0; i < remaining.length; i++) if (!alike(describe(states[i], k), describe(states[i + 1], k))) return keysOf(remaining[i]);
-    return [k];
+  const ctx = { author, date: clock.iso().slice(0, 10), provenance: `${p.slug} fork ${f.slug}` };
+  const { graph: result, steps } = replayOps(upstream, remaining, ctx);
+  steps.forEach(({ error }, i) => {
+    if (error === undefined) return;
+    const op = remaining[i];
+    const k = keysOf(op)[0];
+    conflicts.push({ iri: k, curie: k ? label(k) : undefined, message: `“${describeOp(op, label)}” no longer applies to the latest draft: ${error}.`, discard: keysOf(op), discardLabels: keysOf(op).map(label) });
+  });
+  /** The keys of the edits whose replay first changed each of these: what to discard to resolve a conflict on it. Replays them again, looking at each step. */
+  const causes = (keys: string[]) => {
+    const found = new Map<string, string[]>();
+    if (!keys.length) return found;
+    const was = new Map(keys.map((k) => [k, describe(upstream, k)]));
+    replayOps(upstream, remaining, ctx, (i, g) => {
+      for (const [k, before] of was) if (!found.has(k) && !alike(before, describe(g, k))) found.set(k, keysOf(remaining[i]));
+    });
+    return found;
   };
   if (!conflicts.length) {
     // Every term the replay changes, including ones the edits only reach indirectly (removing a
@@ -509,22 +506,21 @@ async function rebasePlan(p: OntologyProject, f: OntologyFork, author?: string):
     // fork, and upstream must not have changed it in the meantime.
     const pending = out.keys.filter((x) => !landed.includes(x));
     const reached = new Set([...pending, ...changedTerms(upstream, result)]);
-    for (const k of reached) {
-      if (landed.includes(k)) continue;
-      const asFork = alike(describe(result, k), describe(fork, k));
-      const upstreamChanged = !alike(describe(upstream, k), describe(base, k));
-      if (pending.includes(k) ? !asFork : !asFork || upstreamChanged) {
-        const discard = pending.includes(k) ? [k] : cause(k);
-        conflicts.push({
-          iri: k,
-          curie: label(k),
-          discard,
-          discardLabels: discard.map(label),
-          message: pending.includes(k)
-            ? `${label(k)} would not come out the same on the latest draft as it is in the fork.`
-            : `Replaying the fork's change to ${discard.map(label).join(', ')} would also change ${label(k)}, which ${upstreamChanged ? 'has changed upstream since this fork was last synced' : 'the fork does not change'}.`,
-        });
-      }
+    const clashes = [...reached].filter((k) => !landed.includes(k)).map((k) => ({
+      k, asFork: alike(describe(result, k), describe(fork, k)), upstreamChanged: !alike(describe(upstream, k), describe(base, k)),
+    })).filter(({ k, asFork, upstreamChanged }) => !asFork || (!pending.includes(k) && upstreamChanged));
+    const caused = causes(clashes.map(({ k }) => k).filter((k) => !pending.includes(k)));
+    for (const { k, upstreamChanged } of clashes) {
+      const discard = pending.includes(k) ? [k] : caused.get(k) ?? [k];
+      conflicts.push({
+        iri: k,
+        curie: label(k),
+        discard,
+        discardLabels: discard.map(label),
+        message: pending.includes(k)
+          ? `${label(k)} would not come out the same on the latest draft as it is in the fork.`
+          : `Replaying the fork's change to ${discard.map(label).join(', ')} would also change ${label(k)}, which ${upstreamChanged ? 'has changed upstream since this fork was last synced' : 'the fork does not change'}.`,
+      });
     }
   }
   return { upstreamHead, upstream, landed, conflicts, remaining, result: conflicts.length ? undefined : result };

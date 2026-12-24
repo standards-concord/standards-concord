@@ -10,6 +10,7 @@ import type {
 import { compactIRI } from './ns.js';
 import { canonical, objects } from './rdf.js';
 import { creditProperty } from './credits.js';
+import { storeRevision } from './storeRevision.js';
 import { sameOrder } from './codeSort.js';
 import { CODE_ORDER, P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
 import { RULE_DATATYPE } from './datatypeChoices.js';
@@ -190,6 +191,36 @@ export function heldRules(g: OntologyGraph, iri: string): { line: string; streng
 /** Provenance the change engine stamps on edited terms; not part of what a term means. dcterms:source is an annotation people ask for, so it is compared. */
 const PROVENANCE = new Set(['http://purl.org/dc/terms/created', 'http://purl.org/dc/terms/modified', 'http://purl.org/dc/terms/contributor', 'http://purl.org/dc/terms/provenance']);
 
+const axiomIndexes = new WeakMap<Store, { revision: number; about: Map<string, string[]> }>();
+
+/** The anonymous axioms that mention each term, in canonical form. Kept until the graph changes, as comparing two graphs asks for one term after another. */
+function anonymousAxioms(g: OntologyGraph): Map<string, string[]> {
+  const store = g.store;
+  const revision = storeRevision(store);
+  const known = axiomIndexes.get(store);
+  if (known?.revision === revision) return known.about;
+  const about = new Map<string, string[]>();
+  const add = (iri: string, line: string) => { const lines = about.get(iri); if (lines) lines.push(line); else about.set(iri, [line]); };
+  const quads = store.getQuads(null, null, null, null);
+  const referenced = new Set<string>();
+  for (const q of quads) if (q.object.termType === 'BlankNode') referenced.add(q.object.value);
+  const done = new Set<string>();
+  for (const q of quads) {
+    if (q.subject.termType !== 'BlankNode' || referenced.has(q.subject.value) || done.has(q.subject.value)) continue;
+    done.add(q.subject.value);
+    const line = canonical(store, q.subject as Term);
+    if (isRuleNote(store, q.subject as Term)) {
+      // What a rule's annotation says is the class's, not every term's that the rule mentions.
+      const source = objects(store, q.subject as Term, ANNOTATED_SOURCE)[0]?.value ?? '';
+      const held = g.ruleClassOf(source);
+      const owner = held?.target ?? source;
+      add(owner, (held?.strength ? `(${held.strength}) ` : '') + line.replaceAll(`<${source}>`, `<${owner}>`));
+    } else for (const iri of new Set([...line.matchAll(/<([^<>]*)>/g)].map((m) => m[1]))) add(iri, line);
+  }
+  axiomIndexes.set(store, { revision, about });
+  return about;
+}
+
 /**
  * Everything a graph says about one term, as a stable string: its own
  * triples (blank-node structures such as restrictions in canonical form) and
@@ -210,21 +241,7 @@ export function termDescription(g: OntologyGraph, iri: string): string {
   if (codeOrder) lines.push(`order ${codeOrder.join(' ')}`);
   // A profile's rules read as they would in any ontology: whether it is a profile is said once, in its header.
   for (const r of heldRules(g, iri)) lines.push(r.strength ? `(${r.strength}) ${r.line}` : r.line);
-  const referenced = new Set<string>();
-  for (const q of store.getQuads(null, null, null, null)) if (q.object.termType === 'BlankNode') referenced.add(q.object.value);
-  const needle = `<${iri}>`;
-  for (const q of store.getQuads(null, null, null, null)) {
-    if (q.subject.termType !== 'BlankNode' || referenced.has(q.subject.value)) continue;
-    if (isRuleNote(store, q.subject as Term)) {
-      // What a rule's annotation says is the class's, not every term's that the rule mentions.
-      const source = objects(store, q.subject as Term, ANNOTATED_SOURCE)[0]?.value ?? '';
-      const held = g.ruleClassOf(source);
-      if ((held?.target ?? source) === iri) lines.push((held?.strength ? `(${held.strength}) ` : '') + canonical(store, q.subject as Term).replaceAll(`<${source}>`, needle));
-      continue;
-    }
-    const c = canonical(store, q.subject as Term);
-    if (c.includes(needle)) lines.push(c);
-  }
+  lines.push(...(anonymousAxioms(g).get(iri) ?? []));
   return [...new Set(lines)].sort().join('\n');
 }
 
