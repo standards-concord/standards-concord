@@ -86,7 +86,7 @@ function HalfFields({ first, value, test, groups, taken, kept, onChange }: { fir
       <legend className="px-1 text-sm font-medium">{first ? 'When' : 'Then'}</legend>
       <div className="grid gap-3 sm:grid-cols-2">
         <PropertySelect name={first ? 'This property' : 'This other property'} value={value.property} groups={groups} text={value.is !== 'oneOf'} allow={(iri) => iri !== taken} onChange={(property) => onChange({ ...value, property, ticked: [], lines: '' })} />
-        <Field label={first ? 'Is' : 'Must'}>
+        <Field label={first ? 'Condition' : 'What is asked'}>
           <Select value={value.is} onChange={(e) => onChange({ ...value, is: e.target.value as Half['is'] })}>
             {(first ? WHEN : THEN).map(([k, text]) => <option key={k} value={k} disabled={k === 'oneOf' && TEXT_ANNOTATIONS.has(value.property)}>{text}</option>)}
           </Select>

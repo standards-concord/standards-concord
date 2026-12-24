@@ -40,7 +40,7 @@ Line numbers refer to [changes.ts, `applyOne`](../packages/core/src/changes.ts#L
 
 | Operation | Effect and preconditions | Lines |
 |---|---|---|
-| `addClass` | New class. Superclasses, equivalents and disjoint partners must pass the class reference check. Validate each restriction. | [335–346](../packages/core/src/changes.ts#L335-L346) |
+| `addClass` | New class. Superclasses, equivalents and disjoint partners must pass the class reference check. Validate each restriction and rule between properties. | [335–346](../packages/core/src/changes.ts#L335-L346) |
 | `addObjectProperty` | New property. Domains are class references, ranges known non-datatypes, super-properties and inverse known, characteristics recognised. A code list requires an existing scheme and no explicit range values. | [347–373](../packages/core/src/changes.ts#L347-L373) |
 | `addDatatypeProperty` | New property. Domains are class references, ranges known datatypes, super-properties known. May be functional. Both property additions warn for an absent domain and for an absent range without a code list. | [347–373](../packages/core/src/changes.ts#L347-L373) |
 | `addIndividual` | New individual with at least one type, all class references. Fact predicates must be known. Object-property values must be known after creation. | [374–382](../packages/core/src/changes.ts#L374-L382), [`factValue`](../packages/core/src/changes.ts#L669-L678) |
@@ -50,6 +50,9 @@ Line numbers refer to [changes.ts, `applyOne`](../packages/core/src/changes.ts#L
 | `addRestriction` | Add a valid restriction to an explicitly declared class with no matching restriction, at this strength or another. With `strength` `should` or `may` it is [advice](profiles.md). Warn about an allowed code that the property's code list or another rule leaves out. | [437–445](../packages/core/src/changes.ts#L437-L445) |
 | `updateRestriction` | Replace the messages of a restriction the class has, or ask or stop asking for web addresses (`nodeKind` `iri` or null, object properties only). At least one of the two must be given. At most one message per language, each non-blank and at most 500 characters. If supplied, expected messages must match the current ones. See [Messages and web addresses](profiles.md#messages-and-web-addresses). | [changes.ts](../packages/core/src/changes.ts) |
 | `removeRestriction` | Remove a matching restriction from a declared term. Skip the class and known-IRI checks, retaining other restriction checks. | [446–455](../packages/core/src/changes.ts#L446-L455) |
+| `addFieldRule` | Add a [rule between properties](rules-between-fields.md) to an explicitly declared class that has no rule saying the same, at this strength or another. Its properties must be object or datatype properties declared here, or `rdfs:label` or `rdfs:comment`. Two compared properties must hold values that can be compared. A condition's values must be codes or individuals declared here, or valid for the property's datatype. | [fieldRuleEdits.ts, `checkedFieldRule`](../packages/core/src/fieldRuleEdits.ts) |
+| `updateFieldRule` | Replace the messages of a rule between properties. If supplied, expected messages must match the current ones. | [changes.ts](../packages/core/src/changes.ts) |
+| `removeFieldRule` | Remove the rule between properties that says the same, at the same strength. | [changes.ts](../packages/core/src/changes.ts) |
 | `addDisjointness` | Assert disjointness for at least two distinct class references. | [456–467](../packages/core/src/changes.ts#L456-L467) |
 | `removeDisjointness` | Supply at least two distinct IRIs and remove at least one asserted pair or overlap of two or more members of an all-disjoint axiom. Preserve other pairs. | [468–506](../packages/core/src/changes.ts#L468-L506) |
 | `setCharacteristics` | Replace characteristics of a declared object or datatype property. Object properties allow `functional`, `inverseFunctional`, `transitive`, `symmetric`, `asymmetric`, `reflexive` and `irreflexive`. Datatype properties allow only `functional`. | [507–519](../packages/core/src/changes.ts#L507-L519), [`characteristicType`](../packages/core/src/changes.ts#L589-L593), [types.ts, `PropertyCharacteristic`](../packages/core/src/types.ts#L26-L33) |
@@ -150,7 +153,9 @@ Levels follow [classify.ts, `CLASSIFICATION_RULES`](../packages/core/src/classif
 | `advice-changed` | Advice (`should` or `may`) added, removed, changed from one to the other, or asking for a web address or no longer | minor | [classify.ts](../packages/core/src/classify.ts) |
 | `restriction-relaxed` | The same restriction goes from must to advice | major | [classify.ts](../packages/core/src/classify.ts) |
 | `advice-made-required` | The same restriction goes from advice to must | major | [classify.ts](../packages/core/src/classify.ts) |
-| `rule-message-changed` | A restriction's messages added, changed or removed, the restriction staying | patch | [classify.ts](../packages/core/src/classify.ts) |
+| `rule-message-changed` | The messages of a restriction or of a rule between properties added, changed or removed, the rule staying | patch | [classify.ts](../packages/core/src/classify.ts) |
+| `field-rule-added` | A must [between properties](rules-between-fields.md) added to an existing class | major | [classify.ts](../packages/core/src/classify.ts) |
+| `field-rule-removed` | A must between properties removed from an existing class. A changed rule counts as one removed and one added | major | [classify.ts](../packages/core/src/classify.ts) |
 | `address-required` | A must that stays now asks for values with a web address | major | [classify.ts](../packages/core/src/classify.ts) |
 | `address-not-required` | A must that stays no longer asks for one | minor | [classify.ts](../packages/core/src/classify.ts) |
 | `profile-set` | Ontology marked as a profile | major (minor when it had no must rules about borrowed classes) | [classify.ts](../packages/core/src/classify.ts) |

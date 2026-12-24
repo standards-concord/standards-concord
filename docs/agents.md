@@ -44,6 +44,7 @@ An agent proposes a change to a standard in one of two ways. Both open an ordina
 ```
 
 - Operations apply in order, so a later one can use a term an earlier one adds. If any is wrong, the answer says which and why, and nothing is saved.
+- `addFieldRule` says what holds between two or more properties of the same record, such as `{ "kind": "compare", "property": "vol:startsAt", "compare": "lessThan", "other": "vol:endsAt" }` ([all of them](rules-between-fields.md#what-can-be-said)).
 - `dryRun: true` saves nothing. It returns the resulting diff, warnings, the results of the checks, whether the change is a patch, minor or major one, and the lowest version number the next release would then have.
 - The change goes straight to review, as with `propose_change`. With `submit: false` it stays a draft.
 - The change request says its edits were drafted by "AI (connected agent)" and names the agent. Releases count it as AI-drafted.
