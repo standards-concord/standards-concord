@@ -96,6 +96,10 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Add code', tone: 'add', title: label(op.iri), lines: [`Also in “${label(op.scheme)}”${op.broader ? `, under “${label(op.broader)}”` : ''}`] };
     case 'removeConceptFromScheme':
       return { verb: 'Take out code', tone: 'remove', title: label(op.iri), lines: [`No longer in “${label(op.scheme)}”; it stays in its other lists`] };
+    case 'setCodeOrder':
+      return op.order
+        ? { verb: 'Order codes', tone: 'modify', title: label(op.scheme), lines: [`Now in this order: ${op.order.slice(0, 20).map(label).join(', ')}${op.order.length > 20 ? ` and ${op.order.length - 20} more` : ''}`] }
+        : { verb: 'Stop ordering codes', tone: 'modify', title: label(op.scheme), lines: ['Its codes are no longer in an order its editors chose'] };
     case 'setCodeList':
       return op.scheme
         ? { verb: 'Use code list', tone: 'modify', title: label(op.scheme), lines: [`For the values of “${label(op.property)}”${op.onClass ? ` on “${label(op.onClass)}”` : ''}`] }
@@ -136,6 +140,8 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Change what is allowed by', tone: 'modify', title: label(op.iri), lines: [`Now allows: ${datatypeText(op, label)}`] };
     case 'reuseTerm':
       return { verb: `Reuse ${op.kind === 'eitherProperty' ? 'property that takes links or text' : KIND_LABEL[op.kind].toLowerCase()}`, tone: 'add', title: op.label, lines: [`${op.iri}, defined by another vocabulary`, ...('range' in op && op.range?.length ? [`Its values: ${choiceWords(op.range, label)}`] : []), ...(op.comment ? [op.comment] : [])] };
+    case 'stopReusingTerm':
+      return { verb: 'Stop reusing', tone: 'remove', title: label(op.iri), lines: ['Nothing here uses it. The vocabulary that defines it still has it.'] };
     case 'addIndividual': {
       const lines = [`Instance of ${list(op.types)}`];
       if (op.definition) lines.unshift(`“${op.definition}”`);
@@ -194,7 +200,7 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
         verb: 'Update ontology metadata',
         tone: 'modify',
         title: '',
-        lines: Object.entries(op.set).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`),
+        lines: Object.entries(op.set).map(([k, v]) => k === 'license' ? `Licence: ${String(v)}` : k === 'licenseStatus' ? `Licence: ${v === 'none' ? 'none stated' : v ? 'not known' : '—'}` : `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`),
       };
     case 'setProfile':
       return op.profile

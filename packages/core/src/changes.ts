@@ -10,10 +10,16 @@ import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, FieldRule, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
+import { LICENSE_STATUS_IRI, isLicenseStatus, licenseStatusOf } from './licence.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { fieldRuleKey } from './fieldRules.js';
+import { contributorIsData, creditProperty, moveCredits } from './credits.js';
+import { chosenOrder, clearOrder, dropUnusedPlace, placeLast, setOrder } from './codeOrder.js';
+import { sameOrder } from './codeSort.js';
+import { isReused, usesOfReused, usesText } from './reuse.js';
 import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
-import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, RULE_NODE_KIND, RULE_NOTE_PROPERTIES, checkedMessages, messageText, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
+import { RULE_DATATYPE, choicesOfDatatype, datatypesOf, isDatatypeValue, isKnownDatatype } from './datatypeChoices.js';
+import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, RULE_NODE_KIND, RULE_NOTE_PROPERTIES, checkedMessages, messageText, isRuleNote, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
 import { checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule } from './fieldRuleEdits.js';
 import { fieldRuleOf } from './fieldRuleGraph.js';
 import {
@@ -26,7 +32,7 @@ import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
   RDF_FIRST, RDF_REST, hasType } from './rdf.js';
 import {
-  CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, PROFILE, type RuleClass, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
+  CHARACTERISTIC_TYPES, CODE_ORDER, DATATYPE_FACETS, OntologyGraph, PROFILE, type RuleClass, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
 } from './graph.js';
 
 export class ChangeOpError extends Error {
@@ -64,20 +70,25 @@ function failRuleClass(r: RuleClass): never {
   return fail(`<${r.iri}> only holds rules about <${r.target}>; change the rules of <${r.target}>, or link to that class, instead`);
 }
 
-export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: ChangeContext = {}): ApplyResult {
+/** `after` sees what each edit touched, and the graph as it left it (replay.ts). */
+export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: ChangeContext = {}, after?: (i: number, touched: string[], graph: OntologyGraph) => void): ApplyResult {
   const g = graph.clone();
   const warnings: string[] = [];
-  const touched = new Set<string>();
+  const all = new Set<string>();
   const tidyAxiomNotes = watchAxiomNotes(g.store);
   ops.forEach((op, i) => {
+    const touched = new Set<string>();
     try {
       // A new rule leaves the codes of those before it as they are; any other edit may change them.
       g.choices = op.op === 'addRestriction' ? g.choices ?? new Map() : undefined;
       const before = aboutRecorded(g);
       const wasProfile = g.isProfile;
+      // A recorded property that data uses too (ALSO_DATA) can go back to being only a record.
+      const undone = op.op === 'stopReusingTerm' ? expandIRI(op.iri, g.prefixes) : undefined;
+      const wasData = (iri: string) => iri === undone && iri in ALSO_DATA;
       const marks = new Set(marksOf(g).map((q) => q.predicate.value));
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
-      const noteProperties = [...new Set([...RULE_NOTE_PROPERTIES, ...EITHER_VOCABULARY])].filter((p) => g.store.countQuads(null, nn(p), null, null));
+      const noteProperties = [...new Set([...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, ...EITHER_VOCABULARY])].filter((p) => g.store.countQuads(null, nn(p), null, null));
       applyOne(g, op, ctx, warnings, touched);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
@@ -97,25 +108,27 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       }
       // Whatever an edit names or builds (a new term, a rename's destination, every class in a
       // disjointness), it may not end up changing the recorded provenance properties.
-      const data = (iri: string) => RECORD_DATES.has(iri) && hasType(g.store, iri, T.DatatypeProperty);
-      for (const t of touched) if (!data(t)) notRecorded(t);
+      const data = (iri: string) => !!ALSO_DATA[iri]?.some((kind) => g.kindsOf(iri).has(kind));
+      for (const t of touched) if (!data(t) && !wasData(t)) notRecorded(t);
       // And whatever route it takes (a mapping, a class's own axioms, a rewritten list), it may not
       // add or remove a statement about them; only their declaration as annotation properties.
-      // A date that data records too (RECORD_DATES) can also be reused, and restricted like any other property.
+      // One that data records too (ALSO_DATA) can also be reused, and restricted like any other property.
       const after = aboutRecorded(g);
       const allowed = (k: string) => {
         const [s, p, o] = k.split(' ');
-        return DECLARATIONS.has(k) || ((p === ON_PROPERTY || RULE_COMPARISONS.includes(p)) && data(o)) || (op.op === 'reuseTerm' && data(s) && s === expandIRI(op.iri, g.prefixes));
+        return DECLARATIONS.has(k) || ((p === ON_PROPERTY || RULE_COMPARISONS.includes(p)) && data(o)) || wasData(s) || (op.op === 'reuseTerm' && data(s) && s === expandIRI(op.iri, g.prefixes));
       };
       for (const k of after) if (!before.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
       for (const k of before) if (!after.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
+      for (const t of touched) all.add(t);
     } catch (e) {
       if (e instanceof ChangeOpError) throw e;
       throw new ChangeOpError((e as Error).message, i);
     }
+    after?.(i, [...touched].sort(), g);
   });
   g.choices = undefined;
-  return { graph: g, warnings, touched: [...touched].sort() };
+  return { graph: g, warnings, touched: [...all].sort() };
 }
 
 class OpFail extends Error {}
@@ -131,12 +144,15 @@ const fail = (msg: string): never => {
  */
 const ENGINE_RECORDED = new Set([P.provenance, P.created, P.contributor, NS.dcterms + 'modified']);
 /**
- * The recorded dates that people's data also carries (when a note was made or changed), so an ontology may say how
- * its records use them. OWL lets a property be an annotation or a data property, not both, so reusing one replaces
+ * The recorded properties that people's data also carries (when a note was made or changed, and by whom), so an
+ * ontology may say how its records use them, and as what kind of property. OWL lets a property be an annotation or a data property, not both, so reusing one replaces
  * its declaration; what Concord records on terms is left out of the reasoner's reading
  * (reasoner.ts), where it would be data about whichever terms are individuals.
+ * Credits have a property of their own then (credits.ts).
  */
-const RECORD_DATES = new Set([P.created, NS.dcterms + 'modified']);
+const ALSO_DATA: Record<string, ('objectProperty' | 'datatypeProperty' | 'eitherProperty')[]> = { [P.created]: ['datatypeProperty'], [NS.dcterms + 'modified']: ['datatypeProperty'], [P.contributor]: ['objectProperty', 'datatypeProperty', 'eitherProperty'] };
+/** The recorded dates, which can only hold a value. */
+const isRecordDate = (iri: string) => !!ALSO_DATA[iri] && !ALSO_DATA[iri].includes('objectProperty');
 const ON_PROPERTY = NS.owl + 'onProperty';
 const DECLARATIONS = new Set([...ENGINE_RECORDED].map((p) => `${p} ${RDF_TYPE} ${T.AnnotationProperty}`));
 /**
@@ -154,7 +170,7 @@ function aboutRecorded(g: OntologyGraph): Set<string> {
   return keys;
 }
 const notRecorded = (pred: string) => {
-  if (ENGINE_RECORDED.has(pred)) fail(`<${pred}> is recorded by Concord when a term changes and can't be changed by an edit; use dcterms:source or a note for provenance you want to state${RECORD_DATES.has(pred) ? ', or reuse it as a datatype property to say how your data uses it' : ''}`);
+  if (ENGINE_RECORDED.has(pred)) fail(`<${pred}> is recorded by Concord when a term changes and can't be changed by an edit; use dcterms:source or a note for provenance you want to state${pred in ALSO_DATA ? `, or reuse it as ${ALSO_DATA[pred].length > 1 ? 'a property' : 'a datatype property'} to say how your data uses it` : ''}`);
   return pred;
 };
 
@@ -202,7 +218,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
   const ex = (i: IRI) => expandIRI(i, g.prefixes);
   // No edit may add, change, rename, deprecate or remove the recorded provenance properties
   // themselves (removing dcterms:provenance as a term would erase every record).
-  if ('iri' in op && typeof op.iri === 'string' && !(op.op === 'reuseTerm' && op.kind === 'datatypeProperty' && RECORD_DATES.has(ex(op.iri)))) notRecorded(ex(op.iri));
+  if ('iri' in op && typeof op.iri === 'string' && !(op.op === 'stopReusingTerm' && ex(op.iri) in ALSO_DATA) && !(op.op === 'reuseTerm' && op.kind !== 'class' && ALSO_DATA[ex(op.iri)]?.includes(op.kind))) notRecorded(ex(op.iri));
   // (The ontology header's created, contributors and modified are ordinary metadata people edit:
   // forks compare them field by field, and refuse only the fields they stamp themselves.)
   const notRuleClass = (iri: IRI) => {
@@ -274,10 +290,10 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     annotate(iri, fields);
     if (g.ontologyIRI) add(iri, P.isDefinedBy, nn(g.ontologyIRI));
     add(iri, P.created, typedLit(date, NS.xsd + 'date'));
-    if (ctx.author) add(iri, P.contributor, looksLikeIRI(ctx.author) ? nn(ctx.author) : literal(ctx.author));
+    if (ctx.author) add(iri, creditProperty(g), looksLikeIRI(ctx.author) ? nn(ctx.author) : literal(ctx.author));
     if (ctx.source && !(fields.source ?? []).includes(ctx.source)) add(iri, P.source, looksLikeIRI(ctx.source) ? nn(ctx.source) : literal(ctx.source));
     usedAnnotations.add(P.created).add(P.definition);
-    if (ctx.author) usedAnnotations.add(P.contributor);
+    if (ctx.author) usedAnnotations.add(creditProperty(g));
     if (ctx.provenance) add(iri, P.provenance, literal(ctx.provenance));
     if (ctx.source || fields.source?.length) usedAnnotations.add(P.source);
     if (ctx.provenance) usedAnnotations.add(P.provenance);
@@ -320,6 +336,10 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       else add(iri, P.topConceptOf, nn(scheme));
     }
   };
+  /** In a list with an order of its own, a new code goes last. */
+  const goesLast = (iri: string, scheme: string) => {
+    if (placeLast(g, scheme, iri)) usedAnnotations.add(CODE_ORDER);
+  };
   /** The lists that two codes are both in. */
   const sharedLists = (a: string, b: string) => objects(s, a, P.inScheme).map((t) => t.value).filter((i) => s.countQuads(nn(b), nn(P.inScheme), nn(i), null));
   const newRestriction = (given: Restriction): Restriction => {
@@ -331,6 +351,15 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     if (text && r.oneOf) fail(`<${r.property}> holds text, so its values can't be codes`);
     if (text && (r.filler ? r.kind === 'value' || !isDatatype(g, r.filler) : r.kind === 'value' && r.literal === undefined)) fail(`<${r.property}> holds text, so its values need a datatype`);
     listOnly(r);
+    const datatypes = datatypesIn(g, r);
+    if (datatypes.length) {
+      if (datatypes.length < r.oneOf!.length) fail('a rule can list codes or datatypes, not both: give each a rule of its own');
+      const slip = datatypes.find((d) => !isKnownDatatype(s, d));
+      if (slip) fail(`<${slip}> is not a datatype that exists`);
+      const kinds = g.kindsOf(RULE_DATATYPE);
+      if (kinds.has('objectProperty') || kinds.has('datatypeProperty')) fail(`Concord keeps the datatypes a rule lists with <${RULE_DATATYPE}>, which this ontology uses as a property of its data`);
+      return r;
+    }
     for (const code of r.oneOf ?? []) {
       const kinds = g.kindsOf(code);
       if (!kinds.has('concept') && !kinds.has('individual')) fail(`<${code}> is not a code in this ontology, so a rule can't allow it: add it to a code list first`);
@@ -344,12 +373,13 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     const holder = ruleHolder(g, cls, r.strength);
     const node = writeRestriction(g, r);
     add(holder, P.subClassOf, node);
-    setNotes(holder, node, r);
+    setNotes(holder, node, { ...r, datatypes: datatypesIn(g, r) });
   };
-  const setNotes = (holder: string, node: Term, notes: Pick<Restriction, 'messages' | 'nodeKind'>) => {
+  const setNotes = (holder: string, node: Term, notes: Pick<Restriction, 'messages' | 'nodeKind'> & { datatypes?: string[] }) => {
     writeRuleNotes(s, holder, node, notes);
     if (notes.messages?.length) usedAnnotations.add(RULE_MESSAGE);
     if (notes.nodeKind) usedAnnotations.add(RULE_NODE_KIND);
+    if (notes.datatypes?.length) usedAnnotations.add(RULE_DATATYPE);
   };
   const newFieldRule = (given: FieldRule): FieldRule => checkedFieldRule(g, given, ex, { known: (iri) => { requireKnown(iri, 'property'); }, warnings });
   const listOnly = (r: Restriction) => {
@@ -433,6 +463,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       add(iri, P.inScheme, nn(scheme));
       add(iri, broader ? P.broader : P.topConceptOf, nn(broader ?? scheme));
       if (op.notation?.trim()) add(iri, P.notation, literal(op.notation.trim()));
+      goesLast(iri, scheme);
       break;
     }
     case 'reuseConcept': {
@@ -457,6 +488,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       add(iri, P.inScheme, nn(scheme));
       add(iri, broader ? P.broader : P.topConceptOf, nn(broader ?? scheme));
       if (op.notation?.trim()) add(iri, P.notation, literal(op.notation.trim()));
+      goesLast(iri, scheme);
       touched.add(iri);
       break;
     }
@@ -518,12 +550,28 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (broader) checkBroader(iri, [scheme], broader);
       declareSkos(s);
       add(iri, P.inScheme, nn(scheme));
+      goesLast(iri, scheme);
       if (broader) add(iri, P.broader, nn(broader));
       // Codes under it that were in this list already now sit under it there.
       for (const c of [iri, ...code.narrower.filter((n) => sharedLists(iri, n).includes(scheme))]) {
         settleTop(c, [scheme]);
         touched.add(c);
       }
+      break;
+    }
+    case 'setCodeOrder': {
+      const scheme = requireScheme(requireTerm(ex(op.scheme)));
+      const now = chosenOrder(g, scheme);
+      if (op.expect !== undefined && (op.expect === null ? now : !now || !sameOrder(op.expect.map(ex), now))) fail(`the order of the code list <${scheme}> has changed since this edit was proposed; look at it again`);
+      if (op.order === null) for (const list of clearOrder(g, scheme)) (touched.add(list), warnings.push(`the code list <${list}> has no order of its own now either, as it shares its codes with <${scheme}>`));
+      else {
+        if (!Array.isArray(op.order) || op.order.some((c) => typeof c !== 'string')) fail('order must be a list of codes, or null for none');
+        const { late, followed } = setOrder(g, scheme, op.order.map(ex));
+        if (late.length) warnings.push(`the order leaves out ${late.map((c) => `<${c}>`).join(', ')}, so ${late.length === 1 ? 'it goes' : 'they go'} last`);
+        for (const list of followed) (touched.add(list), warnings.push(`the code list <${list}> is in this order now too, as all its codes are in <${scheme}>'s order`));
+        usedAnnotations.add(CODE_ORDER);
+      }
+      touched.add(scheme);
       break;
     }
     case 'removeConceptFromScheme': {
@@ -534,6 +582,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (code.inScheme.length === 1) fail(`<${iri}> is in no other code list, so it can't be taken out of this one: deprecate it instead`);
       const narrower = code.narrower.filter((n) => sharedLists(iri, n).includes(scheme));
       for (const p of [P.inScheme, P.topConceptOf]) s.removeQuad(nn(iri), nn(p), nn(scheme), defaultGraph());
+      dropUnusedPlace(g, iri);
       s.removeQuad(nn(scheme), nn(NS.skos + 'hasTopConcept'), nn(iri), defaultGraph());
       // A parent or a narrower code that it no longer shares any list with is let go.
       removeAll(iri, P.broader, (b) => !sharedLists(iri, b.value).length);
@@ -629,7 +678,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const now = (['eitherProperty', 'objectProperty', 'datatypeProperty'] as const).filter((k) => kinds.has(k));
       if (!now.length) fail(`<${iri}> is not an object or datatype property`);
       if (now.length === 1 && now[0] === op.kind) fail(`<${iri}> is already ${words}`);
-      if (RECORD_DATES.has(iri)) fail(`<${iri}> always holds a date, which Concord records too, so it can't take links`);
+      if (isRecordDate(iri)) fail(`<${iri}> always holds a date, which Concord records too, so it can't take links`);
       const change = { g, iri, warnings, fail, addRule: (cls: string, r: Restriction) => { addRule(cls, r); touched.add(cls); } };
       if (op.kind === 'eitherProperty') toEither({ ...change, range: op.range && checkedKinds(op.range) });
       else {
@@ -667,8 +716,10 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new term instead`);
       if (TEXT_ANNOTATIONS.has(iri)) fail(`<${iri}> is built into RDF Schema and needs no declaration; give a class a rule about it directly`);
       if (isBuiltinTerm(iri)) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
+      if (iri === P.contributor && op.kind !== 'eitherProperty' && !contributorIsData(g)) moveCredits(g, op.kind === 'objectProperty' ? 'links' : 'text');
       const kinds = g.kindsOf(iri);
-      if (op.kind === 'eitherProperty' && RECORD_DATES.has(iri)) fail(`<${iri}> holds a date: reuse it as a datatype property`);
+      if (iri === RULE_DATATYPE && s.getSubjects(nn(iri), null, null).some((a) => isRuleNote(s, a as Term))) fail(`Concord keeps the datatypes that a rule here lists with <${iri}>, so its data can't use it`);
+      if (op.kind === 'eitherProperty' && isRecordDate(iri)) fail(`<${iri}> holds a date: reuse it as a datatype property`);
       if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind === 'eitherProperty' && !iri.startsWith(NS.skos)) {
         // An annotation property already, so whatever the ontology's own description says with it stays right.
       } else if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind !== 'class' && !iri.startsWith(NS.skos)) {
@@ -687,6 +738,24 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (op.kind === 'eitherProperty') setValueKinds(g, iri, checkedKinds(op.range ?? [ANY_LINK, NS.xsd + 'string']));
       nameVocabulary(g, iri);
       annotate(iri, { label: op.label, comment: op.comment });
+      touched.add(iri);
+      break;
+    }
+    case 'stopReusingTerm': {
+      const iri = requireTerm(ex(op.iri));
+      if (iri.startsWith(g.namespace)) fail(`<${iri}> is this ontology's own term; deprecate it instead`);
+      if (g.kindsOf(iri).has('concept')) fail(`<${iri}> is a code in a list; deprecate it instead, as data may use it`);
+      if (!isReused(g, iri)) fail(`<${iri}> is not a class or property that this ontology reuses from another vocabulary`);
+      const moved = contributorIsData(g);
+      const uses = usesOfReused(g, iri);
+      if (uses.length) fail(`<${iri}> is still used here: ${usesText(uses, iri)}. Change those first`);
+      for (const q of s.getQuads(nn(iri), null, null, null)) {
+        s.removeQuad(q);
+        removeBlankSubtree(s, q.object as Term);
+      }
+      if (iri === P.contributor && moved) moveCredits(g, undefined);
+      // The ontology's own description may use it still (dcterms:title), as it did before it was reused.
+      if (s.countQuads(null, nn(iri), null, null)) usedAnnotations.add(iri);
       touched.add(iri);
       break;
     }
@@ -912,7 +981,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (g.kindsOf(iri).has('concept') && subjects(s, P.broader, iri).length) fail('cannot remove a code that has narrower codes');
       // A rule that allows this code among others goes on allowing the others.
       for (const owner of dropFromChoices(g, iri)) {
-        warnings.push(`removing <${iri}> also took it out of the codes a rule on <${owner}> allows`);
+        warnings.push(`removing <${iri}> also took it out of the ${g.kindsOf(iri).has('datatype') ? 'datatypes' : 'codes'} a rule on <${owner}> allows`);
         touched.add(owner);
       }
       for (const owner of dropCodeFromFieldRules(g, iri)) {
@@ -1196,6 +1265,9 @@ function choicesNaming(g: OntologyGraph, code: string): { cell: Term; set: Term;
 function dropFromChoices(g: OntologyGraph, code: string): string[] {
   const s = g.store;
   const named = choicesNaming(g, code);
+  const listing = choicesOfDatatype(s, code).map((x) => ({ ...x, owner: x.holder && (g.ruleClassOf(x.holder)?.target ?? x.holder) }));
+  for (const { rule, owner } of listing) if (datatypesOf(s, rule).length === 1) fail(`<${code}> is the only datatype a rule${owner ? ` on <${owner}>` : ''} allows: change or remove that rule first`);
+  for (const { note } of listing) s.removeQuad(note as any, nn(RULE_DATATYPE), nn(code), defaultGraph());
   for (const { set, owner } of named) {
     const others = (readList(s, objects(s, set, NS.owl + 'oneOf')[0]) ?? []).filter((t) => t.value !== code);
     if (!others.length) fail(`<${code}> is the only code a rule${owner ? ` on <${owner}>` : ''} allows: change or remove that rule first`);
@@ -1211,7 +1283,7 @@ function dropFromChoices(g: OntologyGraph, code: string): string[] {
   const either = eitherRulesNaming(s, code);
   for (const { set, cls } of either) if (codesAllowed(s, set) < 2) fail(`<${code}> is the only code a rule on <${cls}> allows: change or remove that rule first`);
   for (const { set, member } of either) disallow(s, set, member);
-  return [...new Set([...named.flatMap((n) => n.owner ?? []), ...either.map((n) => n.cls)])];
+  return [...new Set([...[...named, ...listing].flatMap((n) => n.owner ?? []), ...either.map((n) => n.cls)])];
 }
 
 /**
@@ -1241,6 +1313,9 @@ export function unusableCodes(g: OntologyGraph, cls: string, rule: Restriction):
   });
 }
 
+/** The datatypes among the values a rule lists. They go in its annotation (`writeRuleNotes`): OWL has no individual for a datatype. */
+const datatypesIn = (g: OntologyGraph, r: Restriction) => (r.oneOf ?? []).filter((x) => isDatatypeValue(g.store, x));
+
 /** Writes an owl:Restriction blank node (qualified cardinalities when a filler is given). */
 export function writeRestriction(g: OntologyGraph, r: Restriction): Term {
   const s = g.store;
@@ -1258,7 +1333,7 @@ export function writeRestriction(g: OntologyGraph, r: Restriction): Term {
   };
   switch (r.kind) {
     case 'some': add('someValuesFrom', nn(r.filler!)); break;
-    case 'only': add('allValuesFrom', r.oneOf ? choiceClass(s, r.oneOf) : g.term(r.filler!)?.kind === 'conceptScheme' ? codeListClass(g, r.filler!) : nn(r.filler!)); break;
+    case 'only': add('allValuesFrom', r.oneOf ? (datatypesIn(g, r).length ? nn(T.Thing) : choiceClass(s, r.oneOf)) : g.term(r.filler!)?.kind === 'conceptScheme' ? codeListClass(g, r.filler!) : nn(r.filler!)); break;
     case 'value': add('hasValue', r.literal !== undefined ? literal(r.literal) : nn(r.filler!)); break;
     case 'min': qual('minCardinality', 'minQualifiedCardinality'); break;
     case 'max': qual('maxCardinality', 'maxQualifiedCardinality'); break;
@@ -1354,7 +1429,7 @@ export function removeTerm(g: OntologyGraph, iri: string): { axioms: number } {
 /** OBO-style rename: new IRI gets the term's axioms, references are rewritten, old IRI is deprecated. */
 function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: string): void {
   const s = g.store;
-  const keepOnOld = new Set<string>([RDF_TYPE, P.label, P.prefLabel, P.definition, P.isDefinedBy, P.inScheme, P.topConceptOf, RANGE_INCLUDES]);
+  const keepOnOld = new Set<string>([RDF_TYPE, P.label, P.prefLabel, P.definition, P.isDefinedBy, P.inScheme, P.topConceptOf, RANGE_INCLUDES, CODE_ORDER]);
   for (const q of s.getQuads(nn(oldIri), null, null, null)) {
     s.addQuad(nn(newIri), q.predicate as any, q.object as any);
     if (!keepOnOld.has(q.predicate.value)) s.removeQuad(q);
@@ -1363,6 +1438,7 @@ function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: stri
   const choices = choicesNaming(g, oldIri);
   const conditions = fieldRulesWithCode(g, oldIri);
   const besides = new Set(eitherRulesNaming(s, oldIri).map(({ set, member }) => (allowBeside(s, set, newIri), member.value)));
+  const listing = choicesOfDatatype(s, oldIri);
   // Rewrite references (as object and as predicate) everywhere except the old term's own triples.
   for (const q of s.getQuads(null, null, nn(oldIri), null)) {
     if (q.subject.value === oldIri || besides.has(q.subject.value)) continue;
@@ -1373,6 +1449,7 @@ function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: stri
     s.removeQuad(q);
     s.addQuad(q.subject as any, nn(newIri), q.object as any);
   }
+  for (const { note } of listing) s.addQuad(note as any, nn(RULE_DATATYPE), nn(oldIri));
   for (const { cell } of choices) {
     const next = blankNode();
     for (const q of s.getQuads(cell as any, nn(RDF_REST), null, null)) {
@@ -1440,6 +1517,23 @@ export function isXsdDateOrDateTime(v: string): boolean {
   return true;
 }
 
+function clearLicenseStatus(g: OntologyGraph): void {
+  const said = ['license', 'rights'].flatMap((p) => g.store.getQuads(nn(g.ontologyIRI), nn(NS.dcterms + p), null, null)).filter((q) => licenseStatusOf(q.object.value));
+  g.store.removeQuads(said);
+  if (said.length) undeclareUnused(g, NS.dcterms + 'rights');
+}
+
+/** Says that the ontology has no licence, or that nobody knows it, in place of any it named; '' stops saying so. */
+function setLicenseStatus(g: OntologyGraph, status: string): void {
+  if (status && !isLicenseStatus(status)) fail(`unknown licenseStatus "${status.slice(0, 40)}": use "none" if the ontology states no licence, or "unknown"`);
+  clearLicenseStatus(g);
+  if (!isLicenseStatus(status)) return;
+  for (const p of [NS.dcterms + 'license', NS.dc + 'rights']) for (const q of g.store.getQuads(nn(g.ontologyIRI), nn(p), null, null)) g.store.removeQuad(q);
+  if (g.metadata().license !== undefined) fail('the ontology’s header has a rights statement (dcterms:rights), which says what may be done with it');
+  g.store.addQuad(nn(g.ontologyIRI), nn(NS.dcterms + 'rights'), nn(LICENSE_STATUS_IRI[status]));
+  declareAnnotationProperties(g.store, [NS.dcterms + 'rights']);
+}
+
 export function setMetadata(g: OntologyGraph, set: Record<string, unknown>): void {
   const s = g.store;
   const o = g.ontologyIRI;
@@ -1456,16 +1550,24 @@ export function setMetadata(g: OntologyGraph, set: Record<string, unknown>): voi
       if (field === 'preferredNamespace' && !isSafeNamespace(v)) fail(`preferredNamespace must be an absolute IRI such as https://w3id.org/odi/vol#, not "${v.slice(0, 60)}"`);
     }
   }
+  if (set.licenseStatus && set.license) fail('give a licence, or say that there is none or that it isn’t known, not both');
   for (const [field, value] of Object.entries(set)) {
-    const spec = METADATA_PREDICATES[field];
-    if (!spec) fail(`unknown metadata field "${field}"`);
+    if (field === 'licenseStatus') {
+      if (value !== undefined) setLicenseStatus(g, String(value ?? ''));
+      continue;
+    }
+    const found = METADATA_PREDICATES[field];
+    if (!found) fail(`unknown metadata field "${field}"`);
+    const spec = field === 'contributors' ? { ...found, p: creditProperty(g) } : found;
     if (value === undefined) continue;
     const given = (Array.isArray(value) ? value : [value]).map(String);
-    for (const q of s.getQuads(nn(o), nn(spec.p), null, null)) {
+    // The header reads contributors from both Dublin Core properties, so new ones replace both.
+    for (const p of field === 'contributors' ? [P.contributor, NS.dc + 'contributor'] : [spec.p]) for (const q of s.getQuads(nn(o), nn(p), null, null)) {
       s.removeQuad(q);
       removeBlankSubtree(s, q.object as Term);
     }
     const values = given.filter((v) => v !== '');
+    if (field === 'license' && values.length) clearLicenseStatus(g);
     for (const v of values) {
       let term: Term;
       switch (spec.kind) {

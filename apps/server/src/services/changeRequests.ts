@@ -219,8 +219,8 @@ export interface CreateInput {
 export const MAX_EDITS = 1000;
 
 /**
- * The most edits a fork may hold. Lower than MAX_EDITS: a fork replays its edits one at a time to see which still make
- * a difference, so its cost grows much faster than a change request's.
+ * The most edits a fork may hold. Lower than MAX_EDITS: a fork replays its edits several times over to see which still
+ * make a difference (replayOps), and proposing one then checks the change request too.
  */
 export const MAX_FORK_EDITS = 500;
 

@@ -34,9 +34,13 @@ function listOf(rule: Restriction, v: OntologyView): string | undefined {
   const held = (list: string) => codes.filter((c) => c!.inScheme.includes(list)).length;
   return v.conceptSchemes.map((s) => s.iri).filter(held).sort((a, b) => held(b) - held(a))[0];
 }
-/** Whether the form can change this rule: it names the codes it allows. */
-export const canChange = (rule: Restriction, v: OntologyView) => rule.kind === 'only' && !!listOf(rule, v);
+/** The same choice, for a rule whose values are datatypes themselves. */
+const DATATYPES = 'datatypes';
+const listsDatatypes = (rule: Restriction, v: OntologyView) => !!rule.oneOf?.length && rule.oneOf.every((iri) => iri in DATATYPE_NAMES || iri.startsWith(XSD) || !!v.datatypes?.some((d) => d.iri === iri));
+/** Whether the form can change this rule: it names the codes or datatypes it allows. */
+export const canChange = (rule: Restriction, v: OntologyView) => rule.kind === 'only' && (!!listOf(rule, v) || listsDatatypes(rule, v));
 
+const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const THING = 'http://www.w3.org/2002/07/owl#Thing';
 
 /** The most text a message can have (packages/core, ruleNotes.ts). */
@@ -104,7 +108,7 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   const [property, setProperty] = useState(change?.property ?? '');
   const [count, setCount] = useState<(typeof COUNTS)[number][0]>('');
   const [number, setNumber] = useState('1');
-  const [type, setType] = useState(() => (change ? SOME + listOf(change, v) : ''));
+  const [type, setType] = useState(() => (!change ? '' : listsDatatypes(change, v) ? DATATYPES : SOME + listOf(change, v)));
   const [chosen, setChosen] = useState<string[]>(change?.oneOf ?? []);
   const [strictness, setStrictness] = useState<'must' | RuleStrength>(change?.strength ?? 'must');
   const [messages, setMessages] = useState<Draft[]>(change?.messages ? drafts(change.messages) : [blankMessage]);
@@ -121,11 +125,13 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   const list = type.startsWith(SOME) ? type.slice(SOME.length) : undefined;
   // Codes that the rule names already are offered too, even if they're deprecated or in another list.
   const codes: ConceptView[] = list ? v.concepts.filter((c) => (c.inScheme.includes(list) && !c.deprecated) || chosen.includes(c.iri) || change?.oneOf?.includes(c.iri)) : [];
+  const datatypes = type === DATATYPES ? [...new Set([...(v.datatypes ?? []).filter((d) => !d.deprecated).map((d) => d.iri), ...Object.keys(DATATYPE_NAMES), ...chosen, ...(change?.oneOf ?? [])])] : undefined;
+  const picked = !!list || !!datatypes;
   const said = written(messages);
   const needsAddress = links && address;
   const counted: Restriction[] = count && n !== undefined ? [{ property, kind: count, cardinality: n, ...strength }] : [];
   // An address is asked of the values, whatever else is. On its own it needs a rule to be on.
-  const values: Restriction[] = list ? (chosen.length ? [{ property, kind: 'only', oneOf: chosen, ...strength }] : [])
+  const values: Restriction[] = picked ? (chosen.length ? [{ property, kind: 'only', oneOf: chosen, ...strength }] : [])
     : type === CHOICE ? [{ property, kind: 'only', anyOf: kinds, ...strength }]
       : type ? [{ property, kind: 'only', filler: type, ...strength }]
         : needsAddress && !counted.length ? [{ property, kind: 'only', ...(either ? { anyOf: either.range } : { filler: THING }), ...strength }] : [];
@@ -158,13 +164,13 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   const limits = [v.objectProperties.find((p) => p.iri === property)?.codeList, ...cls.restrictions.filter((r) => r.kind === 'only' && !r.strength && r.property === property).map((r) => r.filler)].filter((x) => v.conceptSchemes.some((s) => s.iri === x));
   const outside = list ? limits.flatMap((l) => { const out = codes.filter((c) => chosen.includes(c.iri) && !c.inScheme.includes(l!)); return out.length ? [{ list: l!, out }] : []; })[0] : undefined;
   const borrowed = !cls.iri.startsWith(ontology.namespace);
-  const valid = !!property && changes.length > 0 && (!list || chosen.length > 0) && !(type === CHOICE && problem) && (!count || n !== undefined) && twice(said) === undefined;
+  const valid = !!property && changes.length > 0 && (!picked || chosen.length > 0) && !(type === CHOICE && problem) && (!count || n !== undefined) && twice(said) === undefined;
   const choose = (value: string) => {
     setType(value);
     if (value === CHOICE && either) setKinds(either.range);
     const iri = value.startsWith(SOME) ? value.slice(SOME.length) : undefined;
     // Start from what a rule for this property allows already, if its codes come from this list.
-    setChosen((iri && cls.restrictions.find((r) => r.kind === 'only' && r.property === property && listOf(r, v) === iri)?.oneOf) || []);
+    setChosen(cls.restrictions.find((r) => r.kind === 'only' && r.property === property && (value === DATATYPES ? listsDatatypes(r, v) : !!iri && listOf(r, v) === iri))?.oneOf ?? []);
   };
   const save = useAction(async (submit: boolean) => {
     const title = change ? `Change a rule about ${label(property)} on “${label(cls.iri)}”` : `Add a rule about ${label(property)} to “${label(cls.iri)}”`;
@@ -208,6 +214,7 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
               <optgroup label="Things of the class">{byLabel(v.classes).map((c) => <option key={c.iri} value={c.iri}>{label(c.iri)}</option>)}</optgroup>
               {v.conceptSchemes.length > 0 && <optgroup label="Codes from the list">{byLabel(v.conceptSchemes).map((c) => <option key={c.iri} value={c.iri}>{label(c.iri)}</option>)}</optgroup>}
               {v.conceptSchemes.length > 0 && <optgroup label="Only some codes from the list">{byLabel(v.conceptSchemes).map((c) => <option key={c.iri} value={SOME + c.iri}>Some of {label(c.iri)}</option>)}</optgroup>}
+              <optgroup label="Datatypes"><option value={DATATYPES}>Some datatypes, such as Date or String</option></optgroup>
             </>
           )}
           {(either || !links) && (
@@ -221,6 +228,10 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
       {list && <CodePicker key={list} legend={`Allowed codes from “${label(list)}”`} codes={codes} chosen={chosen} onChange={setChosen} />}
       {type === CHOICE && <KindPicker legend="Its values can be" value={kinds} onChange={setKinds} lists />}
       {type === CHOICE && problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
+      {datatypes && <>
+        <CodePicker legend="Allowed datatypes" noun="datatypes" codes={datatypes.map((iri) => ({ iri }))} chosen={chosen} onChange={setChosen} />
+        <p className="text-xs text-muted">Each value is then the address of a datatype, not a date or a number itself. This suits data that describes other data, such as what a spreadsheet’s column holds.</p>
+      </>}
       {links && <AddressField either={!!either} checked={address} onChange={setAddress} />}
       <Field label="How strict is it?">
         <Select value={strictness} onChange={(e) => setStrictness(e.target.value as typeof strictness)}>

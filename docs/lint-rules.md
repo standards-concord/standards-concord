@@ -88,7 +88,9 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `code-missing-pref-label` | error | A concept has no `skos:prefLabel`. | SKOS Reference §5 (Lexical Labels) |
 | `skos-multiple-pref-labels` | warning | A concept or scheme has two `skos:prefLabel`s in the same language. | SKOS Reference §5, integrity condition S14 |
 | `code-missing-definition` | warning | A concept or scheme has no definition. | SKOS Reference §7 (Documentation Properties) |
+| `code-duplicate-label` | warning | Two non-deprecated codes in one list share a label (case-insensitive). Codes in different lists may ("other"). | SKOS Reference §5 (Lexical Labels) |
 | `code-list-empty` | warning | A concept scheme has no concepts. | SKOS Reference §4 (Concept Schemes) |
+| `code-order-incomplete` | info | Some codes of a list have a place in its order and others don't, so the order isn't used. | SHACL §2.3.2.2 (sh:order) |
 | `code-missing-scheme` | error | A concept is in no scheme. | SKOS Reference §4 |
 | `code-invalid-scheme` | error | A concept's `skos:inScheme` value is not a concept scheme. | SKOS Reference §4 |
 | `code-duplicate-notation` | error | Two concepts in one scheme share a `skos:notation`. | SKOS Reference §6 (Notations) |
@@ -106,6 +108,7 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `header-missing-title` | error (warning) | No `dcterms:title`. | Garijo & Poveda-Villalón (2020); ROBOT report `missing_ontology_title` |
 | `header-missing-description` | error (warning) | No `dcterms:description`. | Garijo & Poveda-Villalón (2020); ROBOT report `missing_ontology_description` |
 | `header-missing-license` | error (warning) | No `dcterms:license`. | Garijo & Poveda-Villalón (2020); ROBOT report `missing_ontology_license`; OOPS! P41 (no licence declared) |
+| `header-license-not-stated` | warning | The header says that the ontology has no licence, or that nobody knows it (`dcterms:rights` with SPDX's `none` or `noassertion`). | Garijo & Poveda-Villalón (2020); FAIR R1.1; OOPS! P41 |
 | `header-missing-creator` | warning | No `dcterms:creator`. | Garijo & Poveda-Villalón (2020) |
 | `header-missing-versionIRI` | warning | No `owl:versionIRI`. Concord adds one at release. | Garijo & Poveda-Villalón (2020) |
 | `header-missing-versionInfo` | warning | No `owl:versionInfo`. Concord adds one at release. | Garijo & Poveda-Villalón (2020) |

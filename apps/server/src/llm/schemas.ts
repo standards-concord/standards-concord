@@ -66,7 +66,7 @@ export const RestrictionSchema = z.object({
   property: str.describe('CURIE of an existing property, or localName of a property added in this proposal. rdfs:label and rdfs:comment need no declaration, and take a datatype as filler'),
   kind: z.enum(['some', 'only', 'min', 'max', 'exactly', 'value']),
   filler: opt(str).describe('CURIE/localName of a class, or an xsd datatype CURIE such as xsd:string'),
-  oneOf: opt(z.array(str)).describe('For kind only, instead of filler: the codes allowed, as CURIEs of codes already in the ontology, when just some of a code list may be used'),
+  oneOf: opt(z.array(str)).describe('For kind only, instead of filler: the codes allowed, as CURIEs of codes already in the ontology, when just some of a code list may be used. Or the datatypes allowed, such as xsd:date, when each value of an object property is the address of a datatype'),
   anyOf: opt(z.array(str)).describe('For kind only, on an eitherProperty, instead of filler: the kinds of value allowed, such as schema:Place and xsd:string'),
   cardinality: opt(z.number()),
   strength: opt(z.enum(['must', 'should', 'may'])).describe('must (the default): data that breaks it fails. should: advice, data gets a warning but stays valid. may: a suggestion, noted only. To change how strongly an existing rule is meant, repeat it with the new strength'),
@@ -106,11 +106,11 @@ export const FacetsSchema = z.object({
 });
 
 export const ProposedTermSchema = z.object({
-  action: z.enum(['add', 'update', 'deprecate', 'reuse']).describe('reuse declares a term of another vocabulary (such as schema:Place) so this ontology can put restrictions, domains and ranges on it'),
+  action: z.enum(['add', 'update', 'deprecate', 'reuse', 'stop-reusing']).describe('reuse declares a term of another vocabulary (such as schema:Place) so this ontology can put restrictions, domains and ranges on it. stop-reusing takes that back for a reused term nothing here uses'),
   kind: z.enum([...TermKind.options, 'datatype', 'eitherProperty']).describe('eitherProperty: a property whose value is a link in one place and text in another, or either on one class, such as schema:location. Its range names both, such as schema:Place and xsd:string (owl:Thing for a link to anything). Update an object or datatype property with this kind to make it one. datatype: a list of allowed literal values, or a built-in datatype with bounds, lengths or a pattern'),
   /** For add: the new local name. For update/deprecate: CURIE of the existing term. */
   localName: opt(str),
-  existing: opt(str).describe('CURIE of the existing term (update/deprecate), or CURIE or IRI of the term to reuse'),
+  existing: opt(str).describe('CURIE of the existing term (update/deprecate/stop-reusing), or CURIE or IRI of the term to reuse'),
   label: opt(str),
   definition: opt(str),
   comment: opt(str),

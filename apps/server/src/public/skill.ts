@@ -1,4 +1,4 @@
-import { compactIRI, datatypeText, fieldRuleText, fieldRuleWords, localName } from '@concord/core';
+import { LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName } from '@concord/core';
 import type { ClassView, ConceptView, PropertyView, Restriction, TermView } from '@concord/core/types';
 import { ownTermsView } from './anchors.js';
 import type { OntologyPageInput } from './render.js';
@@ -146,7 +146,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     ...(release && meta.versionIRI ? [`- This version: ${code(meta.versionIRI)}`] : []),
     `- Turtle: ${input.links.versionBase}/${input.version}.ttl (JSON-LD: ${input.links.versionBase}/${input.version}.jsonld)`,
     `- SHACL shapes that data is checked against: ${shapes}`,
-    ...(meta.license && /^[a-z][a-z0-9+.-]*:\S+$/i.test(meta.license) ? [`- Licence of the standard: ${meta.license}`] : []),
+    ...(meta.license && /^[a-z][a-z0-9+.-]*:\S+$/i.test(meta.license) ? [`- Licence of the standard: ${meta.license}`] : meta.licenseStatus ? [`- Licence of the standard: ${LICENSE_STATUS_TEXT[meta.licenseStatus]}`] : []),
     '',
   );
 
@@ -211,7 +211,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     out.push('### Code lists', '', 'Where a property takes a code, use the code\'s IRI from its list, never a free-text value.', '');
     let budget = SKILL_LIMITS.codes;
     for (const s of schemes) {
-      const codes = (view.concepts ?? []).filter((k: ConceptView) => live(k) && k.inScheme.includes(s.iri));
+      const codes = inCodeOrder((view.concepts ?? []).filter((k: ConceptView) => k.inScheme.includes(s.iri))).filter(live);
       out.push(`#### ${code(c(s.iri))}: ${nameOf(s)}`, '');
       if (s.definition) out.push(`Definition: ${line(s.definition)}`, '');
       const shown = codes.slice(0, Math.max(0, Math.min(SKILL_LIMITS.codesPerList, budget)));
@@ -265,6 +265,10 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     return live.length > SKILL_LIMITS.codesPerList ? `${shown} and ${live.length - SKILL_LIMITS.codesPerList} more in the shapes above` : shown;
   }
 
+  function isDatatype(iri: string): boolean {
+    return iri.startsWith('http://www.w3.org/2001/XMLSchema#') || iri.startsWith('http://www.w3.org/1999/02/22-rdf-syntax-ns#') || !!input.view.datatypes?.some((d) => d.iri === iri);
+  }
+
   function classEntry(k: ClassView): string[] {
     const codeLists = new Set((input.view.conceptSchemes ?? []).map((s) => s.iri));
     const lines = [`#### ${code(c(k.iri))}: ${nameOf(k)}`, ''];
@@ -277,7 +281,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
       seen.add(r.property);
       const filler = r.filler ? code(c(r.filler)) : r.oneOf ? oneOf(r.oneOf) : r.anyOf ? r.anyOf.map((k) => code(c(k))).join(' or ') : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
       const what =
-        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? r.oneOf ? 'only one of the codes' : (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
+        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? r.oneOf ? (r.oneOf.every(isDatatype) ? 'only the address of one of the datatypes' : 'only one of the codes') : (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
       facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : r.strength === 'should' ? ' (advised: do this unless you have a reason not to)' : r.strength === 'may' ? ' (optional suggestion)' : ''}${r.nodeKind ? '; each value needs an IRI, not a blank node' : ''}${r.messages ? `; message if broken: “${line(r.messages[0].text, 200)}”` : ''}`);
     }
     for (const p of byDomain.get(k.iri) ?? []) if (!seen.has(p.iri)) facts.push(`${code(c(p.iri))}${p.range.length ? `: ${p.range.map((x) => code(c(x))).join(' or ')}` : ''}`);

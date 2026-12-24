@@ -186,7 +186,8 @@ function qs(params: Record<string, string | number | undefined | null>) {
 export type MemberWithUser = Membership & { user: MemberProfile; lastActiveAt?: string };
 export type OntologyDetail = OntologySummary & { members: MemberWithUser[]; /** An owner signs in with an account of their own, so simulated members can't be added. */ realOwner?: boolean };
 export type UsedBy = { iri: string; label?: string; via: string };
-export type TermDetail = TermView & { usedBy: UsedBy[] };
+/** `reuseUses` is there for a term reused from another vocabulary: what here depends on it. */
+export type TermDetail = TermView & { usedBy: UsedBy[]; reuseUses?: { iri?: string; label?: string; via: string }[] };
 export type InterviewDetail = InterviewSession & { useCase: UseCaseDetail };
 export type RequirementsSummary = Pick<RequirementsDocument, 'id' | 'version' | 'status' | 'generatedAt' | 'title' | 'releaseId' | 'coverage'>;
 export type NewUseCaseLink = Pick<UseCaseLink, 'type' | 'relation'> & { id?: string; url?: string; label?: string };
@@ -232,6 +233,8 @@ export type NewOntologyInput = {
   turtle?: string;
   /** Licence address, for a file that names none. */
   license?: string;
+  /** For such a file, instead: it has no licence, or nobody knows what it is. */
+  licenseStatus?: 'none' | 'unknown';
   /** Start it as a profile (docs/profiles.md). */
   profile?: boolean;
 };

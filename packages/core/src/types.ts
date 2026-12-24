@@ -48,7 +48,7 @@ export interface Restriction {
   kind: RestrictionKind;
   /** Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal. */
   filler?: IRI;
-  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in. */
+  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md). */
   oneOf?: IRI[];
   /**
    * For `only` on a property that takes links or text, instead of a filler: the kinds of value allowed, any of them. Classes,
@@ -165,11 +165,15 @@ export interface IndividualView extends TermBase {
 export interface ConceptSchemeView extends TermBase {
   kind: 'conceptScheme';
   topConcepts: IRI[];
+  /** All its codes in the order its editors chose. Missing when they chose none. */
+  codeOrder?: IRI[];
 }
 
 export interface ConceptView extends TermBase {
   kind: 'concept';
   notation?: string;
+  /** Its place in the lists it is in (sh:order). A list is in this order when all its codes have one (codeSort.ts). */
+  order?: number;
   inScheme: IRI[];
   broader: IRI[];
   /** Inverse of skos:broader, computed without storing redundant triples. */
@@ -218,6 +222,8 @@ export type CodeListOp =
   | { op: 'addConceptToScheme'; iri: IRI; scheme: IRI; broader?: IRI }
   /** Takes a code out of one of the lists it is in. It stays in the others. */
   | { op: 'removeConceptFromScheme'; iri: IRI; scheme: IRI }
+  /** Puts all the codes of a list in this order; null lets it go back to having none. Applying fails if the order isn't `expect` any more. */
+  | { op: 'setCodeOrder'; scheme: IRI; order: IRI[] | null; expect?: IRI[] | null }
   | { op: 'deprecateConcept'; iri: IRI; reason: string; replacedBy?: IRI }
   /** With `onClass`, only on records of that class: the way to list values for a property of another vocabulary. */
   | { op: 'setCodeList'; property: IRI; scheme: IRI | null; onClass?: IRI };
@@ -234,6 +240,8 @@ export interface OntologyMetadata {
   title?: string;
   description?: string;
   license?: string;
+  /** With no licence: the ontology states none ("none"), or nobody involved knows what it is ("unknown"). Naming a licence ends it. */
+  licenseStatus?: 'none' | 'unknown';
   creators: string[];
   contributors: string[];
   publisher?: string;
@@ -317,6 +325,8 @@ export type ChangeOp =
    * Declares a term another vocabulary defines (schema:Place), so this ontology can say how it uses
    * it: restrictions, domains and derived shapes. The term keeps its IRI and its owner.
    */
+  /** Takes back `reuseTerm`. Fails, saying what uses the term, while anything here does. */
+  | { op: 'stopReusingTerm'; iri: IRI }
   | {
       op: 'reuseTerm';
       iri: IRI;
@@ -412,6 +422,7 @@ export interface FieldChange {
     | 'broader'
     | 'topConceptOf'
     | 'codeList'
+    | 'codeOrder'
     | 'label'
     | 'definition'
     | 'comment'

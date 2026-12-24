@@ -1,7 +1,7 @@
 import { lazy, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { OntologyView, TermView } from '@concord/shared';
-import { Bug, ChevronDown, ChevronRight, Crosshair, LayoutTemplate, ListTree, Maximize, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, X } from 'lucide-react';
+import { Bug, ChevronDown, ChevronRight, Crosshair, LayoutTemplate, ListTree, Maximize, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, Unlink, X } from 'lucide-react';
 import { CodeEditForm, CodeListContents, NewCodeListPanel } from '../../components/CodeLists';
 import { useSession } from '../../lib/session';
 import { api, type TermDetail } from '../../api';
@@ -26,6 +26,7 @@ import { PropertyKindForm } from '../../components/PropertyKind';
 import { ANY_LINK, ANY_TEXT, eitherProperties, kindWords } from '../../lib/valueKinds';
 import { DatatypeForm, DefineTermPanel } from '../../components/DefineTerms';
 import { RemoveRuleForm, RuleForm, RuleNotesForm, canChange } from '../../components/ClassRules';
+import { StopReusingForm } from '../../components/StopReusing';
 import { FieldRuleList, type FieldRuling } from '../../components/FieldRules';
 import { pageChunk } from '../../lib/routeChunks';
 import { RouteBoundary } from '../../components/RouteBoundary';
@@ -111,7 +112,7 @@ function TermDetailPanel({
   compact?: boolean;
   onClose?: () => void;
 }) {
-  const { id, label, view } = useOntology();
+  const { id, label, view, ontology } = useOntology();
   // The page already holds the whole ontology (its view), so a term's details, and what uses it,
   // come straight from there: following a link shows the term at once, with no request.
   const local = useMemo(() => (view.data ? termDetail(view.data, iri) : undefined), [view.data, iri]);
@@ -122,6 +123,7 @@ function TermDetailPanel({
   const [bugOpen, setBugOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [limiting, setLimiting] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [ruling, setRuling] = useState<'add' | FieldRuling | { rule: Restriction; to: 'change' | 'remove' | 'reword' }>();
   const { session } = useSession();
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
@@ -131,13 +133,14 @@ function TermDetailPanel({
   useEffect(() => {
     setEditing(false);
     setLimiting(false);
+    setStopping(false);
     setRuling(undefined);
     setProposed(undefined);
   }, [id, iri]);
   useEffect(() => {
-    if (!editing && refocusEdit.current) document.getElementById(editId)?.focus();
+    if (!editing && !stopping && refocusEdit.current) document.getElementById(editId)?.focus();
     refocusEdit.current = false;
-  }, [editing, editId]);
+  }, [editing, stopping, editId]);
   useEffect(() => {
     if (!ruling && refocusRule.current) document.getElementById(`${editId}-rule`)?.focus();
     refocusRule.current = false;
@@ -181,6 +184,13 @@ function TermDetailPanel({
     return (
       <Card className="p-5">
         <DatatypeForm key={`${id}|${t.iri}`} term={t} onCancel={() => setLimiting(false)} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
+      </Card>
+    );
+  const reused = (t.kind === 'class' || t.kind === 'objectProperty' || t.kind === 'datatypeProperty') && !!ontology.namespace && !t.iri.startsWith(ontology.namespace);
+  if (stopping && current && reused)
+    return (
+      <Card className="p-5">
+        <StopReusingForm key={`${id}|${t.iri}`} term={t} onSelect={onSelect} onCancel={() => { refocusEdit.current = true; setStopping(false); }} onProposed={(cr) => { setStopping(false); setProposed(cr); }} />
       </Card>
     );
   if (ruling && current && t.kind === 'class') {
@@ -237,6 +247,11 @@ function TermDetailPanel({
           <Button id={editId} size="sm" variant="ghost" icon={PenLine} disabled={!current} onClick={() => setEditing(true)}>
             Edit
           </Button>
+          {reused && session?.user && (
+            <Button size="sm" variant="ghost" icon={Unlink} disabled={!current} onClick={() => setStopping(true)}>
+              Stop reusing
+            </Button>
+          )}
           <Button size="sm" variant="ghost" icon={Bug} onClick={() => setBugOpen(true)}>
             {compact ? 'Report a problem' : 'Report a problem with this term'}
           </Button>

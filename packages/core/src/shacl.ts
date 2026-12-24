@@ -20,6 +20,7 @@ import { addEitherChecks, anyKind, writeChoice, type ValueChoice, type ValueKind
 import { boundDatatype, datatypeDefinitions, family, intersect, uncheckable, WHOLE_NUMBER_PATTERN } from './valuespace.js';
 import { derivedTypes } from './xsdTypes.js';
 import { type FieldShape, deriveFieldShapes, writeFieldShapes } from './fieldRuleShapes.js';
+import { inCodeOrder } from './codeSort.js';
 export { identifierFrom } from './codemodel.js';
 
 const SH = NS.sh;
@@ -148,6 +149,9 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
   const narrowerOrEqual = (a: ValueType, b: ValueType) =>
     a.datatype && b.datatype ? derivesFrom(a.datatype, b.datatype, bases) : a.cls && b.cls ? isSubClass(a.cls, b.cls) : false;
   const schemes = new Set(v.conceptSchemes.map((k) => k.iri));
+  const places = new Map(v.concepts.map((k) => [k.iri, k.order]));
+  /** Codes in the order their list has, or by address. */
+  const sorted = (codes: string[]) => inCodeOrder([...codes].sort().map((iri) => ({ iri, order: places.get(iri) }))).map((c) => c.iri);
   const unshown: DerivedShapes['unshown'] = [];
   for (const k of own) {
     // One property shape per property and strength, musts first.
@@ -214,7 +218,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
         if (ps.fromRange) delete ps.cls;
         delete ps.fromRange;
         const listed = codeLists.length ? v.concepts.filter((c) => codeLists.every((list) => c.inScheme.includes(list))).map((c) => c.iri) : chosen[0];
-        ps.in = listed.filter((code) => chosen.every((codes) => codes.includes(code))).sort();
+        ps.in = sorted(listed.filter((code) => chosen.every((codes) => codes.includes(code))));
         ps.codeType = { datatype: NS.xsd + 'anyURI' };
       }
       const rules = k.restrictions.filter((r) => r.property === ps.path && r.strength === ps.strength);
@@ -222,7 +226,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       const sets = [...codeLists.map(codesIn), ...chosen].map((codes) => new Set(codes));
       const codesOf = (r: Restriction) => {
         const codes = r.oneOf ?? (r.filler && codeLists.includes(r.filler) ? codesIn(r.filler) : undefined);
-        return ps.in && codes && !sets.some((x) => x.size < new Set(codes).size && [...x].every((c) => codes.includes(c))) ? [...codes].sort() : undefined;
+        return ps.in && codes && !sets.some((x) => x.size < new Set(codes).size && [...x].every((c) => codes.includes(c))) ? sorted(codes) : undefined;
       };
       const types = [ps, ...(ps.alsoTypes ?? [])].flatMap((t) => t.datatype ?? t.cls ?? []);
       const had = ps.maxCount;
@@ -658,11 +662,13 @@ function explicitDatatypes(text: string, store: Store, prefixes: Record<string, 
     .join('\n');
 }
 
-/** Replaces whole tokens with their form in `tokens`, skipping string literals, the insides of IRIs and the first token (the path). */
+/** Replaces whole tokens with their form in `tokens`, skipping string literals, the insides of IRIs, lists of values and the first token (the path). */
 function rewriteTokens(line: string, tokens: Map<string, string>): string {
   let out = '';
   let i = 0;
   let first = true;
+  // In a list of values (in=[xsd:date xsd:string]) a datatype is a value, not a check.
+  let listed = false;
   while (i < line.length) {
     const c = line[i];
     if (c === '"' || c === "'") {
@@ -687,7 +693,9 @@ function rewriteTokens(line: string, tokens: Map<string, string>): string {
     if (c === '<') j = line.indexOf('>', i) < 0 ? line.length : line.indexOf('>', i) + 1;
     else while (j < line.length && !/[\s"'|]/.test(line[j])) j++;
     const tok = line.slice(i, j);
-    out += (!first && tokens.get(tok)) || tok;
+    const inside = listed;
+    if (c !== '<') listed = /\[[^\]]*$/.test(tok) || (listed && !tok.includes(']'));
+    out += (!first && !inside && tokens.get(tok)) || tok;
     first = false;
     i = j;
   }

@@ -70,6 +70,7 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
   const ops: ChangeOp[] = [];
   /** Restrictions on reused classes, which may name properties this proposal adds. */
   const late: ChangeOp[] = [];
+  const dropped: ChangeOp[] = [];
   /** Rules that others have taken the place of, which two entries about one class would both do. */
   const replaced = new Set<Restriction>();
   const r = (x: string, k: ProposedTerm['kind'] = 'class') => resolver.resolve(x, k);
@@ -178,6 +179,10 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
   for (const t of terms) {
     if (t.action === 'add' || t.action === 'reuse') continue;
     const iri = r(t.existing ?? t.localName ?? t.label ?? '', t.kind);
+    if (t.action === 'stop-reusing') {
+      dropped.push({ op: 'stopReusingTerm', iri });
+      continue;
+    }
     if (t.action === 'deprecate') {
       ops.push({ op: 'deprecateTerm', iri, reason: t.reason ?? 'Deprecated', replacedBy: t.replacedBy ? r(t.replacedBy, t.kind) : undefined });
       continue;
@@ -195,6 +200,8 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     if (t.disjointWith?.length) ops.push({ op: 'addDisjointness', classes: [iri, ...t.disjointWith.map((x) => r(x))] });
     if (t.characteristics) ops.push({ op: 'setCharacteristics', iri, characteristics: t.characteristics });
   }
+  // Last, so that a proposal can take away what used the term first.
+  ops.push(...dropped);
   return { ops, warnings: resolver.warnings };
 }
 
@@ -221,6 +228,8 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
       return `Put code “${compact(op.iri)}” in ${compact(op.scheme)} as well${op.broader ? `, under ${compact(op.broader)}` : ''}`;
     case 'removeConceptFromScheme':
       return `Take code “${compact(op.iri)}” out of ${compact(op.scheme)}`;
+    case 'setCodeOrder':
+      return op.order ? `Put the codes of ${compact(op.scheme)} in this order: ${op.order.slice(0, 20).map(compact).join(', ')}${op.order.length > 20 ? ` and ${op.order.length - 20} more` : ''}` : `Stop using a chosen order for the codes of ${compact(op.scheme)}`;
     case 'setCodeList':
       return `${op.scheme ? 'Set' : 'Clear'} the code list of ${compact(op.property)}${op.onClass ? ` on ${compact(op.onClass)}` : ''}${op.scheme ? ` to ${compact(op.scheme)}` : ''}`;
     case 'deprecateConcept':
@@ -275,12 +284,14 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
       return `Set characteristics of ${compact(op.iri)} to ${op.characteristics.join(', ') || 'none'}`;
     case 'deprecateTerm':
       return `Deprecate ${compact(op.iri)}${op.replacedBy ? ` (replaced by ${compact(op.replacedBy)})` : ''}: ${op.reason}`;
+    case 'stopReusingTerm':
+      return `Stop reusing ${compact(op.iri)}`;
     case 'removeTerm':
       return `Remove ${compact(op.iri)}`;
     case 'renameTerm':
       return `Rename ${compact(op.iri)} to ${op.newLocalName} (old IRI deprecated)`;
     case 'setMetadata':
-      return `Update ontology metadata: ${Object.keys(op.set).join(', ')}`;
+      return `Update ontology metadata: ${Object.entries(op.set).map(([k, v]) => k === 'licenseStatus' ? (v === 'none' ? 'no licence is stated' : v ? 'the licence isn’t known' : k) : k).join(', ')}`;
     case 'setProfile':
       return op.profile ? 'Make the ontology a profile: rules about other vocabularies’ classes hold only for data that follows it' : 'Stop the ontology being a profile: rules about other vocabularies’ classes are claimed of everything in them';
     case 'addImport':

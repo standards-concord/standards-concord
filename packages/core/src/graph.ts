@@ -14,10 +14,13 @@ import {
   cloneStore, firstObject, hasType, langLit, manchesterExpr, namedNode, nn, objects, readList,
   subjects, typedLit, quad, defaultGraph,
 } from './rdf.js';
+import { licenseStatusOf } from './licence.js';
 import { ANNOTATED_SOURCE, readRuleNotes } from './ruleNotes.js';
 import { fieldRuleOf } from './fieldRuleGraph.js';
 import { heldRuleKey } from './fieldRules.js';
 import { eitherRules, isEither, valueKinds } from './eitherRules.js';
+import { datatypesOf } from './datatypeChoices.js';
+import { inCodeOrder, isOrdered } from './codeSort.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
 import { REMOTE_REFUSED, noRemoteDocuments } from './jsonld-loader.js';
@@ -112,6 +115,9 @@ export const RULE_SEVERITY = NS.sh + 'severity';
 export const SEVERITY_IRI: Record<RuleStrength, string> = { should: NS.sh + 'Warning', may: NS.sh + 'Info' };
 /** `<ontology> dcterms:type prof:Profile` marks a profile. */
 export const PROFILE = { p: NS.dcterms + 'type', o: NS.prof + 'Profile' };
+
+/** A code's place in its lists: `v:sent sh:order 2`. */
+export const CODE_ORDER = NS.sh + 'order';
 
 /** The facets a DatatypeDefinition can hold. */
 export const DATATYPE_FACETS = new Set(['minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive', 'minLength', 'maxLength', 'pattern']);
@@ -376,6 +382,8 @@ export class OntologyGraph {
     const iri = this.ontologyIRI;
     const lit = (p: string) => this.literalOf(iri, p);
     const all = (p: string) => (iri ? objects(this.store, iri, p).map((t) => this.agentName(t)) : []).sort();
+    const rights = iri ? [NS.dcterms + 'license', NS.dc + 'rights', NS.dcterms + 'rights'].map((p) => objects(this.store, iri, p)) : [];
+    const license = rights.map((values) => pickPreferred(values.filter((t) => !licenseStatusOf(t.value)))).find((x) => x !== undefined);
     return clean({
       iri,
       versionIRI: lit(NS.owl + 'versionIRI'),
@@ -385,7 +393,8 @@ export class OntologyGraph {
       incompatibleWith: iri ? objects(this.store, iri, NS.owl + 'incompatibleWith').map((t) => t.value).sort() : [],
       title: lit(NS.dcterms + 'title') ?? lit(NS.dc + 'title') ?? lit(P.label),
       description: lit(NS.dcterms + 'description') ?? lit(NS.dc + 'description') ?? lit(P.comment),
-      license: lit(NS.dcterms + 'license') ?? lit(NS.dc + 'rights') ?? lit(NS.dcterms + 'rights'),
+      license,
+      licenseStatus: license === undefined ? rights.flat().map((t) => licenseStatusOf(t.value)).find((x) => x) : undefined,
       creators: [...all(NS.dcterms + 'creator'), ...all(NS.dc + 'creator')],
       contributors: [...all(NS.dcterms + 'contributor'), ...all(NS.dc + 'contributor')],
       publisher: lit(NS.dcterms + 'publisher') ?? lit(NS.dc + 'publisher'),
@@ -445,6 +454,8 @@ export class OntologyGraph {
         continue;
       }
       const r = this.restrictionOf(node);
+      // The codes it allows, in the order their list has.
+      if (r?.oneOf) r.oneOf = inCodeOrder(r.oneOf.map((code) => ({ iri: code, order: this.placeOf(code) }))).map((c) => c.iri);
       if (r) restrictions.push({ ...r, ...(strength && { strength }), ...readRuleNotes(s, holder, node) });
       else if (!strength) {
         const expression = manchesterExpr(s, node, this.prefixes);
@@ -528,7 +539,12 @@ export class OntologyGraph {
       }
     };
     if (one('someValuesFrom')) { r.kind = 'some'; setFiller(one('someValuesFrom')); }
-    else if (one('allValuesFrom')) { r.kind = 'only'; setFiller(one('allValuesFrom')); }
+    else if (one('allValuesFrom')) {
+      r.kind = 'only';
+      setFiller(one('allValuesFrom'));
+      const datatypes = r.filler === T.Thing ? datatypesOf(s, node) : [];
+      if (datatypes.length) (delete r.filler, (r.oneOf = datatypes));
+    }
     else if (one('hasValue')) {
       r.kind = 'value';
       const v = one('hasValue')!;
@@ -641,12 +657,23 @@ export class OntologyGraph {
   }
 
   conceptSchemeView(iri: string): ConceptSchemeView {
-    return { iri, kind: 'conceptScheme', ...this.annotations(iri), topConcepts: subjects(this.store, P.topConceptOf, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort() };
+    const named = (p: string) => subjects(this.store, p, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort();
+    const placed = named(P.inScheme).map((code) => ({ iri: code, order: this.placeOf(code) }));
+    const codeOrder = isOrdered(placed) ? inCodeOrder(placed).map((c) => c.iri) : undefined;
+    const top = new Set(named(P.topConceptOf));
+    return { iri, kind: 'conceptScheme', ...this.annotations(iri), topConcepts: codeOrder && [...top].every((c) => codeOrder.includes(c)) ? codeOrder.filter((c) => top.has(c)) : [...top], ...(codeOrder && { codeOrder }) };
+  }
+
+  /** A code's place in the lists it is in, when it has one. */
+  placeOf(code: string): number | undefined {
+    const places = objects(this.store, code, CODE_ORDER);
+    const n = places.length === 1 && places[0].termType === 'Literal' && places[0].value.trim() ? Number(places[0].value) : NaN;
+    return Number.isFinite(n) ? n : undefined;
   }
 
   conceptView(iri: string): ConceptView {
     const values = (p: string) => objects(this.store, iri, p).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort();
-    return { iri, kind: 'concept', ...this.annotations(iri), notation: this.literalOf(iri, P.notation), inScheme: values(P.inScheme), broader: values(P.broader), topConceptOf: values(P.topConceptOf), narrower: subjects(this.store, P.broader, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort() };
+    return { iri, kind: 'concept', ...this.annotations(iri), notation: this.literalOf(iri, P.notation), ...(this.placeOf(iri) !== undefined && { order: this.placeOf(iri) }), inScheme: values(P.inScheme), broader: values(P.broader), topConceptOf: values(P.topConceptOf), narrower: subjects(this.store, P.broader, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort() };
   }
 
   individualView(iri: string): IndividualView {

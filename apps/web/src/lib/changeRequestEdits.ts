@@ -28,7 +28,7 @@ export function literalFacts(ops: ChangeOp[], namespace: string, view?: Ontology
     const snapshot = new Set(literal);
     if (o.op === 'addDatatypeProperty') literal.add(namespace + o.localName);
     else if (o.op === 'addObjectProperty' || o.op === 'addEitherProperty') literal.delete(namespace + o.localName);
-    else if (o.op === 'removeTerm') literal.delete(expandIRI(o.iri, prefixes));
+    else if (o.op === 'removeTerm' || o.op === 'stopReusingTerm') literal.delete(expandIRI(o.iri, prefixes));
     // A rename keeps the old name as a deprecated term of the same kind, so both names hold literal text.
     else if (o.op === 'renameTerm' && literal.has(expandIRI(o.iri, prefixes))) literal.add(namespace + o.newLocalName);
     return snapshot;
@@ -73,6 +73,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'moveConcept': return { ...op, iri: iri(op.iri), broader: op.broader === null ? null : iri(op.broader), ...(op.scheme && { scheme: iri(op.scheme) }), ...(op.expect && { expect: { broader: op.expect.broader === null ? null : iri(op.expect.broader) } }) };
     case 'addConceptToScheme': return { ...op, iri: iri(op.iri), scheme: iri(op.scheme), ...(op.broader && { broader: iri(op.broader) }) };
     case 'removeConceptFromScheme': return { ...op, iri: iri(op.iri), scheme: iri(op.scheme) };
+    case 'setCodeOrder': return { ...op, scheme: iri(op.scheme), order: op.order && op.order.map(iri), ...(op.expect && { expect: op.expect.map(iri) }) };
     case 'setCodeList': return { ...op, property: iri(op.property), scheme: op.scheme === null ? null : iri(op.scheme), ...(op.onClass && { onClass: iri(op.onClass) }) };
     case 'setSuperClasses': return { ...op, iri: iri(op.iri), superClasses: op.superClasses.map(iri) };
     case 'setDomainRange': return { ...op, iri: iri(op.iri), ...(op.domain && { domain: list(op.domain) }), ...(op.range && { range: list(op.range) }) };
@@ -80,7 +81,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'addFieldRule': case 'removeFieldRule': case 'updateFieldRule': return { ...op, classIri: iri(op.classIri), rule: fieldRule(op.rule) };
     case 'addDisjointness': case 'removeDisjointness': return { ...op, classes: op.classes.map(iri) };
     case 'deprecateTerm': case 'deprecateConcept': return { ...op, iri: iri(op.iri), ...(op.replacedBy && { replacedBy: iri(op.replacedBy) }) };
-    case 'setCharacteristics': case 'removeTerm': case 'renameTerm': case 'addImport': return { ...op, iri: iri(op.iri) };
+    case 'setCharacteristics': case 'removeTerm': case 'stopReusingTerm': case 'renameTerm': case 'addImport': return { ...op, iri: iri(op.iri) };
     case 'setProfile': return op;
     case 'setMetadata': {
       const set = { ...op.set };

@@ -9,7 +9,11 @@ import type {
 } from './types.js';
 import { compactIRI } from './ns.js';
 import { canonical, objects } from './rdf.js';
-import { P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
+import { creditProperty } from './credits.js';
+import { storeRevision } from './storeRevision.js';
+import { sameOrder } from './codeSort.js';
+import { CODE_ORDER, P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
+import { RULE_DATATYPE } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, RULE_NOTE_PROPERTIES, isRuleNote, messageText } from './ruleNotes.js';
 import { EITHER_VOCABULARY } from './eitherRules.js';
 import type { OntologyGraph } from './graph.js';
@@ -18,7 +22,7 @@ import { graphRuleWords } from './fieldRuleGraph.js';
 
 /** Stable string for a restriction, using full IRIs (also used by classification). */
 export function restrictionString(r: Restriction): string {
-  const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${r.oneOf.map((c) => `<${c}>`).join(' ')}}` : r.anyOf ? `any of {${r.anyOf.map((k) => `<${k}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
+  const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${[...r.oneOf].sort().map((c) => `<${c}>`).join(' ')}}` : r.anyOf ? `any of {${r.anyOf.map((k) => `<${k}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
   return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '', r.strength ? `(${r.strength})` : '']
     .filter((x) => x !== '').join(' ');
 }
@@ -95,9 +99,10 @@ function fieldValues(t: TermView, words: FieldRuleWords): Partial<Record<FieldNa
 function allTerms(g: OntologyGraph): Map<string, TermView> {
   const v = g.view();
   const m = new Map<string, TermView>();
+  const credit = creditProperty(g);
   for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     // Declared by Concord along with rule classes and the profile mark: not a change anyone made.
-    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, ...RULE_NOTE_PROPERTIES, PROFILE.p, ...EITHER_VOCABULARY].includes(t.iri)) continue;
+    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, ...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, PROFILE.p, ...EITHER_VOCABULARY, ...(credit === P.contributor ? [] : [credit])].includes(t.iri)) continue;
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;
@@ -125,6 +130,12 @@ function compareFields(before: TermView | undefined, after: TermView | undefined
     const removed = [...av].filter((x) => !bv.has(x)).sort();
     if (added.length || removed.length) out.push({ field: f, added, removed });
   }
+  if (before?.kind === 'conceptScheme' && after?.kind === 'conceptScheme') {
+    // Codes that came or went are changes of their own: this is about the order of the rest.
+    const [was, now] = [before.codeOrder, after.codeOrder];
+    const line = (codes?: string[]) => (codes ? [codes.map((c) => `<${c}>`).join(', ')] : []);
+    if (!was !== !now || (was && now && !sameOrder(was, now))) out.push({ field: 'codeOrder', added: line(now), removed: line(was) });
+  }
   return out.sort((x, y) => x.field.localeCompare(y.field));
 }
 
@@ -142,7 +153,7 @@ function describe(fields: FieldChange[], prefixes: Record<string, string>): stri
 
 const METADATA_FIELDS: (keyof OntologyMetadata)[] = [
   'iri', 'versionIRI', 'versionInfo', 'priorVersion', 'backwardCompatibleWith', 'incompatibleWith', 'title',
-  'description', 'license', 'creators', 'contributors', 'publisher', 'created', 'modified', 'issued',
+  'description', 'license', 'licenseStatus', 'creators', 'contributors', 'publisher', 'created', 'modified', 'issued',
   'preferredPrefix', 'preferredNamespace', 'profile', 'imports',
 ];
 
@@ -189,6 +200,36 @@ export function heldRules(g: OntologyGraph, iri: string): { line: string; streng
 /** Provenance the change engine stamps on edited terms; not part of what a term means. dcterms:source is an annotation people ask for, so it is compared. */
 const PROVENANCE = new Set(['http://purl.org/dc/terms/created', 'http://purl.org/dc/terms/modified', 'http://purl.org/dc/terms/contributor', 'http://purl.org/dc/terms/provenance']);
 
+const axiomIndexes = new WeakMap<Store, { revision: number; about: Map<string, string[]> }>();
+
+/** The anonymous axioms that mention each term, in canonical form. Kept until the graph changes, as comparing two graphs asks for one term after another. */
+function anonymousAxioms(g: OntologyGraph): Map<string, string[]> {
+  const store = g.store;
+  const revision = storeRevision(store);
+  const known = axiomIndexes.get(store);
+  if (known?.revision === revision) return known.about;
+  const about = new Map<string, string[]>();
+  const add = (iri: string, line: string) => { const lines = about.get(iri); if (lines) lines.push(line); else about.set(iri, [line]); };
+  const quads = store.getQuads(null, null, null, null);
+  const referenced = new Set<string>();
+  for (const q of quads) if (q.object.termType === 'BlankNode') referenced.add(q.object.value);
+  const done = new Set<string>();
+  for (const q of quads) {
+    if (q.subject.termType !== 'BlankNode' || referenced.has(q.subject.value) || done.has(q.subject.value)) continue;
+    done.add(q.subject.value);
+    const line = canonical(store, q.subject as Term);
+    if (isRuleNote(store, q.subject as Term)) {
+      // What a rule's annotation says is the class's, not every term's that the rule mentions.
+      const source = objects(store, q.subject as Term, ANNOTATED_SOURCE)[0]?.value ?? '';
+      const held = g.ruleClassOf(source);
+      const owner = held?.target ?? source;
+      add(owner, (held?.strength ? `(${held.strength}) ` : '') + line.replaceAll(`<${source}>`, `<${owner}>`));
+    } else for (const iri of new Set([...line.matchAll(/<([^<>]*)>/g)].map((m) => m[1]))) add(iri, line);
+  }
+  axiomIndexes.set(store, { revision, about });
+  return about;
+}
+
 /**
  * Everything a graph says about one term, as a stable string: its own
  * triples (blank-node structures such as restrictions in canonical form) and
@@ -199,27 +240,17 @@ const PROVENANCE = new Set(['http://purl.org/dc/terms/created', 'http://purl.org
 export function termDescription(g: OntologyGraph, iri: string): string {
   const store = g.store;
   const lines: string[] = [];
+  const credit = creditProperty(g);
   for (const q of store.getQuads(iri, null, null, null)) {
-    if (PROVENANCE.has(q.predicate.value)) continue;
+    // A code's place is its lists' to say.
+    if (PROVENANCE.has(q.predicate.value) || q.predicate.value === credit || (q.predicate.value === CODE_ORDER && g.kindsOf(iri).has('concept'))) continue;
     lines.push(`<${q.predicate.value}> ${canonical(store, q.object as Term)}`);
   }
+  const codeOrder = g.kindsOf(iri).has('conceptScheme') && g.conceptSchemeView(iri).codeOrder;
+  if (codeOrder) lines.push(`order ${codeOrder.join(' ')}`);
   // A profile's rules read as they would in any ontology: whether it is a profile is said once, in its header.
   for (const r of heldRules(g, iri)) lines.push(r.strength ? `(${r.strength}) ${r.line}` : r.line);
-  const referenced = new Set<string>();
-  for (const q of store.getQuads(null, null, null, null)) if (q.object.termType === 'BlankNode') referenced.add(q.object.value);
-  const needle = `<${iri}>`;
-  for (const q of store.getQuads(null, null, null, null)) {
-    if (q.subject.termType !== 'BlankNode' || referenced.has(q.subject.value)) continue;
-    if (isRuleNote(store, q.subject as Term)) {
-      // What a rule's annotation says is the class's, not every term's that the rule mentions.
-      const source = objects(store, q.subject as Term, ANNOTATED_SOURCE)[0]?.value ?? '';
-      const held = g.ruleClassOf(source);
-      if ((held?.target ?? source) === iri) lines.push((held?.strength ? `(${held.strength}) ` : '') + canonical(store, q.subject as Term).replaceAll(`<${source}>`, needle));
-      continue;
-    }
-    const c = canonical(store, q.subject as Term);
-    if (c.includes(needle)) lines.push(c);
-  }
+  lines.push(...(anonymousAxioms(g).get(iri) ?? []));
   return [...new Set(lines)].sort().join('\n');
 }
 

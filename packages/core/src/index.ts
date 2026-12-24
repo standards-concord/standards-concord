@@ -30,7 +30,11 @@ export type { StampOptions } from './version.js';
 
 // Quality
 export { lint } from './lint.js';
+export { replayOps } from './replay.js';
+export { inCodeOrder, isOrdered, sameOrder } from './codeSort.js';
+export { isReused, usesOfReused, type ReuseUse } from './reuse.js';
 export type { LintOptions } from './lint.js';
+export { LICENSE_STATUS_IRI, LICENSE_STATUS_TEXT, isLicenseStatus } from './licence.js';
 export { fairCheck } from './fair.js';
 export { structuralReasoner, owlReasoner } from './reasoner.js';
 export type { OwlReasonerOptions } from './reasoner.js';

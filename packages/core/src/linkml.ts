@@ -11,7 +11,7 @@
  *    max 1 / exactly 1 / functional → multivalued: false; `only` → slot_usage range
  *  - a must with a message of its own, or that asks for a web address → also in full in the `owl_rules` annotation;
  *  - advice → `recommended: true` where it says a value should be there, and in full in the `owl_advice` annotation;
- *    a profile → the schema's `owl_profile` annotation
+ *    a profile → the schema's `owl_profile` annotation; no licence, or one nobody knows → `owl_license_status`
  *  - `only` with a set of codes → slot_usage enum_range, an enum of just those codes
  *  - classes equivalent to owl:oneOf → enums
  *  - datatypes listing their values → enums; datatypes with bounds, lengths or a pattern → types
@@ -30,8 +30,10 @@ import type { ChangeOp, ClassView, DatatypeDefinition, DatatypeFacets, DatatypeV
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, removeAxiom, typedLit, writeList } from './rdf.js';
+import { inCodeOrder, isOrdered } from './codeSort.js';
 import { DATATYPE_FACETS, OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
-import { applyChangeOps, writeDatatype, writeRestriction } from './changes.js';
+import { isLicenseStatus } from './licence.js';
+import { applyChangeOps, setMetadata, writeDatatype, writeRestriction } from './changes.js';
 import { ANY_LINK, ANY_TEXT, declareEitherVocabulary, writeEitherRule } from './eitherRules.js';
 import { setValueKinds } from './propertyKind.js';
 import { setProfile } from './profile.js';
@@ -165,12 +167,14 @@ export function toLinkML(graph: OntologyGraph): string {
   const codes = new Map(v.concepts.map((code) => [code.iri, code]));
   const permissible = (iris: string[]): Obj => {
     const out: Obj = {};
-    for (const iri of iris) {
+    const placed = iris.map((iri) => ({ iri, order: codes.get(iri)?.order }));
+    const ordered = isOrdered(placed);
+    for (const { iri, order } of inCodeOrder(placed)) {
       const code = codes.get(iri);
       const base = code?.notation ?? name(iri);
       let key = base;
       for (let suffix = 2; key in out; suffix++) key = `${base}-${suffix}`;
-      out[key] = clean({ meaning: iri, description: code ? code.definition : graph.term(iri)?.label });
+      out[key] = clean({ meaning: iri, description: code ? code.definition : graph.term(iri)?.label, rank: ordered && Number.isInteger(order) ? order : undefined });
     }
     return out;
   };
@@ -327,7 +331,7 @@ export function toLinkML(graph: OntologyGraph): string {
     prefixes,
     default_prefix: pref,
     default_range: 'string',
-    annotations: m.profile ? { owl_profile: true } : undefined,
+    annotations: m.profile || m.licenseStatus ? clean({ owl_profile: m.profile ? true : undefined, owl_license_status: m.licenseStatus }) : undefined,
     imports: ['linkml:types'],
     classes: sortObj(classes),
     slots: sortObj(slots),
@@ -441,10 +445,13 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     if (noted?.length) eitherKinds.set(slotIri(sn), noted);
     else if (ranges.some(isClassRange) && !ranges.every(isClassRange)) eitherKinds.set(slotIri(sn), ranges.map((r) => (isClassRange(r) ? classIri(r!) : xsdOf(r))));
   }
+  const sameCodes = (codes: string[], have: string[] | undefined) => have?.length === new Set(codes).size && have.every((c) => codes.includes(c));
   /** Codes that a class's rule lists, with a label for any that no enum has. */
   const listed = new Map<string, string>();
-  for (const code of adviceNotes.flatMap(({ rules }) => rules.flatMap((r) => r.oneOf ?? []))) listed.set(ex(code), localName(ex(code)));
+  for (const code of adviceNotes.flatMap(({ rules }) => rules.flatMap((r) => r.oneOf ?? []))) if (!isDatatype(ex(code))) listed.set(ex(code), localName(ex(code)));
   for (const code of fieldNotes.flatMap(({ rules }) => rules.flatMap(fieldRuleCodes))) listed.set(ex(code), localName(ex(code)));
+  /** Rules that list datatypes, which are written as edits: they need an annotation too. */
+  const ofDatatypes: { cn: string; rules: Restriction[] }[] = [];
   const slotUsers = new Map<string, Set<string>>();
   /** What classes say of those slots, for when the kinds and the codes are all there. */
   const eitherUses: { cls: string; property: string; u: Obj }[] = [];
@@ -479,11 +486,17 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
       }
       const slot = slots[sn] ?? {};
       for (const set of codeSets(u)) {
+        const members = [...new Set(set.map(([name, def]) => memberIri(name, def)))].sort();
+        if (members.every(isDatatype)) {
+          const noted = ruleNotes.some((n) => n.cn === cn && n.rules.some((r) => ex(r.property) === slotIri(sn) && sameCodes((r.oneOf ?? []).map(ex), members)));
+          if (!noted) ofDatatypes.push({ cn, rules: [{ property: slotIri(sn), kind: 'only', oneOf: members }] });
+          continue;
+        }
         for (const [name, def] of set) {
           const code = memberIri(name, def);
           listed.set(code, String(def?.description ?? name));
         }
-        add(iri, P.subClassOf, writeRestriction(g, { property: slotIri(sn), kind: 'only', oneOf: [...new Set(set.map(([name, def]) => memberIri(name, def)))].sort() }));
+        add(iri, P.subClassOf, writeRestriction(g, { property: slotIri(sn), kind: 'only', oneOf: members }));
       }
       const rangeName = (u.range ?? slot.range) as string | undefined;
       const filler = isClassRange(rangeName) ? classIri(rangeName!) : !rangeName && advisedLinks.has(slotIri(sn)) ? T.Thing : xsdOf(rangeName);
@@ -599,9 +612,8 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     if (only.length) rule({ kind: 'only', ...(only.length > 1 ? { anyOf: only.sort() } : { filler: only[0] }) });
   }
   declareEitherVocabulary(s);
-  const sameCodes = (codes: string[], have: string[] | undefined) => have?.length === new Set(codes).size && have.every((c) => codes.includes(c));
   // A must in full takes the place of what its slot_usage came to.
-  const musts = ruleNotes.flatMap(({ cn, rules }) => rules.map((r): ChangeOp => {
+  const musts = [...ruleNotes, ...ofDatatypes].flatMap(({ cn, rules }) => rules.map((r): ChangeOp => {
     const cls = classIri(cn);
     const n = r.kind === 'some' ? 1 : r.cardinality ?? 0;
     const least = ['some', 'min', 'exactly'].includes(r.kind) && n >= 1;
@@ -619,6 +631,8 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     const rule = checkedFieldRule(out, r, ex);
     if (!findFieldRules(out, classIri(cn), rule).length) placeFieldRule(out, classIri(cn), rule);
   }
+  const licenseStatus = annotationOf(doc, 'owl_license_status');
+  if (isLicenseStatus(licenseStatus)) setMetadata(out, { licenseStatus });
   if (annotationOf(doc, 'owl_profile') === 'true') setProfile(out, true);
   return out;
 }

@@ -1,4 +1,5 @@
-import { applyImportRules, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, setProfile, STANDARD_PREFIXES, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
+import type { LicenseStatus } from '@concord/core/licence';
+import { applyImportRules, LICENSE_STATUS_TEXT, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, setProfile, STANDARD_PREFIXES, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
 import type { ValidationReport } from '@concord/core/types';
 import { fairContext } from './fairResolution.js';
 import type {
@@ -184,6 +185,8 @@ export async function createProject(
     turtle?: string;
     /** Licence address for a `turtle` file that names none. */
     license?: string;
+    /** For such a file, instead of a licence: it states none, or the person doesn't know what it is. */
+    licenseStatus?: LicenseStatus;
     /** Start it as a profile: its rules about other vocabularies' classes hold only for data that follows it. */
     profile?: boolean;
     demo?: boolean;
@@ -200,7 +203,7 @@ export async function createProject(
   let importNotes: string[] | undefined;
   if (input.turtle) {
     try {
-      ({ graph, version: importedVersion, versionIRI: importedVersionIRI, retracts, notes: importNotes } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license, profile: input.profile }));
+      ({ graph, version: importedVersion, versionIRI: importedVersionIRI, retracts, notes: importNotes } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license, licenseStatus: input.licenseStatus, profile: input.profile }));
       if (input.creditCreator === true && !graph.metadata().creators.length) setMetadata(graph, { creators: [owner.name] });
     } catch (err) {
       if (err instanceof ImportOntologyError) throw new HttpError(400, err.message);
@@ -258,7 +261,7 @@ export async function createProject(
     domain: input.domain,
     demo: input.demo,
   };
-  const readme = `# ${title}\n\n${description}\n\n- Ontology IRI: <${graph.ontologyIRI}>\n- Namespace: \`${project.prefix}:\` <${graph.namespace}>\n${graph.metadata().license === 'https://creativecommons.org/licenses/by/4.0/' ? '- Licence: CC BY 4.0\n' : ''}\nManaged with Concord. The working draft is \`ontology.ttl\`; released versions are in \`releases/<version>/\` and tagged \`v<version>\`.\n`;
+  const readme = `# ${title}\n\n${description}\n\n- Ontology IRI: <${graph.ontologyIRI}>\n- Namespace: \`${project.prefix}:\` <${graph.namespace}>\n${graph.metadata().license === 'https://creativecommons.org/licenses/by/4.0/' ? '- Licence: CC BY 4.0\n' : graph.metadata().licenseStatus ? `- Licence: ${LICENSE_STATUS_TEXT[graph.metadata().licenseStatus!]}\n` : ''}\nManaged with Concord. The working draft is \`ontology.ttl\`; released versions are in \`releases/<version>/\` and tagged \`v<version>\`.\n`;
   await ontologyStore.init(project, await graph.toTurtle(), readme);
   await put('ontologies', project);
   await setRoles(project.id, owner.id, ['owner', 'steward', 'editor', 'member']);

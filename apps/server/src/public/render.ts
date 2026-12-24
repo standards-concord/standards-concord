@@ -1,4 +1,4 @@
-import { allTerms, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, localName, type WorkedExample } from '@concord/core';
+import { allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName, type WorkedExample } from '@concord/core';
 import type { ClassView, ConceptView, DatatypeView, FieldRule, IndividualView, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from '@concord/core/types';
 import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
@@ -305,7 +305,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
 
   const anchoredCodes = new Set<string>();
   const codeList = (scheme: TermView): string => {
-    const codes = (view.concepts ?? []).filter((c) => c.inScheme.includes(scheme.iri));
+    const codes = inCodeOrder((view.concepts ?? []).filter((c) => c.inScheme.includes(scheme.iri)));
     const codeIris = new Set(codes.map((c) => c.iri));
     const rendered = new Set<string>();
     const branch = (code: typeof codes[number]): string => {
@@ -400,7 +400,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     row('Creators', people(meta.creators)),
     row('Contributors', people(meta.contributors)),
     row('Publisher', meta.publisher ? people([meta.publisher]) : ''),
-    row('Licence', meta.license ? (safeHref(meta.license) ? `<a href="${esc(meta.license)}" rel="noreferrer">${esc(meta.license)}</a>` : esc(meta.license)) : ''),
+    row('Licence', meta.license ? (safeHref(meta.license) ? `<a href="${esc(meta.license)}" rel="noreferrer">${esc(meta.license)}</a>` : esc(meta.license)) : meta.licenseStatus ? esc(LICENSE_STATUS_TEXT[meta.licenseStatus]) : ''),
     row('Namespace', `<code>${esc(meta.preferredNamespace ?? project.namespace)}</code>, prefix <code>${esc(meta.preferredPrefix ?? project.prefix)}:</code>`),
     row('Imports', refs(meta.imports)),
   ].join('');
