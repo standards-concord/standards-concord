@@ -73,6 +73,27 @@ export const RestrictionSchema = z.object({
   webAddress: opt(z.boolean()).describe('Only for a rule about an object property: true if every value has to have a web address (an IRI) of its own, so a nameless node fails. Repeat an existing rule with true or false to change it'),
 });
 
+const FieldTestSchema = z.object({
+  property: str.describe('CURIE of an existing property, or localName of a property added in this proposal'),
+  is: z.enum(['given', 'notGiven', 'oneOf']),
+  values: opt(z.array(str)).describe('For oneOf: CURIEs of codes for a property that links to things, or else plain values as data has them ("true", "5", "2026-01-31", "closed")'),
+});
+
+/** Flat, as models fill in one object more reliably than a choice of three. */
+export const FieldRuleSchema = z.object({
+  kind: z.enum(['compare', 'group', 'condition']).describe('compare: one value against another. group: how many of several properties are given. condition: when one property is so, another has to be'),
+  property: opt(str).describe('For compare: CURIE or localName of the property whose value is compared'),
+  compare: opt(z.enum(['lessThan', 'lessThanOrEquals', 'equals', 'disjoint'])).describe('For compare: before or less than, not after or not more than, the same as, different from'),
+  other: opt(str).describe('For compare: the property it is compared with, which holds the same kind of value'),
+  count: opt(z.enum(['atLeastOne', 'exactlyOne', 'atMostOne'])).describe('For group'),
+  properties: opt(z.array(str)).describe('For group: 2 to 10 properties'),
+  when: opt(FieldTestSchema).describe('For condition: the first part'),
+  then: opt(FieldTestSchema).describe('For condition: what then has to be so, about a different property'),
+  strength: RestrictionSchema.shape.strength,
+  message: RestrictionSchema.shape.message,
+});
+export type ProposedFieldRule = z.infer<typeof FieldRuleSchema>;
+
 export const FacetsSchema = z.object({
   minInclusive: opt(str).describe('A plain number written as text, such as "-90"'),
   maxInclusive: opt(str),
@@ -96,6 +117,7 @@ export const ProposedTermSchema = z.object({
   superClasses: opt(z.array(str)),
   disjointWith: opt(z.array(str)),
   restrictions: opt(z.array(RestrictionSchema)),
+  fieldRules: opt(z.array(FieldRuleSchema)).describe('For classes: rules between two or more properties of the same record, such as a start date before an end date'),
   domain: opt(z.array(str)),
   range: opt(z.array(str)),
   characteristics: opt(z.array(z.enum(['functional', 'inverseFunctional', 'transitive', 'symmetric', 'asymmetric', 'reflexive', 'irreflexive']))),

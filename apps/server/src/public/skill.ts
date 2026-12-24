@@ -1,4 +1,4 @@
-import { compactIRI, datatypeText, localName } from '@concord/core';
+import { compactIRI, datatypeText, fieldRuleText, fieldRuleWords, localName } from '@concord/core';
 import type { ClassView, ConceptView, PropertyView, Restriction, TermView } from '@concord/core/types';
 import { ownTermsView } from './anchors.js';
 import type { OntologyPageInput } from './render.js';
@@ -97,7 +97,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
   const classes = view.classes.filter(live).sort(byName);
   // Classes of other vocabularies that this one puts conditions on: data has to meet those too.
   const ownIris = new Set(view.classes.map((k) => k.iri));
-  const reused = input.view.classes.filter((k) => live(k) && !ownIris.has(k.iri) && k.restrictions.length).sort(byName);
+  const reused = input.view.classes.filter((k) => live(k) && !ownIris.has(k.iri) && (k.restrictions.length || k.fieldRules)).sort(byName);
   // The classes most things hang off name what the standard is about, which is what makes an agent pick the skill.
   const topics = [...classes]
     .sort((a, b) => (byDomain.get(b.iri)?.length ?? 0) + b.restrictions.length - ((byDomain.get(a.iri)?.length ?? 0) + a.restrictions.length))
@@ -281,9 +281,15 @@ export function renderAgentSkill(input: OntologyPageInput): string {
       facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : r.strength === 'should' ? ' (advised: do this unless you have a reason not to)' : r.strength === 'may' ? ' (optional suggestion)' : ''}${r.nodeKind ? '; each value needs an IRI, not a blank node' : ''}${r.messages ? `; message if broken: “${line(r.messages[0].text, 200)}”` : ''}`);
     }
     for (const p of byDomain.get(k.iri) ?? []) if (!seen.has(p.iri)) facts.push(`${code(c(p.iri))}${p.range.length ? `: ${p.range.map((x) => code(c(x))).join(' or ')}` : ''}`);
+    const between = (k.fieldRules ?? []).map((r) => `${line(fieldRuleText(r, fieldRuleWords(input.view, (iri) => code(c(iri)))), 800)}${r.messages ? `; message if broken: “${line(r.messages[0].text, 200)}”` : ''}`);
     if (facts.length) {
       lines.push('Properties:', '', ...facts.slice(0, SKILL_LIMITS.propertiesPerClass).map((f) => `- ${f}`));
       if (facts.length > SKILL_LIMITS.propertiesPerClass) lines.push(`- …and ${facts.length - SKILL_LIMITS.propertiesPerClass} more in the shapes above`);
+      lines.push('');
+    }
+    if (between.length) {
+      lines.push('Rules between properties:', '', ...between.slice(0, SKILL_LIMITS.propertiesPerClass).map((f) => `- ${f}`));
+      if (between.length > SKILL_LIMITS.propertiesPerClass) lines.push(`- …and ${between.length - SKILL_LIMITS.propertiesPerClass} more in the shapes above`);
       lines.push('');
     }
     return lines;

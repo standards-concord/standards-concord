@@ -1,5 +1,5 @@
-import { allTerms, compactIRI, datatypeText, localName, type WorkedExample } from '@concord/core';
-import type { ClassView, ConceptView, DatatypeView, IndividualView, OntologyView, PropertyView, Restriction, TermView } from '@concord/core/types';
+import { allTerms, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, localName, type WorkedExample } from '@concord/core';
+import type { ClassView, ConceptView, DatatypeView, FieldRule, IndividualView, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from '@concord/core/types';
 import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
 import type { PublicUseCaseView, PublishedRequirements, RequirementView } from './requirements.js';
@@ -191,10 +191,21 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   };
   const value = (v: string) => (isIri(v) ? ref(v) : `<span class="lit">“${esc(v)}”</span>`);
   const refs = (iris: string[]) => iris.map(ref).join('<span class="sep">, </span>');
+  const messagesHtml = (messages: RuleMessage[] = []) => messages.map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('');
   const restriction = (r: Restriction) => {
     const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">one of</span> ${refs(r.oneOf)}` : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
-    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${(r.messages ?? [])
-      .map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('')}`;
+    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${messagesHtml(r.messages)}`;
+  };
+
+  /** A rule between properties as a sentence, with the names in it linked. */
+  const fieldRule = (r: FieldRule) => {
+    const named: string[] = [];
+    const words = fieldRuleWords(input.view, (iri) => `\uE000${named.push(iri) - 1}\uE001`);
+    const html = esc(fieldRuleText(r, words)).replace(/\uE000(\d+)\uE001/g, (_, n) => {
+      const link = named[n] ? ref(named[n]) : '';
+      return n === '0' && r.kind === 'compare' && index.has(named[0]) ? link.replace(/>(\p{Ll})/u, (x) => x.toUpperCase()) : link;
+    });
+    return `${html}${messagesHtml(r.messages)}`;
   };
 
   /* ------------------------ inverse relations ------------------------ */
@@ -233,6 +244,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       row('Subclass of', list([...c.superClasses.map(ref), ...(c.superClassExpressions ?? []).map((e) => `<code>${esc(e)}</code>`)]) || '<span class="muted">owl:Thing (top level)</span>'),
       row('Equivalent to', list([...c.equivalentClasses.map(ref), ...(c.equivalentExpressions ?? []).map((e) => `<code>${esc(e)}</code>`)])),
       row('Restrictions', list(c.restrictions.map(restriction))),
+      row('Rules between properties', list((c.fieldRules ?? []).map(fieldRule))),
       row('Disjoint with', refs(c.disjointWith)),
       row('Superclass of', refs(byName(subClasses.get(c.iri)))),
       row('In domain of', refs(byName(domainOf.get(c.iri)))),
@@ -312,9 +324,9 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   // Classes of other vocabularies this ontology puts conditions on. Their own vocabulary documents them, so only
   // the conditions are given here: without them a reader couldn't tell what conforming data needs.
   const listed = new Set(view.classes.map((k) => k.iri));
-  const reused = input.view.classes.filter((k) => k.restrictions.length && !listed.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
+  const reused = input.view.classes.filter((k) => (k.restrictions.length || k.fieldRules) && !listed.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
   const reusedClasses = reused.length ? `<section id="${id('sec-reused-classes')}" class="term-group" aria-label="Reused classes"><h2 class="group-title">Reused classes <span class="count">${reused.length}</span></h2>${reused
-    .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. ${meta.profile ? 'In data that follows this profile' : "In this ontology's data"} it also has to meet the conditions below${k.restrictions.some((x) => x.strength) ? ', apart from those marked as advice' : ''}.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}</dl></article>`)
+    .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. ${meta.profile ? 'In data that follows this profile' : "In this ontology's data"} it also has to meet the conditions below${[...k.restrictions, ...(k.fieldRules ?? [])].some((x) => x.strength) ? ', apart from those marked as advice' : ''}.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}${row('Rules between properties', list((k.fieldRules ?? []).map(fieldRule)))}</dl></article>`)
     .join('')}</section>` : '';
 
   /* ------------------------- class hierarchy ------------------------- */
