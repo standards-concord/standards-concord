@@ -35,7 +35,7 @@ export interface ProposalRenderState {
 }
 
 /** Key this component by account and ontology so no form state crosses either boundary. */
-export function DiagramProposals({ userId, ontologyId, view, label, selected, onSelect, open = 0, children }: {
+export function DiagramProposals({ userId, ontologyId, view, label, selected, onSelect, open = 0, onOpened, children }: {
   userId?: string;
   ontologyId: string;
   view: OntologyView;
@@ -44,6 +44,8 @@ export function DiagramProposals({ userId, ontologyId, view, label, selected, on
   onSelect: (iri: string) => void;
   /** Goes up each time the reader asks to propose from elsewhere on the page, which opens the panel. */
   open?: number;
+  /** Told once it has, so coming back to the diagram later doesn't open it again. */
+  onOpened?: () => void;
   children: (state: ProposalRenderState) => ReactNode;
 }) {
   const namespace = termNamespace(view.metadata, view.prefixes);
@@ -51,7 +53,11 @@ export function DiagramProposals({ userId, ontologyId, view, label, selected, on
   const draft = useMemo(() => rebaseProposalDraft(savedDraft, namespace), [savedDraft, namespace]);
   const validationError = draft.storageError ?? proposalError(view, draft.items, namespace);
   const [on, setOn] = useState(open > 0);
-  useEffect(() => { if (open) setOn(true); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    setOn(true);
+    onOpened?.();
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const [action, setAction] = useState<Action>();
   const [form, setForm] = useState<FormValues>({ label: '', definition: '', localName: '', first: '', second: '', range: XSD + 'string', howMany: 'any', mode: 'replace' });
   const [nameChanged, setNameChanged] = useState(false);

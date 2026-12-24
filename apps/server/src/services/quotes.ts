@@ -17,11 +17,15 @@ export interface Quoted {
 const plain = (name: string) => name.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
 const nobody = (name: string) => !name || name === NOTES_SPEAKER || name === 'Unknown' || /\bconcord\b/i.test(name);
 
-/** The people behind these speaker names. A name that two members share is matched to neither. */
-export async function peopleNamed(ontologyId: string, names: (string | undefined)[]): Promise<Quoted[]> {
+/**
+ * The people behind these speaker names. A name that two members share is matched to neither. `appointed` leaves out
+ * contributors: anyone becomes one by proposing a change, and people choose their own names, so a stranger could
+ * otherwise take the name of someone quoted and withdraw their words.
+ */
+export async function peopleNamed(ontologyId: string, names: (string | undefined)[], appointed = false): Promise<Quoted[]> {
   const wanted = [...new Set(names.map((n) => n?.trim() ?? ''))].filter((n) => !nobody(n));
   if (!wanted.length) return [];
-  const people = (await Promise.all((await members(ontologyId)).map((m) => getUser(m.userId)))).filter((u): u is User => !!u);
+  const people = (await Promise.all((await members(ontologyId)).filter((m) => !appointed || m.roles.some((r) => r !== 'contributor')).map((m) => getUser(m.userId)))).filter((u): u is User => !!u);
   return wanted.map((name) => {
     const same = people.filter((u) => plain(u.name) === plain(name));
     return same.length === 1 ? { name, userId: same[0].id } : { name };
@@ -34,10 +38,10 @@ export async function quotedIn(u: UseCase): Promise<Quoted[]> {
   let quotes = u.quotes;
   if (!quotes) {
     const m = u.sourceRef && u.sourceLines?.length ? await get<Meeting>('meetings', u.sourceRef) : undefined;
-    quotes = m ? await peopleNamed(u.ontologyId, u.sourceLines!.map((i) => m.transcript[i]?.speaker)) : [];
+    quotes = m ? await peopleNamed(u.ontologyId, u.sourceLines!.map((i) => m.transcript[i]?.speaker), true) : [];
   } else if (quotes.some((q) => !q.userId)) {
     // Someone who has joined since.
-    const now = await peopleNamed(u.ontologyId, quotes.map((q) => q.name));
+    const now = await peopleNamed(u.ontologyId, quotes.map((q) => q.name), true);
     quotes = quotes.map((q) => (q.userId ? q : now.find((n) => n.name === q.name) ?? q));
   }
   return quotes.filter((q) => q.userId !== u.authorId);

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { sameChangeRules, type ChangeRequest, type GovernancePolicy, type OwnershipTransferView, type ReleaseListItem } from '@concord/shared';
+import { sameChangeRules, shownStatus, type ChangeRequest, type GovernancePolicy, type OwnershipTransferView, type ReleaseListItem } from '@concord/shared';
 import { Button, Dialog } from '../../components/ui';
 
 /** What is being decided in the group now, read as the owner saves. */
@@ -16,9 +16,10 @@ const them = (n: number) => (n === 1 ? 'it' : 'them');
 export function effectsOfSaving(before: GovernancePolicy, after: GovernancePolicy, open: OpenDecisions): { key: string; what: string; changes?: ChangeRequest[] }[] {
   const out: ReturnType<typeof effectsOfSaving> = [];
   if (!sameChangeRules(before, after)) {
-    const byVote = open.changes.filter((c) => c.status === 'voting' || (c.status === 'approved' && c.approvedFrom === 'voting'));
+    // One held for an editor to approve what it publishes is stored as needing work, but is approved.
+    const byVote = open.changes.filter((c) => c.status === 'voting' || (shownStatus(c) === 'approved' && c.approvedFrom === 'voting'));
     const inReview = open.changes.filter((c) => c.status === 'review');
-    const approved = open.changes.filter((c) => c.status === 'approved' && c.approvedFrom !== 'voting');
+    const approved = open.changes.filter((c) => shownStatus(c) === 'approved' && c.approvedFrom !== 'voting');
     if (byVote.length) out.push({ key: 'votes', what: byVote.length === 1 ? 'Keeps the rules its vote opened with:' : 'Keep the rules their votes opened with:', changes: byVote });
     if (inReview.length) out.push({ key: 'review', what: `In review, and decided by the new rules from now on. That can approve ${them(inReview.length)} at once, or ask for more:`, changes: inReview });
     if (approved.length) out.push({ key: 'approved', what: `Approved but not merged yet. The new rules apply, so ${approved.length === 1 ? 'it goes' : 'any of them goes'} back to review if they ask for more:`, changes: approved });

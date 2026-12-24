@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import type { AnonymisedDraft, UseCaseDetail, UseCaseRef, UseCaseStatus, UseCaseVisibility } from '@concord/shared';
+import type { UseCaseDetail, UseCaseRef, UseCaseStatus, UseCaseVisibility } from '@concord/shared';
 import { USE_CASE_STATUS_INFO, VISIBILITY_INFO, useCaseLabel } from '@concord/shared';
 import { EyeOff, Globe, Lock, RefreshCw, ShieldCheck, Users, VenetianMask, type LucideIcon } from 'lucide-react';
 import { api } from '../api';

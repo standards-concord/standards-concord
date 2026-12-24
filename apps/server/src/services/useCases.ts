@@ -203,7 +203,8 @@ const visibleTo = async (id: string, viewer?: User) => {
 export async function crWithheld(cr: Pick<ChangeRequest, 'origin' | 'useCaseIds' | 'ontologyId'>, viewer?: User) {
   if (cr.origin.type === 'meeting') {
     const m = await get<{ ontologyId: string; createdBy?: string }>('meetings', cr.origin.meetingId);
-    if (!m || !await canSeeMeeting(m, viewer)) return true;
+    // Once a meeting is deleted, the use cases kept from it say who may see what was made of it. Without any, nobody can tell.
+    if (m ? !await canSeeMeeting(m, viewer) : await provenanceUnknown(cr)) return true;
   }
   return someAsync(await crSources(cr), async (id) => !await visibleTo(id, viewer));
 }
@@ -700,6 +701,10 @@ export async function withdrawWords(u: UseCase, actor: User) { return transactio
   if (u.withdrawnAt || !(await canSee(u, actor))) throw new HttpError(404, `useCase ${u.id} not found`);
   if (!(await quotesPerson(u, actor))) throw new HttpError(403, 'Only someone this use case quotes can withdraw their words from it');
   u.withdrawnFor = { name: actor.name, userId: actor.id, at: clock.iso() };
+  // The anonymised version says it too, without the name, and they have no way to reach it.
+  const copy = u.anonymisation?.publishedId ? await get<UseCase>('useCases', u.anonymisation.publishedId) : undefined;
+  if (copy && !copy.withdrawnAt) await takeBack(copy);
+  delete u.anonymisation;
   await takeBack(u);
   return u;
 }); }

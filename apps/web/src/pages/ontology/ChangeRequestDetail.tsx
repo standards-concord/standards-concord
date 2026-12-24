@@ -172,12 +172,13 @@ function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onU
   const [instruction, setInstruction] = useState('');
   const [ask, setAsk] = useState<Ask>();
   const pressed = useRef<Element>(null);
+  const [sent, setSent] = useState(0);
   const askFor = (a: Ask) => {
     pressed.current = document.activeElement;
     act.clearError();
     setAsk(a);
   };
-  const act = useAction(async (fn: () => Promise<ChangeRequestDetail>, sent?: string) => {
+  const act = useAction(async (fn: () => Promise<ChangeRequestDetail>, said?: string) => {
     const from = ask ? pressed.current : document.activeElement;
     try {
       onUpdate(await fn());
@@ -186,9 +187,10 @@ function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onU
       throw e;
     }
     setAsk(undefined);
+    setSent((n) => n + 1);
     restoreFocus(from, decisionPanel());
     // Clear only what was sent with it: text typed while the request was on its way is kept, not wiped.
-    setComment((now) => (sent !== undefined && now.trim() === sent ? '' : now));
+    setComment((now) => (said !== undefined && now.trim() === said ? '' : now));
   });
   /** The last instruction that no edit came of, so it isn't mistaken for one that worked. */
   const [notUnderstood, setNotUnderstood] = useState<string>();
@@ -361,7 +363,7 @@ function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onU
             Ask AI to revise
           </Button>
         )}
-        {canEdit && (empty || isReport(cr)) && (
+        {(empty || (isReport(cr) && (isAuthor || hasRole('steward', 'owner') || (['draft', 'triage', 'needs-work'].includes(cr.status) && !cr.awaitingPublication)))) && canEdit && (
           <Button size="sm" icon={CheckCheck} disabled={act.pending} onClick={() => askFor('answer')}>
             Close with an answer
           </Button>
@@ -379,6 +381,7 @@ function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onU
         initial={comment.trim()}
         onConfirm={(why) => review(ask === 'request-changes' ? 'request-changes' : 'object', why)}
         error={act.error}
+        sent={sent}
       >
         {ask === 'veto' ? 'This rejects the change, whatever anyone else says. Its edits can be proposed again as a new change.' : ask === 'object' ? objectEffect(cr) : requestChangesEffect}
       </ReasonDialog>
@@ -393,6 +396,7 @@ function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onU
         max={4000}
         onConfirm={(answer) => act.run(() => api.closeChangeRequest(cr.id, answer), c)}
         error={act.error}
+        sent={sent}
       >
         Nothing in the ontology changes.
       </ReasonDialog>
@@ -581,7 +585,6 @@ export function ChangeRequestPage() {
   const closed = ['merged', 'released', 'rejected', 'withdrawn'].includes(cr.status);
   // On a decided change the record says what counted then, so who has left since makes no difference.
   const hasLeft = (uid: string) => !closed && !!cr.people?.[uid];
-  const policy = policyForChange(ontology.governance, cr);
 
   return (
     <div>
@@ -848,7 +851,8 @@ export function ChangeRequestPage() {
                     </li>
                   ))}
               </ol>
-              <CommentBox cr={cr} onUpdate={state.setData} />
+              {/* While it is open, the Decision panel has one. */}
+              {['merged', 'released', 'rejected', 'withdrawn'].includes(cr.status) && <CommentBox cr={cr} onUpdate={state.setData} />}
             </Card>
             </div>
           )}

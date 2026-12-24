@@ -228,7 +228,7 @@ test('what was waiting last time is not asked for again while the current list l
     await held;
     await route.continue();
   });
-  await page.getByRole('button', { name: 'Object', exact: true }).click();
+  await decideAgainst(page, 'Object', 'Not needed.');
   await expect(page.getByText('You previously chose “object”.')).toBeVisible();
   await page.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Changes in progress' })).toBeVisible();

@@ -175,6 +175,8 @@ async function setStatus(cr: ChangeRequest, status: ChangeRequestStatus, message
   if (status === 'review') cr.reviewStartedAt = cr.statusSince;
   // A vote is decided by the rules it opened with, until the change goes back to review (a reopened vote keeps them).
   if (status === 'review') cr.voteRules = cr.approval = undefined;
+  // What it was approved with no longer holds, unless it only waits for an editor to approve what it publishes.
+  if (status === 'needs-work' && !cr.heldForPublication) cr.approval = undefined;
   if (status === 'voting') cr.voteRules ??= voteRulesOf((await getProject(cr.ontologyId)).governance);
   // Held for an editor to approve what it publishes only while it waits for that.
   if (status !== 'needs-work') cr.heldForPublication = undefined;
@@ -970,6 +972,10 @@ export function closeWithAnswer(cr: ChangeRequest, actor: User, answer: string) 
     await mayTakePart(await getProject(c.ontologyId), actor);
     if (DECIDED.includes(c.status)) throw new HttpError(409, `This request is already ${c.status}`);
     if (c.ops.length && !isReport(c)) throw new HttpError(409, 'It proposes edits, so it is approved, rejected or withdrawn. Only a report, or a request with no edits, can be closed with an answer.');
+    // Edits people are deciding on aren't an editor's to end: that is withdrawing someone else's change.
+    if (c.ops.length && c.authorId !== actor.id && (c.heldForPublication || !['draft', 'triage', 'needs-work'].includes(c.status)))
+      await requireRole(c.ontologyId, actor, ['steward', 'owner'], 'close someone else’s change while it is being decided');
+    c.approval ??= recorded(await governanceFor(c));
     const at = clock.iso();
     c.closedWith = { by: actor.id, at, answer };
     // Kept as a comment, so it reads as part of the discussion, and its author is told someone answered.
@@ -1143,7 +1149,7 @@ export async function addReview(
     if (decision !== 'comment') checkRound(c, expectedRound);
     if (decision === 'approve' && !c.ops.length) throw new HttpError(409, 'It has no edits, so there is nothing to approve. Add edits first, or close it with an answer.');
     // One person's veto ends it for everyone, so the author has to be told why. (A release's veto asks the same.)
-    if (decision === 'object' && !comment?.trim() && roles.some((role) => effectiveRule(policy, c.classification?.level ?? 'minor', 'change').vetoRoles.includes(role)))
+    if (decision === 'object' && !comment?.trim() && roles.some((role) => effectiveRule(policyForChange(policy, c), c.classification?.level ?? 'minor', 'change').vetoRoles.includes(role)))
       throw new HttpError(400, 'Your role has a veto here, so your objection rejects this change. Say why: send the reason as "comment".');
     const review: Review = { id: newId('rev'), changeRequestId: c.id, userId: actor.id, roles, decision, comment, at: clock.iso(), round: roundOf(c), seq: nextSeq(c), ...(autopilot && { autopilot }) };
     const verb = { approve: 'approved', 'request-changes': 'requested changes', object: 'objected', comment: 'commented' }[decision];
@@ -1236,9 +1242,10 @@ async function advanceNow(cr: ChangeRequest, by?: User): Promise<ChangeRequest> 
   if (held) {
     if (held.outcome === 'needs-work') {
       cr.heldForPublication = undefined;
-      cr.approvedAs = undefined;
+      cr.approvedAs = cr.approval = undefined;
       cr.timeline.push(ev('status', `needs work — ${held.unmet[0] ?? ''}`));
-    } else if (held.outcome !== 'rejected') await revokeApproval(cr, held.unmet[0] ?? held.next);
+    // A veto ends it below. A vote that no longer passes, because someone who voted has left, reopens under its own rules.
+    } else if (!held.vetoedBy.length) await revokeApproval(cr, held.unmet[0] ?? held.next);
   }
   for (let i = 0; i < 4; i++) {
     if (!OPEN.includes(cr.status)) break;

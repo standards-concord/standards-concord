@@ -51,6 +51,8 @@ export function WaitingProvider({ children }: { children: ReactNode }) {
     return () => {
       off();
       clearTimeout(timer);
+      // Whoever signs in next gets a list of their own, loaded after everything saved so far.
+      setWrites({ made: made.current, checked: made.current });
       document.removeEventListener('visibilitychange', onShow);
     };
   }, [userId, reload]);

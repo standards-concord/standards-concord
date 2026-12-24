@@ -28,6 +28,7 @@ export function Concerns({ cr, nameOf }: { cr: ChangeRequestDetail; nameOf: (id:
   const { lazyConsensus, vetoRoles } = cr.governance.rule;
   // An objection without a veto stops nothing, unless silence was all the change needed. People expect it to.
   const ignored = !over && !lazyConsensus && said.every((r) => r.decision === 'object') ? standingObjections(cr) : [];
+  const canRequest = ['review', 'triage', 'needs-work'].includes(cr.status) && !cr.awaitingPublication;
   const vetoes = vetoRoles.map((r) => policyRoleLabel(ontology.governance, r)).join(' or ');
   return (
     <div className="space-y-2">
@@ -45,7 +46,7 @@ export function Concerns({ cr, nameOf }: { cr: ChangeRequestDetail; nameOf: (id:
     {ignored.length > 0 && (
       <p className="text-xs text-muted">
         The rules here let it go ahead all the same{vetoes ? `: only an objection from ${vetoes} stops it` : ''}.{' '}
-        {ignored.some((r) => r.userId === session?.user?.id) ? 'To hold it until it is changed, choose Request changes.' : 'Anyone reviewing it can choose Request changes to hold it until this is settled.'}
+        {!canRequest ? 'It is for those deciding to weigh.' : ignored.some((r) => r.userId === session?.user?.id) ? 'To hold it until it is changed, choose Request changes.' : 'Anyone reviewing it can choose Request changes to hold it until this is settled.'}
       </p>
     )}
     </div>

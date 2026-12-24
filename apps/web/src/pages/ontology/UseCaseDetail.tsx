@@ -267,6 +267,8 @@ function LifecycleCard({ uc, onChange }: { uc: UseCaseDetail; onChange: (u: UseC
   const info = USE_CASE_STATUS_INFO[uc.status];
   const step = STEPS.indexOf(uc.status);
   const by = uc.resolution?.by ? userById(uc.resolution.by)?.name : undefined;
+  // Closed by a release shipping its changes says nothing about whether it works. The requirements document says the same.
+  const confirmed = !!uc.resolution?.by || !uc.resolution?.releaseId;
 
   return (
     <Card>
@@ -287,10 +289,10 @@ function LifecycleCard({ uc, onChange }: { uc: UseCaseDetail; onChange: (u: UseC
           <p className="mt-1.5 text-xs text-muted">{info.description}</p>
           {uc.status === 'closed' && (
             <p className="mt-2 text-xs" data-testid="covered">
-              {!uc.resolution?.releaseId ? `${by ?? 'An editor'} confirmed that it is covered.` : 'Its changes are released. No one has confirmed that they cover it.'}
+              {confirmed ? `${by ?? 'An editor'} confirmed that it is covered.` : 'Its changes are released. No editor has confirmed that they cover it.'}
             </p>
           )}
-          {uc.resolution?.note && !(uc.status === 'closed' && uc.resolution.releaseId) && (
+          {uc.resolution?.note && !(uc.status === 'closed' && !confirmed) && (
             <p className="mt-2 rounded-md bg-surface-2 p-2 text-xs">
               {uc.resolution.note}
               {by && <span className="text-muted"> · {by}</span>}
@@ -325,7 +327,7 @@ function LifecycleCard({ uc, onChange }: { uc: UseCaseDetail; onChange: (u: UseC
                   Out of scope
                 </Button>
               )}
-              {(uc.status !== 'closed' || uc.resolution?.releaseId) && (
+              {(uc.status !== 'closed' || !confirmed) && (
                 <Button size="sm" disabled={triage.pending} onClick={() => void triage.run('closed')} title="The ontology already does what this use case needs">
                   {uc.status === 'closed' ? 'Confirm it is covered' : 'Already covered'}
                 </Button>

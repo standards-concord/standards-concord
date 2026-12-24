@@ -309,18 +309,15 @@ test.describe('progressive disclosure', () => {
     // A release has no reviews, so its list says who publishes it or that it goes to a vote, and never promises a sign-off.
     for (const [name, needs] of [
       ['What each kind of change needs', [/sign-off/]],
-      ['What each kind of release needs', [/Owner or Steward publishes it when it is ready, with no vote/, /a vote \(\d+% in favour/]],
+      ['What each kind of release needs', [/a Steward or Owner publishes it when it is ready, with no vote/, /a vote \(\d+% in favour/]],
     ] as [string, RegExp[]][]) {
       const summary = page.getByRole('list', { name });
       await expect(summary.getByRole('listitem')).toHaveCount(3);
       for (const level of ['Patch', 'Minor', 'Major']) await expect(summary.getByText(level, { exact: true })).toBeVisible();
       for (const need of needs) await expect(summary).toContainText(need);
     }
-    await expect(page.getByRole('list', { name: 'What each kind of change needs' })).toContainText(/sign-off/);
     // Nobody signs off a release, though this used to say so.
-    const releases = page.getByRole('list', { name: 'What each kind of release needs' });
-    await expect(releases).toContainText('a Steward or Owner publishes it when it is ready');
-    await expect(releases).not.toContainText(/sign-off/);
+    await expect(page.getByRole('list', { name: 'What each kind of release needs' })).not.toContainText(/sign-off/);
 
     // Each section is collapsed to a summary and opens to a readable view.
     // The template picker is only for editing ("In short" names the policy), so readers don't get it as a section.

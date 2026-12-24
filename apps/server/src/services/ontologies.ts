@@ -15,7 +15,7 @@ import type {
   UseCase,
   User,
 } from '@concord/shared';
-import { ROLE_INFO, roleWord, sameChangeRules, voteRulesOf } from '@concord/shared';
+import { ROLE_INFO, roleWord, sameChangeRules, shownStatus, voteRulesOf } from '@concord/shared';
 import { clock, nowFor, ontologyOffset } from '../clock.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
@@ -382,7 +382,7 @@ async function tellOpenChanges(ontologyId: string, before: GovernancePolicy | un
     const byVote = cr.status === 'voting' || (['approved', 'needs-work'].includes(cr.status) && cr.approvedFrom === 'voting' && !!cr.approvedAs);
     const kept = byVote && !cr.voteRules;
     if (kept) cr.voteRules = structuredClone(voteRulesOf(before));
-    const tell = !same && (byVote || cr.status === 'review' || cr.status === 'approved');
+    const tell = !same && (byVote || cr.status === 'review' || shownStatus(cr) === 'approved');
     if (tell)
       cr.timeline.push({
         at: clock.iso(),

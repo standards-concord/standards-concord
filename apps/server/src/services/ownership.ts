@@ -39,13 +39,16 @@ async function keepAnOwner(ontologyId: string, userId: string, actor: User) {
 
 /**
  * Oversight is meant to be independent of whoever runs the group, so, as with invitations, only someone who has it (or a
- * platform admin) gives it to others. The first one, in a group where nobody has it, is named by an owner.
+ * platform admin) gives it to others. The first one, in a group where nobody has it, is named by an owner, who can't name
+ * themselves. An owner can take it away, or a group whose overseer has gone would be stuck; a steward can't.
  */
-async function mayGrantOversight(ontologyId: string, actor: User): Promise<boolean> {
+async function mayGrantOversight(ontologyId: string, actor: User, to: string): Promise<boolean> {
   if (actor.isPlatformAdmin) return true;
   const holders = (await members(ontologyId)).filter((m) => m.roles.includes('odi'));
-  return holders.length ? holders.some((m) => m.userId === actor.id) : (await rolesFor(ontologyId, actor.id)).includes('owner');
+  return holders.length ? holders.some((m) => m.userId === actor.id) : actor.id !== to && (await rolesFor(ontologyId, actor.id)).includes('owner');
 }
+
+const mayNotEnd = 'Only an owner, or whoever holds it, can take the oversight role away';
 
 /** Sets a member's roles (or adds them). Only owners change an owner's roles, and a new owner needs what the policy asks for. */
 export async function changeMemberRoles(ontologyId: string, actor: User, userId: string, roles: Role[]): Promise<Membership> { return transaction(async () => {
@@ -66,8 +69,9 @@ export async function changeMemberRoles(ontologyId: string, actor: User, userId:
   }
   if (owned && !owns) await keepAnOwner(ontologyId, userId, actor);
   const held = await rolesFor(ontologyId, userId);
-  if (roles.includes('odi') && !held.includes('odi') && !(await mayGrantOversight(ontologyId, actor)))
-    throw new HttpError(403, 'Only someone with oversight can give someone that role. While nobody has it, an owner can.');
+  if (roles.includes('odi') && !held.includes('odi') && !(await mayGrantOversight(ontologyId, actor, userId)))
+    throw new HttpError(403, 'Only someone with oversight can give someone that role. While nobody has it, an owner can give it to someone else.');
+  if (held.includes('odi') && !roles.includes('odi') && !actorOwns && actor.id !== userId) throw new HttpError(403, mayNotEnd);
   const m = await setRoles(ontologyId, userId, roles);
   if (owned !== owns) {
     const message = owns ? `made ${await nameOf(userId)} an owner` : actor.id === userId ? 'stepped down as an owner' : `removed ${await nameOf(userId)} as an owner`;
@@ -95,6 +99,7 @@ export async function leaveOrRemove(ontologyId: string, actor: User, userId: str
     if (!leaving && !actor.isPlatformAdmin && !(await rolesFor(ontologyId, actor.id)).includes('owner')) throw new HttpError(403, 'Only an owner can remove an owner');
     await keepAnOwner(ontologyId, userId, actor);
   }
+  if (!leaving && member.roles.includes('odi') && !actor.isPlatformAdmin && !(await rolesFor(ontologyId, actor.id)).includes('owner')) throw new HttpError(403, mayNotEnd);
   await removeMember(ontologyId, userId);
   if (leaving) await logActivity({ ontologyId, actorId: actor.id, type: 'member.left', message: 'left the group', link: `${governanceLink(ontologyId)}#roles` });
   else if (isOwner(member)) await logActivity({ ontologyId, actorId: actor.id, type: 'ownership.changed', message: `removed ${await nameOf(userId)}, who was an owner`, link: `${governanceLink(ontologyId)}#roles` });

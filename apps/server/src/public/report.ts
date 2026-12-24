@@ -313,7 +313,10 @@ ${text}
     );
   const waiting = await getPublicReport(project.id, id);
   if (waiting) return say('Received', `<p>You reported a problem with “${esc(waiting.termName)}” on ${esc(formatDate(waiting.createdAt))}. The editors have been asked to look at it, and nobody has yet.</p>`);
-  const cr = (await list<ChangeRequest>('changeRequests', project.id)).find((c) => c.origin.type === 'public-report' && c.origin.reportId === id);
+  const changes = await list<ChangeRequest>('changeRequests', project.id);
+  let cr = changes.find((c) => c.origin.type === 'public-report' && c.origin.reportId === id);
+  // Turned down and proposed again: what came of it is there.
+  for (let next = cr; next; next = changes.find((c) => c.proposesAgain?.id === next!.id && c.status !== 'withdrawn')) cr = next;
   if (cr) {
     const link = `<a href="${esc(`${base}/o/${encodeURIComponent(project.slug)}/changes/${cr.id}`)}">change request #${cr.number}</a>`;
     const read = '<p class="muted">You can read the discussion if you sign in.</p>';

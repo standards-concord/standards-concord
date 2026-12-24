@@ -80,7 +80,7 @@ function RulesTable({
     <div className="overflow-x-auto">
       {kind === 'release' && (
         <p className="mb-3 text-sm text-muted">
-          Releases have no sign-offs. Without a vote, only the veto roles below count: a {policyRoleLabel(policy, 'steward')} or {policyRoleLabel(policy, 'owner')} publishes when it is ready.
+          A release has no reviews of its own, as its changes were reviewed one by one. Without a vote, a {policyRoleLabel(policy, 'steward')} or {policyRoleLabel(policy, 'owner')} publishes it when it is ready{policy.odiPrivilege === 'final-say' ? ', except that oversight votes on a major one' : ''}. Approvals and the review period count only where a vote is held just when someone objects.
         </p>
       )}
       <table className="w-full text-sm">
@@ -415,7 +415,6 @@ function RulesSection({
         </Chip>
       </div>
       <RulesTable policy={policy} rules={rules} onChange={onChange} levels={level === 'all' ? LEVELS : [level]} kind={kind} />
-      {kind === 'release' && <p className="mt-3 text-xs text-muted">A release has no reviews of its own, as its changes were reviewed one by one. Approvals and the review period count only where a vote is held just when someone objects. Without a vote, an owner or steward can publish as soon as a release is drafted.</p>}
       {level !== 'all' && <p className="mt-3 text-xs text-muted">In short: {ruleSummary(rules[level], level, policy, kind)}</p>}
     </div>
   );

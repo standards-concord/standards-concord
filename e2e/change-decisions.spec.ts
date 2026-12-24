@@ -116,7 +116,7 @@ test('someone with a veto is offered Veto, which needs a reason, and others are 
   await expect(status(page)).toContainText('Rejected');
   // The buttons have gone, so the keyboard stays with the decision they made.
   await expect(decision(page)).toBeFocused();
-  await expect(decision(page)).toContainText(`${who.Vera.name} objected:Out of scope for this standard.`);
+  await expect(page.getByTestId('decision-outcome')).toContainText('Out of scope for this standard.');
 
   // Someone who neither wrote it nor edits here can't propose it again.
   await as(page, who.Mo);
