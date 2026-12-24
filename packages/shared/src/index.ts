@@ -1270,7 +1270,7 @@ export interface AiDrafting {
   models?: string[];
   /** The offline stand-in drafted it, not a model. */
   simulated?: true;
-  /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-gap', 'revise'. */
+  /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-gap', 'revise', or 'agent-edits' for exact edits a connected agent sent. */
   tasks: string[];
   /** Short hashes of the system prompts used, one per task. */
   promptHashes?: string[];

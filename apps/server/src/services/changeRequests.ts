@@ -210,11 +210,19 @@ export interface CreateInput {
 }
 
 /**
- * The most edits one change request may hold. Checking a request runs on the server's main thread, and
- * every edit adds to it (5,000 took about 18 s, and nothing else was served meanwhile), so a longer list
- * is refused with a request to split it. Real changes are a few dozen edits at most.
+ * The most edits one change request may hold. Checking and merging a request run partly on the server's main thread,
+ * and nothing else is served meanwhile. Measured on a generated data model (docs/agents.md, "How large a change can
+ * be"): merging 1,000 edits holds the thread for 1.7 s on a small ontology and 3.2 s on one already holding 1,000 more;
+ * 2,000 edits hold it for 4.5 s, and make a dialog on the review page take 5 s to open. A longer list is refused with a
+ * request to split it.
  */
-export const MAX_EDITS = 500;
+export const MAX_EDITS = 1000;
+
+/**
+ * The most edits a fork may hold. Lower than MAX_EDITS: a fork replays its edits one at a time to see which still make
+ * a difference, so its cost grows much faster than a change request's.
+ */
+export const MAX_FORK_EDITS = 500;
 
 /** Refuses an edit list longer than MAX_EDITS, before any work is done on it. */
 export function checkEditCount(ops: readonly unknown[] | undefined) {
@@ -377,10 +385,14 @@ export function heuristicProposal(graph: OntologyGraph, text: string): Proposal 
 /* Triage: apply, diff, classify, validate, analyse                         */
 /* ------------------------------------------------------------------------ */
 
+/** Lets whatever else is waiting run between two long steps on the main thread (see MAX_EDITS). */
+const breathe = () => new Promise<void>((done) => setImmediate(done));
+
 /** `base` is the working draft to check against, when the caller has already read it. */
 export async function preview(project: OntologyProject, ops: ChangeOp[], tests: ChangeRequest['tests'], author?: User, base?: OntologyGraph) {
   const before = base ?? (await ontologyStore.working(project));
   const { graph: after, warnings } = applyChangeOps(before, ops, { author: author?.name, date: clock.iso().slice(0, 10) });
+  await breathe();
   const diff = diffOntologies(before, after);
   // Edits the rules each find minor can together change what existing classes entail: the reasoner compares both.
   const rules = classifyChange(diff, before, after);
@@ -807,13 +819,23 @@ interface EditsPatch {
 /** Identifies the edits a revision started from, to tell whether someone changed them meanwhile. */
 const editsBasis = (cr: ChangeRequest) => `${cr.opsUpdatedAt ?? cr.createdAt} ${JSON.stringify(cr.ops)}`;
 
-/** `aiDrafting`, for callers that propose edits a model drafted elsewhere (a fork): replaces what is recorded. */
-export async function updateOps(cr: ChangeRequest, actor: User, patch: EditsPatch, internal: { aiDrafting?: ChangeRequest['aiDrafting'] | null } = {}) {
+/**
+ * `aiDrafting`, for callers that propose edits a model drafted elsewhere (a fork): replaces what is recorded. `ai`, for
+ * edits a connected agent sent: added to what is recorded. `check` runs on the latest copy, under the lock the edit is
+ * stored with, and refuses it by throwing.
+ */
+interface InternalPatch {
+  aiDrafting?: ChangeRequest['aiDrafting'] | null;
+  ai?: ChangeRequest['aiDrafting'];
+  note?: string;
+  check?: (c: ChangeRequest) => void | Promise<void>;
+}
+export async function updateOps(cr: ChangeRequest, actor: User, patch: EditsPatch, internal: InternalPatch = {}) {
   const { title, description, ops, basis } = patch;
   if (basis !== undefined && typeof basis !== 'string') throw new HttpError(400, 'basis must be a string');
   checkEditCount(ops);
   await canEdit(cr, actor);
-  return withTriageBudget(actor, () => updateOpsNow(cr, actor, { title, description, ops, basis, ...('aiDrafting' in internal ? { aiSet: internal.aiDrafting } : {}) }));
+  return withTriageBudget(actor, () => updateOpsNow(cr, actor, { title, description, ops, basis, ai: internal.ai, note: internal.note, check: internal.check, ...('aiDrafting' in internal ? { aiSet: internal.aiDrafting } : {}) }));
 }
 
 async function canEdit(cr: ChangeRequest, actor: User) {
@@ -826,12 +848,13 @@ async function canEdit(cr: ChangeRequest, actor: User) {
 async function updateOpsNow(
   cr: ChangeRequest,
   actor: User,
-  patch: EditsPatch & { tests?: ChangeRequest['tests']; warnings?: string[]; note?: string; ai?: ChangeRequest['aiDrafting']; aiSet?: ChangeRequest['aiDrafting'] | null },
+  patch: EditsPatch & { tests?: ChangeRequest['tests']; warnings?: string[]; note?: string; ai?: ChangeRequest['aiDrafting']; aiSet?: ChangeRequest['aiDrafting'] | null; check?: InternalPatch['check'] },
 ) {
   // Every path that replaces the edits (an AI revision included) comes through here.
   checkEditCount(patch.ops);
   await locked(cr, async (c) => {
     await canEdit(c, actor);
+    await patch.check?.(c);
     // Checked under the lock the edit is stored with, so a withdrawal during an AI revision counts.
     if (!await sourcesPublic(c)) throw new HttpError(409, SOURCE_GONE);
     // A revision computed from edits someone has since replaced would silently undo their work.
@@ -1074,11 +1097,15 @@ async function publicationOf(cr: ChangeRequest, given?: OntologyProject) {
   const { graph: working, head: base } = await ontologyStore.workingAt(project);
   const ctx = (date: string) => mergeContext(project, cr, date);
   const after = applyChangeOps(working, cr.ops, ctx(clock.iso().slice(0, 10))).graph;
+  await breathe();
   const added = diffOntologies(working, after).addedNTriples;
+  await breathe();
   const kgcl = toKGCL(cr.ops, after.prefixes);
   // The same edits applied with a stand-in date: what's approved doesn't change from one day to the next, but
   // any date someone wrote is part of it. The edits themselves and the draft they apply to are too.
-  const dated = diffOntologies(working, applyChangeOps(working, cr.ops, ctx(DATE_STAND_IN)).graph).addedNTriples.sort();
+  const again = applyChangeOps(working, cr.ops, ctx(DATE_STAND_IN)).graph;
+  await breathe();
+  const dated = diffOntologies(working, again).addedNTriples.sort();
   const fingerprint = createHash('sha256').update(JSON.stringify([cr.title, kgcl, dated, cr.ops, base])).digest('base64url');
   return { fingerprint, title: cr.title, kgcl, added, after, base };
 }

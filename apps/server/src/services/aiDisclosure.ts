@@ -18,6 +18,15 @@ export function drafted(task: string, simulated: boolean, system: string): AiDra
   return { model, models: [model], ...(simulated ? { simulated: true as const } : {}), tasks: [task], promptHashes: [promptHash(system)], at: clock.iso() };
 }
 
+/**
+ * What to record when a connected agent sent the exact edits itself. Concord can't know which model it runs, and the
+ * name an agent gives itself is only a claim, so releases (which are public) say "connected agent"; the change
+ * request's origin and history name it.
+ */
+export function agentDrafted(): AiDrafting {
+  return { model: 'connected agent', models: ['connected agent'], tasks: ['agent-edits'], promptHashes: ['none'], at: clock.iso() };
+}
+
 /** Adds another AI pass (a revision) to what was recorded. A real model after the stand-in is no longer simulated. */
 export function addPass(previous: AiDrafting | undefined, next: AiDrafting): AiDrafting {
   if (!previous) return next;
