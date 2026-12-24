@@ -18,7 +18,7 @@
  * practical approximation the design chose.
  */
 import type { Term } from 'n3';
-import type { OntologyGraph } from './graph.js';
+import { CODE_ORDER, type OntologyGraph } from './graph.js';
 import { NS } from './ns.js';
 import { canonical } from './rdf.js';
 import { heldRules, restrictionString } from './diff.js';
@@ -50,7 +50,7 @@ export interface GraphComparison {
 
 /** Predicates that describe a term for people (or record its history) rather than constrain its meaning. */
 const ANNOTATION_NS = [NS.skos, NS.dcterms, NS.dc, NS.prov, NS.vann, NS.schema, 'http://www.w3.org/ns/adms#'];
-const ANNOTATION_P = new Set([NS.rdfs + 'label', NS.rdfs + 'comment', NS.rdfs + 'seeAlso', NS.rdfs + 'isDefinedBy', NS.owl + 'versionInfo', NS.owl + 'deprecated']);
+const ANNOTATION_P = new Set([NS.rdfs + 'label', NS.rdfs + 'comment', NS.rdfs + 'seeAlso', NS.rdfs + 'isDefinedBy', NS.owl + 'versionInfo', NS.owl + 'deprecated', CODE_ORDER]);
 const SKOS_LOGICAL = new Set(['inScheme', 'broader', 'topConceptOf', 'notation'].map((p) => NS.skos + p));
 const isAnnotation = (p: string) => !SKOS_LOGICAL.has(p) && (ANNOTATION_P.has(p) || ANNOTATION_NS.some((ns) => p.startsWith(ns)));
 const SUBCLASS = NS.rdfs + 'subClassOf';
@@ -95,6 +95,7 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
     const all: string[] = [];
     const logical = new Set<string>();
     for (const q of store.getQuads(t.iri, null, null, null)) {
+      if (q.predicate.value === CODE_ORDER && t.kind === 'concept') continue;
       const line = `<${q.predicate.value}> ${canonical(store, q.object as Term)}`;
       all.push(line);
       if (isAnnotation(q.predicate.value)) continue;
@@ -102,6 +103,7 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
       if (q.predicate.value === SUBCLASS && q.object.termType === 'NamedNode') continue;
       logical.add(line);
     }
+    if (t.kind === 'conceptScheme' && t.codeOrder) all.push(`order ${t.codeOrder.join(' ')}`);
     // A profile's rules say the same about data as claims do. Advice says nothing that has to hold.
     for (const r of heldRules(g, t.iri)) {
       all.push(`(${r.strength ?? 'profile'}) ${r.line}`);

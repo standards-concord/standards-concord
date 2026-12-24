@@ -89,6 +89,7 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `skos-multiple-pref-labels` | warning | A concept or scheme has two `skos:prefLabel`s in the same language. | SKOS Reference §5, integrity condition S14 |
 | `code-missing-definition` | warning | A concept or scheme has no definition. | SKOS Reference §7 (Documentation Properties) |
 | `code-list-empty` | warning | A concept scheme has no concepts. | SKOS Reference §4 (Concept Schemes) |
+| `code-order-incomplete` | info | Some codes of a list have a place in its order and others don't, so the order isn't used. | SHACL §2.3.2.2 (sh:order) |
 | `code-missing-scheme` | error | A concept is in no scheme. | SKOS Reference §4 |
 | `code-invalid-scheme` | error | A concept's `skos:inScheme` value is not a concept scheme. | SKOS Reference §4 |
 | `code-duplicate-notation` | error | Two concepts in one scheme share a `skos:notation`. | SKOS Reference §6 (Notations) |

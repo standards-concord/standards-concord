@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import type { ConceptView } from '@concord/core/types';
+import { inCodeOrder } from '@concord/core/code-sort';
 import { useOntology } from '../pages/ontology/Layout';
 import { Field, Input } from './ui';
 
@@ -9,7 +10,7 @@ export function CodePicker({ legend, codes, noun = 'codes', chosen, onChange }: 
   const id = useId();
   const [filter, setFilter] = useState('');
   const q = filter.trim().toLowerCase();
-  const sorted = [...codes].sort((a, b) => (a.notation ?? '').localeCompare(b.notation ?? '') || label(a.iri).localeCompare(label(b.iri)));
+  const sorted = inCodeOrder([...codes].sort((a, b) => (a.notation ?? '').localeCompare(b.notation ?? '') || label(a.iri).localeCompare(label(b.iri))));
   const shown = sorted.filter((c) => !q || `${label(c.iri)} ${c.notation ?? ''} ${c.definition ?? ''}`.toLowerCase().includes(q));
   const count = codes.filter((c) => chosen.includes(c.iri)).length;
   return (

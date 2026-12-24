@@ -31,6 +31,7 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'code-added', level: 'minor', description: 'A code was added to a code list, widening the allowed values.' },
   { id: 'code-listed', level: 'minor', description: 'A code that was in one code list was added to another as well, widening the values allowed there.' },
   { id: 'code-notation-changed', level: 'major', description: 'An existing code notation changed or was removed: stored values may break.' },
+  { id: 'code-order-changed', level: 'patch', description: 'The codes of a list were put in another order. The same codes are allowed.' },
   { id: 'code-notation-added', level: 'minor', description: 'A notation was added to a code that had none.' },
   { id: 'code-moved', level: 'major', description: 'A code changed its parent or scheme: rollups may change.' },
   { id: 'code-removed', level: 'major', description: 'A code was removed from a code list.' },
@@ -489,6 +490,9 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
         }
         case 'ruleMessages':
           emit('rule-message-changed', t.iri, `rule message on ${name}: ${list(f.removed) || '∅'} → ${list(f.added) || '∅'}`);
+          break;
+        case 'codeOrder':
+          emit('code-order-changed', t.iri, `order of ${name}: ${list(f.removed) || 'none'} → ${list(f.added) || 'none'}`);
           break;
         case 'ruleAddresses':
           for (const [values, now] of [[f.added, 'now'], [f.removed, 'no longer']] as const) for (const x of values) {

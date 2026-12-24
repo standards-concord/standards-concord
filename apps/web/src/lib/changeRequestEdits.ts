@@ -69,6 +69,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'moveConcept': return { ...op, iri: iri(op.iri), broader: op.broader === null ? null : iri(op.broader), ...(op.scheme && { scheme: iri(op.scheme) }), ...(op.expect && { expect: { broader: op.expect.broader === null ? null : iri(op.expect.broader) } }) };
     case 'addConceptToScheme': return { ...op, iri: iri(op.iri), scheme: iri(op.scheme), ...(op.broader && { broader: iri(op.broader) }) };
     case 'removeConceptFromScheme': return { ...op, iri: iri(op.iri), scheme: iri(op.scheme) };
+    case 'setCodeOrder': return { ...op, scheme: iri(op.scheme), order: op.order && op.order.map(iri), ...(op.expect && { expect: op.expect.map(iri) }) };
     case 'setCodeList': return { ...op, property: iri(op.property), scheme: op.scheme === null ? null : iri(op.scheme), ...(op.onClass && { onClass: iri(op.onClass) }) };
     case 'setSuperClasses': return { ...op, iri: iri(op.iri), superClasses: op.superClasses.map(iri) };
     case 'setDomainRange': return { ...op, iri: iri(op.iri), ...(op.domain && { domain: list(op.domain) }), ...(op.range && { range: list(op.range) }) };

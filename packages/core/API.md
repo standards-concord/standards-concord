@@ -105,6 +105,8 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   that the new parent isn't in stay; `scheme` limits the move to one list.
 - `addConceptToScheme { iri, scheme, broader? }`: puts an existing code in another list as well.
 - `removeConceptFromScheme { iri, scheme }`: takes a code out of a list. It must be in another one.
+- `setCodeOrder { scheme, order: IRI[] | null, expect? }`: the order of a list's codes, kept as `sh:order` on each. Null lets it go.
+  Views then have `codeOrder` on the scheme and `order` on the code; `inCodeOrder` sorts codes by it.
 - `deprecateConcept { iri, reason, replacedBy? }`: replacement is a different
   code that is in all of its schemes. Deprecation retains membership and data validity.
 - `addRestriction`/`removeRestriction { classIri, restriction }`: `restriction.strength` is `should`

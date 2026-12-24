@@ -21,6 +21,7 @@ const cases: ChangeOp[] = [
   { op: 'addConceptToScheme', iri: old, scheme: old, broader: old },
   { op: 'removeConceptFromScheme', iri: old, scheme: old },
   { op: 'addRestriction', classIri: old, restriction: { property: old, kind: 'only', oneOf: [old, ns + 'BeforeOther'] } },
+  { op: 'setCodeOrder', scheme: old, order: [old], expect: [old] },
   { op: 'setCodeList', property: old, scheme: old, onClass: old },
   { op: 'setSuperClasses', iri: old, superClasses: [old] },
   { op: 'setDomainRange', iri: old, domain: [old], range: [old] },
@@ -52,7 +53,7 @@ describe('rewriting drafted term references', () => {
       if (key in rewritten) expect((rewritten as unknown as Record<string, unknown>)[key]).toEqual([next]);
     for (const key of ['scheme', 'broader', 'inverseOf', 'codeList', 'replacedBy', 'property'] as const)
       if (key in rewritten) expect((rewritten as unknown as Record<string, unknown>)[key]).toBe(next);
-    if ('expect' in op && op.op !== 'moveConcept') expect('expect' in rewritten && rewritten.expect).toEqual(op.expect);
+    if ('expect' in op && op.op !== 'moveConcept' && op.op !== 'setCodeOrder') expect('expect' in rewritten && rewritten.expect).toEqual(op.expect);
     const a = 'set' in rewritten ? rewritten.set : rewritten;
     if ('source' in a) expect(a.source).toEqual([next, ...('source' in op && op.source?.length === 1 ? [] : ['written source'])]);
     if ('mappings' in a) expect(a.mappings).toEqual({ [next]: [next] });
@@ -62,6 +63,7 @@ describe('rewriting drafted term references', () => {
     if (restriction?.oneOf) expect(restriction).toEqual({ property: next, kind: 'only', oneOf: [next, ns + 'BeforeOther'] });
     else if (restriction) expect(restriction).toEqual({ ...r, property: next, filler: next, fillerExpression: `(<${next}> or <${next}>) and ex:BeforeOther and "${old}"` });
     if ('facts' in rewritten) expect(rewritten.facts).toEqual({ [next]: [next, 'a literal'] });
+    if (rewritten.op === 'setCodeOrder') expect(rewritten).toMatchObject({ order: [next], expect: [next] });
     if (rewritten.op === 'moveConcept') expect(rewritten.expect).toEqual({ broader: next });
     if (rewritten.op === 'setMetadata') expect(rewritten.set).toEqual({ ...(op.op === 'setMetadata' ? op.set : {}), versionIRI: next, priorVersion: next, backwardCompatibleWith: [next], incompatibleWith: [next], creators: [next], contributors: [next], publisher: next, license: next, preferredNamespace: next });
   });

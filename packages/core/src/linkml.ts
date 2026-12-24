@@ -24,6 +24,7 @@ import type { ChangeOp, ClassView, DatatypeDefinition, DatatypeFacets, DatatypeV
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, removeAxiom, typedLit, writeList } from './rdf.js';
+import { inCodeOrder, isOrdered } from './codeSort.js';
 import { DATATYPE_FACETS, OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
 import { isLicenseStatus } from './licence.js';
 import { applyChangeOps, setMetadata, writeDatatype, writeRestriction } from './changes.js';
@@ -150,12 +151,14 @@ export function toLinkML(graph: OntologyGraph): string {
   const codes = new Map(v.concepts.map((code) => [code.iri, code]));
   const permissible = (iris: string[]): Obj => {
     const out: Obj = {};
-    for (const iri of iris) {
+    const placed = iris.map((iri) => ({ iri, order: codes.get(iri)?.order }));
+    const ordered = isOrdered(placed);
+    for (const { iri, order } of inCodeOrder(placed)) {
       const code = codes.get(iri);
       const base = code?.notation ?? name(iri);
       let key = base;
       for (let suffix = 2; key in out; suffix++) key = `${base}-${suffix}`;
-      out[key] = clean({ meaning: iri, description: code ? code.definition : graph.term(iri)?.label });
+      out[key] = clean({ meaning: iri, description: code ? code.definition : graph.term(iri)?.label, rank: ordered && Number.isInteger(order) ? order : undefined });
     }
     return out;
   };

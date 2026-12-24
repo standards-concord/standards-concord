@@ -326,6 +326,53 @@
    ],
    "additionalProperties": false
   },
+  "setCodeOrder": {
+   "description": "Puts all the codes of a list in this order; null lets it go back to having none. Applying fails if the order isn't `expect` any more.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setCodeOrder"
+    },
+    "scheme": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "order": {
+     "anyOf": [
+      {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       }
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "expect": {
+     "anyOf": [
+      {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       }
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "op",
+    "scheme",
+    "order"
+   ],
+   "additionalProperties": false
+  },
   "deprecateConcept": {
    "type": "object",
    "properties": {

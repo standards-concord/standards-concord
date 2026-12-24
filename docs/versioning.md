@@ -67,6 +67,7 @@ Line numbers refer to [changes.ts, `applyOne`](../packages/core/src/changes.ts#L
 | `moveConcept` | Code must belong to a scheme. If supplied, expected parent must match the first broader code or null. Check new parent or move to the top on null. Parents in lists that the new parent isn't in stay. With `scheme`, only that list's parents are compared and changed. | [297–313](../packages/core/src/changes.ts#L297-L313) |
 | `addConceptToScheme` | Put an existing code in another existing scheme as well. Check its notation and optional parent there. It is at the top of the list unless a parent of its is in the list too. | [changes.ts, `applyOne`](../packages/core/src/changes.ts) |
 | `removeConceptFromScheme` | Take a code out of one of its schemes. Refuse if it is in no other. Codes under it in that list move up, with a warning. | [changes.ts, `applyOne`](../packages/core/src/changes.ts) |
+| `setCodeOrder` | Put all the codes of a scheme in an order (at most 5,000), kept as `sh:order` on each, or let the order go on null. Refuse codes that are repeated or not in the scheme, and an order that goes against that of another scheme with the same codes. Codes left out go last, with a warning. If supplied, the expected order must match for the codes both have. | [codeOrder.ts](../packages/core/src/codeOrder.ts) |
 | `deprecateConcept` | Deprecate a code with a non-blank reason. Any replacement must be another code that is in every scheme the code is in. | [314–330](../packages/core/src/changes.ts#L314-L330) |
 | `setCodeList` | Replace an object property's range with a restriction to an existing scheme, or clear the range on null. With `onClass`, set or clear an `only` restriction to the scheme on that class instead. | [398–401](../packages/core/src/changes.ts#L398-L401), [`setCodeList`](../packages/core/src/changes.ts#L267-L294) |
 
@@ -130,6 +131,7 @@ Levels follow [classify.ts, `CLASSIFICATION_RULES`](../packages/core/src/classif
 | `meaning-changed` | Explicit `new-meaning` declaration for a changed existing definition, supplied via `withDeclaredLevel` | major | [termEdits.ts, `proposeTermEdit`](../apps/server/src/services/termEdits.ts#L97-L124), [codeListEdits.ts, `proposeCodeListEdit`](../apps/server/src/services/codeListEdits.ts#L63-L118) |
 | `mapping-added` | Mapping added | minor | [269](../packages/core/src/classify.ts#L269) |
 | `mapping-removed` | Mapping removed | major | [270](../packages/core/src/classify.ts#L270) |
+| `code-order-changed` | The codes of a list put in another order, or an order chosen or let go | patch | [classify.ts](../packages/core/src/classify.ts) |
 | `code-notation-added` | Notation added without removal | minor | [282](../packages/core/src/classify.ts#L282) |
 | `code-notation-changed` | Notation removed or replaced | major | [282](../packages/core/src/classify.ts#L282) |
 | `code-moved` | `broader`, `inScheme` or `topConceptOf` changed, once per code | major | [284–286](../packages/core/src/classify.ts#L284-L286) |

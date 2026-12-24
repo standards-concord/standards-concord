@@ -1,4 +1,4 @@
-import { allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, localName, type WorkedExample } from '@concord/core';
+import { allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, inCodeOrder, localName, type WorkedExample } from '@concord/core';
 import type { ClassView, ConceptView, DatatypeView, IndividualView, OntologyView, PropertyView, Restriction, TermView } from '@concord/core/types';
 import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
@@ -291,7 +291,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
 
   const anchoredCodes = new Set<string>();
   const codeList = (scheme: TermView): string => {
-    const codes = (view.concepts ?? []).filter((c) => c.inScheme.includes(scheme.iri));
+    const codes = inCodeOrder((view.concepts ?? []).filter((c) => c.inScheme.includes(scheme.iri)));
     const codeIris = new Set(codes.map((c) => c.iri));
     const rendered = new Set<string>();
     const branch = (code: typeof codes[number]): string => {

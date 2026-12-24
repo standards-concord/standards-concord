@@ -208,6 +208,8 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
       return `Put code “${compact(op.iri)}” in ${compact(op.scheme)} as well${op.broader ? `, under ${compact(op.broader)}` : ''}`;
     case 'removeConceptFromScheme':
       return `Take code “${compact(op.iri)}” out of ${compact(op.scheme)}`;
+    case 'setCodeOrder':
+      return op.order ? `Put the codes of ${compact(op.scheme)} in this order: ${op.order.slice(0, 20).map(compact).join(', ')}${op.order.length > 20 ? ` and ${op.order.length - 20} more` : ''}` : `Stop using a chosen order for the codes of ${compact(op.scheme)}`;
     case 'setCodeList':
       return `${op.scheme ? 'Set' : 'Clear'} the code list of ${compact(op.property)}${op.onClass ? ` on ${compact(op.onClass)}` : ''}${op.scheme ? ` to ${compact(op.scheme)}` : ''}`;
     case 'deprecateConcept':

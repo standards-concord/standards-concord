@@ -12,6 +12,8 @@ import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
 import { LICENSE_STATUS_IRI, isLicenseStatus, licenseStatusOf } from './licence.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
+import { chosenOrder, clearOrder, dropUnusedPlace, placeLast, setOrder } from './codeOrder.js';
+import { sameOrder } from './codeSort.js';
 import { isReused, usesOfReused, usesText } from './reuse.js';
 import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
 import { RULE_DATATYPE, choicesOfDatatype, datatypesOf, isDatatypeValue, isKnownDatatype } from './datatypeChoices.js';
@@ -21,7 +23,7 @@ import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
   RDF_FIRST, RDF_REST, hasType } from './rdf.js';
 import {
-  CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, PROFILE, type RuleClass, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
+  CHARACTERISTIC_TYPES, CODE_ORDER, DATATYPE_FACETS, OntologyGraph, PROFILE, type RuleClass, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
 } from './graph.js';
 
 export class ChangeOpError extends Error {
@@ -75,7 +77,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       const wasData = (iri: string) => iri === undone && RECORD_DATES.has(iri);
       const marks = new Set(marksOf(g).map((q) => q.predicate.value));
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
-      const noteProperties = [RULE_MESSAGE, RULE_NODE_KIND, RULE_DATATYPE].filter((p) => g.store.countQuads(null, nn(p), null, null));
+      const noteProperties = [RULE_MESSAGE, RULE_NODE_KIND, RULE_DATATYPE, CODE_ORDER].filter((p) => g.store.countQuads(null, nn(p), null, null));
       applyOne(g, op, ctx, warnings, touched);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
@@ -314,6 +316,10 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       else add(iri, P.topConceptOf, nn(scheme));
     }
   };
+  /** In a list with an order of its own, a new code goes last. */
+  const goesLast = (iri: string, scheme: string) => {
+    if (placeLast(g, scheme, iri)) usedAnnotations.add(CODE_ORDER);
+  };
   /** The lists that two codes are both in. */
   const sharedLists = (a: string, b: string) => objects(s, a, P.inScheme).map((t) => t.value).filter((i) => s.countQuads(nn(b), nn(P.inScheme), nn(i), null));
   const newRestriction = (given: Restriction): Restriction => {
@@ -415,6 +421,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       add(iri, P.inScheme, nn(scheme));
       add(iri, broader ? P.broader : P.topConceptOf, nn(broader ?? scheme));
       if (op.notation?.trim()) add(iri, P.notation, literal(op.notation.trim()));
+      goesLast(iri, scheme);
       break;
     }
     case 'reuseConcept': {
@@ -439,6 +446,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       add(iri, P.inScheme, nn(scheme));
       add(iri, broader ? P.broader : P.topConceptOf, nn(broader ?? scheme));
       if (op.notation?.trim()) add(iri, P.notation, literal(op.notation.trim()));
+      goesLast(iri, scheme);
       touched.add(iri);
       break;
     }
@@ -500,12 +508,28 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (broader) checkBroader(iri, [scheme], broader);
       declareSkos(s);
       add(iri, P.inScheme, nn(scheme));
+      goesLast(iri, scheme);
       if (broader) add(iri, P.broader, nn(broader));
       // Codes under it that were in this list already now sit under it there.
       for (const c of [iri, ...code.narrower.filter((n) => sharedLists(iri, n).includes(scheme))]) {
         settleTop(c, [scheme]);
         touched.add(c);
       }
+      break;
+    }
+    case 'setCodeOrder': {
+      const scheme = requireScheme(requireTerm(ex(op.scheme)));
+      const now = chosenOrder(g, scheme);
+      if (op.expect !== undefined && (op.expect === null ? now : !now || !sameOrder(op.expect.map(ex), now))) fail(`the order of the code list <${scheme}> has changed since this edit was proposed; look at it again`);
+      if (op.order === null) for (const list of clearOrder(g, scheme)) (touched.add(list), warnings.push(`the code list <${list}> has no order of its own now either, as it shares its codes with <${scheme}>`));
+      else {
+        if (!Array.isArray(op.order) || op.order.some((c) => typeof c !== 'string')) fail('order must be a list of codes, or null for none');
+        const { late, followed } = setOrder(g, scheme, op.order.map(ex));
+        if (late.length) warnings.push(`the order leaves out ${late.map((c) => `<${c}>`).join(', ')}, so ${late.length === 1 ? 'it goes' : 'they go'} last`);
+        for (const list of followed) (touched.add(list), warnings.push(`the code list <${list}> is in this order now too, as all its codes are in <${scheme}>'s order`));
+        usedAnnotations.add(CODE_ORDER);
+      }
+      touched.add(scheme);
       break;
     }
     case 'removeConceptFromScheme': {
@@ -516,6 +540,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (code.inScheme.length === 1) fail(`<${iri}> is in no other code list, so it can't be taken out of this one: deprecate it instead`);
       const narrower = code.narrower.filter((n) => sharedLists(iri, n).includes(scheme));
       for (const p of [P.inScheme, P.topConceptOf]) s.removeQuad(nn(iri), nn(p), nn(scheme), defaultGraph());
+      dropUnusedPlace(g, iri);
       s.removeQuad(nn(scheme), nn(NS.skos + 'hasTopConcept'), nn(iri), defaultGraph());
       // A parent or a narrower code that it no longer shares any list with is let go.
       removeAll(iri, P.broader, (b) => !sharedLists(iri, b.value).length);
@@ -1249,7 +1274,7 @@ export function removeTerm(g: OntologyGraph, iri: string): { axioms: number } {
 /** OBO-style rename: new IRI gets the term's axioms, references are rewritten, old IRI is deprecated. */
 function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: string): void {
   const s = g.store;
-  const keepOnOld = new Set<string>([RDF_TYPE, P.label, P.prefLabel, P.definition, P.isDefinedBy, P.inScheme, P.topConceptOf]);
+  const keepOnOld = new Set<string>([RDF_TYPE, P.label, P.prefLabel, P.definition, P.isDefinedBy, P.inScheme, P.topConceptOf, CODE_ORDER]);
   for (const q of s.getQuads(nn(oldIri), null, null, null)) {
     s.addQuad(nn(newIri), q.predicate as any, q.object as any);
     if (!keepOnOld.has(q.predicate.value)) s.removeQuad(q);

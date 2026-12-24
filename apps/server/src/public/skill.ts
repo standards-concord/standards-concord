@@ -1,4 +1,4 @@
-import { LICENSE_STATUS_TEXT, compactIRI, datatypeText, localName } from '@concord/core';
+import { LICENSE_STATUS_TEXT, compactIRI, datatypeText, inCodeOrder, localName } from '@concord/core';
 import type { ClassView, ConceptView, PropertyView, Restriction, TermView } from '@concord/core/types';
 import { ownTermsView } from './anchors.js';
 import type { OntologyPageInput } from './render.js';
@@ -211,7 +211,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     out.push('### Code lists', '', 'Where a property takes a code, use the code\'s IRI from its list, never a free-text value.', '');
     let budget = SKILL_LIMITS.codes;
     for (const s of schemes) {
-      const codes = (view.concepts ?? []).filter((k: ConceptView) => live(k) && k.inScheme.includes(s.iri));
+      const codes = inCodeOrder((view.concepts ?? []).filter((k: ConceptView) => k.inScheme.includes(s.iri))).filter(live);
       out.push(`#### ${code(c(s.iri))}: ${nameOf(s)}`, '');
       if (s.definition) out.push(`Definition: ${line(s.definition)}`, '');
       const shown = codes.slice(0, Math.max(0, Math.min(SKILL_LIMITS.codesPerList, budget)));

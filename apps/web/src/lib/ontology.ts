@@ -85,6 +85,10 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Add code', tone: 'add', title: label(op.iri), lines: [`Also in “${label(op.scheme)}”${op.broader ? `, under “${label(op.broader)}”` : ''}`] };
     case 'removeConceptFromScheme':
       return { verb: 'Take out code', tone: 'remove', title: label(op.iri), lines: [`No longer in “${label(op.scheme)}”; it stays in its other lists`] };
+    case 'setCodeOrder':
+      return op.order
+        ? { verb: 'Order codes', tone: 'modify', title: label(op.scheme), lines: [`Now in this order: ${op.order.slice(0, 20).map(label).join(', ')}${op.order.length > 20 ? ` and ${op.order.length - 20} more` : ''}`] }
+        : { verb: 'Stop ordering codes', tone: 'modify', title: label(op.scheme), lines: ['Its codes are no longer in an order its editors chose'] };
     case 'setCodeList':
       return op.scheme
         ? { verb: 'Use code list', tone: 'modify', title: label(op.scheme), lines: [`For the values of “${label(op.property)}”${op.onClass ? ` on “${label(op.onClass)}”` : ''}`] }

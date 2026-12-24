@@ -62,6 +62,7 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       case 'reuseTerm':
         out.push(`# reuse ${op.kind} ${c(op.iri)} ${q(op.label)}`);
         break;
+      case 'setCodeOrder': out.push(`# ${op.order ? `order the codes of ${c(op.scheme)}: ${op.order.map(c).join(', ')}` : `no order for the codes of ${c(op.scheme)}`}`); break;
       case 'stopReusingTerm': out.push(`# stop reusing ${c(op.iri)}`); break;
       case 'moveConcept':
         out.push(`# move code ${c(op.iri)} ${op.broader ? `under ${c(op.broader)}` : 'to top level'}${op.scheme ? ` in ${c(op.scheme)}` : ''}`);

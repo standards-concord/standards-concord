@@ -1,4 +1,4 @@
-import { applyChangeOps, canonicalTriples, ChangeOpError, compactIRI, FORMAT_INFO, setMetadata, termDescription, validate, type OntologyGraph } from '@concord/core';
+import { applyChangeOps, canonicalTriples, ChangeOpError, compactIRI, FORMAT_INFO, sameOrder, setMetadata, termDescription, validate, type OntologyGraph } from '@concord/core';
 import type { ChangeOp, OutputFormat, ValidationReport } from '@concord/core/types';
 import type {
   ChangeRequest,
@@ -229,6 +229,16 @@ function describe(g: OntologyGraph, key: string): string {
   return termDescription(g, key);
 }
 
+/**
+ * Whether two descriptions of a term say the same. The order of a code list is compared by the codes both have, as
+ * codes that came or went are edits of their own.
+ */
+function alike(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [x, y] = [a, b].map((text) => /^order (.+)$/m.exec(text));
+  return !!x && !!y && a.replace(x[0], '') === b.replace(y[0], '') && sameOrder(x[1].split(' '), y[1].split(' '));
+}
+
 function keyLabel(key: string, prefixes: Record<string, string>) {
   if (key.startsWith('import:')) return `owl:imports <${key.slice(7)}>`;
   if (key === 'meta:profile') return 'whether the ontology is a profile';
@@ -297,13 +307,13 @@ function outstanding(base: OntologyGraph, fork: OntologyGraph, edits: ChangeOp[]
   const ops = splitHeaderEdits(edits);
   const perOp = keysPerOp(base, ops);
   const all = [...new Set(perOp.flat())];
-  const changed = all.filter((k) => describe(base, k) !== describe(fork, k));
+  const changed = all.filter((k) => !alike(describe(base, k), describe(fork, k)));
   if (changed.length === all.length) return { ops, perOp, keys: changed };
   const keep = ops.map((_, i) => !perOp[i].length || perOp[i].some((k) => changed.includes(k)));
   const pruned = ops.filter((_, i) => keep[i]);
   try {
     const rebuilt = applyChangeOps(base, pruned).graph;
-    if (all.every((k) => describe(rebuilt, k) === describe(fork, k))) return { ops: pruned, perOp: perOp.filter((_, i) => keep[i]), keys: changed };
+    if (all.every((k) => alike(describe(rebuilt, k), describe(fork, k)))) return { ops: pruned, perOp: perOp.filter((_, i) => keep[i]), keys: changed };
   } catch {
     // A kept edit depended on a dropped one: keep everything.
   }
@@ -311,7 +321,7 @@ function outstanding(base: OntologyGraph, fork: OntologyGraph, edits: ChangeOp[]
 }
 
 /** The properties that mark rule classes and profiles, and that hold a rule's message and address setting: declared as needed, never edited by anyone. */
-const RULE_WORDS = new Set(['http://www.w3.org/ns/shacl#targetClass', 'http://www.w3.org/ns/shacl#severity', 'http://www.w3.org/ns/shacl#message', 'http://www.w3.org/ns/shacl#nodeKind', 'http://purl.org/dc/terms/references', 'http://purl.org/dc/terms/type']);
+const RULE_WORDS = new Set(['http://www.w3.org/ns/shacl#targetClass', 'http://www.w3.org/ns/shacl#severity', 'http://www.w3.org/ns/shacl#message', 'http://www.w3.org/ns/shacl#nodeKind', 'http://www.w3.org/ns/shacl#order', 'http://purl.org/dc/terms/references', 'http://purl.org/dc/terms/type']);
 
 /**
  * Terms whose content differs between two graphs, from a full triple
@@ -324,9 +334,15 @@ function changedTerms(a: OntologyGraph, b: OntologyGraph): string[] {
   const lb = canonicalTriples(b.store);
   const out = new Set<string>();
   const header = a.ontologyIRI || b.ontologyIRI;
+  const placed = new Set<string>();
   const visit = (line: string) => {
     const named = /^<([^>]+)> <([^>]+)> /.exec(line);
     if (named) {
+      // A code's place says what order its lists are in, nothing about the code.
+      if (named[2] === 'http://www.w3.org/ns/shacl#order' && [a, b].some((g) => g.kindsOf(named[1]).has('concept'))) {
+        placed.add(named[1]);
+        return;
+      }
       // Engine-stamped provenance, and the declarations of the properties it uses.
       const stampedBy = /^http:\/\/purl\.org\/dc\/terms\/(created|modified|contributor|provenance)$/;
       const generated = stampedBy.test(named[2]) || stampedBy.test(named[1]);
@@ -345,8 +361,13 @@ function changedTerms(a: OntologyGraph, b: OntologyGraph): string[] {
   };
   for (const l of la) if (!lb.has(l)) visit(l);
   for (const l of lb) if (!la.has(l)) visit(l);
+  for (const list of new Set([...placed].flatMap((code) => [a, b].flatMap((g) => (g.kindsOf(code).has('concept') ? g.conceptView(code).inScheme : []))))) {
+    const [was, now] = [a, b].map((g) => (g.kindsOf(list).has('conceptScheme') ? g.conceptSchemeView(list).codeOrder : undefined));
+    // A code added at the end leaves the order of the others as it was.
+    if (was && now ? !sameOrder(was, now) : was || now) out.add(list);
+  }
   // Marking a profile moves rules without changing what is said of any class.
-  if (a.isProfile !== b.isProfile) for (const k of out) if (describe(a, k) === describe(b, k)) out.delete(k);
+  if (a.isProfile !== b.isProfile) for (const k of out) if (alike(describe(a, k), describe(b, k))) out.delete(k);
   // The header is compared field by field, as the fork's edits to it are keyed.
   const ma = a.metadata() as unknown as Record<string, unknown>;
   const mb = b.metadata() as unknown as Record<string, unknown>;
@@ -373,6 +394,9 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
         break;
       case 'reuseConcept':
         touch(op.iri, 'concept', op.label);
+        break;
+      case 'setCodeOrder':
+        touch(op.scheme, 'conceptScheme');
         break;
       case 'setCodeList':
         if (op.onClass) touch(op.onClass, 'class');
@@ -453,8 +477,8 @@ async function rebasePlan(p: OntologyProject, f: OntologyFork, author?: string):
   for (const k of out.keys) {
     const mine = describe(fork, k);
     const theirs = describe(upstream, k);
-    if (theirs === mine) landed.push(k);
-    else if (theirs !== describe(base, k))
+    if (alike(theirs, mine)) landed.push(k);
+    else if (!alike(theirs, describe(base, k)))
       conflicts.push({ iri: k, curie: label(k), message: `${label(k)} has changed upstream since this fork was last synced, and not in the same way as in the fork.`, discard: [k], discardLabels: [label(k)] });
   }
   // Every edit still needed: all but those whose every key has landed. (Edits outstanding() had
@@ -476,7 +500,7 @@ async function rebasePlan(p: OntologyProject, f: OntologyFork, author?: string):
   }
   /** The keys of the edit whose replay changed `k`: what to discard to resolve a conflict on it. */
   const cause = (k: string) => {
-    for (let i = 0; i < remaining.length; i++) if (describe(states[i], k) !== describe(states[i + 1], k)) return keysOf(remaining[i]);
+    for (let i = 0; i < remaining.length; i++) if (!alike(describe(states[i], k), describe(states[i + 1], k))) return keysOf(remaining[i]);
     return [k];
   };
   if (!conflicts.length) {
@@ -487,8 +511,8 @@ async function rebasePlan(p: OntologyProject, f: OntologyFork, author?: string):
     const reached = new Set([...pending, ...changedTerms(upstream, result)]);
     for (const k of reached) {
       if (landed.includes(k)) continue;
-      const asFork = describe(result, k) === describe(fork, k);
-      const upstreamChanged = describe(upstream, k) !== describe(base, k);
+      const asFork = alike(describe(result, k), describe(fork, k));
+      const upstreamChanged = !alike(describe(upstream, k), describe(base, k));
       if (pending.includes(k) ? !asFork : !asFork || upstreamChanged) {
         const discard = pending.includes(k) ? [k] : cause(k);
         conflicts.push({
@@ -967,13 +991,13 @@ async function termStatuses(f: OntologyFork, p: OntologyProject): Promise<ForkTe
       change: landedChange.get(k) ?? changeKind(before, mine),
       upstream: 'not-proposed',
     };
-    if (released && describe(released, k) === mine) return { ...term, upstream: 'released', releasedIn: p.currentVersion };
-    if (describe(working, k) === mine) return { ...term, upstream: 'merged' };
+    if (released && alike(describe(released, k), mine)) return { ...term, upstream: 'released', releasedIn: p.currentVersion };
+    if (alike(describe(working, k), mine)) return { ...term, upstream: 'merged' };
     if (crOpen) {
-      if (proposed ? describe(proposed, k) === mine : crKeys.has(k)) return { ...term, upstream: 'pending' };
+      if (proposed ? alike(describe(proposed, k), mine) : crKeys.has(k)) return { ...term, upstream: 'pending' };
       // Edited since it was proposed, or not part of the request.
     } else if (cr && (cr.status === 'rejected' || cr.status === 'withdrawn') && crKeys.has(k)) return { ...term, upstream: 'rejected' };
-    if (describe(working, k) !== before) return { ...term, upstream: 'diverged' };
+    if (!alike(describe(working, k), before)) return { ...term, upstream: 'diverged' };
     return term;
   });
 }
@@ -1024,7 +1048,7 @@ async function notIn(p: OntologyProject, f: OntologyFork): Promise<{ release: st
   const fork = await ontologyStore.graphAt(p, f.head);
   const working = await ontologyStore.working(p);
   const lacking = (target: OntologyGraph) =>
-    changedTerms(target, fork).filter((k) => !k.startsWith('meta:') && describe(fork, k) !== '' && describe(fork, k) !== describe(target, k));
+    changedTerms(target, fork).filter((k) => !k.startsWith('meta:') && describe(fork, k) !== '' && !alike(describe(fork, k), describe(target, k)));
   const released = p.currentVersion !== '0.0.0' && (await ontologyStore.versions(p)).includes(p.currentVersion) ? await ontologyStore.at(p, p.currentVersion) : undefined;
   return { release: released ? lacking(released) : [], draft: lacking(working), prefixes: working.prefixes };
 }

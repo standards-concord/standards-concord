@@ -18,6 +18,7 @@ import { writeTurtle } from './turtle.js';
 import { codeModel, derivesFrom, type PropertyInfo } from './codemodel.js';
 import { boundDatatype, datatypeDefinitions, family, intersect, uncheckable, WHOLE_NUMBER_PATTERN } from './valuespace.js';
 import { derivedTypes } from './xsdTypes.js';
+import { inCodeOrder } from './codeSort.js';
 export { identifierFrom } from './codemodel.js';
 
 const SH = NS.sh;
@@ -139,6 +140,9 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
   const narrowerOrEqual = (a: ValueType, b: ValueType) =>
     a.datatype && b.datatype ? derivesFrom(a.datatype, b.datatype, bases) : a.cls && b.cls ? isSubClass(a.cls, b.cls) : false;
   const schemes = new Set(v.conceptSchemes.map((k) => k.iri));
+  const places = new Map(v.concepts.map((k) => [k.iri, k.order]));
+  /** Codes in the order their list has, or by address. */
+  const sorted = (codes: string[]) => inCodeOrder([...codes].sort().map((iri) => ({ iri, order: places.get(iri) }))).map((c) => c.iri);
   const unshown: DerivedShapes['unshown'] = [];
   for (const k of own) {
     // One property shape per property and strength, musts first.
@@ -181,7 +185,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
         if (ps.fromRange) delete ps.cls;
         delete ps.fromRange;
         const listed = codeLists.length ? v.concepts.filter((c) => codeLists.every((list) => c.inScheme.includes(list))).map((c) => c.iri) : chosen[0];
-        ps.in = listed.filter((code) => chosen.every((codes) => codes.includes(code))).sort();
+        ps.in = sorted(listed.filter((code) => chosen.every((codes) => codes.includes(code))));
         ps.codeType = { datatype: NS.xsd + 'anyURI' };
       }
       const rules = k.restrictions.filter((r) => r.property === ps.path && r.strength === ps.strength);
@@ -189,7 +193,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       const sets = [...codeLists.map(codesIn), ...chosen].map((codes) => new Set(codes));
       const codesOf = (r: Restriction) => {
         const codes = r.oneOf ?? (r.filler && codeLists.includes(r.filler) ? codesIn(r.filler) : undefined);
-        return ps.in && codes && !sets.some((x) => x.size < new Set(codes).size && [...x].every((c) => codes.includes(c))) ? [...codes].sort() : undefined;
+        return ps.in && codes && !sets.some((x) => x.size < new Set(codes).size && [...x].every((c) => codes.includes(c))) ? sorted(codes) : undefined;
       };
       const types = [ps, ...(ps.alsoTypes ?? [])].flatMap((t) => t.datatype ?? t.cls ?? []);
       const had = ps.maxCount;

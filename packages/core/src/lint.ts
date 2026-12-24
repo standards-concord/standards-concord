@@ -41,6 +41,7 @@ export const LINT_REFERENCES = {
   owl2Datatype: 'OWL 2 Structural Specification §4 (datatype maps); ROBOT validate-profile --profile DL',
   skosLabel: 'SKOS Reference §5 (Lexical Labels; integrity condition S14)',
   skosScheme: 'SKOS Reference §4 (Concept Schemes)',
+  shOrder: 'SHACL §2.3.2.2 (sh:order)',
   skosBroader: 'SKOS Reference §8 (Semantic Relations)',
   skosNotation: 'SKOS Reference §6 (Notations)',
   skosDefinition: 'SKOS Reference §7 (Documentation Properties)',
@@ -129,7 +130,10 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (new Set(languages).size !== languages.length) push('warning', 'skos-multiple-pref-labels', `${c(t.iri)} has more than one skos:prefLabel in the same language`, t.iri, LINT_REFERENCES.skosLabel);
     if (!t.definition) push('warning', 'code-missing-definition', `${c(t.iri)} has no definition`, t.iri, LINT_REFERENCES.skosDefinition);
     if (t.kind === 'conceptScheme') {
-      if (!v.concepts.some((code) => code.inScheme.includes(t.iri))) push('warning', 'code-list-empty', `${c(t.iri)} has no codes`, t.iri, LINT_REFERENCES.skosScheme);
+      const codes = v.concepts.filter((code) => code.inScheme.includes(t.iri));
+      const unplaced = codes.filter((code) => code.order === undefined);
+      if (unplaced.length && unplaced.length < codes.length && codes.every((code) => code.inScheme.length === 1)) push('info', 'code-order-incomplete', `some codes of ${c(t.iri)} have a place in its order (sh:order), but ${unplaced.slice(0, 5).map((code) => c(code.iri)).join(', ')}${unplaced.length > 5 ? ` and ${unplaced.length - 5} more` : ''} ${unplaced.length === 1 ? 'has' : 'have'} none, so the order isn't used`, t.iri, LINT_REFERENCES.shOrder);
+      if (!codes.length) push('warning', 'code-list-empty', `${c(t.iri)} has no codes`, t.iri, LINT_REFERENCES.skosScheme);
       continue;
     }
     if (!t.inScheme.length) push('error', 'code-missing-scheme', `${c(t.iri)} is in no code list`, t.iri, LINT_REFERENCES.skosScheme);

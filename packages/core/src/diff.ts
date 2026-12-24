@@ -9,14 +9,15 @@ import type {
 } from './types.js';
 import { compactIRI } from './ns.js';
 import { canonical, objects } from './rdf.js';
-import { P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
+import { sameOrder } from './codeSort.js';
+import { CODE_ORDER, P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
 import { RULE_DATATYPE } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, RULE_MESSAGE, RULE_NODE_KIND, isRuleNote, messageText } from './ruleNotes.js';
 import type { OntologyGraph } from './graph.js';
 
 /** Stable string for a restriction, using full IRIs (also used by classification). */
 export function restrictionString(r: Restriction): string {
-  const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${r.oneOf.map((c) => `<${c}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
+  const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${[...r.oneOf].sort().map((c) => `<${c}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
   return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '', r.strength ? `(${r.strength})` : '']
     .filter((x) => x !== '').join(' ');
 }
@@ -89,7 +90,7 @@ function allTerms(g: OntologyGraph): Map<string, TermView> {
   const m = new Map<string, TermView>();
   for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     // Declared by Concord along with rule classes and the profile mark: not a change anyone made.
-    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, RULE_MESSAGE, RULE_NODE_KIND, RULE_DATATYPE, PROFILE.p].includes(t.iri)) continue;
+    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, RULE_MESSAGE, RULE_NODE_KIND, RULE_DATATYPE, CODE_ORDER, PROFILE.p].includes(t.iri)) continue;
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;
@@ -116,6 +117,12 @@ function compareFields(before: TermView | undefined, after: TermView | undefined
     const added = [...bv].filter((x) => !av.has(x)).sort();
     const removed = [...av].filter((x) => !bv.has(x)).sort();
     if (added.length || removed.length) out.push({ field: f, added, removed });
+  }
+  if (before?.kind === 'conceptScheme' && after?.kind === 'conceptScheme') {
+    // Codes that came or went are changes of their own: this is about the order of the rest.
+    const [was, now] = [before.codeOrder, after.codeOrder];
+    const line = (codes?: string[]) => (codes ? [codes.map((c) => `<${c}>`).join(', ')] : []);
+    if (!was !== !now || (was && now && !sameOrder(was, now))) out.push({ field: 'codeOrder', added: line(now), removed: line(was) });
   }
   return out.sort((x, y) => x.field.localeCompare(y.field));
 }
@@ -192,9 +199,12 @@ export function termDescription(g: OntologyGraph, iri: string): string {
   const store = g.store;
   const lines: string[] = [];
   for (const q of store.getQuads(iri, null, null, null)) {
-    if (PROVENANCE.has(q.predicate.value)) continue;
+    // A code's place is its lists' to say.
+    if (PROVENANCE.has(q.predicate.value) || (q.predicate.value === CODE_ORDER && g.kindsOf(iri).has('concept'))) continue;
     lines.push(`<${q.predicate.value}> ${canonical(store, q.object as Term)}`);
   }
+  const codeOrder = g.kindsOf(iri).has('conceptScheme') && g.conceptSchemeView(iri).codeOrder;
+  if (codeOrder) lines.push(`order ${codeOrder.join(' ')}`);
   // A profile's rules read as they would in any ontology: whether it is a profile is said once, in its header.
   for (const r of heldRules(g, iri)) lines.push(r.strength ? `(${r.strength}) ${r.line}` : r.line);
   const referenced = new Set<string>();
