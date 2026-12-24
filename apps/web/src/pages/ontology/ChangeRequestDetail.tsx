@@ -9,6 +9,7 @@ import { formatDate, plural, relativeTime, titleCase } from '../../lib/format';
 import { makeLabeler } from '../../lib/ontology';
 import { LevelBadge, OriginIcon, RoleChips } from '../../components/badges';
 import { GovernancePanel } from '../../components/GovernancePanel';
+import { StandingObjections } from '../../components/StandingObjections';
 import { PolicyGaps } from '../../components/PolicyGaps';
 import { PolicyGlance } from '../../components/PolicyRules';
 import { OpCards, TermChanges } from '../../components/OpsView';
@@ -138,8 +139,13 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
     // Clear only what was sent with it: text typed while the request was on its way is kept, not wiped.
     setComment((now) => (sent !== undefined && now.trim() === sent ? '' : now));
   });
+  /** The last instruction that no edit came of, so it isn't mistaken for one that worked. */
+  const [notUnderstood, setNotUnderstood] = useState<string>();
   const revise = useAction(async () => {
-    onUpdate(await api.revise(cr.id, instruction.trim()));
+    setNotUnderstood(undefined);
+    const revised = await api.revise(cr.id, instruction.trim());
+    onUpdate(revised);
+    if (JSON.stringify(revised.ops) === JSON.stringify(cr.ops)) return setNotUnderstood(instruction);
     setReviseOpen(false);
     setInstruction('');
   });
@@ -188,7 +194,7 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
       {(cr.status === 'review' || cr.status === 'triage' || cr.status === 'needs-work') && (
         <>
           <div className="grid grid-cols-2 gap-2">
-            <Button variant="primary" icon={Check} disabled={act.pending} onClick={() => void review('approve')}>
+            <Button variant="primary" icon={Check} disabled={act.pending || !cr.ops.length} onClick={() => void review('approve')}>
               Approve
             </Button>
             <Button icon={Undo2} disabled={act.pending || wroteEdits} onClick={() => void review('request-changes')}>
@@ -293,6 +299,11 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
                   </button>
                 ))}
             </div>
+          )}
+          {notUnderstood !== undefined && notUnderstood === instruction && (
+            <p role="alert" className="rounded-md bg-warn-soft px-3 py-2 text-sm">
+              Nothing was changed: no edit could be drafted from that. Name each term to add and what it is, for example “Add a class Shed as a subclass of Building”.
+            </p>
           )}
           <InlineError error={revise.error} />
         </div>
@@ -707,7 +718,7 @@ export function ChangeRequestPage() {
           <Card>
             <CardHeader icon={Scale} title="Decision" subtitle={`${ontology.governance.name} · ${plural(cr.reviews.filter((r) => r.decision !== 'comment').length, 'review')}`} />
             <div className="space-y-4 p-5">
-              <GovernancePanel g={cr.governance} roleLabels={ontology.governance.roleLabels} userById={userById} outcome={changeOutcome(cr, (uid) => userById(uid)?.name)} notice={<ChangeGaps cr={cr} />} actions={<ActionBar cr={cr} onUpdate={state.setData} />} />
+              <GovernancePanel g={cr.governance} roleLabels={ontology.governance.roleLabels} userById={userById} outcome={changeOutcome(cr, (uid) => userById(uid)?.name)} notice={<><StandingObjections cr={cr} policy={ontology.governance} nameOf={nameOf} mine={session?.user?.id} /><ChangeGaps cr={cr} /></>} actions={<ActionBar cr={cr} onUpdate={state.setData} />} />
               <PolicyGlance policy={ontology.governance} ontologyId={id} />
             </div>
           </Card>

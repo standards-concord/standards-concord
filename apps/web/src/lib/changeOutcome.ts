@@ -1,5 +1,6 @@
 import type { ChangeRequestDetail } from '@concord/shared';
 import { formatDate, plural, roleLabel } from './format';
+import { standingObjections } from './objections';
 
 /** Read a closed request's decision from its history, using recorded sign-offs when available. */
 export function changeOutcome(cr: ChangeRequestDetail, name: (id?: string) => string | undefined): string | undefined {
@@ -30,9 +31,13 @@ export function changeOutcome(cr: ChangeRequestDetail, name: (id?: string) => st
   const vote = cr.governance.vote;
   const tally = vote ? `${vote.yes} in favour, ${vote.no} against${vote.abstain ? `, ${plural(vote.abstain, 'abstention')}` : ''}` : '';
   if (!merged) return vote ? `Rejected by vote on ${date}: ${tally}.` : `Rejected on ${date}.`;
-  if (cr.approvedAs?.voted && vote) return `Merged on ${date} after a vote: ${tally}.`;
+  const list = new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' });
+  // Said here too, or the record reads as if everyone agreed.
+  const objectors = standingObjections(cr).map((r) => who(r.userId));
+  const over = objectors.length ? ` ${objectors.length === 1 ? 'An objection' : 'Objections'} from ${list.format(objectors)} still stood.` : '';
+  if (cr.approvedAs?.voted && vote) return `Merged on ${date} after a vote: ${tally}.${over}`;
   // Older server records fall back to live evaluation; older device copies may have neither field.
   const signoffs = cr.approvedAs?.approvers?.map((a) => a.name ?? who(a.userId)) ?? (cr.governance.approvedBy ?? []).map(who);
-  const signedBy = new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(signoffs);
-  return `Merged on ${date}${signoffs.length ? ` after sign-off from ${signedBy}` : ''}.`;
+  const signedBy = list.format(signoffs);
+  return `Merged on ${date}${signoffs.length ? ` after sign-off from ${signedBy}` : ''}.${over}`;
 }

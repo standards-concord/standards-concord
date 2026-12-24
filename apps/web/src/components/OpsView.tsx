@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { ChangeOp, OntologyDiff } from '@concord/shared';
 import { Minus, Pencil, Plus, Archive } from 'lucide-react';
 import { describeOp, type Labeler } from '../lib/ontology';
@@ -12,6 +13,7 @@ const TONE = {
 };
 
 export function OpCards({ ops, label, onEdit, onRemove }: { ops: ChangeOp[]; label: Labeler; onEdit?: (index: number) => void; onRemove?: (index: number) => void }) {
+  const ids = useId();
   if (!ops.length) return <EmptyState title="No changes proposed yet">The author, or the AI, still needs to draft the actual ontology changes.</EmptyState>;
   return (
     <ul className="space-y-2" aria-label="Proposed changes">
@@ -25,7 +27,7 @@ export function OpCards({ ops, label, onEdit, onRemove }: { ops: ChangeOp[]; lab
               <Icon className="size-3.5" />
             </span>
             <div className="min-w-0 flex-1 break-words">
-              <div className="text-sm">
+              <div className="text-sm" id={`${ids}-${i}`}>
                 <span className="text-muted">{d.verb}</span> {d.title && <strong className="font-semibold">{d.title}</strong>}
               </div>
               {d.lines.map((l, j) => (
@@ -34,8 +36,8 @@ export function OpCards({ ops, label, onEdit, onRemove }: { ops: ChangeOp[]; lab
                 </p>
               ))}
               {(onEdit || onRemove) && <div className="mt-2 flex flex-wrap gap-2">
-                {onEdit && canEditOp(op) && <Button size="sm" variant="ghost" icon={Pencil} onClick={() => onEdit(i)}>Edit</Button>}
-                {onRemove && <Button size="sm" variant="ghost" onClick={() => onRemove(i)}>Remove this edit</Button>}
+                {onEdit && canEditOp(op) && <Button size="sm" variant="ghost" icon={Pencil} aria-describedby={`${ids}-${i}`} onClick={() => onEdit(i)}>Edit</Button>}
+                {onRemove && <Button size="sm" variant="ghost" aria-describedby={`${ids}-${i}`} onClick={() => onRemove(i)}>Remove this edit</Button>}
               </div>}
             </div>
           </li>

@@ -228,6 +228,8 @@ export interface EvalInput {
   checksPassed?: boolean;
   /** Why the change's check couldn't be made (its edits don't apply, or it stopped): whatever the policy says, such a change is never approved. */
   couldNotCheck?: string;
+  /** The change has no edits, so there is nothing to approve yet: whatever the policy says, it is never approved. */
+  noEdits?: boolean;
   now: Date;
   /** Treat an open vote as closed (re-checking an approval that came from a vote). */
   voteClosed?: boolean;
@@ -449,13 +451,20 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     outcome = 'rejected';
     unmet.push(`Vetoed by a holder of a veto role (${roleList(r.vetoRoles)}).`);
     next = kind === 'release' ? 'This release was vetoed. Merge a change that settles the objection, then draft a new release.' : 'This change was vetoed. The author can revise it and submit a new request.';
+  } else if (input.noEdits && input.status !== 'voting') {
+    outcome = 'needs-work';
+    unmet.push('At least one edit: this change has none yet, so there is nothing to approve.');
+    next = 'Ask the AI to revise it, naming each term to add or change. Or withdraw it and propose the edits from a term’s page or the diagram.';
   } else if (!validationOk) {
     outcome = 'needs-work';
     // When the process's import rules fail, say which, after the usual sentence if the change's own checks fail too.
     const own = 'Validation must pass: the ontology must stay consistent with no lint errors.';
-    if (input.couldNotCheck && !policy.requireValidation) unmet.push(`The change could not be checked against the working draft: ${input.couldNotCheck}`);
+    // Its own reason, whatever the policy says: nothing was checked, so "no lint errors" would send people looking for the wrong thing.
+    if (input.couldNotCheck) unmet.push(`The change could not be checked against the working draft: ${input.couldNotCheck}`);
     else unmet.push(!input.validationProblems?.length ? own : `${input.checksPassed ? 'Validation must pass.' : own} ${input.validationProblems.join(' ')}`);
-    next = 'Fix the validation errors (or ask the AI to revise the change).';
+    next = /has changed since this edit was proposed/.test(input.couldNotCheck ?? '')
+      ? 'Someone else’s change to the same text was merged first. Open Edit on yours to see what the draft says now, and save the wording you want.'
+      : 'Fix the validation errors (or ask the AI to revise the change).';
   } else if (changesRequested.length) {
     outcome = 'needs-work';
     unmet.push(`${changesRequested.length} reviewer(s) requested changes.`);

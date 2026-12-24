@@ -281,7 +281,9 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
     number: 0,
     ontologyId: project.id,
     title: title || 'Untitled change',
-    description: input.description,
+    // What the person asked for in their own words, unless the title already says it all: an editor needs it when the
+    // draft missed something, or nothing could be drafted.
+    description: input.description || (input.naturalLanguage?.trim() !== title ? input.naturalLanguage?.trim() : undefined) || '',
     kind: input.kind,
     origin: input.origin,
     declaredLevel: input.declaredLevel,
@@ -549,7 +551,7 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
     );
     if (opts.analyse !== false && project.governance.automation.autoTriage) result.analysis = await analyse(project, { ...cr, ...result }, p.after);
   } catch (err) {
-    const message = err instanceof ChangeOpError ? `Edit ${err.opIndex + 1} cannot be applied: ${err.message}` : (err as Error).message;
+    const message = err instanceof ChangeOpError ? `Edit ${err.opIndex + 1} cannot be applied: ${err.message.replace(/^op #\d+: /, '')}` : (err as Error).message;
     // Replace both the previous check and any partial results from this attempt.
     result = {
       validation: uncheckedValidation(err instanceof ChangeOpError ? 'change-not-applicable' : 'triage-failed', message),
@@ -731,6 +733,7 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
     validationProblems: validationUnderPolicy(cr, project.governance)?.processFailures,
     checksPassed: validationUnderPolicy(cr, project.governance)?.checksPassed,
     couldNotCheck: couldNotCheck(cr),
+    noEdits: !cr.ops.length,
     now: nowFor(cr.ontologyId),
     voteClosed: opts.voteClosed,
     // A "no" standing from earlier edits, or autopilot's vote, can't settle the vote early: the voter hasn't been asked about these edits, or autopilot may take it back.
@@ -1407,6 +1410,7 @@ async function ownSay(cr: ChangeRequest, approvedBy: string[]): Promise<{ people
 }
 
 async function mergeBlocker(cr: ChangeRequest): Promise<{ status: ChangeRequestStatus; message: string } | undefined> {
+  if (!cr.ops.length) return { status: 'needs-work', message: 'needs work: it has no edits, so there is nothing to merge' };
   // Only where the policy requires validation, as when the change was approved. Under a policy that doesn't, a change
   // approved with failing checks used to be sent back here every time it was merged, so it could never land.
   const policy = (await getProject(cr.ontologyId)).governance;
@@ -1482,12 +1486,16 @@ async function reviseNow(cr: ChangeRequest, actor: User, instruction: string) {
         content: `Ontology:\n${ontologyDigest(working)}\n\n${requestText(cr)}\n\nCurrent edits:\n${cr.ops.map((o) => `- ${describeOp(o, c)}`).join('\n')}\n\nReviewer feedback:\n${feedback || '(none)'}\n\nValidation issues:\n${issues || '(none)'}\n\nInstruction from ${actor.name}: ${instruction}\n\nReturn the complete revised set of edits (not just the differences).`,
       },
     ],
-    fallback: () => {
-      const h = heuristicProposal(working, instruction);
-      return h.terms.length ? h : { ...h, terms: [] };
-    },
+    fallback: () => heuristicProposal(working, instruction),
   });
-  const compiled = value.terms.length ? proposalToOps(working, value.terms, `change request #${cr.number}`) : { ops: cr.ops, warnings: ['The offline assistant could not revise these edits; please edit them directly.'] };
+  // A model returns the whole revised set. The offline assistant reads only the instruction, never the edits already
+  // there, so what it drafts is added to them: it used to replace them all, losing the author's work.
+  const redrafted = value.terms.length ? proposalToOps(working, value.terms, `change request #${cr.number}`) : undefined;
+  const compiled = !redrafted
+    ? { ops: cr.ops, warnings: ['The offline assistant could not revise these edits; please edit them directly.'] }
+    : simulated
+      ? { ops: [...cr.ops, ...redrafted.ops], warnings: [...redrafted.warnings, 'The AI was not available, so the offline assistant added what it understood and left the other edits as they were.'] }
+      : redrafted;
   // Written onto the latest stored request, and only if nobody changed the edits (or closed the request) meanwhile.
   return updateOpsNow(cr, actor, {
     ops: compiled.ops,
