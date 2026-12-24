@@ -48,6 +48,7 @@ export function checkValue(g: OntologyGraph, p: string, v: string, datatype: str
 /** Gives a rule's value ("has the value 4") the datatype it has on its property, and refuses one the property can't have. */
 export function checkRuleValue(g: OntologyGraph, r: Restriction): void {
   const p = r.property;
+  if (g.kindsOf(p).has('objectProperty') && !g.kindsOf(p).has('datatypeProperty')) fail(`<${p}> links to things, so the value a rule asks for is an address (filler), not text`);
   if (r.language !== undefined) {
     const known = valueDatatype(g, p);
     if (r.datatype || (known && known !== NS.rdf + 'langString')) fail(`give a language only for a property that holds text in a language, without a datatype`);
