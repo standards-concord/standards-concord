@@ -101,7 +101,7 @@ test('someone can say that one date comes before another, and data that breaks i
   await expectNoCrash(page);
 });
 
-test('someone can ask for an email address or a phone number, change that to advice, and take it off', async ({ page }) => {
+test('someone can ask for an email address or a phone number', async ({ page }) => {
   const at = await start(page);
   await openForm(page, at.loan, 'How many of several properties are given');
   await adding(page).getByRole('checkbox', { name: 'email' }).check();
@@ -114,7 +114,11 @@ test('someone can ask for an email address or a phone number, change that to adv
   await check(page, at, `v:start ${date('2026-03-01')}`);
   await expect(problems(page).getByRole('listitem').filter({ hasText: REACH })).toHaveCount(1);
   await expect(page.getByTestId('validation-verdict')).not.toContainText('Conforms to the shapes');
+  await expectNoCrash(page);
+});
 
+test('someone can turn a rule into advice, and take it off', async ({ page }) => {
+  const at = await start(page, [reach]);
   await openRules(page, at.loan);
   await page.getByRole('button', { name: `Change the rule ${REACH}` }).click();
   await expect(changing(page).getByRole('checkbox', { name: 'email' })).toBeChecked();
