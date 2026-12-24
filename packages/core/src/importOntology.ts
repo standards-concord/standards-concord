@@ -7,8 +7,10 @@
  */
 import { NS, RDF_TYPE, isSafeNamespace, isSafePrefix, isWellKnown, today } from './ns.js';
 import { langLit, nn, objects, subjects, typedLit } from './rdf.js';
+import { relinkAxiomNotes } from './ruleNotes.js';
 import { OntologyGraph, T, declareAnnotationProperties, looksLikeIRI } from './graph.js';
 import { setMetadata } from './changes.js';
+import { claimedClasses, setProfile } from './profile.js';
 
 export interface ImportOntologyOptions {
   title: string;
@@ -18,6 +20,8 @@ export interface ImportOntologyOptions {
   license?: string;
   /** Namespace of the ontology's own terms. Worked out from the file when missing. */
   namespace?: string;
+  /** Make it a profile: the file's rules about borrowed classes then hold only for data that follows it. */
+  profile?: boolean;
 }
 
 export interface ImportedOntology {
@@ -26,6 +30,8 @@ export interface ImportedOntology {
   version?: string;
   /** The version IRI the file gives, if it does. */
   versionIRI?: string;
+  /** Making it a profile took back claims the file makes about borrowed classes. */
+  retracts: boolean;
 }
 
 /** The file can't be started from; the message says why, for the person who gave it. */
@@ -57,6 +63,7 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
     return fail(`The file couldn't be read as Turtle or RDF/XML: ${(err as Error).message}`);
   }
   const { store, prefixes } = parsed;
+  relinkAxiomNotes(store);
   const named = (type: string) => subjects(store, RDF_TYPE, type).filter((t) => t.termType === 'NamedNode').map((t) => t.value);
   const declared = [T.Class, T.RdfsClass, T.ObjectProperty, T.DatatypeProperty, T.AnnotationProperty, T.Datatype, T.ConceptScheme, T.Concept].flatMap(named);
   if (!declared.length) fail('The file has no classes, properties, datatypes or code lists, so there is no ontology in it to start from.');
@@ -76,7 +83,14 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
     namespace = withHeader ?? [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? '';
   }
   if (!isSafeNamespace(namespace)) fail('Concord couldn’t tell which namespace the ontology’s own terms are in. Give the namespace.');
-  if (!own.some((iri) => iri.startsWith(namespace))) fail(`None of the file’s terms are in <${namespace}>. Give the namespace its own terms use.`);
+  // A profile can define nothing of its own, only rules for other vocabularies' terms (one started empty here can be
+  // released that way), so a namespace the file's own header states needs no terms in it.
+  // But not when its terms are next to it (http for https, / for #): then the header is wrong.
+  const stated = headers.length ? objects(store, headers[0], NS.vann + 'preferredNamespaceUri')[0]?.value : undefined;
+  const bare = (iri: string) => iri.replace(/^https?:/, '').replace(/[#/]+$/, '');
+  const near = [namespace, ...headers].map(bare);
+  const profile = namespace === stated && !isWellKnown(namespace) && !own.some((iri) => near.includes(bare(namespaceOf(iri))));
+  if (!profile && !own.some((iri) => iri.startsWith(namespace))) fail(`None of the file’s terms are in <${namespace}>. Give the namespace its own terms use.`);
 
   const iri = headers[0] ?? namespace.replace(/[#/]$/, '');
   if (!looksLikeIRI(iri)) fail(`The ontology’s own address <${iri.slice(0, 80)}> isn’t a full one.`);
@@ -109,5 +123,10 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   for (const [p, ns] of Object.entries(g.prefixes)) if (p === '' && ns === namespace) delete g.prefixes[p];
   if (g.prefixes[prefix] !== undefined && g.prefixes[prefix] !== namespace) fail(`The file uses the prefix “${prefix}” for <${g.prefixes[prefix]}>. Choose another prefix for this ontology.`);
   g.prefixes[prefix] = namespace;
-  return { graph: new OntologyGraph(g.store, g.prefixes), version, versionIRI: meta.versionIRI };
+  const graph = new OntologyGraph(g.store, g.prefixes);
+  // Also for a file that says it is a profile but states some of its rules as plain claims.
+  const asProfile = opts.profile || graph.isProfile;
+  const retracts = asProfile && claimedClasses(graph).length > 0;
+  if (asProfile) setProfile(graph, true);
+  return { graph, version, versionIRI: meta.versionIRI, retracts };
 }

@@ -1,4 +1,4 @@
-import { applyImportRules, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
+import { applyImportRules, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, setProfile, STANDARD_PREFIXES, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
 import type { ValidationReport } from '@concord/core/types';
 import { fairContext } from './fairResolution.js';
 import type {
@@ -73,9 +73,15 @@ export async function refuseSimulatedMember(p: OntologyProject, user: User, role
  * member can't take part in a real person's group, for the same reason they can't be given a role in it.
  */
 export async function ensureContributor(p: OntologyProject, user: User): Promise<void> {
+  await refuseArchived(p.id);
   if ((await rolesFor(p.id, user.id)).length) return;
   await mayTakePart(p, user);
   await setRoles(p.id, user.id, ['contributor']);
+}
+/** Agents, meetings and public forms propose things without going through the API's own check (services/archive.ts). */
+export async function refuseArchived(ontologyId: string) {
+  const p = await get<OntologyProject>('ontologies', ontologyId);
+  if (p?.archivedAt) throw new HttpError(409, `${p.title} is archived, so it takes nothing new. An owner can restore it under Governance.`);
 }
 export async function mayTakePart(p: OntologyProject, user: User): Promise<void> {
   if (user.simulated && (await hasRealOwner(p))) throw new HttpError(403, `You are acting as ${user.name}, a simulated member, so you can’t take part in this group: real people run it. Sign in as yourself to contribute.`);
@@ -145,6 +151,24 @@ export async function requireRole(ontologyId: string, user: User | undefined, ro
   if (!have.some((r) => roles.includes(r))) throw new HttpError(403, `Only ${roles.map(roleWord).join(' / ')} can ${action}`);
 }
 
+/** An address without what makes no difference to whose it is: http or https, the case of its host, and the # or / at the end. */
+function bareAddress(address = '') {
+  const [, host = '', rest = address] = /^https?:\/\/([^/#?]+)(.*)$/is.exec(address) ?? [];
+  return host.toLowerCase() + rest.replace(/[#/]+$/, '');
+}
+const PUBLISHED = new Set(Object.values(STANDARD_PREFIXES).map(bareAddress));
+
+/** The namespace someone chose for an ontology started empty, checked as it will be stored: every term keeps it for good. */
+function ownNamespace(typed: string): string {
+  // Without a # or / at the end, a term's name would run on from the address: https://example.org/volShift.
+  const namespace = /^https?:/i.test(typed) && !/[#/]$/.test(typed) ? `${typed}#` : typed;
+  // Every page that lists ontologies writes this address, so one that can't be written would break them all.
+  if (!/^(https?:\/\/|urn:)[^/#?]/i.test(namespace) || !isSafeNamespace(namespace)) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
+  if (/\?|#./.test(namespace)) throw new HttpError(400, 'The namespace can’t have a ? in it, or a # anywhere but the end.');
+  if (PUBLISHED.has(bareAddress(namespace))) throw new HttpError(400, `${namespace} belongs to a published vocabulary. Choose an address of your own, and use its terms from there.`);
+  return namespace;
+}
+
 export async function createProject(
   input: {
     title: string;
@@ -160,6 +184,8 @@ export async function createProject(
     turtle?: string;
     /** Licence address for a `turtle` file that names none. */
     license?: string;
+    /** Start it as a profile: its rules about other vocabularies' classes hold only for data that follows it. */
+    profile?: boolean;
     demo?: boolean;
     slug?: string;
   },
@@ -170,9 +196,10 @@ export async function createProject(
   let graph: Graph;
   let importedVersion: string | undefined;
   let importedVersionIRI: string | undefined;
+  let retracts = false;
   if (input.turtle) {
     try {
-      ({ graph, version: importedVersion, versionIRI: importedVersionIRI } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license }));
+      ({ graph, version: importedVersion, versionIRI: importedVersionIRI, retracts } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license, profile: input.profile }));
       if (input.creditCreator === true && !graph.metadata().creators.length) setMetadata(graph, { creators: [owner.name] });
     } catch (err) {
       if (err instanceof ImportOntologyError) throw new HttpError(400, err.message);
@@ -180,22 +207,24 @@ export async function createProject(
     }
   } else if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
   else {
-    // Every page that lists ontologies writes this address, so one that can't be written would break them all.
-    if (input.namespace !== undefined && !(/^(https?:\/\/|urn:)[^/#?]/i.test(input.namespace) && isSafeNamespace(input.namespace))) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
-    const iri = input.namespace ? input.namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
+    const namespace = input.namespace === undefined ? undefined : ownNamespace(input.namespace);
+    const iri = namespace ? namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
     graph = OntologyGraph.empty({
       iri,
-      namespace: input.namespace ?? `${iri}#`,
+      namespace: namespace ?? `${iri}#`,
       prefix,
       title: input.title,
       description: input.description,
       creators: input.creditCreator === true ? [owner.name] : [],
       license: 'https://creativecommons.org/licenses/by/4.0/',
     });
+    if (input.profile) setProfile(graph, true);
   }
   if (!input.seedTurtle) {
     // Two ontologies on one server can't both answer for an address.
-    const clash = (await list<OntologyProject>('ontologies')).find((o) => o.ontologyIRI === graph.ontologyIRI || o.namespace === graph.namespace);
+    // A stored one may have no address at all, which matches nothing.
+    const same = (a?: string, b?: string) => !!a && bareAddress(a) === bareAddress(b);
+    const clash = (await list<OntologyProject>('ontologies')).find((o) => same(o.ontologyIRI, graph.ontologyIRI) || same(o.namespace, graph.namespace));
     if (clash) throw new HttpError(409, `${clash.title} already uses this ontology’s address or namespace on Concord. Fork it, or propose changes to it, instead.`);
   }
   const now = clock.iso();
@@ -218,6 +247,7 @@ export async function createProject(
     // An imported file's version, where it says one: the first release follows on from it.
     seedVersionIRI: input.seedTurtle ? graph.metadata().versionIRI : importedVersionIRI,
     ...(importedVersion && { importedVersion }),
+    ...(importedVersion && retracts && { importedAsProfile: true }),
     ...(input.turtle && { startedFromFile: true }),
     ownerIds: [owner.id],
     governance: template(input.governanceTemplate),
@@ -306,6 +336,7 @@ export async function retireTemplateWording(): Promise<number> {
 }
 
 export async function setGovernance(p: OntologyProject, policy: GovernancePolicy, actor: User) { return transaction(async () => {
+  await refuseArchived(p.id);
   const labels: GovernancePolicy['roleLabels'] = {};
   for (const role of Object.keys(ROLE_INFO) as Role[]) {
     const value = policy.roleLabels?.[role];
@@ -382,6 +413,8 @@ export async function workingValidation(p: OntologyProject): Promise<ValidationR
   return { ...applyImportRules(await validateGraph(`${p.slug}@${revision}:${digest}`, graph, cqs, p.id), p.governance?.importChecks), revision };
 }
 
+export const stageOf = (p: OntologyProject) => (p.archivedAt ? 'archived' : p.stage);
+
 /**
  * An ontology with its counts and health. `withGraph: false` leaves out
  * everything read from the working draft (its counts and health) without
@@ -429,6 +462,7 @@ export async function summary(p: OntologyProject, { withHealth = true, withGraph
   const clockOffsetMs = ontologyOffset(p.id);
   return {
     ...p,
+    stage: stageOf(p),
     ...(clockOffsetMs && { clockOffsetMs }),
     stats: {
       ...(view && {

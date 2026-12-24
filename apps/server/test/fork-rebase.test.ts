@@ -9,7 +9,7 @@ import { createApp } from '../src/app.js';
 import { clock } from '../src/clock.js';
 import { config } from '../src/config.js';
 import { get, HttpError, list, openDb, put, putIf, withFence } from '../src/db.js';
-import { addReview, changeCR, createChangeRequest, getCR, governanceFor, MAX_EDITS, triage, updateOps, withOntologyLocks } from '../src/services/changeRequests.js';
+import { addReview, changeCR, createChangeRequest, getCR, governanceFor, MAX_FORK_EDITS, triage, updateOps, withOntologyLocks } from '../src/services/changeRequests.js';
 import { holdsWorkingDraftLock } from '../src/services/repoLock.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { llm } from '../src/llm/provider.js';
@@ -1187,25 +1187,25 @@ describe('saves that race a slow step', () => {
     expect(cr.triagedHead).toBe(await ontologyStore.head(p()));
   });
 
-  it('a fork holds no more edits than a change request may, and one that does (from before the limit) is refused when proposed', async () => {
+  it('a fork holds no more edits than its limit, and one that does (from before the limit) is refused when proposed', async () => {
     // Review of #56: a fork's edits become one change request, and checking (or planning) a list that long blocked
     // the server too, so the limit applies to a fork's edits as well.
     const path = await newFork('Too many to propose');
     const edits = (n: number, tag: string) => Array.from({ length: n }, (_, i) => addClass(`${tag}${i}`, `${tag.toLowerCase()} ${i}`));
     expect((await dev.post(`${path}/edits`).send({ ops: edits(2, 'ForkSeed') })).status).toBe(200);
-    const tooMany = await dev.post(`${path}/edits`).send({ ops: edits(MAX_EDITS - 1, 'ForkOver') });
+    const tooMany = await dev.post(`${path}/edits`).send({ ops: edits(MAX_FORK_EDITS - 1, 'ForkOver') });
     expect(tooMany.status).toBe(413);
-    expect(tooMany.body.error).toMatch(new RegExp(`at most ${MAX_EDITS} edits`));
+    expect(tooMany.body.error).toMatch(new RegExp(`at most ${MAX_FORK_EDITS} edits`));
     const slug = path.split('/').pop()!;
     const fork = (await list<OntologyFork>('forks', vol.id)).find((f) => f.slug === slug)!;
     expect(fork.ops).toHaveLength(2);
 
     // A fork stored with more edits than that, as one could be before the limit.
-    await put('forks', { ...fork, ops: [...fork.ops, ...edits(MAX_EDITS - 1, 'ForkLegacy')] }, vol.id);
+    await put('forks', { ...fork, ops: [...fork.ops, ...edits(MAX_FORK_EDITS - 1, 'ForkLegacy')] }, vol.id);
     const before = (await list<ChangeRequest>('changeRequests', p().id)).length;
     const res = await dev.post(`${path}/propose`).send({});
     expect(res.status).toBe(413);
-    expect(res.body.error).toMatch(new RegExp(`this fork has ${MAX_EDITS + 1}`));
+    expect(res.body.error).toMatch(new RegExp(`this fork has ${MAX_FORK_EDITS + 1}`));
     expect(await list<ChangeRequest>('changeRequests', p().id)).toHaveLength(before);
   });
 });

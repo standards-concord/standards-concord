@@ -484,4 +484,23 @@ describe('review regressions', () => {
     expect(f.ranges.map((r) => text.slice(r.from, r.to))).toEqual(['_:__ttl_anon_user']);
     expect(f.at?.line).toBe(2);
   });
+
+  // Rules that ask for a web address used to read "does not have node kind sh:IRI", which says nothing to most people.
+  it('says in words that a value needs a web address, after the rule’s own message', () => {
+    const shapes = (more: string) => `@prefix sh: <http://www.w3.org/ns/shacl#> .\n@prefix ex: <${EX}> .\nex:S sh:targetClass ex:C ; sh:property [ sh:path ex:p ; sh:nodeKind sh:IRI ${more} ] .\n`;
+    const engine = 'Value does not have node kind <http://www.w3.org/ns/shacl#IRI>';
+    const result = (value: string, message = engine) => ({ focusNode: `<${EX}a>`, path: `<${EX}p>`, value, sourceConstraintComponent: sh('NodeKind'), message });
+    const nameless = '@prefix ex: <http://e/> .\nex:a a ex:C ; ex:p [ ex:q 1 ] .\n';
+    const [blank] = describeFindings([result('_:b1')], exCtx(nameless, shapes('')));
+    expect(blank.text).toBe('ex:a links to a blank node, but each ex:p must have a web address of its own');
+    expect(blank.message).toBeUndefined();
+    expect(blank.at?.line).toBe(2);
+    const written = '@prefix ex: <http://e/> .\nex:a a ex:C ; ex:p "https://park.example/" .\n';
+    const [literal] = describeFindings([result('"https://park.example/"')], exCtx(written, shapes('')));
+    expect(literal.text).toBe('Value "https://park.example/" is a literal, but must be a web address. Write it as <https://park.example/>');
+    const own = 'Link to the <b>place</b>.';
+    const [said] = describeFindings([result('_:b1', own)], exCtx(nameless, shapes(`; sh:message "${own}"@en`)));
+    expect(said.message).toBe(own);
+    expect(said.text).toBe(`ex:a links to a blank node, but each ex:p must have a web address of its own. “${own}”`);
+  });
 });

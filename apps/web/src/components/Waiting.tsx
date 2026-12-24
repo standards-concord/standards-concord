@@ -117,7 +117,7 @@ export function WaitingFeedCard() {
       <CardHeader level={2} icon={Rss} title="Waiting for you, as a feed" subtitle="Concord doesn’t send email. Add this private address to a feed reader, Slack or Teams to hear when something needs you." />
       <div className="space-y-3 p-5 text-sm" data-testid="waiting-feed">
         <p className="text-muted">
-          You get an entry when a review, vote, merge, release or new owner is waiting for you, or someone replies to your change. Where an ontology has reminders on, you get another shortly before it closes.
+          You get an entry when a review, vote, merge, release, held version or new owner is waiting for you, or someone replies to your change. Where an ontology has reminders on, you get another shortly before it closes.
         </p>
         <p className="text-muted">Anyone with the address can read those titles, so treat it like a password. In a shared channel, everyone in it sees them.</p>
         {feed.error && !feed.data ? (

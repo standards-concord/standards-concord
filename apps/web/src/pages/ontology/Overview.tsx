@@ -16,6 +16,8 @@ import { Disclosure } from '../../components/Disclosure';
 import { ValidationDetails } from '../../components/Validation';
 import { ImportsSection } from '../../components/Imports';
 import { EditOntologyDetailsDialog } from '../../components/OntologyDetails';
+import { ProfileDialog } from '../../components/ProfileSetting';
+import { PROFILE_HINT } from '../../lib/profile';
 import { Avatar, Button, ErrorCard, Loading } from '../../components/ui';
 import { RUNNING_A_GROUP } from '../../lib/install';
 import { useOntology } from './Layout';
@@ -37,7 +39,8 @@ export function OverviewTab() {
   const me = session?.user?.id;
   const [hiddenSteps, setHiddenSteps] = useLocalStorage(`concord:first-steps:${me ?? 'guest'}:${o.id}`, false);
   const [editingDetails, setEditingDetails] = useState(false);
-  const firstSteps = !!me && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
+  const [settingProfile, setSettingProfile] = useState(false);
+  const firstSteps = !!me && !o.archivedAt && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
   const validation = useAsync(() => api.validation(id, 'working'), [id], { keep: `validation|${id}|working` });
   const changes = useAsync(() => api.changeRequests(id), [id], { keep: `changeRequests|${id}|` });
   const waitingHere = useAsync(() => api.waiting(id), [id, me], { keep: `waiting|${id}` });
@@ -70,7 +73,7 @@ export function OverviewTab() {
     .sort((a, b) => IN_PROGRESS.indexOf(a.status) - IN_PROGRESS.indexOf(b.status) || b.updatedAt.localeCompare(a.updatedAt));
   const waiting = waitingHere.data ?? [];
   const asks = waiting.filter((w) => w.kind === 'change');
-  const waitingReleases = waiting.filter((w) => w.kind === 'release');
+  const otherAsks = waiting.filter((w) => w.kind !== 'change');
   const questionCount = useCases.data?.filter((u) => !u.withdrawnAt && u.status !== 'archived').reduce((n, u) => n + u.competencyQuestions.length, 0);
 
   return (
@@ -143,6 +146,13 @@ export function OverviewTab() {
               </Row>
               {(o.stats.individuals ?? 0) > 0 && <Row term="Individuals">{o.stats.individuals}</Row>}
               {o.domain && <Row term="Subject area">{o.domain}</Row>}
+              {view.data && (
+                <Row term="Profile">
+                  {view.data.metadata.profile ? 'Yes. ' : 'No. '}
+                  <span className="text-muted">{view.data.metadata.profile ? 'Its rules about other vocabularies’ classes hold only for data that follows it.' : PROFILE_HINT}</span>
+                  {me && <Button variant="ghost" size="sm" className="ml-1" onClick={() => setSettingProfile(true)}>{view.data.metadata.profile ? 'Stop being a profile' : 'Make it a profile'}</Button>}
+                </Row>
+              )}
               <Row term="Created">{formatDate(o.createdAt)}</Row>
               {o.github && (
                 <Row term="Published to">
@@ -162,10 +172,10 @@ export function OverviewTab() {
         {waiting.length > 0 && (
           <section className="overview-asks bg-accent p-6 text-accent-fg" aria-labelledby="asks-title" data-testid="overview-asks">
             <h2 id="asks-title" className="text-xl font-bold">
-              {waitingReleases.length ? (waiting.length === 1 ? 'One item is waiting for you' : `${waiting.length} items are waiting for you`) : asks.length === 1 ? 'One change is waiting for you' : `${asks.length} changes are waiting for you`}
+              {otherAsks.length ? (waiting.length === 1 ? 'One item is waiting for you' : `${waiting.length} items are waiting for you`) : asks.length === 1 ? 'One change is waiting for you' : `${asks.length} changes are waiting for you`}
             </h2>
             <ul className="mt-3 space-y-2">
-              {[...asks.slice(0, 5), ...waitingReleases].map((item) => (
+              {[...asks.slice(0, 5), ...otherAsks].map((item) => (
                 <li key={item.id}>
                   <Link to={item.link} className="underline decoration-1 underline-offset-[0.2em] hover:decoration-2">
                     {item.action} {item.subject}
@@ -291,6 +301,7 @@ export function OverviewTab() {
         </section>
       </div>
 
+      {settingProfile && <ProfileDialog onClose={() => setSettingProfile(false)} />}
       {editingDetails && <EditOntologyDetailsDialog key={o.id} ontology={o} onClose={() => setEditingDetails(false)} onSaved={async (details) => {
         forgetKept(`ontology|${details.id}`);
         forgetKept(`ontology|${details.slug}`);

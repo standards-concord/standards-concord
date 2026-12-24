@@ -9,6 +9,7 @@
  */
 import type { Store, Term, Literal, Quad } from 'n3';
 import { NS, RDF_TYPE, qname } from './ns.js';
+import { ANNOTATED_SOURCE, ANNOTATED_TARGET, isRuleNote } from './ruleNotes.js';
 import { RDF_FIRST, RDF_REST, RDF_NIL, blankNode, canonical, escapeString, namedNode, objects, readList } from './rdf.js';
 
 const PREDICATE_ORDER = [
@@ -92,9 +93,13 @@ export function writeTurtle(store: Store, prefixes: Record<string, string>, opts
   for (const b of labeled) covered.add(b);
   const bnodeTerm = (v: string): Term => blankNode(v);
   const labels = new Map<string, string>();
+  // The same rule on two classes, each with a message, differs only in the class its annotation names.
+  const annotates = new Map([...labeled].map((b) => [b, store.getSubjects(namedNode(ANNOTATED_TARGET), bnodeTerm(b), null)
+    .flatMap((a) => (isRuleNote(store, a as Term) ? objects(store, a as Term, ANNOTATED_SOURCE).map((o) => o.value) : [])).sort().join(' ')]));
+  const byClass = (a: string, b: string) => (annotates.get(a) ?? '').localeCompare(annotates.get(b) ?? '');
   [...labeled]
     .map((b) => [b, canonical(store, bnodeTerm(b))] as const)
-    .sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]))
+    .sort((a, b) => a[1].localeCompare(b[1]) || byClass(a[0], b[0]) || a[0].localeCompare(b[0]))
     .forEach(([b], i) => labels.set(b, `_:b${i}`));
 
   // A blank node is rendered as `( ... )` if it heads a clean list whose nodes are only referenced once.
@@ -228,8 +233,8 @@ export function writeTurtle(store: Store, prefixes: Record<string, string>, opts
     ...[...labeled].filter((b) => store.countQuads(blankNode(b), null, null, null) > 0),
   ].map((b) => {
     const t = bnodeTerm(b);
-    return [canonical(store, t), block(t)] as const;
-  }).sort((a, b) => a[0].localeCompare(b[0])).map(([, s]) => s);
+    return [canonical(store, t), block(t), b] as const;
+  }).sort((a, b) => a[0].localeCompare(b[0]) || byClass(a[2], b[2])).map(([, s]) => s);
   section('General axioms', general);
 
   const body = out.join('\n\n');

@@ -1,6 +1,7 @@
 import type { OntologyView } from '@concord/shared';
 import type { ClassView, PropertyView, Restriction } from '@concord/core/types';
-import { datatypeName } from './format';
+import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
+import { datatypeName, localName } from './format';
 
 /**
  * A derived, navigable model of an ontology for the visual views: the class hierarchy
@@ -84,6 +85,10 @@ export interface Slot {
   /** True when an `only` restriction narrows the range. */
   closed?: boolean;
   source: 'domain' | 'restriction';
+  /** Rules that are advice. They limit nothing, so the bounds and types above leave them out. */
+  advice: { rule: Restriction; on: string }[];
+  /** The class that asks for every value to have a web address, if one does. */
+  address?: string;
 }
 
 export interface Relation {
@@ -147,6 +152,10 @@ const minOf = (a: Max, b: Max): Max => (a === '*' ? b : b === '*' ? a : Math.min
 export function buildModel(view: OntologyView): OntologyModel {
   const classes = new Map(view.classes.map((c) => [c.iri, c]));
   const properties = new Map<string, PropertyView>([...view.objectProperties, ...view.datatypeProperties].map((p) => [p.iri, p]));
+  // rdfs:label and rdfs:comment are never declared, but a class can have rules about them.
+  for (const c of view.classes) for (const { property: iri } of c.restrictions) {
+    if (TEXT_ANNOTATIONS.has(iri) && !properties.has(iri)) properties.set(iri, { iri, kind: 'datatypeProperty', domain: [], range: [], superProperties: [], characteristics: [] });
+  }
   const parents = new Map<string, string[]>();
   const children = new Map<string, string[]>();
   // Appends in place: building lists by spreading would make large hubs quadratic.
@@ -161,6 +170,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     parents.set(c.iri, ps);
     for (const p of ps) push(children, p, c.iri);
   }
+  const codeLabels = new Map([...(view.concepts ?? []), ...view.individuals].map((c) => [c.iri, c.label]));
   const byLabel = (a: string, b: string) => (classes.get(a)?.label ?? a).localeCompare(classes.get(b)?.label ?? b);
   for (const v of children.values()) v.sort(byLabel);
   const roots = view.classes.filter((c) => !parents.get(c.iri)?.length).map((c) => c.iri).sort(byLabel);
@@ -341,7 +351,7 @@ export function buildModel(view: OntologyView): OntologyModel {
 
   const isUnqualified = (r: Restriction) => !r.filler && !r.fillerExpression ? true : r.filler === OWL_THING || r.filler === RDFS_LITERAL;
 
-  type Contribution = { on: string; r?: Restriction; domain?: boolean };
+  type Contribution = { on: string; r?: Restriction; domain?: boolean; advice?: Restriction };
   const keys = new WeakMap<Restriction, string>();
   const restrictionKey = (r: Restriction) => {
     let k = keys.get(r);
@@ -389,14 +399,18 @@ export function buildModel(view: OntologyView): OntologyModel {
     const qualified: Qualified[] = [];
     const seen = new Set<string>();
     let closed = false;
+    const address = contributions.find((c) => c.r?.nodeKind)?.on;
     for (const c of contributions) {
       const r = c.r;
       if (!r) continue;
       const n = r.cardinality ?? 0;
       if (r.kind === 'only') {
+        // Only there to ask for an address: it says nothing about what the values are.
+        if (r.nodeKind && r.filler === OWL_THING) continue;
         closed = true;
         if (r.filler) range.push(r.filler);
-        if (r.fillerExpression) rangeExpressions.add(r.fillerExpression);
+        if (r.oneOf) rangeExpressions.add(`one of ${r.oneOf.map((i) => codeLabels.get(i) ?? localName(i)).join(', ')}`);
+        else if (r.fillerExpression) rangeExpressions.add(r.fillerExpression);
         continue;
       }
       if (isUnqualified(r) && (r.kind === 'min' || r.kind === 'max' || r.kind === 'exactly')) {
@@ -479,6 +493,8 @@ export function buildModel(view: OntologyView): OntologyModel {
       conflict: conflicts[0],
       closed,
       source: contributions.some((c) => c.domain) ? 'domain' : 'restriction',
+      advice: contributions.flatMap((c) => (c.advice ? [{ rule: c.advice, on: c.on }] : [])),
+      ...(address && { address }),
     };
   };
 
@@ -493,7 +509,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     };
     for (const p of domainIndex.get(iri) ?? []) add(p.iri, { on: iri, domain: true });
     const c = classes.get(iri);
-    for (const r of [...(c?.restrictions ?? []), ...(c?.superClassConjuncts ?? []).flatMap((x) => x.restrictions)]) if (properties.has(r.property)) add(r.property, { on: iri, r });
+    for (const r of [...(c?.restrictions ?? []), ...(c?.superClassConjuncts ?? []).flatMap((x) => x.restrictions)]) if (properties.has(r.property)) add(r.property, r.strength ? { on: iri, advice: r } : { on: iri, r });
     return out;
   });
   // The classes that state something about each property.
@@ -506,7 +522,7 @@ export function buildModel(view: OntologyView): OntologyModel {
    * that mention the property are visited, and a restriction repeated further up the hierarchy
    * is kept once (at its nearest statement).
    */
-  const keyOf = (x: Contribution) => (x.r ? restrictionKey(x.r) : `domain|${x.on}`);
+  const keyOf = (x: Contribution) => (x.r ? `${restrictionKey(x.r)}${x.r.nodeKind ? '|address' : ''}` : x.advice ? `${x.advice.strength}|${restrictionKey(x.advice)}${x.advice.nodeKind ? '|address' : ''}` : `domain|${x.on}`);
   // Linear-time cycle check: an iterative depth-first search that finds a back edge.
   const hasCycle = (() => {
     const state = new Map<string, 1 | 2>();
@@ -648,4 +664,13 @@ export function qualifiedText(q: Qualified, label: (iri: string) => string) {
     case 'exactly':
       return `exactly ${q.n} ${what}`;
   }
+}
+
+/** A piece of advice in words, e.g. "Should: at least 1". */
+export function adviceText(r: Restriction, label: (iri: string) => string) {
+  const any = !r.filler && !r.fillerExpression && r.literal === undefined;
+  const text = r.kind === 'only' ? `only ${(r.oneOf && `one of ${r.oneOf.map(label).join(', ')}`) ?? r.fillerExpression ?? label(r.filler ?? OWL_THING)}` : qualifiedText({ kind: r.kind, n: r.cardinality ?? 1, filler: r.filler, expression: r.fillerExpression, literal: r.literal, on: '' }, label);
+  const lead = r.strength === 'may' ? 'May' : 'Should';
+  if (r.nodeKind && r.kind === 'only' && r.filler === OWL_THING) return `${lead}: each with a web address`;
+  return `${lead}: ${any ? text.replace(/ anything$/, '') : text}${r.nodeKind ? ', each with a web address' : ''}`;
 }

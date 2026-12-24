@@ -72,6 +72,7 @@ import { PERSONAS } from '../services/personas.js';
 import * as forks from '../services/forks.js';
 import { listFederationReleases, publishFederationRelease, releaseOut, releasePlanOut } from '../services/federationReleases.js';
 import { checkFederationNow, compareFederations, createFederation, decideProposal, forkFederation, proposeBack, proposeUpstream, federationDetail, federationsOf, findFederation, listFederations, setCommitment, updateFederation } from '../services/federations.js';
+import * as archive from '../services/archive.js';
 import * as releases from '../services/releases.js';
 import * as requirements from '../services/requirements.js';
 import { releaseTrace, useCaseDetail, useCasesForCR } from '../services/useCaseDetail.js';
@@ -302,6 +303,11 @@ export function apiRouter(): Router {
     next(known ? new HttpError(401, 'Sign in first') : undefined);
   });
 
+  r.use(async (req, _res, next) => {
+    await archive.refuseWriteToArchived(req.method, req.path);
+    next();
+  });
+
   /* --------------------------- ontologies --------------------------- */
   /**
    * The summary a caller may see. For someone signed out, whether the working draft is held is decided before it is
@@ -336,7 +342,7 @@ export function apiRouter(): Router {
     // A file that got lost on the way must not quietly make an empty ontology.
     if (b.turtle !== undefined && !optStr(b.turtle)) throw new HttpError(400, 'turtle must be the ontology file’s text');
     const p = await createProject(
-      { title: str(b.title, 'title', 200), description: str(b.description, 'description', Infinity), prefix: str(b.prefix, 'prefix', 20), namespace: optStr(b.namespace), domain: optStr(b.domain), governanceTemplate: b.governanceTemplate, creditCreator: b.creditCreator === true, turtle: optStr(b.turtle), license: optStr(b.license) },
+      { title: str(b.title, 'title', 200), description: str(b.description, 'description', Infinity), prefix: str(b.prefix, 'prefix', 20), namespace: optStr(b.namespace), domain: optStr(b.domain), governanceTemplate: b.governanceTemplate, creditCreator: b.creditCreator === true, profile: b.profile === true, turtle: optStr(b.turtle), license: optStr(b.license) },
       user,
     );
     // Without its health: validating a new ontology (the OWL reasoner's first run) can take a while, and nothing
@@ -377,6 +383,15 @@ export function apiRouter(): Router {
   });
 
   // The query assistant: plain language in, SPARQL out. Counts of sample records only, never the data.
+  r.post('/ontologies/:id/archive', async (req, res) => {
+    const user = requireUser(req);
+    res.json(await summary(await archive.archiveOntology((await project(req)).id, user), { withHealth: false, viewer: user }));
+  });
+  r.delete('/ontologies/:id/archive', async (req, res) => {
+    const user = requireUser(req);
+    res.json(await summary(await archive.restoreOntology((await project(req)).id, user), { withHealth: false, viewer: user }));
+  });
+
   r.post('/ontologies/:id/query-chat', async (req, res) => {
     const user = requireUser(req);
     // The page says whose conversation this is; another account signed in meanwhile never receives it.
@@ -527,7 +542,9 @@ export function apiRouter(): Router {
     const updated = await setGovernance(p, policy, user);
     // Turning autopilot off (or changing who approves and votes) changes what autopilot may say.
     await reconcileAutopilot(p.id);
-    res.json(await summary(updated, { viewer: user }));
+    // The policy is saved whatever becomes of the open release: the next tick tries again.
+    await releases.reconsiderRelease(p.id).catch((err) => console.warn(`[release] after a policy change: ${(err as Error).message}`));
+    res.json(await summary(await mustFindProject(p.id), { viewer: user }));
   });
 
   r.post('/ontologies/:id/ownership-transfer', async (req, res) => {
@@ -979,6 +996,13 @@ export function apiRouter(): Router {
     const choice = req.body?.choice;
     if (!['yes', 'no', 'abstain'].includes(choice)) throw new HttpError(400, 'choice must be yes, no or abstain');
     res.json(await relOut(req, await releases.voteOnRelease(await releases.getRelease(String(req.params.id)), requireUser(req), choice, optStr(req.body?.comment))));
+  });
+  r.post('/releases/:id/veto', async (req, res) => {
+    const user = requireUser(req);
+    res.json(await relOut(req, await releases.vetoRelease(await releases.getRelease(String(req.params.id)), user, str(req.body?.reason, 'reason', 2000), Array.isArray(req.body?.changeRequestIds) ? req.body.changeRequestIds.map(String) : undefined)));
+  });
+  r.delete('/releases/:id/veto', async (req, res) => {
+    res.json(await relOut(req, await releases.liftVeto(await releases.getRelease(String(req.params.id)), requireUser(req))));
   });
   r.post('/releases/:id/publish', async (req, res) => {
     res.json(await relOut(req, await releases.publishRelease(await releases.getRelease(String(req.params.id)), requireUser(req), optStr(req.body?.expectedVersion))));

@@ -49,7 +49,7 @@ export function usedBy(all: TermView[], iri: string, compact: (i: string) => str
     if (t.kind === 'class') {
       if (t.superClasses.includes(iri)) out.push({ iri: t.iri, label: t.label, via: 'subclass of' });
       if (t.disjointWith.includes(iri)) out.push({ iri: t.iri, label: t.label, via: 'disjoint with' });
-      for (const r of t.restrictions) if (r.property === iri || r.filler === iri) out.push({ iri: t.iri, label: t.label, via: `restriction ${compact(r.property)} ${r.kind}` });
+      for (const r of t.restrictions) if (r.property === iri || r.filler === iri || r.oneOf?.includes(iri)) out.push({ iri: t.iri, label: t.label, via: `restriction ${compact(r.property)} ${r.kind}` });
     } else if (t.kind === 'individual') {
       if (t.types.includes(iri)) out.push({ iri: t.iri, label: t.label, via: 'instance of' });
     } else if (t.kind === 'concept') {

@@ -10,7 +10,7 @@ import type {
   Role,
   Vote,
 } from '@concord/shared';
-import { canCastVote, policyRoleWord } from '@concord/shared';
+import { canCastVote, onlyOversightApproves, oversightMustApprove, policyRoleWord, releaseVote } from '@concord/shared';
 import { addDays } from '../clock.js';
 
 /* ------------------------------------------------------------------------ */
@@ -256,6 +256,8 @@ export const voteOnlyIfOpposed = (rule: Pick<ApprovalRule, 'lazyConsensus' | 'vo
 export function effectiveRule(policy: GovernancePolicy, level: ChangeLevel, kind: 'change' | 'release'): ApprovalRule {
   const base = structuredClone(kind === 'change' ? policy.changes[level] : policy.releases[level]);
   if (policy.odiPrivilege !== 'none' && !base.vetoRoles.includes('odi')) base.vetoRoles.push('odi');
+  // A release has no reviews, so without a vote oversight would have nowhere to give the approval it must give.
+  if (kind === 'release') base.vote = structuredClone(releaseVote(policy, level));
   return base;
 }
 
@@ -342,29 +344,35 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   const unmet: string[] = [];
 
   const latest = latestReviews(input.reviews);
+  // A release has no reviews, so its veto is kept with its votes. It is not a vote: it is never in the tally.
+  const ballots = input.votes.filter((v) => !v.veto);
   const approverRoles: Role[] = r.approverRoles.length ? r.approverRoles : ['owner', 'steward', 'editor', 'reviewer'];
   const writers = new Set([input.authorId, ...(input.coAuthorIds ?? [])]);
   const counts = (rev: Review) => (r.selfApproval || !writers.has(rev.userId)) && rolesOf(members, rev.userId).some((role) => approverRoles.includes(role));
   const approvedBy = latest.filter((rev) => rev.decision === 'approve' && counts(rev)).map((rev) => rev.userId);
   const approvals = approvedBy.length;
 
-  const odiFinalSay = policy.odiPrivilege === 'final-say' && level === 'major';
+  const odiFinalSay = oversightMustApprove(policy, level);
   // A release has no reviews, so oversight approves one by voting yes on it. Without this no major release could
   // ever pass under "final say", whoever held oversight.
   const odiApproved =
     latest.some((rev) => rev.decision === 'approve' && rolesOf(members, rev.userId).includes('odi')) ||
-    (kind === 'release' && [...new Map([...input.votes].sort(decisionOrder).map((v) => [v.userId, v])).values()].some((v) => v.choice === 'yes' && rolesOf(members, v.userId).includes('odi')));
+    (kind === 'release' && [...new Map([...ballots].sort(decisionOrder).map((v) => [v.userId, v])).values()].some((v) => v.choice === 'yes' && rolesOf(members, v.userId).includes('odi')));
 
-  const vetoedBy = latest
+  const reviewVetoes = latest
     .filter((rev) => (rev.decision === 'object' || rev.decision === 'request-changes') && rolesOf(members, rev.userId).some((role) => r.vetoRoles.includes(role)))
     .filter((rev) => rev.decision === 'object')
     .map((rev) => rev.userId);
+  const vetoedBy = [
+    ...reviewVetoes,
+    ...input.votes.filter((v) => kind === 'release' && v.veto && !v.withdrawnAt && rolesOf(members, v.userId).some((role) => r.vetoRoles.includes(role))).map((v) => v.userId),
+  ];
   const objections = latest.filter((rev) => rev.decision === 'object' && !vetoedBy.includes(rev.userId));
   const changesRequested = latest.filter((rev) => rev.decision === 'request-changes');
   // A standing vote against is opposition too (it outlasts new edits, see votesOnEdits), so lazy consensus
   // mustn't read it as silence: like an objection, it sends the change to a vote.
   const lastVote = new Map<string, Vote>();
-  for (const v of [...input.votes].sort(decisionOrder)) lastVote.set(v.userId, v);
+  for (const v of [...ballots].sort(decisionOrder)) lastVote.set(v.userId, v);
   const votesAgainst = [...lastVote.values()].filter((v) => v.choice === 'no' && members.some((m) => m.userId === v.userId));
   const opposed = objections.length > 0 || votesAgainst.length > 0;
   const opposition = objections.length ? 'An objection was raised' : 'A vote against stands';
@@ -385,7 +393,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       .filter((m) => canCastVote(m.roles, r.vote!.voterRoles))
       .map((m) => m.userId);
     const latestVotes = new Map<string, Vote>();
-    for (const v of [...input.votes].sort(decisionOrder)) if (eligibleIds.includes(v.userId)) latestVotes.set(v.userId, v);
+    for (const v of [...ballots].sort(decisionOrder)) if (eligibleIds.includes(v.userId)) latestVotes.set(v.userId, v);
     const vs = [...latestVotes.values()];
     const yes = vs.filter((v) => v.choice === 'yes').length;
     const no = vs.filter((v) => v.choice === 'no').length;
@@ -440,7 +448,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   } else if (vetoedBy.length) {
     outcome = 'rejected';
     unmet.push(`Vetoed by a holder of a veto role (${roleList(r.vetoRoles)}).`);
-    next = 'This change was vetoed. The author can revise it and submit a new request.';
+    next = kind === 'release' ? 'This release was vetoed. Merge a change that settles the objection, then draft a new release.' : 'This change was vetoed. The author can revise it and submit a new request.';
   } else if (!validationOk) {
     outcome = 'needs-work';
     // When the process's import rules fail, say which, after the usual sentence if the change's own checks fail too.
@@ -456,7 +464,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     const closed = input.voteClosed || (voteState.closesAt ? now.getTime() >= new Date(voteState.closesAt).getTime() : false);
     const everyoneVoted = voteState.cast >= voteState.eligible && voteState.eligible > 0;
     if (!voteState.quorumMet) unmet.push(`Quorum: ${voteState.cast}/${voteState.eligible} have voted, ${pct(r.vote!.quorum)} needed.`);
-    if (!voteState.thresholdMet) unmet.push(`Threshold: ${pct(r.vote!.threshold)} of yes/no votes must be yes.`);
+    if (!voteState.thresholdMet && kind === 'release' && onlyOversightApproves(policy, level)) unmet.push('Oversight must approve major releases.');
+    else if (!voteState.thresholdMet) unmet.push(`Threshold: ${pct(r.vote!.threshold)} of yes/no votes must be yes.`);
     // Everyone has voted for it but oversight hasn't approved yet: it stays open until its closing date for that.
     const awaitingOversight = !closed && odiFinalSay && !odiApproved && voteState.quorumMet && voteState.thresholdMet;
     if (everyoneVoted && awaitingOversight) {
@@ -465,7 +474,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       next = `Everyone has voted, and the vote would pass. Oversight has until ${voteState.closesAt} to approve it.`;
     } else if (closed || everyoneVoted) {
       outcome = voteState.quorumMet && voteState.thresholdMet && (!odiFinalSay || odiApproved) ? 'approved' : 'rejected';
-      if (odiFinalSay && !odiApproved) unmet.push(`Oversight must approve major ${kind === 'release' ? 'releases' : 'changes'}.`);
+      const wants = `Oversight must approve major ${kind === 'release' ? 'releases' : 'changes'}.`;
+      if (odiFinalSay && !odiApproved && !unmet.includes(wants)) unmet.push(wants);
       next = outcome === 'approved' ? 'The vote passed.' : 'The vote did not pass.';
     } else if (voteState.settled) {
       // The votes still to come can't change the result, so the vote closes now rather than at its closing date.
@@ -495,7 +505,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       }
     } else {
       outcome = 'review';
-      if (opposed && r.lazyConsensus) next = `${opposition}; it will go to a vote when the comment period ends.`;
+      if (reviewPeriodOver && approvals >= requiredApprovals) next = 'Waiting for oversight to approve it.';
+      else if (opposed && r.lazyConsensus) next = `${opposition}; it will go to a vote when the comment period ends.`;
       else if (approvals < requiredApprovals) next = `Needs ${requiredApprovals - approvals} more approval(s) from ${roleList(approverRoles)}.`;
       else if (r.lazyConsensus && !opposed && requiredApprovals === 0) next = `Accepted if nobody objects by ${reviewPeriodEndsAt}.`;
       else next = `Waiting for the review period to end (${reviewPeriodEndsAt}).`;

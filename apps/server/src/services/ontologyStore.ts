@@ -324,7 +324,9 @@ async function buildCommit(dir: string, base: string, files: Record<string, stri
   }
   if (!opts.always && !opts.parents?.length && tree === await git(dir, ['rev-parse', `${base}^{tree}`])) return base;
   const parents = [base, ...(opts.parents ?? []).filter((p) => p !== base)].flatMap((p) => ['-p', p]);
-  return await git(dir, ['commit-tree', tree, ...parents, '-m', message], { name: author.name, email: author.email ?? 'contributor@concord' });
+  // The message lists every edit, and goes in on stdin: Linux refuses a command-line argument over 128 KB, so a long
+  // change used to pass its checks and its review and then fail to merge.
+  return await git(dir, ['commit-tree', tree, ...parents, '-F', '-'], { name: author.name, email: author.email ?? 'contributor@concord' }, { input: message });
 }
 
 export interface CommitAuthor {

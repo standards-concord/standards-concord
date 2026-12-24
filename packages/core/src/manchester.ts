@@ -5,6 +5,7 @@ import type { Literal, Term } from 'n3';
 import { NS, RDF_TYPE } from './ns.js';
 import { manchesterExpr, nn, objects, readList, renderLiteral, renderName, subjects } from './rdf.js';
 import { ANNOTATION_PREDICATES, MAPPING_PROPERTIES, P, T } from './graph.js';
+import { RULE_MESSAGE, RULE_NODE_KIND, messageLiteral, readRuleNotes } from './ruleNotes.js';
 import type { OntologyGraph } from './graph.js';
 
 const CHARACTERISTIC_NAMES: Record<string, string> = {
@@ -35,6 +36,12 @@ export function toManchester(graph: OntologyGraph): string {
       if (val) out.push(`${name(p)} ${val}`);
     }
     return out.sort();
+  };
+  /** A rule's message and address setting, as annotations of its SubClassOf axiom. */
+  const said = (cls: string, rule: Term) => {
+    const { messages = [], nodeKind } = readRuleNotes(s, cls, rule);
+    const notes = [...messages.map((x) => `${name(RULE_MESSAGE)} ${renderLiteral(messageLiteral(x), prefixes)}`), ...(nodeKind ? [`${name(RULE_NODE_KIND)} ${name(NS.sh + 'IRI')}`] : [])];
+    return notes.length ? `Annotations: ${notes.join(', ')} ` : '';
   };
   const section = (label: string, items: string[], indent = '    ') =>
     items.length ? [`${indent}${label}: ${items.length > 1 ? '\n' + items.map((i) => indent + '    ' + i).join(',\n') : items[0]}`] : [];
@@ -87,12 +94,12 @@ export function toManchester(graph: OntologyGraph): string {
       ...section('SubPropertyOf', p.superProperties.map(name)),
     ].join('\n'));
   }
-  for (const k of v.classes) {
+  for (const k of [...v.classes, ...graph.ruleClasses()]) {
     frames.push([
       `Class: ${name(k.iri)}`,
       ...section('Annotations', annotationsOf(k.iri)),
       ...section('EquivalentTo', objects(s, k.iri, P.equivalentClass).map(expr).sort()),
-      ...section('SubClassOf', objects(s, k.iri, P.subClassOf).map(expr).sort()),
+      ...section('SubClassOf', objects(s, k.iri, P.subClassOf).map((t) => said(k.iri, t) + expr(t)).sort()),
       ...section('DisjointWith', objects(s, k.iri, P.disjointWith).filter((t) => t.termType === 'NamedNode').map((t) => name(t.value)).sort()),
     ].join('\n'));
   }

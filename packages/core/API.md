@@ -101,9 +101,18 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   Schemes have no notation or examples. Empty text/list clears a field, except
   label. Other-language annotations are retained. Expected values compare as
   trimmed text or sets, exactly like `updateAnnotations`.
-- `moveConcept { iri, broader: IRI | null }`: null makes a top-level code.
+- `moveConcept { iri, broader: IRI | null, scheme? }`: null makes a top-level code. Parents in lists
+  that the new parent isn't in stay; `scheme` limits the move to one list.
+- `addConceptToScheme { iri, scheme, broader? }`: puts an existing code in another list as well.
+- `removeConceptFromScheme { iri, scheme }`: takes a code out of a list. It must be in another one.
 - `deprecateConcept { iri, reason, replacedBy? }`: replacement is a different
-  code in the same scheme. Deprecation retains membership and data validity.
+  code that is in all of its schemes. Deprecation retains membership and data validity.
+- `addRestriction`/`removeRestriction { classIri, restriction }`: `restriction.strength` is `should`
+  or `may` for advice (docs/profiles.md); leave it out for a must.
+  `restriction: { property, kind: 'only', oneOf: [code, …] }` allows only those codes. It is stored as
+  `owl:allValuesFrom [ a owl:Class ; owl:oneOf ( … ) ]`; `sh:in` holds the codes that every such rule,
+  every list on the class and the property's own list allow. To change the codes, remove the rule and add the new one.
+- `setProfile { profile: boolean }`: marks the ontology as a profile or not.
 - `setCodeList { property, scheme: IRI | null, onClass? }`: object properties only;
   replaces the entire range. Null removes it. With `onClass` the property itself is
   left alone and the class gets an `only` restriction whose filler is the list (the
@@ -112,8 +121,8 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   provides the same encoding at creation and is mutually exclusive with range.
 
 Code names follow individual naming; scheme names use UpperCamelCase. Notation
-is a plain literal unique within each scheme. Broader links must remain within
-a scheme and acyclic. Removal refuses schemes containing codes and codes with
+is a plain literal unique within each scheme. A code can be in several schemes. Broader links must be
+between codes that share a scheme, and acyclic. Removal refuses schemes containing codes and codes with
 narrower codes. Rename rewrites all references and leaves the old IRI deprecated.
 
 A new list and its first property association in the same request are minor

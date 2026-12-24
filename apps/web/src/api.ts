@@ -198,7 +198,7 @@ export type DataValidation = {
   valid: boolean;
   triples: number;
   summary: { violations: number; warnings: number; infos: number; termErrors: number; termWarnings: number };
-  results: { focusNode: string; path?: string; value?: string; severity: 'Violation' | 'Warning' | 'Info'; constraint: string; shape?: string; message?: string }[];
+  results: { focusNode: string; path?: string; value?: string; severity: 'Violation' | 'Warning' | 'Info'; constraint: string; shape?: string; message?: string; /** The rule's own message in each language, when it has one. */ messages?: { text: string; language?: string }[] }[];
   terms: { severity: 'error' | 'warning'; message: string; term?: string }[];
   /**
    * Advisory: whether the data's dataset descriptions say their licence, publisher, contact point, how current
@@ -232,6 +232,8 @@ export type NewOntologyInput = {
   turtle?: string;
   /** Licence address, for a file that names none. */
   license?: string;
+  /** Start it as a profile (docs/profiles.md). */
+  profile?: boolean;
 };
 export type NewChangeRequestInput = {
   submit?: boolean;
@@ -339,6 +341,8 @@ export const api = {
   ontologies: () => get<OntologySummary[]>('/api/ontologies'),
   createOntology: (body: NewOntologyInput) => post<OntologySummary>('/api/ontologies', body),
   updateOntology: (id: string, body: { title?: string; description?: string; domain?: string }) => patch<OntologySummary>(`/api/ontologies/${e(id)}`, body),
+  archiveOntology: (id: string) => post<OntologySummary>(`/api/ontologies/${e(id)}/archive`, {}),
+  restoreOntology: (id: string) => del<OntologySummary>(`/api/ontologies/${e(id)}/archive`),
   ontology: (id: string) => get<OntologyDetail>(`/api/ontologies/${e(id)}`),
   queryChat: (id: string, body: QueryChatRequest) => post<QueryChatResponse>(`/api/ontologies/${e(id)}/query-chat`, body as unknown as Json),
   view: (id: string, ref = 'working') => get<OntologyView>(`/api/ontologies/${e(id)}/view${qs({ ref })}`),
@@ -500,6 +504,8 @@ export const api = {
   draftRelease: (id: string, notes?: string) => post<ReleaseDetail>(`/api/ontologies/${e(id)}/releases`, { notes }),
   release: (id: string) => get<ReleaseDetail>(`/api/releases/${e(id)}`),
   voteRelease: (id: string, choice: VoteChoice, comment?: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/votes`, { choice, comment }),
+  vetoRelease: (id: string, reason: string, changeRequestIds: string[]) => post<ReleaseDetail>(`/api/releases/${e(id)}/veto`, { reason, changeRequestIds }),
+  liftVeto: (id: string) => del<ReleaseDetail>(`/api/releases/${e(id)}/veto`),
   publishRelease: (id: string, expectedVersion: string) => post<ReleaseDetail>(`/api/releases/${e(id)}/publish`, { expectedVersion }),
 
   // Agents

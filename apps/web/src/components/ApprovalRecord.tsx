@@ -49,7 +49,7 @@ export function ApprovalRecord({
   // Only votes cast up to the decision belong to it, and only each person's last one counts (as in the tally).
   const latest = new Map<string, Vote>();
   // In the order given: a numbered vote's time can be wrong (the clock was ahead), so its number decides.
-  for (const x of [...votes].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.at.localeCompare(b.at))) if (!decidedAt || x.seq || x.at <= decidedAt) latest.set(x.userId, x);
+  for (const x of votes.filter((x) => !x.veto).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.at.localeCompare(b.at))) if (!decidedAt || x.seq || x.at <= decidedAt) latest.set(x.userId, x);
   const cast = [...latest.values()];
   const datesKnown = timing === 'recorded';
   const reasons = outcome === 'rejected' ? g.unmet : [];
@@ -79,7 +79,7 @@ export function ApprovalRecord({
       {g.vetoedBy.length > 0 && (
         <p className="flex items-start gap-2 rounded-lg bg-danger-soft p-3 text-danger">
           <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>Objected to by {g.vetoedBy.map(name).join(', ')}</span>
+          <span>{subject === 'release' ? 'Vetoed' : 'Objected to'} by {g.vetoedBy.map(name).join(', ')}</span>
         </p>
       )}
 
@@ -108,7 +108,7 @@ export function ApprovalRecord({
           <dt className="text-muted">Vote</dt>
           <dd>
             {rule.vote
-              ? `${rule.vote.voterRoles.map(roleLabel).join(', ')}; quorum ${pct(rule.vote.quorum)}, ${pct(rule.vote.threshold)} in favour, over ${plural(rule.vote.durationDays, 'day')}`
+              ? `${rule.vote.voterRoles.map(roleLabel).join(', ')}; quorum ${pct(rule.vote.quorum)}, ${rule.vote.threshold <= 0.01 ? 'one Yes is enough' : `${pct(rule.vote.threshold)} in favour`}, over ${plural(rule.vote.durationDays, 'day')}`
               : 'None needed at this level'}
           </dd>
         </dl>

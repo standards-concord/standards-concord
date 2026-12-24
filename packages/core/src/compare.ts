@@ -21,8 +21,10 @@ import type { Term } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { NS } from './ns.js';
 import { canonical } from './rdf.js';
+import { heldRules, restrictionString } from './diff.js';
+import { isRuleNote, messageText } from './ruleNotes.js';
 import { sha256Hex } from './canon.js';
-import type { ReasonerResult } from './types.js';
+import type { ClassView, ReasonerResult } from './types.js';
 
 export type TermRelation = 'same' | 'equivalent' | 'tightened' | 'loosened' | 'conflict' | 'only-a' | 'only-b';
 export const AGREEING: TermRelation[] = ['same', 'equivalent', 'tightened'];
@@ -67,7 +69,7 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
   // Anonymous axioms (e.g. owl:AllDisjointClasses) in canonical form, found once.
   const referenced = new Set<string>();
   for (const q of store.getQuads(null, null, null, null)) if (q.object.termType === 'BlankNode') referenced.add(q.object.value);
-  const anon = store.getQuads(null, null, null, null).filter((q) => q.subject.termType === 'BlankNode' && !referenced.has(q.subject.value)).map((q) => canonical(store, q.subject as Term));
+  const anon = store.getQuads(null, null, null, null).filter((q) => q.subject.termType === 'BlankNode' && !referenced.has(q.subject.value) && !isRuleNote(store, q.subject as Term)).map((q) => canonical(store, q.subject as Term));
   const anonSet = [...new Set(anon)];
 
   // Entailed named superclasses: asserted named edges plus the reasoner's, closed transitively.
@@ -99,6 +101,19 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
       // Named superclasses are compared through the entailed set below, so a restated hierarchy isn't a difference.
       if (q.predicate.value === SUBCLASS && q.object.termType === 'NamedNode') continue;
       logical.add(line);
+    }
+    // A profile's rules say the same about data as claims do. Advice says nothing that has to hold.
+    for (const r of heldRules(g, t.iri)) {
+      all.push(`(${r.strength ?? 'profile'}) ${r.line}`);
+      if (!r.strength) logical.add(r.line);
+    }
+    // A message is for people. Asking for a web address is asked of the data, like the rule itself.
+    if (t.kind === 'class') for (const r of (t as ClassView).restrictions) {
+      for (const m of r.messages ?? []) all.push(`${restrictionString(r)}: ${messageText(m)}`);
+      if (!r.nodeKind) continue;
+      const line = `<${r.property}> web address`;
+      all.push(r.strength ? `(${r.strength}) ${line}` : line);
+      if (!r.strength) logical.add(line);
     }
     const needle = `<${t.iri}>`;
     for (const a of anonSet) if (a.includes(needle)) (all.push(a), logical.add(a));

@@ -45,7 +45,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
   const list = (values: string[] | undefined) => values?.map(iri);
   const record = (values: Record<string, string[]>) => Object.fromEntries(Object.entries(values).map(([key, values]) => [iri(key), values.map(iri)]));
   const annotations = <T extends TermAnnotations>(a: T): T => ({ ...a, ...(a.source && { source: list(a.source) }), ...(a.mappings && { mappings: record(a.mappings) }) });
-  const restriction = (r: Restriction): Restriction => ({ ...r, property: iri(r.property), ...(r.filler !== undefined && { filler: iri(r.filler) }),
+  const restriction = (r: Restriction): Restriction => ({ ...r, property: iri(r.property), ...(r.filler !== undefined && { filler: iri(r.filler) }), ...(r.oneOf && { oneOf: r.oneOf.map(iri) }),
     ...(r.fillerExpression !== undefined && { fillerExpression: r.fillerExpression.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|<[^>]*>|[^\s()]+/g, (token) => {
       if (token.startsWith('"') || token.startsWith("'")) return token;
       if (token.startsWith('<')) return `<${iri(token.slice(1, -1))}>`;
@@ -66,14 +66,17 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'reuseConcept': return { ...op, iri: iri(op.iri), scheme: iri(op.scheme), ...(op.broader && { broader: iri(op.broader) }) };
     case 'updateAnnotations': return { ...op, iri: iri(op.iri), set: annotations(op.set) };
     case 'updateConcept': return { ...op, iri: iri(op.iri) };
-    case 'moveConcept': return { ...op, iri: iri(op.iri), broader: op.broader === null ? null : iri(op.broader), ...(op.expect && { expect: { broader: op.expect.broader === null ? null : iri(op.expect.broader) } }) };
+    case 'moveConcept': return { ...op, iri: iri(op.iri), broader: op.broader === null ? null : iri(op.broader), ...(op.scheme && { scheme: iri(op.scheme) }), ...(op.expect && { expect: { broader: op.expect.broader === null ? null : iri(op.expect.broader) } }) };
+    case 'addConceptToScheme': return { ...op, iri: iri(op.iri), scheme: iri(op.scheme), ...(op.broader && { broader: iri(op.broader) }) };
+    case 'removeConceptFromScheme': return { ...op, iri: iri(op.iri), scheme: iri(op.scheme) };
     case 'setCodeList': return { ...op, property: iri(op.property), scheme: op.scheme === null ? null : iri(op.scheme), ...(op.onClass && { onClass: iri(op.onClass) }) };
     case 'setSuperClasses': return { ...op, iri: iri(op.iri), superClasses: op.superClasses.map(iri) };
     case 'setDomainRange': return { ...op, iri: iri(op.iri), ...(op.domain && { domain: list(op.domain) }), ...(op.range && { range: list(op.range) }) };
-    case 'addRestriction': case 'removeRestriction': return { ...op, classIri: iri(op.classIri), restriction: restriction(op.restriction) };
+    case 'addRestriction': case 'removeRestriction': case 'updateRestriction': return { ...op, classIri: iri(op.classIri), restriction: restriction(op.restriction) };
     case 'addDisjointness': case 'removeDisjointness': return { ...op, classes: op.classes.map(iri) };
     case 'deprecateTerm': case 'deprecateConcept': return { ...op, iri: iri(op.iri), ...(op.replacedBy && { replacedBy: iri(op.replacedBy) }) };
     case 'setCharacteristics': case 'removeTerm': case 'renameTerm': case 'addImport': return { ...op, iri: iri(op.iri) };
+    case 'setProfile': return op;
     case 'setMetadata': {
       const set = { ...op.set };
       for (const key of ['versionIRI', 'priorVersion', 'license', 'publisher', 'preferredNamespace'] as const) if (set[key] !== undefined) set[key] = iri(set[key]);

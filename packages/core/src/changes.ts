@@ -9,13 +9,16 @@ import type { Store, Term } from 'n3';
 import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
-import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
+import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
+import { TEXT_ANNOTATIONS } from './termRules.js';
+import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
+import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_MESSAGE, RULE_NODE_KIND, checkedMessages, messageText, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
-  blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeBlankSubtree, subjects, typedLit, writeList,
+  blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
   RDF_FIRST, RDF_REST, hasType } from './rdf.js';
 import {
-  CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
+  CHARACTERISTIC_TYPES, DATATYPE_FACETS, OntologyGraph, PROFILE, type RuleClass, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
 } from './graph.js';
 
 export class ChangeOpError extends Error {
@@ -46,14 +49,40 @@ export interface ApplyResult {
   touched: string[];
 }
 
+/** What the header says with the profile mark's value, as an address or as text. */
+const marksOf = (g: OntologyGraph) => g.store.getQuads(nn(g.ontologyIRI), null, null, null).filter((q) => q.object.value === PROFILE.o);
+
+function failRuleClass(r: RuleClass): never {
+  return fail(`<${r.iri}> only holds rules about <${r.target}>; change the rules of <${r.target}>, or link to that class, instead`);
+}
+
 export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: ChangeContext = {}): ApplyResult {
   const g = graph.clone();
   const warnings: string[] = [];
   const touched = new Set<string>();
+  const tidyAxiomNotes = watchAxiomNotes(g.store);
   ops.forEach((op, i) => {
     try {
+      // A new rule leaves the codes of those before it as they are; any other edit may change them.
+      g.choices = op.op === 'addRestriction' ? g.choices ?? new Map() : undefined;
       const before = aboutRecorded(g);
+      const wasProfile = g.isProfile;
+      const marks = new Set(marksOf(g).map((q) => q.predicate.value));
+      const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
+      const noteProperties = [RULE_MESSAGE, RULE_NODE_KIND].filter((p) => g.store.countQuads(null, nn(p), null, null));
       applyOne(g, op, ctx, warnings, touched);
+      for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
+      tidyRuleClasses(g, ruleClasses.keys());
+      tidyAxiomNotes();
+      for (const p of noteProperties) undeclareUnused(g, p);
+      // Only setProfile unmarks a profile: an edit that declares, removes or renames the mark's property leaves it marked.
+      if (op.op === 'renameTerm' && wasProfile) for (const q of marksOf(g)) if (!marks.has(q.predicate.value)) g.store.removeQuad(q);
+      if (op.op === 'setProfile' ? g.isProfile : wasProfile) writeMark(g);
+      // A link to a rule class (a source, a mapping, a fact) would make it an ordinary class, and switch its rules off.
+      for (const r of ruleClasses.values()) if (g.isClassIri(r.iri)) {
+        const now = g.ruleClassOf(r.iri);
+        if (!now || now.strength !== r.strength) failRuleClass(r);
+      }
       // Whatever an edit names or builds (a new term, a rename's destination, every class in a
       // disjointness), it may not end up changing the recorded provenance properties.
       const data = (iri: string) => RECORD_DATES.has(iri) && hasType(g.store, iri, T.DatatypeProperty);
@@ -73,6 +102,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       throw new ChangeOpError((e as Error).message, i);
     }
   });
+  g.choices = undefined;
   return { graph: g, warnings, touched: [...touched].sort() };
 }
 
@@ -163,8 +193,13 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
   if ('iri' in op && typeof op.iri === 'string' && !(op.op === 'reuseTerm' && op.kind === 'datatypeProperty' && RECORD_DATES.has(ex(op.iri)))) notRecorded(ex(op.iri));
   // (The ontology header's created, contributors and modified are ordinary metadata people edit:
   // forks compare them field by field, and refuse only the fields they stamp themselves.)
+  const notRuleClass = (iri: IRI) => {
+    const r = g.ruleClassOf(iri);
+    if (r) fail(`<${iri}> only holds rules about <${r.target}>; use <${r.target}> instead`);
+  };
   const known = (iri: IRI) => g.isDeclared(iri) || isWellKnown(iri) || isBuiltinDatatype(iri) || inImports(g, iri);
   const requireKnown = (iri: IRI, what: string) => {
+    notRuleClass(iri);
     if (!known(iri)) fail(`unknown ${what} <${iri}>: declare it first (or use a well-known vocabulary term)`);
     return iri;
   };
@@ -173,6 +208,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     return iri;
   };
   const requireClass = (iri: IRI) => {
+    notRuleClass(iri);
     if (!g.isClassIri(iri) && !(isWellKnown(iri) && !isBuiltinDatatype(iri)) && !inImports(g, iri)) fail(`<${iri}> is not a declared class`);
     return iri;
   };
@@ -252,7 +288,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
   };
   const checkBroader = (iri: string, schemes: string[], broader: string) => {
     const parent = requireCode(broader);
-    if (!schemes.length || parent.inScheme.length !== schemes.length || !parent.inScheme.every((i) => schemes.includes(i))) fail('broader code must be in the same scheme');
+    if (!parent.inScheme.some((i) => schemes.includes(i))) fail('broader code must be in the same scheme');
     const seen = new Set<string>();
     const todo = [broader];
     while (todo.length) {
@@ -264,6 +300,43 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (t?.kind === 'concept') todo.push(...t.broader);
     }
   };
+  /** In each of these lists, a code is at the top exactly when none of its parents is in the list. */
+  const settleTop = (iri: string, schemes: string[]) => {
+    const parents = objects(s, iri, P.broader);
+    for (const scheme of schemes) {
+      if (parents.some((p) => s.countQuads(p as any, nn(P.inScheme), nn(scheme), null))) s.removeQuad(nn(iri), nn(P.topConceptOf), nn(scheme), defaultGraph());
+      else add(iri, P.topConceptOf, nn(scheme));
+    }
+  };
+  /** The lists that two codes are both in. */
+  const sharedLists = (a: string, b: string) => objects(s, a, P.inScheme).map((t) => t.value).filter((i) => s.countQuads(nn(b), nn(P.inScheme), nn(i), null));
+  const newRestriction = (given: Restriction): Restriction => {
+    const r = normaliseRestriction(g, given, ex, requireKnown);
+    const text = TEXT_ANNOTATIONS.has(r.property);
+    if (!text && isBuiltinTerm(r.property) && !g.kindsOf(r.property).has('objectProperty') && !g.kindsOf(r.property).has('datatypeProperty')) {
+      fail(`<${r.property}> is part of OWL, RDF or XML Schema, so a class can't have a rule about it (only about rdfs:label and rdfs:comment)`);
+    }
+    if (text && r.oneOf) fail(`<${r.property}> holds text, so its values can't be codes`);
+    if (text && (r.filler ? r.kind === 'value' || !isDatatype(g, r.filler) : r.kind === 'value' && r.literal === undefined)) fail(`<${r.property}> holds text, so its values need a datatype`);
+    listOnly(r);
+    for (const code of r.oneOf ?? []) {
+      const kinds = g.kindsOf(code);
+      if (!kinds.has('concept') && !kinds.has('individual')) fail(`<${code}> is not a code in this ontology, so a rule can't allow it: add it to a code list first`);
+    }
+    return r;
+  };
+  /** Writes a checked rule, with its message and address setting, on the class or the rule class it belongs on. */
+  const addRule = (cls: string, r: Restriction) => {
+    const holder = ruleHolder(g, cls, r.strength);
+    const node = writeRestriction(g, r);
+    add(holder, P.subClassOf, node);
+    setNotes(holder, node, r);
+  };
+  const setNotes = (holder: string, node: Term, notes: Pick<Restriction, 'messages' | 'nodeKind'>) => {
+    writeRuleNotes(s, holder, node, notes);
+    if (notes.messages?.length) usedAnnotations.add(RULE_MESSAGE);
+    if (notes.nodeKind) usedAnnotations.add(RULE_NODE_KIND);
+  };
   const listOnly = (r: Restriction) => {
     if (r.filler && r.kind !== 'only' && r.kind !== 'value' && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
   };
@@ -272,20 +345,24 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     if (scheme !== null) requireScheme(scheme);
     if (onClass !== undefined) {
       requireClass(onClass);
-      const lists = objects(s, onClass, P.subClassOf).filter((o) => {
-        const r = o.termType === 'BlankNode' ? g.restrictionOf(o) : undefined;
-        return r?.kind === 'only' && r.property === property && (g.term(r.filler ?? '')?.kind === 'conceptScheme' || !!listNamedBy(g, o));
+      const lists = g.ruleNodes(onClass).filter(({ node, strength }) => {
+        const r = strength ? undefined : g.restrictionOf(node);
+        return r?.kind === 'only' && r.property === property && (g.term(r.filler ?? '')?.kind === 'conceptScheme' || !!listNamedBy(g, node));
       });
       if (scheme === null && !lists.length) fail(`<${onClass}> has no code list for <${property}>`);
-      for (const node of lists) {
-        s.removeQuad(nn(onClass), nn(P.subClassOf), node as any, defaultGraph());
+      // Made before the old list goes, so that a rule class emptied by that keeps its name.
+      const holder = scheme === null ? undefined : ruleHolder(g, onClass);
+      const said = lists.flatMap(({ holder: old, node }) => readRuleNotes(s, old, node).messages ?? []);
+      if (said.length) warnings.push(`the message of <${onClass}>'s old code list rule for <${property}> went with it: ${said.map(messageText).join(', ')}`);
+      for (const { holder: old, node } of lists) {
+        s.removeQuad(nn(old), nn(P.subClassOf), node as any, defaultGraph());
         removeBlankSubtree(s, node);
       }
       // Rules of the classes above it hold here too.
       const above = new Set<string>([onClass]);
       for (const c of above) for (const o of objects(s, c, P.subClassOf)) if (o.termType === 'NamedNode') above.add(o.value);
-      if (scheme !== null) for (const c of above) for (const o of objects(s, c, P.subClassOf)) {
-        const r = o.termType === 'BlankNode' ? g.restrictionOf(o) : undefined;
+      if (scheme !== null) for (const c of above) for (const { node, strength } of g.ruleNodes(c)) {
+        const r = strength ? undefined : g.restrictionOf(node);
         if (r?.kind !== 'only' || r.property !== property || !r.filler || r.filler === scheme || r.filler === T.Thing) continue;
         if (g.term(r.filler)?.kind !== 'conceptScheme') warnings.push(`<${c}> already says the values of <${property}> are of the class <${r.filler}>, so data has to say that of each code as well. Remove that restriction if the list is enough`);
         else warnings.push(`<${property}> takes its values from <${r.filler}> on <${c}>, which <${onClass}> is a kind of, so on <${onClass}> only codes in both lists are allowed`);
@@ -293,7 +370,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const everywhere = g.term(property);
       const outer = everywhere && 'codeList' in everywhere ? everywhere.codeList : undefined;
       if (scheme !== null && outer && outer !== scheme) warnings.push(`<${property}> already takes its values from <${outer}> everywhere, so on <${onClass}> only codes in both lists are allowed`);
-      if (scheme !== null) add(onClass, P.subClassOf, writeRestriction(g, { property, kind: 'only', filler: scheme }));
+      if (holder && scheme !== null) add(holder, P.subClassOf, writeRestriction(g, { property, kind: 'only', filler: scheme }));
       touched.add(onClass);
       return;
     }
@@ -376,16 +453,63 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     case 'moveConcept': {
       const iri = requireTerm(notRecorded(ex(op.iri)));
       const code = requireCode(iri);
-      if (op.expect && (code.broader[0] ?? null) !== (op.expect.broader === null ? null : ex(op.expect.broader))) {
+      const scheme = op.scheme === undefined ? undefined : ex(op.scheme);
+      if (scheme !== undefined && !code.inScheme.includes(scheme)) fail(`<${iri}> is not in the code list <${scheme}>`);
+      const parents = scheme === undefined ? code.broader : code.broader.filter((b) => sharedLists(iri, b).includes(scheme));
+      if (op.expect && (parents[0] ?? null) !== (op.expect.broader === null ? null : ex(op.expect.broader))) {
         fail(`the parent of <${iri}> has changed since this edit was proposed; revise the edit against the current parent`);
       }
       if (!code.inScheme.length) fail('code has no scheme');
       const broader = op.broader === null ? null : ex(op.broader);
-      if (broader) checkBroader(iri, code.inScheme, broader);
-      removeAll(iri, P.broader);
-      removeAll(iri, P.topConceptOf);
+      if (broader) checkBroader(iri, scheme === undefined ? code.inScheme : [scheme], broader);
+      // A parent in another of its lists stays: the move is only in the lists that the new parent is in.
+      const moved = broader ? sharedLists(iri, broader) : scheme === undefined ? code.inScheme : [scheme];
+      removeAll(iri, P.broader, (b) => {
+        const lists = sharedLists(iri, b.value);
+        return !lists.length || lists.some((i) => moved.includes(i));
+      });
       if (broader) add(iri, P.broader, nn(broader));
-      else for (const scheme of code.inScheme) add(iri, P.topConceptOf, nn(scheme));
+      settleTop(iri, code.inScheme);
+      declareSkos(s);
+      touched.add(iri);
+      break;
+    }
+    case 'addConceptToScheme': {
+      const iri = requireTerm(notRecorded(ex(op.iri)));
+      const code = requireCode(iri);
+      const scheme = requireScheme(ex(op.scheme));
+      if (code.inScheme.includes(scheme)) fail(`<${iri}> is already in the code list <${scheme}>`);
+      for (const n of objects(s, iri, P.notation)) checkNotation([scheme], n.value, iri);
+      const broader = op.broader ? ex(op.broader) : undefined;
+      if (broader) checkBroader(iri, [scheme], broader);
+      declareSkos(s);
+      add(iri, P.inScheme, nn(scheme));
+      if (broader) add(iri, P.broader, nn(broader));
+      // Codes under it that were in this list already now sit under it there.
+      for (const c of [iri, ...code.narrower.filter((n) => sharedLists(iri, n).includes(scheme))]) {
+        settleTop(c, [scheme]);
+        touched.add(c);
+      }
+      break;
+    }
+    case 'removeConceptFromScheme': {
+      const iri = requireTerm(notRecorded(ex(op.iri)));
+      const code = requireCode(iri);
+      const scheme = ex(op.scheme);
+      if (!code.inScheme.includes(scheme)) fail(`<${iri}> is not in the code list <${scheme}>`);
+      if (code.inScheme.length === 1) fail(`<${iri}> is in no other code list, so it can't be taken out of this one: deprecate it instead`);
+      const narrower = code.narrower.filter((n) => sharedLists(iri, n).includes(scheme));
+      for (const p of [P.inScheme, P.topConceptOf]) s.removeQuad(nn(iri), nn(p), nn(scheme), defaultGraph());
+      s.removeQuad(nn(scheme), nn(NS.skos + 'hasTopConcept'), nn(iri), defaultGraph());
+      // A parent or a narrower code that it no longer shares any list with is let go.
+      removeAll(iri, P.broader, (b) => !sharedLists(iri, b.value).length);
+      settleTop(iri, code.inScheme.filter((i) => i !== scheme));
+      for (const n of narrower) {
+        if (!sharedLists(iri, n).length) s.removeQuad(nn(n), nn(P.broader), nn(iri), defaultGraph());
+        settleTop(n, [scheme]);
+        touched.add(n);
+        warnings.push(`<${n}> was under <${iri}>, so it is now higher up in <${scheme}>`);
+      }
       declareSkos(s);
       touched.add(iri);
       break;
@@ -398,7 +522,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (replacement) {
         if (replacement === iri) fail('a code cannot be replaced by itself');
         const other = requireCode(replacement);
-        if (!code.inScheme.length || code.inScheme.length !== other.inScheme.length || !other.inScheme.every((i) => code.inScheme.includes(i))) fail('replacement code must be in the same scheme');
+        if (!code.inScheme.length || !code.inScheme.every((i) => other.inScheme.includes(i))) fail('replacement code must be in the same scheme');
       }
       deprecate(g, iri, op.reason, replacement);
       declareSkos(s);
@@ -415,13 +539,12 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const supers = (op.subClassOf ?? []).map(ex).map(notRecorded).map(requireClass);
       const eqs = (op.equivalentTo ?? []).map(ex).map(notRecorded).map(requireClass);
       const disj = (op.disjointWith ?? []).map(ex).map(notRecorded).map(requireClass);
-      const restrictions = (op.restrictions ?? []).map((r) => normaliseRestriction(g, r, ex, requireKnown));
-      restrictions.forEach(listOnly);
+      const restrictions = (op.restrictions ?? []).map(newRestriction);
       const iri = newTerm(op.localName, 'class', T.Class, op);
       for (const sc of supers) add(iri, P.subClassOf, nn(sc));
       for (const e of eqs) add(iri, P.equivalentClass, nn(e));
       for (const d of disj) add(iri, P.disjointWith, nn(d));
-      for (const r of restrictions) add(iri, P.subClassOf, writeRestriction(g, r));
+      for (const r of restrictions) addRule(iri, r);
       break;
     }
     case 'addObjectProperty':
@@ -473,12 +596,14 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       // Real parsers decide: one malformed address would make every published file unreadable to them.
       if (!looksLikeIRI(iri) || !isSafeNamespace(iri)) fail(`<${iri.slice(0, 200)}> is not an absolute http(s) or urn IRI`);
       if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new term instead`);
-      if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => iri.startsWith(n))) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
+      if (TEXT_ANNOTATIONS.has(iri)) fail(`<${iri}> is built into RDF Schema and needs no declaration; give a class a rule about it directly`);
+      if (isBuiltinTerm(iri)) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
       const kinds = g.kindsOf(iri);
       if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind !== 'class' && !iri.startsWith(NS.skos)) {
         // Declared because the ontology's own header or terms use it (dcterms:title): fine for data too, if the values so far fit.
+        // The profile mark is rewritten to fit.
         const wrong = op.kind === 'datatypeProperty' ? 'NamedNode' : 'Literal';
-        if (s.getQuads(null, nn(iri), null, null).some((q) => q.object.termType === wrong)) fail(`this ontology already uses <${iri}> with ${wrong === 'Literal' ? 'text' : 'links'} in its own description, so its data can't use it as ${op.kind === 'datatypeProperty' ? 'a datatype property' : 'an object property'}`);
+        if (s.getQuads(null, nn(iri), null, null).some((q) => q.object.termType === wrong && !(iri === PROFILE.p && q.object.value === PROFILE.o))) fail(`this ontology already uses <${iri}> with ${wrong === 'Literal' ? 'text' : 'links'} in its own description, so its data can't use it as ${op.kind === 'datatypeProperty' ? 'a datatype property' : 'an object property'}`);
         // Annotation properties can't be beside a data property in one hierarchy (OWL 2 DL).
         if (s.getQuads(nn(iri), nn(P.subPropertyOf), null, null).length || s.getQuads(null, nn(P.subPropertyOf), nn(iri), null).length) fail(`<${iri}> is a sub-property or super-property of another annotation property here, so its data can't use it`);
         removeAll(iri, RDF_TYPE);
@@ -558,20 +683,40 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     case 'addRestriction': {
       const iri = requireTerm(ex(op.classIri));
       if (!g.isClassIri(iri)) fail(`<${iri}> is not a class`);
-      const r = normaliseRestriction(g, op.restriction, ex, requireKnown);
-      listOnly(r);
-      if (findRestriction(g, iri, r)) fail('the class already has this restriction');
-      add(iri, P.subClassOf, writeRestriction(g, r));
+      const r = newRestriction(op.restriction);
+      const strengths = findRestrictions(g, iri, r).map((x) => x.strength);
+      if (strengths.includes(r.strength)) fail(`the class already has this restriction${r.messages || r.nodeKind ? '; use updateRestriction to change its message or address setting' : ''}`);
+      if (strengths.length) fail(`the class already has this restriction as ${strengths[0] ? `advice ("${strengths[0]}")` : 'a must'}; remove that one first`);
+      for (const { code, by } of unusableCodes(g, iri, r)) warnings.push(`<${code}> still isn't allowed for <${r.property}> on <${iri}>, because it isn't in ${by.list ? `the code list <${by.list}>` : `the codes another rule on <${by.cls}> allows`}`);
+      addRule(iri, r);
+      touched.add(iri);
+      break;
+    }
+    case 'updateRestriction': {
+      const iri = requireTerm(ex(op.classIri));
+      const r = normaliseRestriction(g, ruleOnly(op.restriction), ex, (iri) => iri);
+      const found = findRestriction(g, iri, r);
+      if (!found) return void fail('restriction not found on class');
+      const { messages, nodeKind } = op.set ?? {};
+      if (messages === undefined && nodeKind === undefined) fail('set needs messages or nodeKind');
+      const now = readRuleNotes(s, found.holder, found.node);
+      if (op.expect?.messages && !sameMessages(op.expect.messages, now.messages ?? [])) fail(`the rule's message has changed since this edit was proposed`);
+      const next = {
+        messages: messages === undefined ? now.messages : checkedMessages(messages),
+        nodeKind: nodeKind === undefined ? now.nodeKind : nodeKind ?? undefined,
+      };
+      if (nodeKind) checkAddress(g, { ...r, nodeKind });
+      setNotes(found.holder, found.node, next);
       touched.add(iri);
       break;
     }
     case 'removeRestriction': {
       const iri = requireTerm(ex(op.classIri));
-      const r = normaliseRestriction(g, op.restriction, ex, (iri) => iri);
-      const node = findRestriction(g, iri, r);
-      if (!node) fail('restriction not found on class');
-      s.removeQuad(nn(iri), nn(P.subClassOf), node as any, defaultGraph());
-      removeBlankSubtree(s, node!);
+      const r = normaliseRestriction(g, ruleOnly(op.restriction), ex, (iri) => iri);
+      const found = findRestriction(g, iri, r);
+      if (!found) return void fail('restriction not found on class');
+      s.removeQuad(nn(found.holder), nn(P.subClassOf), found.node as any, defaultGraph());
+      removeBlankSubtree(s, found.node);
       touched.add(iri);
       break;
     }
@@ -654,6 +799,11 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const iri = requireTerm(ex(op.iri));
       if (g.kindsOf(iri).has('conceptScheme') && subjects(s, P.inScheme, iri).length) fail('cannot remove a code list that still has codes');
       if (g.kindsOf(iri).has('concept') && subjects(s, P.broader, iri).length) fail('cannot remove a code that has narrower codes');
+      // A rule that allows this code among others goes on allowing the others.
+      for (const owner of dropFromChoices(g, iri)) {
+        warnings.push(`removing <${iri}> also took it out of the codes a rule on <${owner}> allows`);
+        touched.add(owner);
+      }
       const n = removeTerm(g, iri);
       if (n.axioms) warnings.push(`removing <${iri}> also removed ${n.axioms} axiom(s) that referenced it`);
       warnings.push(`<${iri}> was removed outright: this is a breaking (major) change; prefer deprecateTerm`);
@@ -680,6 +830,14 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       touched.add(o);
       break;
     }
+    case 'setProfile': {
+      const o = g.ontologyIRI;
+      if (!o) fail('ontology has no owl:Ontology header');
+      if (typeof op.profile !== 'boolean') fail('profile must be true or false');
+      if (op.profile === g.isProfile) fail(op.profile ? 'the ontology is already a profile' : 'the ontology is not a profile');
+      for (const t of [o, ...setProfile(g, op.profile)]) touched.add(t);
+      break;
+    }
     case 'addImport': {
       const o = g.ontologyIRI;
       if (!o) fail('ontology has no owl:Ontology header');
@@ -703,6 +861,8 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
 function inImports(g: OntologyGraph, iri: string): boolean {
   return g.metadata().imports.some((imp) => iri.startsWith(imp));
 }
+
+const isBuiltinTerm = (iri: string) => [NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => iri.startsWith(n));
 
 export function isDatatype(g: OntologyGraph, iri: string): boolean {
   return isBuiltinDatatype(iri) || objects(g.store, iri, RDF_TYPE).some((t) => t.value === T.Datatype);
@@ -800,6 +960,17 @@ export function writeDatatype(g: OntologyGraph, d: DatatypeDefinition): Term {
   return node;
 }
 
+/** A rule without what is said about it, which plays no part in finding it. */
+const ruleOnly = ({ messages: _m, nodeKind: _n, ...r }: Restriction): Restriction => r;
+
+/** Only something the data links to can have a web address. */
+function checkAddress(g: OntologyGraph, r: Restriction): void {
+  if (r.nodeKind !== 'iri') fail(`unknown nodeKind "${String(r.nodeKind)}": use "iri", or leave it out`);
+  const kinds = g.kindsOf(r.property);
+  const text = TEXT_ANNOTATIONS.has(r.property) || (kinds.has('datatypeProperty') && !kinds.has('objectProperty'));
+  if (text || r.literal !== undefined || (r.filler && isDatatype(g, r.filler))) fail(`<${r.property}> holds plain values here, so they can't be asked to have a web address`);
+}
+
 function normaliseRestriction(
   g: OntologyGraph, r: Restriction, ex: (i: string) => string, requireKnown: (iri: string, what: string) => string,
 ): Restriction {
@@ -807,21 +978,39 @@ function normaliseRestriction(
   requireKnown(out.property, 'restriction property');
   if (!['some', 'only', 'min', 'max', 'exactly', 'value'].includes(r.kind)) fail(`unknown restriction kind "${r.kind}"`);
   if (r.filler) out.filler = requireKnown(ex(r.filler), 'restriction filler');
+  if (r.oneOf !== undefined) {
+    if (r.kind !== 'only') fail(`only an "only" restriction can list the codes it allows (oneOf)`);
+    if (out.filler || r.literal !== undefined) fail('give the codes a restriction allows (oneOf) or a filler, not both');
+    if (!Array.isArray(r.oneOf) || !r.oneOf.length || r.oneOf.some((c) => typeof c !== 'string' || !c.trim())) fail('list at least one code that the restriction allows, and no empty ones');
+    if (r.oneOf.length > 1000) fail('a restriction can list at most 1,000 codes; use a code list of its own for more');
+    out.oneOf = [...new Set(r.oneOf.map((c) => ex(c.trim())))].sort();
+  }
   if (r.literal !== undefined) out.literal = r.literal;
+  if (r.strength !== undefined) {
+    if (r.strength !== 'should' && r.strength !== 'may') fail(`unknown strength "${String(r.strength)}": leave it out for a must, or use "should" or "may" for advice`);
+    out.strength = r.strength;
+  }
   if (['min', 'max', 'exactly'].includes(r.kind)) {
     if (r.cardinality === undefined || !Number.isInteger(r.cardinality) || r.cardinality < 0) {
       fail(`${r.kind} restriction needs a non-negative integer cardinality`);
     }
     out.cardinality = r.cardinality;
   }
-  if ((r.kind === 'some' || r.kind === 'only') && !out.filler) fail(`${r.kind} restriction needs a filler`);
+  if ((r.kind === 'some' || r.kind === 'only') && !out.filler && !out.oneOf) fail(`${r.kind} restriction needs a filler`);
   if (r.kind === 'value' && !out.filler && out.literal === undefined) fail('value restriction needs a filler IRI or literal');
   const kinds = g.kindsOf(out.property);
+  if (out.oneOf && kinds.has('datatypeProperty')) fail(`datatype property <${out.property}> holds text, numbers or dates, so its values can't be codes`);
   if (out.filler && kinds.has('datatypeProperty') && !isDatatype(g, out.filler) && r.kind !== 'value') {
     fail(`datatype property <${out.property}> needs a datatype filler`);
   }
   if (out.filler && kinds.has('objectProperty') && isDatatype(g, out.filler)) {
     fail(`object property <${out.property}> cannot have a datatype filler`);
+  }
+  const messages = r.messages && checkedMessages(r.messages);
+  if (messages?.length) out.messages = messages;
+  if (r.nodeKind) {
+    out.nodeKind = r.nodeKind;
+    checkAddress(g, out);
   }
   return out;
 }
@@ -834,6 +1023,82 @@ function codeListClass(g: OntologyGraph, scheme: string): Term {
   s.addQuad(node, nn(RDF_TYPE), nn(T.Class));
   s.addQuad(node, nn(NS.owl + 'intersectionOf'), writeList(s, [nn(T.Concept), writeRestriction(g, { property: P.inScheme, kind: 'value', filler: scheme })]) as any);
   return node;
+}
+
+/** The class of exactly these codes. */
+function choiceClass(s: Store, codes: string[]): Term {
+  const node = blankNode();
+  s.addQuad(node, nn(RDF_TYPE), nn(T.Class));
+  s.addQuad(node, nn(NS.owl + 'oneOf'), writeList(s, codes.map(nn)) as any);
+  return node;
+}
+
+/** Every place a rule lists this code among those it allows: the RDF list cell, the list's owl:oneOf class and the class the rule is about. */
+function choicesNaming(g: OntologyGraph, code: string): { cell: Term; set: Term; owner?: string }[] {
+  const s = g.store;
+  return subjects(s, RDF_FIRST, code).flatMap((cell) => {
+    let head = cell;
+    for (const seen = new Set([cell.value]); ; seen.add(head.value)) {
+      const before = subjects(s, RDF_REST, head)[0];
+      if (!before || seen.has(before.value)) break;
+      head = before;
+    }
+    const set = subjects(s, NS.owl + 'oneOf', head)[0];
+    if (!set || !subjects(s, NS.owl + 'allValuesFrom', set).length) return [];
+    let at: Term | undefined = set;
+    for (const seen = new Set<string>(); at?.termType === 'BlankNode' && !seen.has(at.value); ) {
+      seen.add(at.value);
+      at = s.getQuads(null, null, at as any, null)[0]?.subject as Term | undefined;
+    }
+    const holder = at?.termType === 'NamedNode' ? at.value : undefined;
+    return [{ cell, set, owner: holder && (g.ruleClassOf(holder)?.target ?? holder) }];
+  });
+}
+
+/** Takes a code out of every rule that lists it. Refuses where it is the only one: without it the rule would allow nothing, and without the rule, everything. */
+function dropFromChoices(g: OntologyGraph, code: string): string[] {
+  const s = g.store;
+  const named = choicesNaming(g, code);
+  for (const { set, owner } of named) {
+    const others = (readList(s, objects(s, set, NS.owl + 'oneOf')[0]) ?? []).filter((t) => t.value !== code);
+    if (!others.length) fail(`<${code}> is the only code a rule${owner ? ` on <${owner}>` : ''} allows: change or remove that rule first`);
+  }
+  for (const { cell } of named) {
+    const rest = objects(s, cell, RDF_REST)[0];
+    for (const q of s.getQuads(null, null, cell as any, null)) {
+      s.removeQuad(q);
+      s.addQuad(q.subject, q.predicate, rest as any);
+    }
+    s.removeQuads(s.getQuads(cell as any, null, null, null));
+  }
+  return [...new Set(named.flatMap((n) => n.owner ?? []))];
+}
+
+/**
+ * The codes a rule lists that its class can't use for that property anyway, because a must says otherwise: the
+ * property's code list, or the list or codes of another rule on the class or a broader one.
+ */
+export function unusableCodes(g: OntologyGraph, cls: string, rule: Restriction): { code: string; by: { list?: string; cls: string } }[] {
+  if (!rule.oneOf) return [];
+  const s = g.store;
+  const inList = (code: string, list: string) => s.countQuads(nn(code), nn(P.inScheme), nn(list), null) > 0;
+  const limits: { list?: string; codes?: Set<string>; cls: string }[] = [];
+  const property = g.kindsOf(rule.property).has('objectProperty') ? g.propertyView(rule.property, 'objectProperty').codeList : undefined;
+  if (property) limits.push({ list: property, cls });
+  const above = new Set([cls]);
+  for (const c of above) for (const o of objects(s, c, P.subClassOf)) if (o.termType === 'NamedNode') above.add(o.value);
+  for (const c of above) for (const { node, strength } of g.ruleNodes(c)) {
+    const r = strength ? undefined : g.restrictionOf(node, rule.property);
+    if (r?.kind !== 'only' || (c === cls && restrictionKey(r) === restrictionKey(rule))) continue;
+    if (r.oneOf) limits.push({ codes: new Set(r.oneOf), cls: c });
+    else if (r.filler && g.kindsOf(r.filler).has('conceptScheme')) limits.push({ list: r.filler, cls: c });
+  }
+  // Another vocabulary's list whose codes aren't here can't say which codes it holds (as for the shapes).
+  const known = limits.filter((l) => !l.list || l.list.startsWith(g.namespace) || subjects(s, P.inScheme, l.list).length);
+  return rule.oneOf.flatMap((code) => {
+    const by = known.find((l) => (l.list ? !inList(code, l.list) : !l.codes!.has(code)));
+    return by ? [{ code, by: { list: by.list, cls: by.cls } }] : [];
+  });
 }
 
 /** Writes an owl:Restriction blank node (qualified cardinalities when a filler is given). */
@@ -853,7 +1118,7 @@ export function writeRestriction(g: OntologyGraph, r: Restriction): Term {
   };
   switch (r.kind) {
     case 'some': add('someValuesFrom', nn(r.filler!)); break;
-    case 'only': add('allValuesFrom', g.term(r.filler!)?.kind === 'conceptScheme' ? codeListClass(g, r.filler!) : nn(r.filler!)); break;
+    case 'only': add('allValuesFrom', r.oneOf ? choiceClass(s, r.oneOf) : g.term(r.filler!)?.kind === 'conceptScheme' ? codeListClass(g, r.filler!) : nn(r.filler!)); break;
     case 'value': add('hasValue', r.literal !== undefined ? literal(r.literal) : nn(r.filler!)); break;
     case 'min': qual('minCardinality', 'minQualifiedCardinality'); break;
     case 'max': qual('maxCardinality', 'maxQualifiedCardinality'); break;
@@ -868,13 +1133,17 @@ function listNamedBy(g: OntologyGraph, node: Term): string | undefined {
   return values?.termType === 'BlankNode' ? g.codeListOf(values) : undefined;
 }
 
-function findRestriction(g: OntologyGraph, cls: string, r: Restriction): Term | undefined {
+function findRestriction(g: OntologyGraph, cls: string, r: Restriction): { holder: string; node: Term } | undefined {
+  return findRestrictions(g, cls, r).find((x) => x.strength === r.strength);
+}
+
+/** The class's rules that say the same as `r`, however strictly they are meant. */
+function findRestrictions(g: OntologyGraph, cls: string, { strength: _, ...r }: Restriction): ReturnType<OntologyGraph['ruleNodes']> {
   const want = restrictionKey(r);
-  return objects(g.store, cls, P.subClassOf).find((o) => {
-    if (o.termType !== 'BlankNode') return false;
-    const read = g.restrictionOf(o);
+  return g.ruleNodes(cls).filter(({ node }) => {
+    const read = g.restrictionOf(node, r.property);
     if (!read) return false;
-    const list = read.fillerExpression ? listNamedBy(g, o) : undefined;
+    const list = read.fillerExpression ? listNamedBy(g, node) : undefined;
     const have = list ? { ...read, filler: list, fillerExpression: undefined } : read;
     // Unqualified "min 1" equals "min 1 owl:Thing".
     const norm = (x: Restriction) => restrictionKey(x.filler === T.Thing ? { ...x, filler: undefined } : x);
@@ -910,6 +1179,7 @@ export function deprecate(g: OntologyGraph, iri: string, reason: string, replace
  */
 export function removeTerm(g: OntologyGraph, iri: string): { axioms: number } {
   const s = g.store;
+  for (const r of g.ruleClasses(iri)) removeRuleClass(g, r.iri);
   for (const q of s.getQuads(nn(iri), null, null, null)) {
     s.removeQuad(q);
     removeBlankSubtree(s, q.object as Term);
@@ -918,26 +1188,20 @@ export function removeTerm(g: OntologyGraph, iri: string): { axioms: number } {
   const refs = [...s.getQuads(null, null, nn(iri), null), ...s.getQuads(null, nn(iri), null, null)];
   for (const q of refs) {
     if (!s.has(q)) continue;
-    let node = q.subject as Term;
+    const node = q.subject as Term;
+    // An annotation of an axiom goes with its axiom (`tidyAxiomNotes`); one that only mentions the term loses the mention.
+    if (node.termType === 'BlankNode' && s.countQuads(node as any, nn(ANNOTATED_TARGET), null, null)) {
+      s.removeQuad(q);
+      if (![ANNOTATED_SOURCE, ANNOTATED_TARGET].includes(q.predicate.value)) axioms++;
+      continue;
+    }
     if (node.termType === 'NamedNode') {
       s.removeQuad(q);
       removeBlankSubtree(s, q.object as Term);
       axioms++;
       continue;
     }
-    // Climb to the root of the blank-node structure and remove it entirely.
-    const seen = new Set<string>();
-    for (;;) {
-      seen.add(node.value);
-      const parent = s.getQuads(null, null, node, null)[0];
-      if (!parent || seen.has(parent.subject.value)) break;
-      if (parent.subject.termType === 'NamedNode') {
-        s.removeQuad(parent);
-        break;
-      }
-      node = parent.subject as Term;
-    }
-    removeBlankSubtree(s, node);
+    removeAxiom(s, node);
     axioms++;
   }
   return { axioms };
@@ -951,6 +1215,8 @@ function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: stri
     s.addQuad(nn(newIri), q.predicate as any, q.object as any);
     if (!keepOnOld.has(q.predicate.value)) s.removeQuad(q);
   }
+  // A rule that lists a code keeps the old name beside the new one, as its code lists do: data with either is still allowed.
+  const choices = choicesNaming(g, oldIri);
   // Rewrite references (as object and as predicate) everywhere except the old term's own triples.
   for (const q of s.getQuads(null, null, nn(oldIri), null)) {
     if (q.subject.value === oldIri) continue;
@@ -961,6 +1227,16 @@ function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: stri
     s.removeQuad(q);
     s.addQuad(q.subject as any, nn(newIri), q.object as any);
   }
+  for (const { cell } of choices) {
+    const next = blankNode();
+    for (const q of s.getQuads(cell as any, nn(RDF_REST), null, null)) {
+      s.removeQuad(q);
+      s.addQuad(next, q.predicate, q.object);
+    }
+    s.addQuad(cell as any, nn(RDF_REST), next);
+    s.addQuad(next, nn(RDF_FIRST), nn(oldIri));
+  }
+  if (g.isClassIri(newIri)) rehomeRules(g, newIri);
   // The new term is created today; drop any copied created/historyNote/deprecation from the old one.
   for (const p of [P.created, P.deprecated, P.replacedBy, P.historyNote]) {
     for (const o of objects(s, newIri, p)) s.removeQuad(nn(newIri), nn(p), o as any, defaultGraph());

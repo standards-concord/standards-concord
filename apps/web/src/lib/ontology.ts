@@ -1,5 +1,5 @@
 import type { ChangeOp, OntologyView, TermView } from '@concord/shared';
-import type { Restriction, ClassView, PropertyView } from '@concord/core/types';
+import type { Restriction, RuleMessage, ClassView, PropertyView } from '@concord/core/types';
 import { compactIri, datatypeName, localName } from './format';
 import { allTerms, datatypeText } from '@concord/core/terms';
 
@@ -34,8 +34,9 @@ export const KIND_LABEL: Record<TermView['kind'], string> = {
 
 /** Manchester-ish rendering of a restriction, e.g. "hasRole some Role". */
 export function restrictionText(r: Restriction, label: Labeler): string {
+  if (r.strength) return `${restrictionText({ ...r, strength: undefined }, label)} (advice: ${r.strength})`;
   const p = label(r.property);
-  const f = r.filler ? label(r.filler) : r.literal !== undefined ? JSON.stringify(r.literal) : 'Thing';
+  const f = r.filler ? label(r.filler) : r.oneOf ? `one of ${r.oneOf.map(label).join(', ')}` : r.literal !== undefined ? JSON.stringify(r.literal) : 'Thing';
   switch (r.kind) {
     case 'some':
     case 'only':
@@ -51,6 +52,23 @@ export function restrictionText(r: Restriction, label: Labeler): string {
   }
 }
 
+/** What a rule tells people, and what it asks of its values' names, one line each. */
+export function ruleNotes({ messages, nodeKind }: { messages?: RuleMessage[]; nodeKind?: 'iri' | null }): string[] {
+  return [
+    ...(nodeKind ? ['Each value must have a web address'] : []),
+    ...(messages ?? []).map((m) => `Message${m.language && m.language !== 'en' ? ` in ${languageName(m.language)}` : ''}: “${m.text}”`),
+  ];
+}
+
+/** A language tag as people know it: "cy" is Welsh. */
+export function languageName(tag: string): string {
+  try {
+    return new Intl.DisplayNames('en', { type: 'language' }).of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}
+
 /** Human-readable card content for each structured change operation. */
 export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 'add' | 'remove' | 'modify' | 'deprecate'; title: string; lines: string[] } {
   const list = (xs?: string[]) => (xs ?? []).map(label).join(', ');
@@ -62,7 +80,11 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
     case 'reuseConcept':
       return { verb: 'Add code', tone: 'add', title: op.label, lines: [`In “${label(op.scheme)}”${op.broader ? `, under “${label(op.broader)}”` : ', at the top level'}`, `${op.iri}, defined by another vocabulary`, ...(op.notation ? [`Code: ${op.notation}`] : []), ...(op.definition ? [op.definition] : [])] };
     case 'moveConcept':
-      return { verb: 'Move code', tone: 'modify', title: label(op.iri), lines: [op.broader ? `Now under “${label(op.broader)}”` : 'Now at the top level'] };
+      return { verb: 'Move code', tone: 'modify', title: label(op.iri), lines: [`${op.broader ? `Now under “${label(op.broader)}”` : 'Now at the top level'}${op.scheme ? ` in “${label(op.scheme)}”` : ''}`] };
+    case 'addConceptToScheme':
+      return { verb: 'Add code', tone: 'add', title: label(op.iri), lines: [`Also in “${label(op.scheme)}”${op.broader ? `, under “${label(op.broader)}”` : ''}`] };
+    case 'removeConceptFromScheme':
+      return { verb: 'Take out code', tone: 'remove', title: label(op.iri), lines: [`No longer in “${label(op.scheme)}”; it stays in its other lists`] };
     case 'setCodeList':
       return op.scheme
         ? { verb: 'Use code list', tone: 'modify', title: label(op.scheme), lines: [`For the values of “${label(op.property)}”${op.onClass ? ` on “${label(op.onClass)}”` : ''}`] }
@@ -73,7 +95,7 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       if (op.subClassOf?.length) lines.push(`Subclass of ${list(op.subClassOf)}`);
       if (op.equivalentTo?.length) lines.push(`Equivalent to ${list(op.equivalentTo)}`);
       if (op.disjointWith?.length) lines.push(`Disjoint with ${list(op.disjointWith)}`);
-      for (const r of op.restrictions ?? []) lines.push(`Restriction: ${restrictionText(r, label)}`);
+      for (const r of op.restrictions ?? []) lines.push(`Restriction: ${restrictionText(r, label)}`, ...ruleNotes(r));
       return { verb: 'Add class', tone: 'add', title: op.label || op.localName, lines };
     }
     case 'addObjectProperty':
@@ -119,9 +141,16 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Change domain/range of', tone: 'modify', title: label(op.iri), lines };
     }
     case 'addRestriction':
-      return { verb: 'Add restriction to', tone: 'add', title: label(op.classIri), lines: [restrictionText(op.restriction, label)] };
+      return { verb: 'Add restriction to', tone: 'add', title: label(op.classIri), lines: [restrictionText(op.restriction, label), ...ruleNotes(op.restriction)] };
     case 'removeRestriction':
       return { verb: 'Remove restriction from', tone: 'remove', title: label(op.classIri), lines: [restrictionText(op.restriction, label)] };
+    case 'updateRestriction': {
+      const { messages, nodeKind } = op.set ?? {};
+      return {
+        verb: 'Change a rule of', tone: 'modify', title: label(op.classIri),
+        lines: [restrictionText(op.restriction, label), ...ruleNotes({ messages, nodeKind }), ...(messages && !messages.length ? ['No message of its own'] : []), ...(nodeKind === null ? ['Values no longer need a web address'] : [])],
+      };
+    }
     case 'addDisjointness':
       return { verb: 'Declare disjoint', tone: 'add', title: list(op.classes), lines: ['Nothing can be an instance of more than one of these'] };
     case 'removeDisjointness':
@@ -143,6 +172,10 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
         title: '',
         lines: Object.entries(op.set).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`),
       };
+    case 'setProfile':
+      return op.profile
+        ? { verb: 'Make the ontology a profile', tone: 'modify', title: '', lines: ['Rules about other vocabularies’ classes will hold only for data that follows it'] }
+        : { verb: 'Stop the ontology being a profile', tone: 'modify', title: '', lines: ['Rules about other vocabularies’ classes will be claimed of everything in those classes'] };
     case 'addImport':
       return { verb: 'Import', tone: 'add', title: op.iri, lines: [] };
     default: {

@@ -5,7 +5,7 @@ import { addDays, clock, onOntologyClock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, list, put, transaction } from '../db.js';
 import { newId } from '../ids.js';
-import { getProject, requireRole, rolesFor, setRoles } from './ontologies.js';
+import { getProject, refuseArchived, requireRole, rolesFor, setRoles } from './ontologies.js';
 import { getUser, logActivity } from './users.js';
 import { reconcile as reconcileAutopilot } from './appChecks.js';
 
@@ -98,6 +98,7 @@ export async function acceptInvite(secret: string, actor: User) {
     const state = stateOf(doc);
     // An inactive link can only acknowledge roles already held; it must never restore removed privileges.
     if (doc.roles.every((role) => existing.includes(role))) return { ontologyId: doc.ontologyId };
+    await refuseArchived(doc.ontologyId);
     if (state !== 'active') throw new HttpError(410, inactiveMessage(state));
     const alreadyUsed = doc.usedBy.some((use) => use.userId === actor.id);
     await setRoles(doc.ontologyId, actor.id, [...existing, ...doc.roles]);

@@ -108,7 +108,7 @@ function ForkRow({ f, sameName }: { f: ForkSummary; sameName?: boolean }) {
 }
 
 export function ForksTab() {
-  const { id } = useOntology();
+  const { id, ontology } = useOntology();
   const { session } = useSession();
   const list = useAsync(() => api.forks(id), [id], { keep: `forks|${id}` });
   const [open, setOpen] = useState(false);
@@ -126,7 +126,7 @@ export function ForksTab() {
             Add the terms your app needs to a fork and build against it while the change is reviewed.
           </p>
         </div>
-        {session?.user && (
+        {session?.user && !ontology.archivedAt && (
           <Button variant="primary" icon={Plus} onClick={() => setOpen(true)}>
             New fork
           </Button>

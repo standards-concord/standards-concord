@@ -98,7 +98,7 @@ export interface WaitingItem {
   id: string;
   ontologyId: string;
   ontologyTitle: string;
-  kind: 'change' | 'release' | 'ownership';
+  kind: 'change' | 'release' | 'ownership' | 'publication';
   /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news only). */
   action: string;
   /** What it is asked about: "#12: Add shifts", "release v1.2.0". */
@@ -168,8 +168,21 @@ export function canCastVote(roles: readonly Role[], voterRoles: readonly Role[])
  * counts in the tally if they hold a voting role too.
  */
 export function canVoteOnRelease(policy: Pick<GovernancePolicy, 'odiPrivilege'>, level: ChangeLevel, rule: Pick<ApprovalRule, 'vote'>, roles: readonly Role[]): boolean {
-  return !!rule.vote && (canCastVote(roles, rule.vote.voterRoles) || (policy.odiPrivilege === 'final-say' && level === 'major' && roles.includes('odi')));
+  return !!rule.vote && (canCastVote(roles, rule.vote.voterRoles) || (oversightMustApprove(policy, level) && roles.includes('odi')));
 }
+
+/**
+ * How oversight with the final say approves a major release when the policy holds no vote on one: a ballot of its own,
+ * which any one of them can pass, as they can a change. Whoever would stop it has the veto.
+ */
+const OVERSIGHT_BALLOT: NonNullable<ApprovalRule['vote']> = { voterRoles: ['odi'], quorum: 0, threshold: 0.01, durationDays: 7 };
+
+/** The vote a release needs: the policy's, or oversight's own where only oversight must approve. */
+export function releaseVote(policy: Pick<GovernancePolicy, 'odiPrivilege' | 'releases'>, level: ChangeLevel): ApprovalRule['vote'] {
+  return policy.releases[level].vote ?? (onlyOversightApproves(policy, level) ? OVERSIGHT_BALLOT : undefined);
+}
+export const oversightMustApprove = (policy: Pick<GovernancePolicy, 'odiPrivilege'>, level: ChangeLevel) => policy.odiPrivilege === 'final-say' && level === 'major';
+export const onlyOversightApproves = (policy: Pick<GovernancePolicy, 'odiPrivilege' | 'releases'>, level: ChangeLevel) => oversightMustApprove(policy, level) && !policy.releases[level].vote;
 
 export const ROLE_INFO: Record<Role, { label: string; description: string }> = {
   owner: { label: 'Owner', description: 'Accountable for the ontology. Can change governance and transfer ownership.' },
@@ -326,7 +339,7 @@ export type GovernanceTemplateId =
 /* Ontology projects                                                         */
 /* ------------------------------------------------------------------------ */
 
-export type LifecycleStage = 'discovery' | 'drafting' | 'review' | 'released' | 'maintenance' | 'retired';
+export type LifecycleStage = 'discovery' | 'drafting' | 'review' | 'released' | 'maintenance' | 'archived';
 
 export interface OntologyProject {
   id: string;
@@ -342,6 +355,8 @@ export interface OntologyProject {
   seedVersionIRI?: string;
   /** Version an imported ontology file said it was. Never published here, but the first release counts on from it. */
   importedVersion?: string;
+  /** It became a profile on the way in, so rules that version claimed of everyone now hold only for data that follows it: a major change. */
+  importedAsProfile?: boolean;
   /** Started from an ontology file, so its first release needs no merged change. */
   startedFromFile?: boolean;
   ownerIds: string[];
@@ -349,6 +364,8 @@ export interface OntologyProject {
   github?: { repo: string; branch: string; path: string };
   createdAt: string;
   updatedAt: string;
+  /** Set aside by an owner: it can be read, but takes nothing new until an owner restores it. `stage` is then 'archived'. */
+  archivedAt?: string;
   /** Domain the ontology covers, used to steer the interviewer. */
   domain?: string;
   /** Example demo project for alpha testers. */
@@ -1005,7 +1022,7 @@ export type TermEditInput = {
 export type CodeListEditOp = Exclude<CodeListOp, { op: 'updateConcept' | 'moveConcept' }> | {
   op: 'updateConcept'; iri: string; set: ConceptAnnotations; previous?: ConceptAnnotations;
   definitionIntent?: 'same-meaning' | 'new-meaning';
-} | { op: 'moveConcept'; iri: string; broader: string | null; previous?: { broader: string | null } };
+} | { op: 'moveConcept'; iri: string; broader: string | null; scheme?: string; previous?: { broader: string | null } };
 export interface CodeListEditInput {
   ops: CodeListEditOp[];
   reason?: string;
@@ -1060,6 +1077,8 @@ export interface PublicHold {
   /** 'draft' or a released version. */
   versions: string[];
   since: string;
+  /** When a release was last added to it, after it began. */
+  addedAt?: string;
   approved?: { version: string; by: string; at: string; fingerprint: string }[];
 }
 /** What a steward reviews before approving a held version. */
@@ -1146,10 +1165,12 @@ export interface Vote {
   roles: Role[];
   choice: 'yes' | 'no' | 'abstain';
   comment?: string;
+  /** On a release: not a vote but a veto, by someone in a veto role. Never in the tally. */
+  veto?: true;
   at: string;
   /** Set when autopilot cast this vote because of the person's app checks. */
   autopilot?: AutopilotMark;
-  /** When autopilot took this vote back. A withdrawn vote means the person has no vote until they cast one. */
+  /** When autopilot took this vote back, or its holder lifted a veto. A withdrawn vote means the person has no vote until they cast one. */
   withdrawnAt?: string;
   /** For change requests: the round and edits version it was cast on, and its place in the request's order of decisions. */
   round?: number;
@@ -1249,7 +1270,7 @@ export interface AiDrafting {
   models?: string[];
   /** The offline stand-in drafted it, not a model. */
   simulated?: true;
-  /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-gap', 'revise'. */
+  /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-gap', 'revise', or 'agent-edits' for exact edits a connected agent sent. */
   tasks: string[];
   /** Short hashes of the system prompts used, one per task. */
   promptHashes?: string[];
@@ -1615,6 +1636,8 @@ export interface ReleaseDetail extends ReleaseListItem {
   /** The release's use cases and requirements document, if one was generated. */
   requirements?: Pick<RequirementsDocument, 'id' | 'version' | 'status' | 'generatedAt' | 'title'>;
   votes: Vote[];
+  /** Who stopped it with a veto. Until something ended it, the same changes can't be drafted again. */
+  veto?: { userId: string; reason: string; at: string; liftedAt?: string; ended?: 'lifted' | 'moved-on' | 'role' };
   governance: GovernanceEvaluation;
   approvalSource: ReleaseApprovalSource;
   changeRequests: Pick<ChangeRequest, 'id' | 'number' | 'title' | 'classification'>[];

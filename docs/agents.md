@@ -23,6 +23,50 @@ mkdir -p .claude/skills/<ontology>-data && curl -fsSL https://<host>/def/<ontolo
 
 It is generated from what the version's public page publishes and nothing else, so it never goes beyond the standard, and the data it helps produce is still checked against the standard (the skill tells the agent how).
 
+## Propose changes from an agent
+
+An agent proposes a change to a standard in one of two ways. Both open an ordinary change request, made by the agent for the person who connected it: that person's roles, the group's votes and approvals, the same checks, and the same limit on how many changes can be checked in ten minutes.
+
+- **In words.** `propose_change` takes a title and a description, and Concord drafts the edits.
+- **Exactly.** `propose_exact_change` takes the edits themselves, as the operations a change request is made of, and nothing redrafts them. `get_change_operations` lists every operation with its fields, or gives the JSON Schema of the ones you name (the resource `concord://change-operations` has them all).
+
+```json
+{
+  "ontology": "volunteering",
+  "title": "Record shifts",
+  "description": "Our rota app needs them.",
+  "operations": [
+    { "op": "addClass", "localName": "Shift", "label": "shift", "definition": "A period of work one volunteer agrees to do.", "subClassOf": ["vol:Session"] },
+    { "op": "addDatatypeProperty", "localName": "startsAt", "label": "starts at", "definition": "When a shift begins.", "domain": ["vol:Shift"], "range": ["xsd:dateTime"] }
+  ],
+  "dryRun": true
+}
+```
+
+- Operations apply in order, so a later one can use a term an earlier one adds. If any is wrong, the answer says which and why, and nothing is saved.
+- `dryRun: true` saves nothing. It returns the resulting diff, warnings, the results of the checks, whether the change is a patch, minor or major one, and the lowest version number the next release would then have.
+- The change goes straight to review, as with `propose_change`. With `submit: false` it stays a draft.
+- The change request says its edits were drafted by "AI (connected agent)" and names the agent. Releases count it as AI-drafted.
+
+`revise_change` works on a change request an agent opened for the same person, until it is decided. It adds operations at the end, removes some (`remove: [3, 4]`, or `"all"` to replace them), rewords the title or description, and sends a draft for review (`submit: true`). `get_change_request` with `operations: true` numbers what is there. Every answer carries a `version`, and `revise_change` needs the latest: if anyone has changed the request since, it is refused and nothing is overwritten. New edits to a change under review mean earlier approvals no longer count, as in the app. An agent can't revise a change request someone wrote by hand, or anyone else's, even if its person is an owner.
+
+### How large a change can be
+
+A change request holds at most 1,000 edits, and a fork 500. Its rules can list at most 10,000 codes between them. To enter a large data model, open a draft with the first few hundred operations and add the rest with `revise_change`. For a model of more than 1,000, propose the classes and code lists first, then the properties and rules once those are merged: a change can only use terms that are in the working draft or in the change itself.
+
+Checking and merging run partly on the server's main thread, and that server answers nothing else during a stall. Measured on a 4-core machine that was busy with other work, with generated models (a mix of classes, properties, rules and codes, and one of classes alone, which is the slowest):
+
+| Edits | Open and check | Approve and merge | Longest stall | Review page opens | A dialog on it opens | Stored size |
+| --- | --- | --- | --- | --- | --- | --- |
+| 500 | 3.4–4.1 s | 3.0–3.4 s | 1.5 s | 2.4 s | 0.9 s | 0.6 MB |
+| 1,000 | 5.1–5.9 s | 4.2–5.0 s | 2.8 s | 3.2 s | 1.5 s | 1.1 MB |
+| 1,000 on top of 1,000 | 5.9 s | 9.3 s | 3.7 s | | | |
+| 2,000 | 8.5–8.6 s | 10–17 s | 5.9 s | 4.2 s | 5.4 s | 2.1 MB |
+
+The page and size columns are for the mixed model, with the page timed on the development build while the machine was idle. A fork is slower because it replays its edits one at a time to see which still matter: 200 edits took 9 s to add and 14 s to propose.
+
+After changing the `ChangeOp` type in `packages/core/src/types.ts`, run `node scripts/change-op-schema.mjs`. It regenerates the schema agents are shown and checked against, and a server test fails until it is up to date.
+
 ## Development forks
 
 Need a term the standard doesn't have yet? Fork it, add the term, and keep building while the change is reviewed. A fork is your own pre-release of the ontology:

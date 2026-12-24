@@ -28,6 +28,7 @@ export interface ClassificationRule {
 export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'code-list-added', level: 'minor', description: 'A governed code list was added.' },
   { id: 'code-added', level: 'minor', description: 'A code was added to a code list, widening the allowed values.' },
+  { id: 'code-listed', level: 'minor', description: 'A code that was in one code list was added to another as well, widening the values allowed there.' },
   { id: 'code-notation-changed', level: 'major', description: 'An existing code notation changed or was removed: stored values may break.' },
   { id: 'code-notation-added', level: 'minor', description: 'A notation was added to a code that had none.' },
   { id: 'code-moved', level: 'major', description: 'A code changed its parent or scheme: rollups may change.' },
@@ -39,6 +40,7 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'no-op', level: 'patch', description: 'No logical or annotation change.' },
   { id: 'annotation-changed', level: 'patch', description: 'Label, alt label, definition, comment, example, editorial note, source or translation changed on an existing term. Definition rewording must keep the same referents (OBO principle 19); a change of meaning needs a new term.' },
   { id: 'metadata-changed', level: 'patch', description: 'Ontology header metadata changed (title, description, contributors, dates, version annotations).' },
+  { id: 'rule-message-changed', level: 'patch', description: 'A message that a class\'s rule shows when data breaks it was added, reworded or removed. The same data passes and fails.' },
   { id: 'deprecation-without-replacement', level: 'patch', description: 'Informational: a term was deprecated without dcterms:isReplacedBy; consumers have no migration target.' },
   // MINOR
   { id: 'term-added', level: 'minor', description: 'A new class, property or individual was declared (including its own axioms).' },
@@ -50,7 +52,14 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'domain-range-broadened', level: 'minor', description: 'An object property domain/range was replaced by a superclass of the old one (or removed): existing data stays valid.' },
   { id: 'import-added', level: 'minor', description: 'An owl:imports was added (check with the reasoner that no new unsatisfiable classes appear).' },
   { id: 'individual-assertion-added', level: 'minor', description: 'A type or property assertion was added to an existing individual.' },
+  { id: 'advice-changed', level: 'minor', description: 'Advice (a "should" or "may" rule) was added to, removed from or changed on an existing class: it makes no logical claim, and data that breaks it still conforms.' },
+  { id: 'address-not-required', level: 'minor', description: 'A must no longer asks for a property\'s values to have a web address: all data that passed still does.' },
   // MAJOR
+  { id: 'address-required', level: 'major', description: 'A must on an existing class now asks for a property\'s values to have a web address: existing data with nameless values fails validation.' },
+  { id: 'restriction-relaxed', level: 'major', description: 'A rule that was a must is now advice. Like removing the rule, this takes away something that data, code and the reasoner could rely on.' },
+  { id: 'advice-made-required', level: 'major', description: 'A rule that was advice is now a must: existing data that didn\'t follow it fails validation.' },
+  { id: 'profile-set', level: 'major', description: 'The ontology became a profile: its rules about other vocabularies\' classes are no longer claims about everything in them, only about data that follows the profile, so what followed from them is retracted. Minor if it had no such rules.' },
+  { id: 'profile-cleared', level: 'major', description: 'The ontology stopped being a profile: its rules about other vocabularies\' classes became claims about everything in them. Minor if it has no such rules.' },
   { id: 'term-removed', level: 'major', description: 'A declared term was removed: references to its IRI break. Prefer deprecation.' },
   { id: 'term-kind-changed', level: 'major', description: 'A term changed kind (e.g. class to property, or object to datatype property).' },
   { id: 'namespace-changed', level: 'major', description: 'The ontology IRI, preferred namespace or preferred prefix changed.' },
@@ -61,6 +70,8 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'disjointness-added', level: 'major', description: 'Disjointness between existing classes was added: existing data may become inconsistent.' },
   { id: 'disjointness-removed', level: 'major', description: 'Disjointness between existing classes was removed: entailments (and data checks) are retracted.' },
   { id: 'restriction-universal-added', level: 'major', description: 'An `only` (owl:allValuesFrom) restriction was added to an existing class.' },
+  { id: 'allowed-codes-narrowed', level: 'major', description: 'A rule that lists the codes a class may use for a property no longer allows some it did: existing data may fail validation.' },
+  { id: 'allowed-codes-widened', level: 'minor', description: 'A rule that lists the codes a class may use for a property allows more of them than it did (or the whole list): existing data stays valid.' },
   { id: 'restriction-existential-added', level: 'major', description: 'A `some`/`value` restriction was added to an existing class: derived SHACL shapes now require the property, so existing records may fail validation.' },
   { id: 'cardinality-added', level: 'major', description: 'A min/max/exactly cardinality restriction was added to (or tightened on) an existing class.' },
   { id: 'restriction-removed', level: 'major', description: 'A restriction was removed from an existing class: entailments are retracted.' },
@@ -164,6 +175,52 @@ const datatypeOf = (g: OntologyGraph | undefined, iri: string): DatatypeView | u
   return t?.kind === 'datatype' ? t : undefined;
 };
 
+/** Whether a rule in a diff is advice, and the rule without how strongly it is meant (diff.ts, restrictionString). */
+const ADVICE = / \((should|may)\)$/;
+const isAdvice = (rule: string) => ADVICE.test(rule);
+const bare = (rule: string) => rule.replace(ADVICE, '');
+
+/** An `only` rule in a diff (diff.ts, restrictionString): its property, and the codes it lists or its filler. */
+const ONLY = /^only <([^>\s]+)> (?:\{(<[^>\s]+>(?: <[^>\s]+>)*)\}|<([^>\s]+)>)$/;
+
+/**
+ * Musts that went from one set of allowed codes to another: a property with one `only` rule before and one after, at
+ * least one of which lists its codes. A rule about a whole code list allows the codes in it on that side.
+ */
+function changedChoices(f: FieldChange, before: OntologyGraph | undefined, after: OntologyGraph | undefined, normalise: (v: string) => string): { rule: [string, string]; property: string; was: string[]; now: string[] }[] {
+  const only = (rules: string[]) => rules.flatMap((rule) => {
+    const m = ONLY.exec(rule);
+    return m ? [{ rule, property: m[1], codes: m[2]?.slice(1, -1).split('> <'), filler: m[3] }] : [];
+  });
+  const [olds, news] = [only(f.removed), only(f.added)];
+  const codesOf = (r: (typeof olds)[number], g: OntologyGraph | undefined) =>
+    r.codes ?? g?.store.getSubjects(P.inScheme, null, null).filter((code) => g.store.getObjects(code, P.inScheme, null).some((l) => normalise(l.value) === r.filler)).map((code) => normalise(code.value));
+  return news.flatMap((b) => {
+    const [a, more] = olds.filter((x) => x.property === b.property);
+    if (!a || more || news.some((x) => x !== b && x.property === b.property) || !(a.codes || b.codes)) return [];
+    const [was, now] = [codesOf(a, before), codesOf(b, after)];
+    return was?.length && now?.length ? [{ rule: [a.rule, b.rule] as [string, string], property: b.property, was: [...new Set(was)], now: [...new Set(now)] }] : [];
+  });
+}
+
+/** Whether all that happened to a code's place is that it joined another list, there under a new parent or at the top. */
+function onlyListedElsewhere(t: TermChange, after: OntologyGraph | undefined, normalise: (v: string) => string): boolean {
+  const change = (field: FieldChange['field']) => {
+    const f = t.fields.find((x) => x.field === field);
+    const [added, removed] = [(f?.added ?? []).map(normalise), (f?.removed ?? []).map(normalise)];
+    return { added: added.filter((x) => !removed.includes(x)), removed: removed.filter((x) => !added.includes(x)) };
+  };
+  const [lists, tops, parents] = [change('inScheme'), change('topConceptOf'), change('broader')];
+  if (!lists.added.length || lists.removed.length || tops.removed.length || parents.removed.length || !tops.added.every((s) => lists.added.includes(s))) return false;
+  const code = after?.term(t.iri);
+  if (parents.added.length && code?.kind !== 'concept') return false;
+  const old = code?.kind === 'concept' ? code.inScheme.filter((s) => !lists.added.includes(s)) : [];
+  return parents.added.every((p) => {
+    const parent = after?.term(p);
+    return parent?.kind === 'concept' && !parent.inScheme.some((s) => old.includes(s));
+  });
+}
+
 const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
 
 /** Whether a datatype's new definition allows more values, fewer, or can't be put in one direction. */
@@ -222,7 +279,7 @@ const usedByIndividual = (g: OntologyGraph | undefined, property: string): boole
 export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after?: OntologyGraph, opts: ClassifyOptions = {}): ChangeClassification {
   const prefixes = { ...(before?.prefixes ?? {}), ...(after?.prefixes ?? {}) };
   const c = (iri: string) => compactIRI(iri, prefixes);
-  const pretty = (v: string) => v.replace(/<([^>\s]+)>/g, (_, iri: string) => c(iri));
+  const pretty = (v: string) => v.replace(/<([a-z][a-z0-9+.-]*:[^>\s]*)>/gi, (_, iri: string) => c(iri));
   const reasons: ClassificationReason[] = [];
   const seen = new Set<string>();
   const emit = (rule: string, iri: string | undefined, message: string, level?: ChangeLevel) => {
@@ -271,6 +328,13 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
             r.forEach((x) => emit('import-removed', t.iri, `ontology no longer imports ${x.slice(9).trim()}`));
           } else if ((k === 'iri' || k === 'preferredNamespace' || k === 'preferredPrefix') && r.length) {
             emit('namespace-changed', t.iri, `${k} changed: ${r.map((x) => x.slice(k.length + 1).trim()).join(', ')} → ${a.map((x) => x.slice(k.length + 1).trim()).join(', ') || '∅'}`);
+          } else if (k === 'profile') {
+            // Rules that are there on both sides are the ones whose meaning changes.
+            const held = [before, after].map((g) => new Set(g?.view().classes.filter((x) => !x.iri.startsWith(g.namespace) && (x.restrictions.some((y) => !y.strength) || x.superClassExpressions)).map((x) => x.iri)));
+            const moved = [...held[0]].filter((x) => held[1].has(x)).map(c).join(', ');
+            const level = moved || !before || !after ? undefined : 'minor';
+            if (a.length) emit('profile-set', t.iri, moved ? `the ontology is now a profile: its rules about ${moved} hold only for data that follows it, and are no longer claimed of everything in those classes` : 'the ontology is now a profile: rules about borrowed classes will hold only for data that follows it', level);
+            else emit('profile-cleared', t.iri, moved ? `the ontology is no longer a profile: its rules about ${moved} are now claimed of everything in those classes` : 'the ontology is no longer a profile', level);
           } else {
             emit('metadata-changed', t.iri, `ontology ${k} changed`);
           }
@@ -351,6 +415,11 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           emit(f.removed.length ? 'code-notation-changed' : 'code-notation-added', t.iri, `notation of ${name}: ${list(f.removed) || '∅'} → ${list(f.added) || '∅'}`);
           break;
         case 'broader': case 'inScheme': case 'topConceptOf':
+          if (onlyListedElsewhere(t, after, normalise)) {
+            const lists = t.fields.find((x) => x.field === 'inScheme')!.added;
+            emit('code-listed', t.iri, `code ${name} is now also in ${lists.map(c).join(', ')}`);
+            break;
+          }
           // A move changes both broader and topConceptOf; report one reason per code.
           if (!reasons.some((r) => r.rule === 'code-moved' && r.iri === t.iri)) emit('code-moved', t.iri, `code ${name} moved: ${t.details.filter((d) => /^(broader|inScheme|topConceptOf):/.test(d)).join('; ')}`);
           break;
@@ -383,13 +452,44 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           }
           for (const r of f.removed) if (!removed.has(r)) emit('disjointness-removed', t.iri, `${name} is no longer disjoint with ${c(r)}`);
           break;
-        case 'restrictions':
+        case 'restrictions': {
+          const compared = new Set<string>();
+          for (const { rule, was, now, property } of changedChoices(f, before, after, normalise)) {
+            compared.add(rule[0]).add(rule[1]);
+            const lost = was.filter((x) => !now.includes(x));
+            const gained = now.filter((x) => !was.includes(x));
+            const also = gained.length ? `${lost.length ? '; it now' : 'now also'} allows ${gained.map(c).join(', ')}` : '';
+            if (lost.length) emit('allowed-codes-narrowed', t.iri, `the rule of ${name} about ${c(property)} no longer allows ${lost.map(c).join(', ')}${also}`);
+            else if (gained.length) emit('allowed-codes-widened', t.iri, `the rule of ${name} about ${c(property)} ${also}`);
+          }
           for (const a of f.added) {
+            if (compared.has(a)) continue;
+            const other = f.removed.find((r) => bare(r) === bare(a));
+            if (isAdvice(a)) {
+              if (other && !isAdvice(other)) emit('restriction-relaxed', t.iri, `a rule of ${name} is now advice: ${pretty(a)}`);
+              else emit('advice-changed', t.iri, `advice ${other ? 'changed on' : 'added to'} ${name}: ${pretty(a)}`);
+              continue;
+            }
+            if (other) {
+              emit('advice-made-required', t.iri, `advice about ${name} is now a must: ${pretty(a)}`);
+              continue;
+            }
             const kind = a.split(' ')[0];
             const rule = kind === 'only' ? 'restriction-universal-added' : kind === 'some' || kind === 'value' ? 'restriction-existential-added' : 'cardinality-added';
             emit(rule, t.iri, `restriction added to ${name}: ${pretty(a)}`);
           }
-          for (const r of f.removed) emit('restriction-removed', t.iri, `restriction removed from ${name}: ${pretty(r)}`);
+          for (const r of f.removed) if (compared.has(r) || f.added.some((a) => bare(a) === bare(r))) continue;
+          else if (isAdvice(r)) emit('advice-changed', t.iri, `advice removed from ${name}: ${pretty(r)}`);
+          else emit('restriction-removed', t.iri, `restriction removed from ${name}: ${pretty(r)}`);
+          break;
+        }
+        case 'ruleMessages':
+          emit('rule-message-changed', t.iri, `rule message on ${name}: ${list(f.removed) || '∅'} → ${list(f.added) || '∅'}`);
+          break;
+        case 'ruleAddresses':
+          for (const [values, now] of [[f.added, 'now'], [f.removed, 'no longer']] as const) for (const x of values) {
+            emit(isAdvice(x) ? 'advice-changed' : now === 'now' ? 'address-required' : 'address-not-required', t.iri, `${isAdvice(x) ? 'advice on ' : ''}${name} ${now} asks for a web address for each value of ${pretty(x)}`);
+          }
           break;
         case 'domain': case 'range': {
           const beforeSet = constraintSet(t, f.field, before, 'before', renameMap);

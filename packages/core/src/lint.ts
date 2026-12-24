@@ -7,9 +7,12 @@
 import type { Term } from 'n3';
 import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLocalName, isWellKnown, localName } from './ns.js';
-import { P, T, MAPPING_PROPERTIES } from './graph.js';
+import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
-import { RDF_FIRST, RDF_REST, objects, readList } from './rdf.js';
+import { unusableCodes } from './changes.js';
+import { RDF_FIRST, RDF_REST, nn, objects, readList } from './rdf.js';
+import { deriveShapes } from './shacl.js';
+import { ANNOTATED_TARGET } from './ruleNotes.js';
 
 export const LINT_REFERENCES = {
   label: 'OBO principle 12 (naming conventions); ROBOT report missing_label; OOPS! P08 (missing annotations)',
@@ -41,6 +44,8 @@ export const LINT_REFERENCES = {
   skosBroader: 'SKOS Reference §8 (Semantic Relations)',
   skosNotation: 'SKOS Reference §6 (Notations)',
   skosDefinition: 'SKOS Reference §7 (Documentation Properties)',
+  profile: 'W3C Profiles Vocabulary (prof:Profile): a profile constrains the use of other vocabularies, it does not redefine them',
+  shapes: 'SHACL §2.1.5 (Declaring Messages for a Shape, sh:message): a shape has the messages people are shown',
   propertyKind: 'OWL 2 DL: an IRI cannot be both an object and a datatype property',
 } as const;
 
@@ -50,6 +55,13 @@ const AXIOM_PREDICATES = [
   NS.owl + 'hasValue', NS.owl + 'complementOf', NS.owl + 'propertyDisjointWith', NS.owl + 'equivalentProperty',
 ];
 const LIST_AXIOMS = [NS.owl + 'unionOf', NS.owl + 'intersectionOf', NS.owl + 'members', NS.owl + 'oneOf', NS.owl + 'propertyChainAxiom'];
+
+/** What a statement about a borrowed term is called, for the axioms a profile can't keep to its own data. */
+const BORROWED_CLAIMS = new Map<string, string>([
+  [P.subClassOf, 'a superclass'], [P.equivalentClass, 'an equivalent class'], [P.disjointWith, 'a disjoint class'],
+  [P.domain, 'a domain'], [P.range, 'a range'], [P.subPropertyOf, 'a super-property'], [P.inverseOf, 'an inverse'],
+  ...Object.values(CHARACTERISTIC_TYPES).map((t): [string, string] => [t, 'a characteristic']),
+]);
 
 export interface LintOptions {
   strict?: boolean;
@@ -100,6 +112,12 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     }
   }
 
+  /* --- messages of rules ------------------------------------------------- */
+  // Only worth deriving the shapes for when a rule has a message.
+  if (classes.some((k) => k.restrictions.some((r) => r.messages))) for (const { classIri, rule } of deriveShapes(graph).unshown) {
+    push('info', 'rule-message-unused', `nobody will see the message on the rule "${c(rule.property)} ${[rule.kind, rule.cardinality, rule.filler && c(rule.filler)].filter((x) => x !== undefined).join(' ')}" of ${c(classIri)}: data is checked against a stricter rule about ${c(rule.property)}, or against nothing. Put the message on the stricter rule`, classIri, LINT_REFERENCES.shapes);
+  }
+
   /* --- governed SKOS code lists ----------------------------------------- */
   const concepts = new Map(v.concepts.map((t) => [t.iri, t]));
   const schemes = new Set(v.conceptSchemes.map((t) => t.iri));
@@ -125,10 +143,18 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     }
     for (const parent of t.broader) {
       const p = concepts.get(parent);
-      if (!p || (t.inScheme.length > 0 && (p.inScheme.length !== t.inScheme.length || !p.inScheme.every((i) => t.inScheme.includes(i))))) push('error', 'code-invalid-broader', `${c(t.iri)} has a broader value that is not a code in the same scheme: ${c(parent)}`, t.iri, LINT_REFERENCES.skosBroader);
+      if (!p || (t.inScheme.length > 0 && !p.inScheme.some((i) => t.inScheme.includes(i)))) push('error', 'code-invalid-broader', `${c(t.iri)} has a broader value that is not a code in the same scheme: ${c(parent)}`, t.iri, LINT_REFERENCES.skosBroader);
     }
   }
   for (const cycle of findCycles(new Map(v.concepts.map((t) => [t.iri, t.broader])))) push('error', 'code-broader-cycle', `broader cycle: ${[...cycle, cycle[0]].map(c).join(' → ')}`, cycle[0], LINT_REFERENCES.skosBroader);
+  graph.choices = new Map();
+  try {
+    for (const k of classes) for (const r of k.restrictions) for (const { code, by } of unusableCodes(graph, k.iri, r)) {
+      push('warning', 'rule-code-not-allowed', `a rule on ${c(k.iri)} allows ${c(code)} for ${c(r.property)}, but it isn't in ${by.list ? `the code list ${c(by.list)}, which those values have to come from` : `the codes that another rule on ${c(by.cls)} allows`}, so it can never be used`, k.iri, LINT_REFERENCES.skosScheme);
+    }
+  } finally {
+    graph.choices = undefined;
+  }
   for (const p of v.objectProperties) if (p.codeList && !schemes.has(p.codeList)) push('error', 'property-invalid-code-list', `${c(p.iri)} names a code list that is not a scheme: ${c(p.codeList)}`, p.iri, LINT_REFERENCES.skosScheme);
 
   /* --- naming ------------------------------------------------------------ */
@@ -220,12 +246,15 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       usedIn.get(dep)!.add(by);
     };
     for (const q of s.getQuads(null, null, null, null)) {
-      const subj = rootSubject(graph, q.subject as Term);
+      const root = rootSubject(graph, q.subject as Term);
+      const subj = root && (graph.ruleClassOf(root)?.target ?? root);
       if (!subj || deprecated.has(subj)) continue;
       const p = q.predicate.value;
       if (p === P.replacedBy || p === P.iaoReplacedBy || MAPPING_PROPERTIES.includes(p)) continue;
       if (deprecated.has(p)) note(p, subj);
       if (q.object.termType === 'NamedNode' && deprecated.has(q.object.value) && (AXIOM_PREDICATES.includes(p) || p === RDF_TYPE)) note(q.object.value, subj);
+      // The codes a rule lists keep their retired ones, as a code list does, so that data already written stays valid.
+      if (p === NS.owl + 'oneOf' && s.countQuads(null, nn(NS.owl + 'allValuesFrom'), q.subject, null)) continue;
       if (LIST_AXIOMS.includes(p)) for (const m of readList(s, q.object as Term) ?? []) if (deprecated.has(m.value)) note(m.value, subj);
     }
     for (const [dep, users] of usedIn) {
@@ -302,6 +331,20 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     }
   }
 
+  /* --- profiles ------------------------------------------------------------ */
+  if (graph.isProfile) {
+    const says = new Map<string, Set<string>>();
+    for (const q of s.getQuads(null, null, null, null)) {
+      const p = q.predicate.value;
+      const claim = BORROWED_CLAIMS.get(p) ?? (p === RDF_TYPE ? BORROWED_CLAIMS.get(q.object.value) : undefined);
+      if (!claim || q.subject.termType !== 'NamedNode' || q.subject.value.startsWith(ns)) continue;
+      says.set(q.subject.value, (says.get(q.subject.value) ?? new Set()).add(claim));
+    }
+    for (const [iri, claims] of says) {
+      push('warning', 'profile-claim', `this is a profile, but it still states ${[...claims].join(' and ')} of ${c(iri)}, which holds for everyone's data. Keep it only if the vocabulary ${c(iri)} comes from says the same; otherwise put a rule on the class that uses it`, iri, LINT_REFERENCES.profile);
+    }
+  }
+
   /* --- missing disjointness (info) ---------------------------------------- */
   if (strict) {
     const siblingsOf = new Map<string, string[]>();
@@ -351,7 +394,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
 function rootSubject(graph: OntologyGraph, t: Term, depth = 0): string | undefined {
   if (t.termType === 'NamedNode') return t.value;
   if (depth > 20) return undefined;
-  const parent = graph.store.getQuads(null, null, t, null)[0];
+  const parent = graph.store.getQuads(null, null, t, null).find((q) => q.predicate.value !== ANNOTATED_TARGET);
   return parent ? rootSubject(graph, parent.subject as Term, depth + 1) : undefined;
 }
 

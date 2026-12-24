@@ -47,6 +47,7 @@ export interface OntologyPageInput {
     prefix: string;
     namespace: string;
     ontologyIRI: string;
+    archivedAt?: string;
     github?: { repo: string };
   };
   view: OntologyView;
@@ -191,8 +192,9 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const value = (v: string) => (isIri(v) ? ref(v) : `<span class="lit">“${esc(v)}”</span>`);
   const refs = (iris: string[]) => iris.map(ref).join('<span class="sep">, </span>');
   const restriction = (r: Restriction) => {
-    const filler = r.filler ? ref(r.filler) : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
-    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}`;
+    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">one of</span> ${refs(r.oneOf)}` : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
+    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${(r.messages ?? [])
+      .map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('')}`;
   };
 
   /* ------------------------ inverse relations ------------------------ */
@@ -312,7 +314,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const listed = new Set(view.classes.map((k) => k.iri));
   const reused = input.view.classes.filter((k) => k.restrictions.length && !listed.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
   const reusedClasses = reused.length ? `<section id="${id('sec-reused-classes')}" class="term-group" aria-label="Reused classes"><h2 class="group-title">Reused classes <span class="count">${reused.length}</span></h2>${reused
-    .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. In this ontology's data it also has to meet the conditions below.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}</dl></article>`)
+    .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. ${meta.profile ? 'In data that follows this profile' : "In this ontology's data"} it also has to meet the conditions below${k.restrictions.some((x) => x.strength) ? ', apart from those marked as advice' : ''}.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}</dl></article>`)
     .join('')}</section>` : '';
 
   /* ------------------------- class hierarchy ------------------------- */
@@ -355,12 +357,12 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       : isLatest
         ? '<span class="status status-latest">Latest release</span>'
         : '<span class="status status-old">Superseded</span>';
-  const banner =
+  const banner = (project.archivedAt ? '<p class="notice warn" role="note">This standard is archived: its working group is no longer changing it. Its pages and files stay at these addresses.</p>' : '') + (
     input.kind === 'draft'
       ? `<p class="notice draft" role="note">This is the working draft. It is not a release and any term may still change.${input.latestVersion ? ` The latest release is <a href="${esc(input.links.latest)}">${esc(input.latestVersion)}</a>.` : ' Nothing has been released yet.'}</p>`
       : !isLatest && input.latestVersion
         ? `<p class="notice warn" role="note">This version has been superseded. The latest release is <a href="${esc(input.links.latest)}">${esc(input.latestVersion)}</a>.</p>`
-        : '';
+        : '');
 
   const people = (xs: string[]) => xs.map((x) => (isIri(x) && safeHref(x) ? `<a href="${esc(x)}" rel="noreferrer">${esc(x)}</a>` : esc(x))).join(', ');
   const versionHref = (iri?: string) => {

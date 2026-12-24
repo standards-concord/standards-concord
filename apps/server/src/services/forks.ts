@@ -19,13 +19,13 @@ import { PUBLIC_BASE } from '../public/w3id.js';
 import { get, HttpError, list, mustGet, put, putIf, withFence } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import type { ProposedTerm } from '../llm/schemas.js';
-import { createChangeRequest, draftFromNaturalLanguage, getCR, MAX_EDITS, submit, updateOps } from './changeRequests.js';
+import { checkRuleCodes, createChangeRequest, draftFromNaturalLanguage, getCR, MAX_FORK_EDITS, submit, updateOps } from './changeRequests.js';
 import { addPass, drafted as draftedBy, editedByPerson } from './aiDisclosure.js';
 import { CHANGE_DRAFTER } from '../llm/prompts.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { fairContext } from './fairResolution.js';
 import { hostedImportClosure } from './importClosure.js';
-import { competencyTests, findProject, getProject, ensureContributor } from './ontologies.js';
+import { competencyTests, findProject, getProject, ensureContributor, refuseArchived } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { describeOp, proposalToOps } from './proposals.js';
 import { getUser, logActivity, publicUser } from './users.js';
@@ -230,6 +230,7 @@ function describe(g: OntologyGraph, key: string): string {
 
 function keyLabel(key: string, prefixes: Record<string, string>) {
   if (key.startsWith('import:')) return `owl:imports <${key.slice(7)}>`;
+  if (key === 'meta:profile') return 'whether the ontology is a profile';
   if (key.startsWith('meta:')) return `the ontology's ${key.slice(5)}`;
   return compactIRI(key, prefixes);
 }
@@ -249,11 +250,13 @@ function keysPerOp(base: OntologyGraph, ops: ChangeOp[]): string[][] {
   return ops.map((op) => {
     const keys = new Set<string>();
     if (op.op === 'addImport') keys.add(`import:${expand(op.iri, g.prefixes)}`);
+    else if (op.op === 'setProfile') keys.add('meta:profile');
     else if (op.op === 'setMetadata') for (const field of Object.keys(op.set)) if (!STAMPED.has(field)) keys.add(`meta:${field}`);
     try {
       const r = applyChangeOps(g, [op]);
       // The header is compared field by field (meta:/import: keys), never as one term: the fork stamps its own version.
-      for (const t of r.touched) if (t !== base.ontologyIRI) keys.add(t);
+      // Marking a profile moves rules but changes none, so only the mark can conflict.
+      if (op.op !== 'setProfile') for (const t of r.touched) if (t !== base.ontologyIRI) keys.add(t);
       g = r.graph;
     } catch {
       // Recorded edits always applied to their base; if not, fall back to the IRIs the edit names.
@@ -306,6 +309,9 @@ function outstanding(base: OntologyGraph, fork: OntologyGraph, edits: ChangeOp[]
   return { ops, perOp, keys: changed };
 }
 
+/** The properties that mark rule classes and profiles, and that hold a rule's message and address setting: declared as needed, never edited by anyone. */
+const RULE_WORDS = new Set(['http://www.w3.org/ns/shacl#targetClass', 'http://www.w3.org/ns/shacl#severity', 'http://www.w3.org/ns/shacl#message', 'http://www.w3.org/ns/shacl#nodeKind', 'http://purl.org/dc/terms/type']);
+
 /**
  * Terms whose content differs between two graphs, from a full triple
  * comparison: named subjects of changed triples, and the terms mentioned by
@@ -323,13 +329,23 @@ function changedTerms(a: OntologyGraph, b: OntologyGraph): string[] {
       // Engine-stamped provenance, and the declarations of the properties it uses.
       const stampedBy = /^http:\/\/purl\.org\/dc\/terms\/(created|modified|contributor|provenance)$/;
       const generated = stampedBy.test(named[2]) || stampedBy.test(named[1]);
-      if (named[1] !== header && !generated) out.add(named[1]);
+      // Rules held on a class of their own belong to the class they are about (docs/profiles.md).
+      const about = (a.ruleClassOf(named[1]) ?? b.ruleClassOf(named[1]))?.target ?? named[1];
+      if (named[1] !== header && !generated && !RULE_WORDS.has(named[1])) out.add(about);
+      return;
+    }
+    // What a rule's annotation says is its class's, not every term's that the rule mentions.
+    const source = / <http:\/\/www\.w3\.org\/ns\/shacl#(message|nodeKind)> /.test(line) ? /<http:\/\/www\.w3\.org\/2002\/07\/owl#annotatedSource> <([^>]+)>/.exec(line)?.[1] : undefined;
+    if (source) {
+      out.add((a.ruleClassOf(source) ?? b.ruleClassOf(source))?.target ?? source);
       return;
     }
     for (const m of line.matchAll(/<([^>]+)>/g)) if (m[1] !== header && (a.term(m[1]) || b.term(m[1]))) out.add(m[1]);
   };
   for (const l of la) if (!lb.has(l)) visit(l);
   for (const l of lb) if (!la.has(l)) visit(l);
+  // Marking a profile moves rules without changing what is said of any class.
+  if (a.isProfile !== b.isProfile) for (const k of out) if (describe(a, k) === describe(b, k)) out.delete(k);
   // The header is compared field by field, as the fork's edits to it are keyed.
   const ma = a.metadata() as unknown as Record<string, unknown>;
   const mb = b.metadata() as unknown as Record<string, unknown>;
@@ -363,6 +379,8 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
         break;
       case 'updateConcept':
       case 'moveConcept':
+      case 'addConceptToScheme':
+      case 'removeConceptFromScheme':
       case 'deprecateConcept':
         touch(op.iri, 'concept');
         break;
@@ -389,6 +407,7 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
         break;
       case 'addRestriction':
       case 'removeRestriction':
+      case 'updateRestriction':
         touch(op.classIri, 'class');
         break;
       case 'addDisjointness':
@@ -396,6 +415,7 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
         for (const c of op.classes) touch(c, 'class');
         break;
       case 'setMetadata':
+      case 'setProfile':
       case 'addImport':
         break;
       default:
@@ -511,6 +531,7 @@ async function uniqueForkSlug(p: OntologyProject, base: string) {
 }
 
 export async function createFork(p: OntologyProject, owner: User, input: { name: string; purpose?: string }): Promise<OntologyFork> {
+  await refuseArchived(p.id);
   const name = input.name.trim();
   if (!name) throw new HttpError(400, 'Give the fork a name');
   const slug = await uniqueForkSlug(p, slugify(name).replace(/^-+|-+$/g, '') || 'fork');
@@ -606,6 +627,7 @@ async function requireConsistent(p: OntologyProject, graph: OntologyGraph, what:
 
 /** Add or change terms on the fork. Refuses edits that would make the ontology inconsistent. */
 export async function editFork(fork: OntologyFork, user: User | undefined, input: ForkEditInput): Promise<ForkEditResult> {
+  await refuseArchived(fork.ontologyId);
   requireOwner(fork, user, 'edit it');
   return locked(fork.id, async (f, from) => {
     requireOpen(f);
@@ -625,9 +647,10 @@ export async function editFork(fork: OntologyFork, user: User | undefined, input
       ai = draftedBy('draft-change', drafted.simulated, CHANGE_DRAFTER);
     }
     if (!ops.length) throw new HttpError(400, 'No edits could be worked out. Describe the terms to add (for example “Add a class Shift as a subclass of Session”), or pass them as structured terms.');
-    // A fork is proposed as one change request, so it holds no more edits than one may (and checking them all is as slow).
-    if (f.ops.length + ops.length > MAX_EDITS)
-      throw new HttpError(413, `A fork can hold at most ${MAX_EDITS} edits, the most one change request can propose, and this would make ${f.ops.length + ops.length}. Propose what the fork has first, or discard some of its edits.`);
+    // A fork is proposed as one change request, and works out which edits still matter by replaying them (see MAX_FORK_EDITS).
+    if (f.ops.length + ops.length > MAX_FORK_EDITS)
+      throw new HttpError(413, `A fork can hold at most ${MAX_FORK_EDITS} edits, and this would make ${f.ops.length + ops.length}. Propose what the fork has first, or discard some of its edits.`);
+    checkRuleCodes([...f.ops, ...ops]);
     const own = [...new Set(ops.flatMap((o) => (o.op === 'setMetadata' ? Object.keys(o.set).filter((k) => STAMPED.has(k)) : [])))];
     if (own.length) throw new HttpError(400, `The fork sets its own ${own.join(', ')}, which identify it as a fork version; they can't be edited on a fork. Change them on the main ontology with a change request.`);
 
@@ -699,8 +722,8 @@ export async function proposeFork(fork: OntologyFork, user: User | undefined, in
   return locked(fork.id, async (f, from) => {
     requireOpen(f);
     // Checked before planning, which is itself slow on a long list: the plan only ever drops edits.
-    if (f.ops.length > MAX_EDITS)
-      throw new HttpError(413, `A change request can have at most ${MAX_EDITS} edits, and this fork has ${f.ops.length}. Discard some of its edits, or split it into smaller change requests.`);
+    if (f.ops.length > MAX_FORK_EDITS)
+      throw new HttpError(413, `A fork can propose at most ${MAX_FORK_EDITS} edits, and this fork has ${f.ops.length}. Discard some of its edits, or split it into smaller change requests.`);
     const p = await getProject(f.ontologyId);
     const plan = await rebasePlan(p, f, user.name);
     if (plan.conflicts.length) throw new HttpError(409, `Resolve the fork's conflicts with the latest draft first (sync it, then discard or redo the conflicting edits). ${conflictText(plan.conflicts)}`);
@@ -776,6 +799,7 @@ export async function proposeFork(fork: OntologyFork, user: User | undefined, in
  * same term), or if the result would be inconsistent.
  */
 export async function syncFork(fork: OntologyFork, user: User | undefined): Promise<ForkSyncResult> {
+  await refuseArchived(fork.ontologyId);
   requireOwner(fork, user, 'sync it');
   return locked(fork.id, async (f, from) => {
     requireOpen(f);

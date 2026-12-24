@@ -10,7 +10,7 @@ import { ADVANCED_TABS, useAdvancedFeatures } from '../../lib/advanced';
 import { useSession } from '../../lib/session';
 import { makeLabeler, type Labeler } from '../../lib/ontology';
 import { ExternalLink } from 'lucide-react';
-import { publicPageUrl } from '../../lib/format';
+import { formatDate, publicPageUrl } from '../../lib/format';
 import { HealthBubble, LifecycleBubble } from '../../components/Phase';
 import { Badge, ErrorCard, Loading, cx } from '../../components/ui';
 
@@ -23,7 +23,10 @@ interface OntologyCtx {
   label: Labeler;
   myRoles: Role[];
   userById: (id?: string) => MemberProfile | undefined;
+  /** The caller holds one of these roles, in an ontology that is still being worked on. */
   hasRole: (...roles: Role[]) => boolean;
+  /** The same, archived or not: for the few things an archived ontology still allows. */
+  holdsRole: (...roles: Role[]) => boolean;
 }
 
 const Ctx = createContext<OntologyCtx | null>(null);
@@ -216,6 +219,7 @@ export function OntologyLayout() {
     if (!o || (o.id !== id && o.slug !== id)) return undefined;
     const uid = session?.user?.id;
     const myRoles = o.members?.find((m) => m.userId === uid)?.roles ?? [];
+    const holdsRole = (...roles: Role[]) => roles.some((r) => myRoles.includes(r)) || !!session?.user?.isPlatformAdmin;
     const users = new Map((o.members ?? []).map((m) => [m.userId, m.user]));
     return {
       id,
@@ -226,7 +230,9 @@ export function OntologyLayout() {
       label: makeLabeler(view.data),
       myRoles,
       userById: (uid2?: string) => (uid2 ? users.get(uid2) : undefined),
-      hasRole: (...roles: Role[]) => roles.some((r) => myRoles.includes(r)) || !!session?.user?.isPlatformAdmin,
+      // Nobody runs an archived ontology: the controls each role has come back when an owner restores it.
+      hasRole: (...roles: Role[]) => !o.archivedAt && holdsRole(...roles),
+      holdsRole,
     };
   }, [state.data, reloadAll, view, id, session?.user?.id, session?.user?.isPlatformAdmin]);
 
@@ -306,6 +312,11 @@ export function OntologyLayout() {
       </div>
       {/* A clear gap between the ontology header and the page beneath it. */}
       <div className="ontology-content mx-auto max-w-7xl px-4 pt-10 pb-12 sm:px-6">
+        {o.archivedAt && (
+          <p role="note" className="mb-8 rounded-lg border border-line bg-surface-2 px-4 py-3 text-sm">
+            <strong className="font-medium">Archived on {formatDate(o.archivedAt)}.</strong> You can read everything here, but nothing new can be added. An owner can restore it under <Link className="text-accent hover:underline" to={`/o/${id}/governance#archive`}>Governance</Link>.
+          </p>
+        )}
         <RouteBoundary><Outlet /></RouteBoundary>
       </div>
     </Ctx.Provider>

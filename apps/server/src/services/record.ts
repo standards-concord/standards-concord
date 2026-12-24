@@ -23,7 +23,7 @@ import { detail, listCRs } from './changeRequests.js';
 import { listForks } from './forks.js';
 import { listInvites } from './invites.js';
 import { listMeetings, meetingView } from './meetings.js';
-import { members, rolesFor } from './ontologies.js';
+import { members, rolesFor, stageOf } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { listReleases, releaseDetail } from './releases.js';
 import { documentFor, findDocument, listDocuments, renderMarkdown, stillPublishable } from './requirements.js';
@@ -124,7 +124,7 @@ async function recordFor(project: OntologyProject, viewer: User) {
   const record: Record<string, unknown> = clean({
     ontology: {
       id, slug: project.slug, title: project.title, description: project.description, domain: project.domain, prefix: project.prefix, namespace: project.namespace,
-      ontologyIRI: project.ontologyIRI, stage: project.stage, currentVersion: project.currentVersion, importedVersion: project.importedVersion, ownerIds: project.ownerIds, createdAt: project.createdAt, updatedAt: project.updatedAt,
+      ontologyIRI: project.ontologyIRI, stage: stageOf(project), archivedAt: project.archivedAt, currentVersion: project.currentVersion, importedVersion: project.importedVersion, ownerIds: project.ownerIds, createdAt: project.createdAt, updatedAt: project.updatedAt,
     },
     policy: project.governance,
     members: memberList,
@@ -176,12 +176,12 @@ export function decisionsMarkdown(project: OntologyProject, r: { changeRequests:
   if (!r.releases.length) out.push('None yet.');
   for (const rel of [...r.releases].reverse()) {
     out.push(`### ${rel.version}`);
-    const votes = tally(rel.votes);
+    const votes = tally(rel.votes.filter((v) => !v.veto));
     const lines = [`- ${rel.status === 'published' ? `Published ${day(rel.publishedAt)}` : rel.status === 'rejected' ? `Rejected ${day(rel.statusSince)}` : rel.status === 'voting' ? 'Being voted on' : 'Draft'}, ${rel.level === 'major' ? 'a breaking release' : `a ${rel.level} release`}`];
     if (votes) lines.push(`- Votes: ${votes}`);
     if (rel.changeRequests.length) lines.push(`- Changes: ${rel.changeRequests.map((c) => `#${c.number}`).join(', ')}`);
     out.push(lines.join('\n'));
-    for (const v of rel.votes) if (v.comment) out.push(`${who(v.userId)} voted ${v.choice}, ${day(v.at)}:\n\n${quote(v.comment)}`);
+    for (const v of rel.votes) if (v.comment) out.push(`${who(v.userId)} ${v.veto ? 'vetoed it' : `voted ${v.choice}`}, ${day(v.at)}${v.veto && v.withdrawnAt ? ` (lifted ${day(v.withdrawnAt)})` : ''}:\n\n${quote(v.comment)}`);
   }
 
   out.push('## Changes');

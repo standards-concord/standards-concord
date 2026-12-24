@@ -153,6 +153,12 @@ const constraintName = (iri: string) =>
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase();
 
+/** What to say about a result: the rule's own words as they were written, or the engine's, made readable. */
+const resultText = (r: DataValidation['results'][number], prefixes: Record<string, string>) =>
+  r.messages?.length ? <span dir="auto" className="break-words whitespace-pre-line">{r.message}</span>
+    : r.constraint === 'http://www.w3.org/ns/shacl#NodeKindConstraintComponent' && r.message?.includes('#IRI>') ? 'Value must have a web address of its own (an IRI)'
+      : r.message ? shortMessage(r.message, prefixes) : constraintName(r.constraint);
+
 /** A result of the check, in the words the Turtle helpers read (the engine's own form). */
 const toRawFinding = (r: DataValidation['results'][number]): RawFinding => ({
   focusNode: r.focusNode,
@@ -810,7 +816,6 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
     return [...groups.entries()];
   }, [report.results]);
   const { violations, warnings, infos, termErrors, termWarnings } = report.summary;
-  const problems = violations + warnings + infos;
   // The lists may be cut short (see truncated); the summary counts everything.
   const termIssues = termErrors + termWarnings;
   return (
@@ -856,7 +861,12 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
             </Badge>
           ) : (
             <Badge tone="danger" icon={TriangleAlert}>
-              {[violations && `${violations.toLocaleString('en')} violation${violations === 1 ? '' : 's'}`, warnings && `${warnings.toLocaleString('en')} warning${warnings === 1 ? '' : 's'}`, infos && `${infos.toLocaleString('en')} note${infos === 1 ? '' : 's'}`].filter(Boolean).join(', ') || `${problems} problems`}
+              {violations.toLocaleString('en')} violation{violations === 1 ? '' : 's'}
+            </Badge>
+          )}
+          {warnings + infos > 0 && (
+            <Badge tone={warnings ? 'warn' : 'neutral'}>
+              {[warnings && `${warnings.toLocaleString('en')} warning${warnings === 1 ? '' : 's'}`, infos && `${infos.toLocaleString('en')} note${infos === 1 ? '' : 's'}`].filter(Boolean).join(', ')}
             </Badge>
           )}
           {termIssues > 0 ? (
@@ -867,6 +877,7 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
             <Badge tone="ok">Every term is defined</Badge>
           )}
         </div>
+        {warnings + infos > 0 && <p className="text-sm text-muted">Warnings and notes are advice from the ontology. They don’t make the data invalid.</p>}
         {drift}
         {report.truncated && (
           <p className="text-xs text-muted" data-testid="validation-truncated">
@@ -930,7 +941,7 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
                       <li key={i} className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-3 py-2">
                         {r.severity !== 'Violation' && <Badge tone={r.severity === 'Warning' ? 'warn' : 'neutral'}>{r.severity}</Badge>}
                         {r.path && <span className="font-mono text-xs text-accent">{short(r.path, prefixes)}</span>}
-                        <span className="min-w-[12rem] flex-1">{r.message ? shortMessage(r.message, prefixes) : constraintName(r.constraint)}</span>
+                        <span className="min-w-[12rem] flex-1">{resultText(r, prefixes)}</span>
                         {r.value && <span className="font-mono text-xs text-muted">value {short(r.value, prefixes)}</span>}
                         <span className="text-xs text-muted" title={r.constraint}>
                           {constraintName(r.constraint)}
@@ -1033,7 +1044,7 @@ function ApiHelp({ iri }: { iri: string }) {
     [
       'Status',
       <>
-        <C>200</C> whether or not the data conforms, so read <C>conforms</C> and <C>valid</C>
+        <C>200</C> whether or not the data conforms, so read <C>conforms</C> and <C>valid</C>. Warnings are advice and leave both true
       </>,
     ],
     ['Limits', 'Any site can call it, with no sign-in, up to 30 times a minute'],

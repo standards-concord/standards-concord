@@ -50,7 +50,7 @@ import { nudgeRunsSoon } from './appGithub.js';
 import { decisionOrder, evaluate, reviewsInRound, votesOnEdits } from './governance.js';
 import { triageBudgetAvailable, withTriageBudget } from './budget.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
-import { competencyTests, getProject, mayTakePart, members, requireRole, rolesFor, updateProject } from './ontologies.js';
+import { competencyTests, getProject, mayTakePart, members, refuseArchived, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { OWN_TEST, SOURCE_GONE, sourcesPublic, withConsentLock } from './useCases.js';
 import { ontologyStore } from './ontologyStore.js';
 import { describeOp, proposalToOps, toLocalName } from './proposals.js';
@@ -210,16 +210,39 @@ export interface CreateInput {
 }
 
 /**
- * The most edits one change request may hold. Checking a request runs on the server's main thread, and
- * every edit adds to it (5,000 took about 18 s, and nothing else was served meanwhile), so a longer list
- * is refused with a request to split it. Real changes are a few dozen edits at most.
+ * The most edits one change request may hold. Checking and merging a request run partly on the server's main thread,
+ * and nothing else is served during a stall. Measured with generated models on a busy 4-core machine (docs/agents.md,
+ * "How large a change can be"), the longest stall was 1.5 s for 500 edits, 2.8 s for 1,000 (3.7 s on an ontology already
+ * holding 1,000 more) and 5.9 s for 2,000, where a dialog on the review page also took 5 s to open. A longer list is
+ * refused with a request to split it.
  */
-export const MAX_EDITS = 500;
+export const MAX_EDITS = 1000;
 
-/** Refuses an edit list longer than MAX_EDITS, before any work is done on it. */
+/**
+ * The most edits a fork may hold. Lower than MAX_EDITS: a fork replays its edits one at a time to see which still make
+ * a difference, so its cost grows much faster than a change request's.
+ */
+export const MAX_FORK_EDITS = 500;
+
+/** The most codes that the rules in one change request may list between them, however few the edits are. */
+export const MAX_RULE_CODES = 10_000;
+
+/** Refuses an edit list longer than MAX_EDITS, or with rules that list too many codes, before any work is done on it. */
 export function checkEditCount(ops: readonly unknown[] | undefined) {
   if (ops && ops.length > MAX_EDITS)
     throw new HttpError(413, `A change request can have at most ${MAX_EDITS} edits, and this one has ${ops.length}. Split it into smaller change requests.`);
+  checkRuleCodes(ops);
+}
+
+/** Refuses rules that list too many codes between them, wherever an edit holds them. */
+export function checkRuleCodes(ops: readonly unknown[] | undefined) {
+  type Rule = { oneOf?: unknown } | null | undefined;
+  const codes = (ops ?? []).reduce((n: number, op) => {
+    const { restriction, restrictions } = (op ?? {}) as { restriction?: Rule; restrictions?: unknown };
+    return [restriction, ...(Array.isArray(restrictions) ? restrictions as Rule[] : [])].reduce((m, r) => m + (Array.isArray(r?.oneOf) ? r.oneOf.length : 0), n);
+  }, 0);
+  if (codes > MAX_RULE_CODES)
+    throw new HttpError(413, `The rules in a change request can list at most ${MAX_RULE_CODES.toLocaleString('en-GB')} codes between them, and these list ${codes.toLocaleString('en-GB')}. Give the codes a list of their own, or split it into smaller change requests.`);
 }
 
 export function createChangeRequest(project: OntologyProject, author: User, input: CreateInput): Promise<ChangeRequest> {
@@ -235,6 +258,7 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   let title = input.title;
   let aiDrafting = input.aiDrafting;
   // Every way of proposing a change comes through here (agents' included).
+  await refuseArchived(project.id);
   await mayTakePart(project, author);
   const working = await ontologyStore.working(project);
 
@@ -281,6 +305,8 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   // Numbering and saving in one transaction, so two requests opened at once can't both take the same number.
   const store = async () => {
     await transaction(async () => {
+      // Again: drafting and checking it can take a while, and it may have been archived meanwhile.
+      await refuseArchived(project.id);
       cr.number = (await list<ChangeRequest>('changeRequests', project.id)).reduce((m, c) => Math.max(m, c.number), 0) + 1;
       await input.atSave?.(cr);
       await putFenced('changeRequests', cr, cr.ontologyId); // new, so nobody else can be changing it yet (fenced, as in stamp)
@@ -295,6 +321,7 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   if (input.submit) {
     Object.assign(cr, await locked(cr, async (c) => {
       if (c.status !== 'draft') return c; // withdrawn meanwhile
+      await refuseArchived(c.ontologyId);
       if (!await sourcesPublic(c)) throw new HttpError(409, SOURCE_GONE);
       await setStatus(c, 'review', 'submitted for review', author.id);
       await save(c);
@@ -373,10 +400,14 @@ export function heuristicProposal(graph: OntologyGraph, text: string): Proposal 
 /* Triage: apply, diff, classify, validate, analyse                         */
 /* ------------------------------------------------------------------------ */
 
+/** Lets whatever else is waiting run between two long steps on the main thread (see MAX_EDITS). */
+const breathe = () => new Promise<void>((done) => setImmediate(done));
+
 /** `base` is the working draft to check against, when the caller has already read it. */
 export async function preview(project: OntologyProject, ops: ChangeOp[], tests: ChangeRequest['tests'], author?: User, base?: OntologyGraph) {
   const before = base ?? (await ontologyStore.working(project));
   const { graph: after, warnings } = applyChangeOps(before, ops, { author: author?.name, date: clock.iso().slice(0, 10) });
+  await breathe();
   const diff = diffOntologies(before, after);
   // Edits the rules each find minor can together change what existing classes entail: the reasoner compares both.
   const rules = classifyChange(diff, before, after);
@@ -755,6 +786,7 @@ export async function submit(cr: ChangeRequest, actor: User) {
   const check = async (c: ChangeRequest) => {
     if (c.authorId !== actor.id && !(await rolesFor(c.ontologyId, actor.id)).some((r) => ['steward', 'editor', 'owner'].includes(r)))
       throw new HttpError(403, 'Only the author or an editor can submit this');
+    await refuseArchived(c.ontologyId);
     await mayTakePart(await getProject(c.ontologyId), actor);
     if (!['draft', 'needs-work'].includes(c.status)) throw new HttpError(409, `Cannot submit a request that is ${c.status}`);
     if (!await sourcesPublic(c)) throw new HttpError(409, SOURCE_GONE);
@@ -802,13 +834,23 @@ interface EditsPatch {
 /** Identifies the edits a revision started from, to tell whether someone changed them meanwhile. */
 const editsBasis = (cr: ChangeRequest) => `${cr.opsUpdatedAt ?? cr.createdAt} ${JSON.stringify(cr.ops)}`;
 
-/** `aiDrafting`, for callers that propose edits a model drafted elsewhere (a fork): replaces what is recorded. */
-export async function updateOps(cr: ChangeRequest, actor: User, patch: EditsPatch, internal: { aiDrafting?: ChangeRequest['aiDrafting'] | null } = {}) {
+/**
+ * `aiDrafting`, for callers that propose edits a model drafted elsewhere (a fork): replaces what is recorded. `ai`, for
+ * edits a connected agent sent: added to what is recorded. `check` runs on the latest copy, under the lock the edit is
+ * stored with, and refuses it by throwing.
+ */
+interface InternalPatch {
+  aiDrafting?: ChangeRequest['aiDrafting'] | null;
+  ai?: ChangeRequest['aiDrafting'];
+  note?: string;
+  check?: (c: ChangeRequest) => void | Promise<void>;
+}
+export async function updateOps(cr: ChangeRequest, actor: User, patch: EditsPatch, internal: InternalPatch = {}) {
   const { title, description, ops, basis } = patch;
   if (basis !== undefined && typeof basis !== 'string') throw new HttpError(400, 'basis must be a string');
   checkEditCount(ops);
   await canEdit(cr, actor);
-  return withTriageBudget(actor, () => updateOpsNow(cr, actor, { title, description, ops, basis, ...('aiDrafting' in internal ? { aiSet: internal.aiDrafting } : {}) }));
+  return withTriageBudget(actor, () => updateOpsNow(cr, actor, { title, description, ops, basis, ai: internal.ai, note: internal.note, check: internal.check, ...('aiDrafting' in internal ? { aiSet: internal.aiDrafting } : {}) }));
 }
 
 async function canEdit(cr: ChangeRequest, actor: User) {
@@ -821,12 +863,13 @@ async function canEdit(cr: ChangeRequest, actor: User) {
 async function updateOpsNow(
   cr: ChangeRequest,
   actor: User,
-  patch: EditsPatch & { tests?: ChangeRequest['tests']; warnings?: string[]; note?: string; ai?: ChangeRequest['aiDrafting']; aiSet?: ChangeRequest['aiDrafting'] | null },
+  patch: EditsPatch & { tests?: ChangeRequest['tests']; warnings?: string[]; note?: string; ai?: ChangeRequest['aiDrafting']; aiSet?: ChangeRequest['aiDrafting'] | null; check?: InternalPatch['check'] },
 ) {
   // Every path that replaces the edits (an AI revision included) comes through here.
   checkEditCount(patch.ops);
   await locked(cr, async (c) => {
     await canEdit(c, actor);
+    await patch.check?.(c);
     // Checked under the lock the edit is stored with, so a withdrawal during an AI revision counts.
     if (!await sourcesPublic(c)) throw new HttpError(409, SOURCE_GONE);
     // A revision computed from edits someone has since replaced would silently undo their work.
@@ -1069,11 +1112,15 @@ async function publicationOf(cr: ChangeRequest, given?: OntologyProject) {
   const { graph: working, head: base } = await ontologyStore.workingAt(project);
   const ctx = (date: string) => mergeContext(project, cr, date);
   const after = applyChangeOps(working, cr.ops, ctx(clock.iso().slice(0, 10))).graph;
+  await breathe();
   const added = diffOntologies(working, after).addedNTriples;
+  await breathe();
   const kgcl = toKGCL(cr.ops, after.prefixes);
   // The same edits applied with a stand-in date: what's approved doesn't change from one day to the next, but
   // any date someone wrote is part of it. The edits themselves and the draft they apply to are too.
-  const dated = diffOntologies(working, applyChangeOps(working, cr.ops, ctx(DATE_STAND_IN)).graph).addedNTriples.sort();
+  const again = applyChangeOps(working, cr.ops, ctx(DATE_STAND_IN)).graph;
+  await breathe();
+  const dated = diffOntologies(working, again).addedNTriples.sort();
   const fingerprint = createHash('sha256').update(JSON.stringify([cr.title, kgcl, dated, cr.ops, base])).digest('base64url');
   return { fingerprint, title: cr.title, kgcl, added, after, base };
 }

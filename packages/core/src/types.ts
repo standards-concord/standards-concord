@@ -34,14 +34,31 @@ export type PropertyCharacteristic =
 
 export type RestrictionKind = 'some' | 'only' | 'min' | 'max' | 'exactly' | 'value';
 
+/** How strongly a rule is meant when it isn't a must: advice that data should follow, or something worth mentioning. */
+export type RuleStrength = 'should' | 'may';
+
+/** Text shown when data breaks a rule. `language` is a tag such as "en"; missing when it isn't said. */
+export interface RuleMessage {
+  text: string;
+  language?: string;
+}
+
 export interface Restriction {
   property: IRI;
   kind: RestrictionKind;
   /** Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal. */
   filler?: IRI;
+  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in. */
+  oneOf?: IRI[];
   /** For `value` restrictions on datatype properties. */
   literal?: string;
   cardinality?: number;
+  /** Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms. */
+  strength?: RuleStrength;
+  /** What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims. */
+  messages?: RuleMessage[];
+  /** For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node. */
+  nodeKind?: 'iri';
   /** Addition: Manchester rendering of a complex (anonymous) filler, e.g. "(vol:A or vol:B)". */
   fillerExpression?: string;
 }
@@ -160,7 +177,12 @@ export type CodeListOp =
   /** Put a term from another vocabulary (schema:EventCancelled) in a code list, keeping its address. */
   | { op: 'reuseConcept'; iri: IRI; scheme: IRI; label: string; definition?: string; notation?: string; broader?: IRI }
   | { op: 'updateConcept'; iri: IRI; set: ConceptAnnotations; expect?: ConceptAnnotations }
-  | { op: 'moveConcept'; iri: IRI; broader: IRI | null; expect?: { broader: IRI | null } }
+  /** Without `scheme`, null puts the code at the top of every list it is in; with it, only of that one. */
+  | { op: 'moveConcept'; iri: IRI; broader: IRI | null; scheme?: IRI; expect?: { broader: IRI | null } }
+  /** Puts a code that is in one list in another as well. Without `broader` it sits under a parent it already has there, or at the top. */
+  | { op: 'addConceptToScheme'; iri: IRI; scheme: IRI; broader?: IRI }
+  /** Takes a code out of one of the lists it is in. It stays in the others. */
+  | { op: 'removeConceptFromScheme'; iri: IRI; scheme: IRI }
   | { op: 'deprecateConcept'; iri: IRI; reason: string; replacedBy?: IRI }
   /** With `onClass`, only on records of that class: the way to list values for a property of another vocabulary. */
   | { op: 'setCodeList'; property: IRI; scheme: IRI | null; onClass?: IRI };
@@ -185,6 +207,8 @@ export interface OntologyMetadata {
   issued?: string;
   preferredPrefix?: string;
   preferredNamespace?: string;
+  /** Its rules about other vocabularies' classes hold only for data that follows it (docs/profiles.md). */
+  profile?: boolean;
   imports: IRI[];
 }
 
@@ -278,13 +302,24 @@ export type ChangeOp =
     }
   | { op: 'addRestriction'; classIri: IRI; restriction: Restriction }
   | { op: 'removeRestriction'; classIri: IRI; restriction: Restriction }
+  /** Changes a rule's message or address setting. What it leaves out stays; an empty list or null clears. */
+  | {
+      op: 'updateRestriction';
+      classIri: IRI;
+      restriction: Restriction;
+      set: { messages?: RuleMessage[]; nodeKind?: 'iri' | null };
+      /** The messages when the edit was proposed. Applying fails if they have changed since. */
+      expect?: { messages?: RuleMessage[] };
+    }
   | { op: 'addDisjointness'; classes: IRI[] }
   | { op: 'removeDisjointness'; classes: IRI[] }
   | { op: 'setCharacteristics'; iri: IRI; characteristics: PropertyCharacteristic[] }
   | { op: 'deprecateTerm'; iri: IRI; reason: string; replacedBy?: IRI }
   | { op: 'removeTerm'; iri: IRI }
   | { op: 'renameTerm'; iri: IRI; newLocalName: string }
-  | { op: 'setMetadata'; set: Partial<Omit<OntologyMetadata, 'iri' | 'imports'>> }
+  | { op: 'setMetadata'; set: Partial<Omit<OntologyMetadata, 'iri' | 'imports' | 'profile'>> }
+  /** Marks the ontology as a profile, or stops it being one, moving its rules about borrowed classes to match. */
+  | { op: 'setProfile'; profile: boolean }
   | { op: 'addImport'; iri: IRI };
 
 export type ChangeOpName = ChangeOp['op'];
@@ -334,6 +369,10 @@ export interface FieldChange {
     | 'mappings'
     | 'datatype'
     | 'superClassExpressions'
+    /** Messages of the class's rules, each with the rule it is for. */
+    | 'ruleMessages'
+    /** Properties whose values the class's rules want to have a web address. */
+    | 'ruleAddresses'
     | 'equivalentExpressions'
     | 'metadata';
   added: string[];

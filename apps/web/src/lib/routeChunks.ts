@@ -117,7 +117,7 @@ export function prefetchOntologyPage(href: string) {
 /** Warm the hub's next step after first paint. Return the effect's cleanup. */
 export function warmOntology() {
   if (saveData() || !navigator.onLine) return;
-  const load = () => { prefetchPage('layout'); prefetchPage('overview'); };
+  const load = () => { prefetchPage('layout'); prefetchPage('overview'); prefetchPage('new-ontology'); };
   if ('requestIdleCallback' in window) {
     const id = window.requestIdleCallback(load, { timeout: 2000 });
     return () => window.cancelIdleCallback(id);

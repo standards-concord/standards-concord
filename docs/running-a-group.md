@@ -65,6 +65,8 @@ Open a change to **Approve**, **Request changes** or **Object**, or to comment. 
 
 Merged changes collect in the working draft. By default Concord drafts a release from them. An owner or steward can also choose **Draft release** under **Changes**, **Releases**. The version number follows from the biggest change in it. The policy for releases is separate from the policy for changes.
 
+Anyone in a role with a veto can stop a release until it is published: open it and choose **Veto this release**, with a reason. The same changes can't be drafted again until they lift the veto, something else merges, or they no longer hold the role. Voting No is not a veto, whoever does it.
+
 A published release can't be edited. To correct one, publish another. Merges wait while a release is being voted on, unless the policy says otherwise.
 
 ## 6. Use what you published
@@ -102,6 +104,8 @@ The safest way is to have two owners before you need them. How you add one depen
 - A group of owners, where members vote or oversight approves: use **Transfer ownership** in the same place to propose them. In a group, the present owners stay.
 
 To step back completely, use **Transfer ownership**, then leave the group. When the policy says the owner decides, it happens at once. Under a policy that asks for a vote or for oversight's approval, the proposal opens at the top of **Governance** for the group to decide, with a deadline, and those who can decide see it under **Waiting for you**. The person must already be a member. Concord won't let the only owner leave or step down first.
+
+If the group has finished its work, an owner can use **Archive this ontology** at the bottom of **Governance** instead. Everything stays readable at the same addresses, but nothing new is accepted until an owner restores it. Finish or withdraw open change requests first.
 
 If the only owner has gone, ask the site's administrator, who can transfer ownership.
 

@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, type Release, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
+import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, oversightMustApprove, type Release, releaseVote, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
 import { addDays, clock, DAY_MS, onOntologyClock, ontologyOffset } from '../clock.js';
 import { get, list, listWhere, put, transaction } from '../db.js';
+import { holdOf } from '../public/holds.js';
 import { listCRs, roundState, sayIsCurrent } from './changeRequests.js';
 import { effectiveRule, voteOnlyIfOpposed } from './governance.js';
 import { rolesFor } from './ontologies.js';
@@ -167,8 +168,9 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
   };
 
   const member = roles.length > 0 || !!user.isPlatformAdmin;
-  const changes = own ?? (await listCRs(project.id));
-  const releases = member ? await listReleases(project.id) : [];
+  // Nobody can act on what an archived ontology left unfinished.
+  const changes = project.archivedAt ? [] : (own ?? (await listCRs(project.id)));
+  const releases = member && !project.archivedAt ? await listReleases(project.id) : [];
   const mergesHeld = project.governance.automation.holdMergesDuringReleaseVote !== false && releases.some((r) => r.status === 'voting');
   // Only read when the policy needs oversight's approval: whoever holds the role today.
   let members: Membership[] | undefined;
@@ -235,11 +237,35 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
       // More may have merged since it was drafted, which can change its number. If only the reasoner can say, leave it out.
       const version = upToDate ? r.version : r.notesBy ? undefined : await versionIfKnown(project, pending);
       const subject = `draft release${version ? ` v${version}` : ''} (${pending.length ? plural(pending.length, 'change') : 'as imported'})`;
-      add({ id: `${r.id}:draft`, kind: 'release', action: 'Review', subject, why: 'It is ready to publish', link, since: r.statusSince });
+      add({ id: `${r.id}:draft`, kind: 'release', action: 'Review', subject, why: upToDate && releaseVote(project.governance, r.level) ? 'The policy now asks for a vote on it, so it needs redrafting' : 'It is ready to publish', link, since: r.statusSince });
       continue;
     }
     // No vote counts once the merged changes differ from the ones voted on.
     if (upToDate) await releaseAsk(r, link);
+  }
+
+  // With no record yet, the versions are read from the ontology's files: one that can't be read must not cost
+  // the person their whole list.
+  const unrecorded = (err: unknown) => {
+    if (project.publishedWithApproval) throw err;
+    return undefined;
+  };
+  // Its public pages stay closed until someone who can publish approves what each held version says.
+  const hold = canPublish && !project.archivedAt ? await holdOf(project).catch(unrecorded) : undefined;
+  if (hold?.versions.length) {
+    const [version] = hold.versions;
+    const one = hold.versions.length === 1;
+    add({
+      // One ask however many are held: approving some leaves it as it was, and another version being held makes it new.
+      id: `${project.id}:held:${hold.versions.length + (hold.approved?.length ?? 0)}`,
+      kind: 'publication',
+      action: 'Approve',
+      subject: one ? `what ${version === 'draft' ? 'the working draft' : `v${version}`} publishes` : `what ${hold.versions.length} versions publish`,
+      why: `${one ? 'It is' : 'They are'} not public until an owner or steward approves exactly what ${one ? 'it publishes' : 'each one publishes'}`,
+      link: `/o/${project.id}/governance`,
+      // Until the hold is written down, it has no date of its own.
+      since: project.publishedWithApproval ? (hold.addedAt ?? hold.since) : project.createdAt,
+    });
   }
 
   const transfer = roles.length ? await transferForViewer(project.id, user) : null;
@@ -265,11 +291,15 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     if (g.outcome !== 'voting' && g.outcome !== 'review') return;
     // Oversight with the final say is asked too: a major release can't pass without its yes.
     if (!canVoteOnRelease(project.governance, r.level, g.rule, roles)) return;
-    if ((await list<Vote>('votes', r.id)).some((v) => v.userId === user.id && !v.withdrawnAt)) return;
-    const silence = !g.vote && voteOnlyIfOpposed(g.rule, r.level);
     const deadline = g.vote?.closesAt ?? g.reviewPeriodEndsAt;
-    if (deadline <= now) return;
-    add({ id: `${r.id}:vote:${r.statusSince}`, kind: 'release', action: 'Vote on', subject: `release v${r.version}`, why: silence ? 'It is published unless someone objects' : 'The vote is open', link, since: r.statusSince, deadline });
+    const oversight = oversightMustApprove(project.governance, r.level) && roles.includes('odi');
+    // A call for consensus that has ended waits only for oversight, for as long as that takes, even if they abstained.
+    const late = deadline <= now;
+    if (late && (g.vote || !oversight)) return;
+    if (!late && (await list<Vote>('votes', r.id)).some((v) => v.userId === user.id && !v.withdrawnAt)) return;
+    const silence = !g.vote && voteOnlyIfOpposed(g.rule, r.level);
+    const why = oversight ? 'It needs oversight’s approval' : silence ? 'It is published unless someone objects' : 'The vote is open';
+    add({ id: `${r.id}:vote:${r.statusSince}`, kind: 'release', action: 'Vote on', subject: `release v${r.version}`, why, link, since: r.statusSince, deadline: late ? undefined : deadline });
   }
 }
 
