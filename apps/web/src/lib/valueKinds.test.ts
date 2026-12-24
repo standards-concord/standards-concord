@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ClassView, OntologyView, Restriction } from '@concord/core/types';
+import { slotTargets } from '../components/ontology-viz/diagramScope';
 import { rewriteOpIris } from './changeRequestEdits';
 import { describeOp, restrictionText } from './ontology';
 import { adviceText, buildModel } from './ontologyModel';
@@ -31,6 +32,12 @@ describe('a property that takes links or text', () => {
     expect(slot('Visit', [cls('Visit', [{ property: at, kind: 'only', filler: NS + 'Place' }]), place])).toMatchObject({ range: [NS + 'Place'], rangeExpressions: [], closed: true });
     expect(slot('Trip', [cls('Trip', [], ['Visit']), cls('Visit', [{ property: at, kind: 'only', anyOf: [XSD + 'string', XSD + 'date'] }]), place])).toMatchObject({ range: [], rangeExpressions: ['String or Date'] });
     expect(slot('Visit', [cls('Visit', [{ property: at, kind: 'only', filler: ANY_LINK }]), place])).toMatchObject({ rangeExpressions: ['a link to anything'], closed: true });
+  });
+
+  it('is drawn as a link to its class that need not be there, as the value may be text', () => {
+    const model = buildModel(view([cls('Visit', [{ property: at, kind: 'min', cardinality: 1 }]), cls('Place')]));
+    expect(slotTargets(model, model.ownSlots(NS + 'Visit')[0])).toEqual([{ target: NS + 'Place', card: '0..*' }]);
+    expect(model.incoming(NS + 'Place')).toMatchObject([{ from: NS + 'Visit', card: '0..*' }]);
   });
 
   it('counts links apart from text: at most one link says nothing about how much text there is', () => {

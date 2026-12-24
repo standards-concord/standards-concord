@@ -89,6 +89,26 @@ it('changing a property’s kind is breaking both ways, a contributor can propos
   }
 }, 120_000);
 
+it('a fork’s change of kind follows upstream, and clashes when upstream changes what the property can hold', async () => {
+  const owner = await person('steward');
+  const { id } = await make(owner);
+  const dev = await person('contributor');
+  const { body: fork } = await dev.post(`/api/ontologies/${id}/forks`).send({ name: 'Ours' });
+  const at = `/api/ontologies/${id}/forks/${fork.slug}`;
+  const edited = await dev.post(`${at}/edits`).send({ ops: [{ op: 'setPropertyKind', iri: 'v:location', kind: 'eitherProperty', range: ['v:Place', 'xsd:string'] }, rule({ kind: 'only', anyOf: ['v:Place', 'xsd:string'] })] });
+  expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+  expect((await dev.get(at)).body.terms.map((t: { curie: string }) => t.curie).sort()).toEqual(['v:Visit', 'v:location']);
+  // A change to another term is followed.
+  await merge(owner, id, [{ op: 'updateAnnotations', iri: 'v:Place', set: { comment: 'Any place.' } }]);
+  const synced = await dev.post(`${at}/sync`);
+  expect(synced.body.synced, JSON.stringify(synced.body)).toBe(true);
+  // Upstream makes the same property take something else.
+  await merge(owner, id, [{ op: 'setPropertyKind', iri: 'v:location', kind: 'eitherProperty', range: ['owl:Thing', 'xsd:date'] }]);
+  const clash = (await dev.post(`${at}/sync`)).body;
+  expect(clash.synced).toBeFalsy();
+  expect(clash.conflicts.map((c: { curie: string }) => c.curie)).toEqual(['v:location']);
+}, 120_000);
+
 it('an agent’s proposal can add such a property, make one of an existing property and set its rules', async () => {
   const g = await OntologyGraph.fromTurtle(`${file('https://example.org/v#', 'owl:ObjectProperty')} <https://example.org/v> a owl:Ontology .`);
   const run = (terms: object[]) => { const { ops } = proposalToOps(g, terms as unknown as ProposedTerm[]); return { ops, view: applyChangeOps(g, ops).graph.view() }; };

@@ -15,15 +15,16 @@ v:Visit a owl:Class ; rdfs:label "visit"@en ; skos:definition "An occasion when 
 v:Poster a owl:Class ; rdfs:label "poster"@en ; skos:definition "A printed notice about something."@en .
 v:Place a owl:Class ; rdfs:label "place"@en ; skos:definition "Somewhere a person can go."@en .
 v:host a ${kinds} ; rdfs:label "host"@en ; skos:definition "The place that received a visit."@en ; rdfs:domain v:Visit ; rdfs:range v:Place .`;
+const meetingPoint = `v:meetingPoint a owl:AnnotationProperty ; rdfs:label "meeting point"@en ; skos:definition "Where people meet."@en ; <http://purl.org/dc/dcam/rangeIncludes> v:Place , xsd:string .`;
 const notice = (page: Page) => page.getByRole('status').filter({ hasText: /Proposed as|Saved as draft/ });
 const licence = 'https://creativecommons.org/licenses/by/4.0/';
 
-async function start(page: Page) {
+async function start(page: Page, more = '') {
   const u = letters();
   const ns = `https://example.org/visits-${u}#`;
   await signIn(page, { name: `Links ${u}`, role: 'steward' });
   const { id } = await json(await page.request.post('/api/ontologies', {
-    data: { title: `Visits ${u}`, description: 'Places people visited.', prefix: `v${u}`, governanceTemplate: 'solo-maintainer', license: licence, turtle: turtle(ns) },
+    data: { title: `Visits ${u}`, description: 'Places people visited.', prefix: `v${u}`, governanceTemplate: 'solo-maintainer', license: licence, turtle: `${turtle(ns)}\n${more}` },
   }));
   return { u, id, ns, term: (name: string) => `/o/${id}/browse?term=${encodeURIComponent(ns + name)}` };
 }
@@ -34,8 +35,8 @@ async function approveOwn(page: Page) {
 }
 const row = (page: Page, cls: string, property: string) => page.getByRole('table', { name: `Properties of ${cls}` }).getByRole('row', { name: new RegExp(`^${property}`) });
 
-test('a property can take a link on one class and text on another, and data is checked so', async ({ page }) => {
-  const { id, ns, term } = await start(page);
+test('a new property can take links or text', async ({ page }) => {
+  const { id, term } = await start(page);
   await page.goto(`/o/${id}/browse`);
   await page.getByRole('button', { name: 'New link or text property' }).click();
   const form = page.getByRole('form', { name: 'New property that takes a link or text' });
@@ -57,6 +58,13 @@ test('a property can take a link on one class and text on another, and data is c
   await page.getByRole('group', { name: 'Your actions' }).getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Status: Merged/ })).toBeVisible();
 
+  await page.goto(term('meetingPoint'));
+  await expect(page.getByText('Link or text', { exact: true }).first()).toBeVisible();
+  await expectNoCrash(page);
+});
+
+test('a class can ask for a link and another for text, and data is checked so', async ({ page }) => {
+  const { id, ns, term } = await start(page, meetingPoint);
   // On a visit it has to be a place, once.
   await page.goto(term('Visit'));
   await page.getByRole('button', { name: 'Add a rule', exact: true }).click();
@@ -86,9 +94,7 @@ test('a property can take a link on one class and text on another, and data is c
   await page.goto(term('Poster'));
   await expect(row(page, 'poster', 'meeting point')).toContainText(/(String or Date|Date or String)/);
 
-  // The page about the property, and the shapes that data is checked with.
-  await page.goto(term('meetingPoint'));
-  await expect(page.getByText('Link or text', { exact: true }).first()).toBeVisible();
+  // The shapes that data is checked with.
   const check = async (data: string) => {
     await page.goto(`/o/${id}/validate?version=draft`);
     await expect(page.getByTestId('validate-status')).toHaveText(/^Checked in/, { timeout: 30_000 });
