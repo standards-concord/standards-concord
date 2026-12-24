@@ -52,10 +52,10 @@ test('someone without an account can follow what became of their report, and the
   await expect(waiting.getByRole('link').first()).toBeVisible();
   const all = waiting.getByRole('button', { name: /^Show all/ });
   if (await all.count()) await all.click();
-  await expect(waiting.getByRole('link', { name: 'Look at 2 reported problems' })).toBeVisible();
+  await expect(waiting.getByRole('link', { name: 'Check 2 problems reported from the public page' })).toBeVisible();
   await expect(waiting).not.toContainText('bulbs');
   await page.goto(`/o/${o.id}`);
-  await page.getByTestId('overview-asks').getByRole('link', { name: 'Look at 2 reported problems' }).click();
+  await page.getByTestId('overview-asks').getByRole('link', { name: 'Check 2 problems reported from the public page' }).click();
   const queue = page.getByRole('region', { name: /Reports from the public page/ });
   await queue.locator('[data-public-report]').filter({ hasText: 'green' }).getByRole('button', { name: 'Dismiss' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dismiss this report?' });
