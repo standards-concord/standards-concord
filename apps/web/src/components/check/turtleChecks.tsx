@@ -89,7 +89,7 @@ const SEVERITY: Record<Severity, { icon: typeof CircleX; className: string; labe
 };
 
 /** One problem. Clicking it (or Enter on it) selects the place in the data it's about. */
-export function ProblemItem({ finding, onReveal }: { finding: Pick<Finding, 'severity' | 'focus' | 'path' | 'parts' | 'hint' | 'at' | 'unlocated'>; onReveal?: (from: number, to: number) => void }) {
+export function ProblemItem({ finding, onReveal }: { finding: Pick<Finding, 'severity' | 'focus' | 'path' | 'parts' | 'message' | 'hint' | 'at' | 'unlocated'>; onReveal?: (from: number, to: number) => void }) {
   const sev = SEVERITY[finding.severity];
   // The record and property, unless the sentence already names them.
   const named = new Set(finding.parts.flatMap((p) => (typeof p !== 'string' && 'code' in p ? [p.code] : [])));
@@ -99,10 +99,16 @@ export function ProblemItem({ finding, onReveal }: { finding: Pick<Finding, 'sev
       <span className="flex items-start gap-2 text-sm">
         <sev.icon className={cx('mt-0.5 size-4 shrink-0', sev.className)} aria-label={sev.label} />
         <span className="min-w-0 flex-1">
-          <Sentence parts={finding.parts} />
+          {finding.message ? <span dir="auto" className="block break-words whitespace-pre-line">{finding.message}</span> : <Sentence parts={finding.parts} />}
         </span>
         <span className="shrink-0 text-xs whitespace-nowrap text-muted">{finding.at ? `Line ${finding.at.line}` : 'Location unavailable'}</span>
       </span>
+      {/* The rule's own words lead; what exactly was found comes under them. */}
+      {finding.message && (
+        <span className="mt-1 ml-6 block text-xs text-muted">
+          <Sentence parts={finding.parts} />
+        </span>
+      )}
       {showContext && (
         <span className="mt-1 ml-6 flex flex-wrap items-center gap-1 text-xs text-muted">
           On <TermCode code={finding.focus!} />

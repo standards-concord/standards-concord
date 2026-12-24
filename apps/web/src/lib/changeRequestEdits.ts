@@ -70,7 +70,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'setCodeList': return { ...op, property: iri(op.property), scheme: op.scheme === null ? null : iri(op.scheme), ...(op.onClass && { onClass: iri(op.onClass) }) };
     case 'setSuperClasses': return { ...op, iri: iri(op.iri), superClasses: op.superClasses.map(iri) };
     case 'setDomainRange': return { ...op, iri: iri(op.iri), ...(op.domain && { domain: list(op.domain) }), ...(op.range && { range: list(op.range) }) };
-    case 'addRestriction': case 'removeRestriction': return { ...op, classIri: iri(op.classIri), restriction: restriction(op.restriction) };
+    case 'addRestriction': case 'removeRestriction': case 'updateRestriction': return { ...op, classIri: iri(op.classIri), restriction: restriction(op.restriction) };
     case 'addDisjointness': case 'removeDisjointness': return { ...op, classes: op.classes.map(iri) };
     case 'deprecateTerm': case 'deprecateConcept': return { ...op, iri: iri(op.iri), ...(op.replacedBy && { replacedBy: iri(op.replacedBy) }) };
     case 'setCharacteristics': case 'removeTerm': case 'renameTerm': case 'addImport': return { ...op, iri: iri(op.iri) };

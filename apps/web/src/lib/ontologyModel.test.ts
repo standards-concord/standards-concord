@@ -55,6 +55,20 @@ describe('ontology model: cardinality semantics', () => {
     expect(slotCard(slot(model([...animals, cls('Owner', { r: [should(r('hasPet', 'some', 'Dog'))] })], [hasPet]), 'Owner', 'hasPet')!)).toBe('0..*');
   });
 
+  it('takes a rule for a web address as saying nothing about what the values are', () => {
+    const thing = 'http://www.w3.org/2002/07/owl#Thing';
+    const linked: Restriction = { property: I('hasPet'), kind: 'only', filler: thing, nodeKind: 'iri' };
+    const m = model([...animals, cls('Owner', { r: [linked] }), cls('Breeder', { sup: ['Owner'] })], [hasPet]);
+    for (const c of ['Owner', 'Breeder']) {
+      const s = slot(m, c, 'hasPet')!;
+      expect([s.address, s.closed, s.range, slotCard(s)]).toEqual([I('Owner'), false, [I('Animal')], '0..*']);
+    }
+    expect(slot(model([...animals, cls('Owner', { r: [r('hasPet', 'only', 'Dog')] })], [hasPet]), 'Owner', 'hasPet')!.address).toBeUndefined();
+    const words = (x: Restriction) => adviceText({ ...x, strength: 'should' }, (i) => i.slice(NS.length));
+    expect(words(linked)).toBe('Should: each with a web address');
+    expect(words({ ...r('hasPet', 'only', 'Dog'), nodeKind: 'iri' })).toBe('Should: only Dog, each with a web address');
+  });
+
   it('does not turn "max 1 Cat" plus "some Dog" into "exactly 1 Dog"', () => {
     const m = model([...animals, cls('Owner', { r: [r('hasPet', 'max', 'Cat', 1), r('hasPet', 'some', 'Dog')] })], [hasPet]);
     const s = slot(m, 'Owner', 'hasPet')!;

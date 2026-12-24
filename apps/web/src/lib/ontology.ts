@@ -1,5 +1,5 @@
 import type { ChangeOp, OntologyView, TermView } from '@concord/shared';
-import type { Restriction, ClassView, PropertyView } from '@concord/core/types';
+import type { Restriction, RuleMessage, ClassView, PropertyView } from '@concord/core/types';
 import { compactIri, datatypeName, localName } from './format';
 import { allTerms, datatypeText } from '@concord/core/terms';
 
@@ -52,6 +52,23 @@ export function restrictionText(r: Restriction, label: Labeler): string {
   }
 }
 
+/** What a rule tells people, and what it asks of its values' names, one line each. */
+export function ruleNotes({ messages, nodeKind }: { messages?: RuleMessage[]; nodeKind?: 'iri' | null }): string[] {
+  return [
+    ...(nodeKind ? ['Each value must have a web address'] : []),
+    ...(messages ?? []).map((m) => `Message${m.language && m.language !== 'en' ? ` in ${languageName(m.language)}` : ''}: “${m.text}”`),
+  ];
+}
+
+/** A language tag as people know it: "cy" is Welsh. */
+export function languageName(tag: string): string {
+  try {
+    return new Intl.DisplayNames('en', { type: 'language' }).of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}
+
 /** Human-readable card content for each structured change operation. */
 export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 'add' | 'remove' | 'modify' | 'deprecate'; title: string; lines: string[] } {
   const list = (xs?: string[]) => (xs ?? []).map(label).join(', ');
@@ -74,7 +91,7 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       if (op.subClassOf?.length) lines.push(`Subclass of ${list(op.subClassOf)}`);
       if (op.equivalentTo?.length) lines.push(`Equivalent to ${list(op.equivalentTo)}`);
       if (op.disjointWith?.length) lines.push(`Disjoint with ${list(op.disjointWith)}`);
-      for (const r of op.restrictions ?? []) lines.push(`Restriction: ${restrictionText(r, label)}`);
+      for (const r of op.restrictions ?? []) lines.push(`Restriction: ${restrictionText(r, label)}`, ...ruleNotes(r));
       return { verb: 'Add class', tone: 'add', title: op.label || op.localName, lines };
     }
     case 'addObjectProperty':
@@ -120,9 +137,16 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Change domain/range of', tone: 'modify', title: label(op.iri), lines };
     }
     case 'addRestriction':
-      return { verb: 'Add restriction to', tone: 'add', title: label(op.classIri), lines: [restrictionText(op.restriction, label)] };
+      return { verb: 'Add restriction to', tone: 'add', title: label(op.classIri), lines: [restrictionText(op.restriction, label), ...ruleNotes(op.restriction)] };
     case 'removeRestriction':
       return { verb: 'Remove restriction from', tone: 'remove', title: label(op.classIri), lines: [restrictionText(op.restriction, label)] };
+    case 'updateRestriction': {
+      const { messages, nodeKind } = op.set ?? {};
+      return {
+        verb: 'Change a rule of', tone: 'modify', title: label(op.classIri),
+        lines: [restrictionText(op.restriction, label), ...ruleNotes({ messages, nodeKind }), ...(messages && !messages.length ? ['No message of its own'] : []), ...(nodeKind === null ? ['Values no longer need a web address'] : [])],
+      };
+    }
     case 'addDisjointness':
       return { verb: 'Declare disjoint', tone: 'add', title: list(op.classes), lines: ['Nothing can be an instance of more than one of these'] };
     case 'removeDisjointness':

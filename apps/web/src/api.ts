@@ -198,7 +198,7 @@ export type DataValidation = {
   valid: boolean;
   triples: number;
   summary: { violations: number; warnings: number; infos: number; termErrors: number; termWarnings: number };
-  results: { focusNode: string; path?: string; value?: string; severity: 'Violation' | 'Warning' | 'Info'; constraint: string; shape?: string; message?: string }[];
+  results: { focusNode: string; path?: string; value?: string; severity: 'Violation' | 'Warning' | 'Info'; constraint: string; shape?: string; message?: string; /** The rule's own message in each language, when it has one. */ messages?: { text: string; language?: string }[] }[];
   terms: { severity: 'error' | 'warning'; message: string; term?: string }[];
   /**
    * Advisory: whether the data's dataset descriptions say their licence, publisher, contact point, how current
