@@ -75,13 +75,14 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       property: r(x.property, 'objectProperty'),
       kind: x.kind,
       filler: x.filler ? r(x.filler) : undefined,
+      ...(x.oneOf?.length && { oneOf: x.oneOf.map((code) => r(code, 'individual')) }),
       cardinality: x.cardinality,
       ...(x.strength && x.strength !== 'must' && { strength: x.strength }),
     }));
   /** Adds a class's rules. One that is there already at another strength is swapped for the new one. */
   const ruleOps = (classIri: string, t: ProposedTerm): ChangeOp[] =>
     restrictions(t).flatMap((restriction): ChangeOp[] => {
-      const key = (x: Restriction) => restrictionKey({ ...x, strength: undefined, property: expandIRI(x.property, graph.prefixes), filler: x.filler && expandIRI(x.filler, graph.prefixes) });
+      const key = (x: Restriction) => restrictionKey({ ...x, strength: undefined, property: expandIRI(x.property, graph.prefixes), filler: x.filler && expandIRI(x.filler, graph.prefixes), ...(x.oneOf && { oneOf: x.oneOf.map((code) => expandIRI(code, graph.prefixes)) }) });
       const cls = graph.term(expandIRI(classIri, graph.prefixes));
       const same = cls?.kind === 'class' ? cls.restrictions.find((x) => key(x) === key(restriction)) : undefined;
       return [...(same && same.strength !== restriction.strength ? [{ op: 'removeRestriction' as const, classIri, restriction: same }] : []), { op: 'addRestriction', classIri, restriction }];
@@ -170,7 +171,11 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
     case 'updateConcept':
       return `Edit the code or code list “${compact(op.iri)}”: ${Object.keys(op.set).join(', ')}`;
     case 'moveConcept':
-      return `Move code “${compact(op.iri)}” ${op.broader ? `under ${compact(op.broader)}` : 'to the top of its code list'}`;
+      return `Move code “${compact(op.iri)}” ${op.broader ? `under ${compact(op.broader)}` : `to the top of ${op.scheme ? compact(op.scheme) : 'its code list'}`}`;
+    case 'addConceptToScheme':
+      return `Put code “${compact(op.iri)}” in ${compact(op.scheme)} as well${op.broader ? `, under ${compact(op.broader)}` : ''}`;
+    case 'removeConceptFromScheme':
+      return `Take code “${compact(op.iri)}” out of ${compact(op.scheme)}`;
     case 'setCodeList':
       return `${op.scheme ? 'Set' : 'Clear'} the code list of ${compact(op.property)}${op.onClass ? ` on ${compact(op.onClass)}` : ''}${op.scheme ? ` to ${compact(op.scheme)}` : ''}`;
     case 'deprecateConcept':
@@ -198,7 +203,7 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
     case 'setDomainRange':
       return `Set ${compact(op.iri)} ${op.domain ? `domain ${op.domain.map(compact).join(', ')}` : ''} ${op.range ? `range ${op.range.map(compact).join(', ')}` : ''}`.trim();
     case 'addRestriction':
-      return `Add restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind} ${op.restriction.cardinality ?? ''} ${op.restriction.filler ? compact(op.restriction.filler) : op.restriction.literal ?? ''}`.replace(/\s+/g, ' ').trimEnd() + strengthText(op.restriction);
+      return `Add restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind} ${op.restriction.cardinality ?? ''} ${op.restriction.filler ? compact(op.restriction.filler) : op.restriction.oneOf ? `one of ${op.restriction.oneOf.map(compact).join(', ')}` : op.restriction.literal ?? ''}`.replace(/\s+/g, ' ').trimEnd() + strengthText(op.restriction);
     case 'removeRestriction':
       return `Remove restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind}${strengthText(op.restriction)}`;
     case 'addDisjointness':

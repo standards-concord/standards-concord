@@ -661,6 +661,6 @@ export function qualifiedText(q: Qualified, label: (iri: string) => string) {
 /** A piece of advice in words, e.g. "Should: at least 1". */
 export function adviceText(r: Restriction, label: (iri: string) => string) {
   const any = !r.filler && !r.fillerExpression && r.literal === undefined;
-  const text = r.kind === 'only' ? `only ${r.fillerExpression ?? label(r.filler ?? OWL_THING)}` : qualifiedText({ kind: r.kind, n: r.cardinality ?? 1, filler: r.filler, expression: r.fillerExpression, literal: r.literal, on: '' }, label);
+  const text = r.kind === 'only' ? `only ${(r.oneOf && `one of ${r.oneOf.map(label).join(', ')}`) ?? r.fillerExpression ?? label(r.filler ?? OWL_THING)}` : qualifiedText({ kind: r.kind, n: r.cardinality ?? 1, filler: r.filler, expression: r.fillerExpression, literal: r.literal, on: '' }, label);
   return `${r.strength === 'may' ? 'May' : 'Should'}: ${any ? text.replace(/ anything$/, '') : text}`;
 }

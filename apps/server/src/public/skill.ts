@@ -257,6 +257,14 @@ export function renderAgentSkill(input: OntologyPageInput): string {
 
   return `${out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
 
+  /** The codes a rule allows, less any retired ones: those are valid in old data only. */
+  function oneOf(iris: string[]): string {
+    const retired = new Set((input.view.concepts ?? []).filter((k) => k.deprecated).map((k) => k.iri));
+    const live = iris.filter((i) => !retired.has(i));
+    const shown = live.slice(0, SKILL_LIMITS.codesPerList).map((i) => code(c(i))).join(', ');
+    return live.length > SKILL_LIMITS.codesPerList ? `${shown} and ${live.length - SKILL_LIMITS.codesPerList} more in the shapes above` : shown;
+  }
+
   function classEntry(k: ClassView): string[] {
     const codeLists = new Set((input.view.conceptSchemes ?? []).map((s) => s.iri));
     const lines = [`#### ${code(c(k.iri))}: ${nameOf(k)}`, ''];
@@ -267,9 +275,9 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     const seen = new Set<string>();
     for (const r of k.restrictions) {
       seen.add(r.property);
-      const filler = r.filler ? code(c(r.filler)) : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
+      const filler = r.filler ? code(c(r.filler)) : r.oneOf ? oneOf(r.oneOf) : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
       const what =
-        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
+        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? r.oneOf ? 'only one of the codes' : (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
       facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : r.strength === 'should' ? ' (advised: do this unless you have a reason not to)' : r.strength === 'may' ? ' (optional suggestion)' : ''}`);
     }
     for (const p of byDomain.get(k.iri) ?? []) if (!seen.has(p.iri)) facts.push(`${code(c(p.iri))}${p.range.length ? `: ${p.range.map((x) => code(c(x))).join(' or ')}` : ''}`);

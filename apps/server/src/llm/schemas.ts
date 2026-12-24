@@ -66,6 +66,7 @@ export const RestrictionSchema = z.object({
   property: str.describe('CURIE of an existing property, or localName of a property added in this proposal. rdfs:label and rdfs:comment need no declaration, and take a datatype as filler'),
   kind: z.enum(['some', 'only', 'min', 'max', 'exactly', 'value']),
   filler: opt(str).describe('CURIE/localName of a class, or an xsd datatype CURIE such as xsd:string'),
+  oneOf: opt(z.array(str)).describe('For kind only, instead of filler: the codes allowed, as CURIEs of codes already in the ontology, when just some of a code list may be used'),
   cardinality: opt(z.number()),
   strength: opt(z.enum(['must', 'should', 'may'])).describe('must (the default): data that breaks it fails. should: advice, data gets a warning but stays valid. may: a suggestion, noted only. To change how strongly an existing rule is meant, repeat it with the new strength'),
 });
