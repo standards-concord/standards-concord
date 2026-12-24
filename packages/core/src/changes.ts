@@ -12,6 +12,7 @@ import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
 import { LICENSE_STATUS_IRI, isLicenseStatus, licenseStatusOf } from './licence.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
+import { isReused, usesOfReused, usesText } from './reuse.js';
 import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
 import { RULE_DATATYPE, choicesOfDatatype, datatypesOf, isDatatypeValue, isKnownDatatype } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_MESSAGE, RULE_NODE_KIND, checkedMessages, messageText, isRuleNote, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
@@ -69,6 +70,9 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       g.choices = op.op === 'addRestriction' ? g.choices ?? new Map() : undefined;
       const before = aboutRecorded(g);
       const wasProfile = g.isProfile;
+      // A recorded date that data uses too (RECORD_DATES) can go back to being only a record.
+      const undone = op.op === 'stopReusingTerm' ? expandIRI(op.iri, g.prefixes) : undefined;
+      const wasData = (iri: string) => iri === undone && RECORD_DATES.has(iri);
       const marks = new Set(marksOf(g).map((q) => q.predicate.value));
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
       const noteProperties = [RULE_MESSAGE, RULE_NODE_KIND, RULE_DATATYPE].filter((p) => g.store.countQuads(null, nn(p), null, null));
@@ -88,14 +92,14 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       // Whatever an edit names or builds (a new term, a rename's destination, every class in a
       // disjointness), it may not end up changing the recorded provenance properties.
       const data = (iri: string) => RECORD_DATES.has(iri) && hasType(g.store, iri, T.DatatypeProperty);
-      for (const t of touched) if (!data(t)) notRecorded(t);
+      for (const t of touched) if (!data(t) && !wasData(t)) notRecorded(t);
       // And whatever route it takes (a mapping, a class's own axioms, a rewritten list), it may not
       // add or remove a statement about them; only their declaration as annotation properties.
       // A date that data records too (RECORD_DATES) can also be reused, and restricted like any other property.
       const after = aboutRecorded(g);
       const allowed = (k: string) => {
         const [s, p, o] = k.split(' ');
-        return DECLARATIONS.has(k) || (p === ON_PROPERTY && data(o)) || (op.op === 'reuseTerm' && data(s) && s === expandIRI(op.iri, g.prefixes));
+        return DECLARATIONS.has(k) || (p === ON_PROPERTY && data(o)) || wasData(s) || (op.op === 'reuseTerm' && data(s) && s === expandIRI(op.iri, g.prefixes));
       };
       for (const k of after) if (!before.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
       for (const k of before) if (!after.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
@@ -192,7 +196,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
   const ex = (i: IRI) => expandIRI(i, g.prefixes);
   // No edit may add, change, rename, deprecate or remove the recorded provenance properties
   // themselves (removing dcterms:provenance as a term would erase every record).
-  if ('iri' in op && typeof op.iri === 'string' && !(op.op === 'reuseTerm' && op.kind === 'datatypeProperty' && RECORD_DATES.has(ex(op.iri)))) notRecorded(ex(op.iri));
+  if ('iri' in op && typeof op.iri === 'string' && !(op.op === 'stopReusingTerm' && RECORD_DATES.has(ex(op.iri))) && !(op.op === 'reuseTerm' && op.kind === 'datatypeProperty' && RECORD_DATES.has(ex(op.iri)))) notRecorded(ex(op.iri));
   // (The ontology header's created, contributors and modified are ordinary metadata people edit:
   // forks compare them field by field, and refuse only the fields they stamp themselves.)
   const notRuleClass = (iri: IRI) => {
@@ -627,6 +631,22 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       add(iri, RDF_TYPE, nn(type));
       nameVocabulary(g, iri);
       annotate(iri, { label: op.label, comment: op.comment });
+      touched.add(iri);
+      break;
+    }
+    case 'stopReusingTerm': {
+      const iri = requireTerm(ex(op.iri));
+      if (iri.startsWith(g.namespace)) fail(`<${iri}> is this ontology's own term; deprecate it instead`);
+      if (g.kindsOf(iri).has('concept')) fail(`<${iri}> is a code in a list; deprecate it instead, as data may use it`);
+      if (!isReused(g, iri)) fail(`<${iri}> is not a class or property that this ontology reuses from another vocabulary`);
+      const uses = usesOfReused(g, iri);
+      if (uses.length) fail(`<${iri}> is still used here: ${usesText(uses, iri)}. Change those first`);
+      for (const q of s.getQuads(nn(iri), null, null, null)) {
+        s.removeQuad(q);
+        removeBlankSubtree(s, q.object as Term);
+      }
+      // The ontology's own description may use it still (dcterms:title), as it did before it was reused.
+      if (s.countQuads(null, nn(iri), null, null)) usedAnnotations.add(iri);
       touched.add(iri);
       break;
     }

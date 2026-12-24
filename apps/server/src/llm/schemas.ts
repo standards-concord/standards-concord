@@ -84,11 +84,11 @@ export const FacetsSchema = z.object({
 });
 
 export const ProposedTermSchema = z.object({
-  action: z.enum(['add', 'update', 'deprecate', 'reuse']).describe('reuse declares a term of another vocabulary (such as schema:Place) so this ontology can put restrictions, domains and ranges on it'),
+  action: z.enum(['add', 'update', 'deprecate', 'reuse', 'stop-reusing']).describe('reuse declares a term of another vocabulary (such as schema:Place) so this ontology can put restrictions, domains and ranges on it. stop-reusing takes that back for a reused term nothing here uses'),
   kind: z.enum([...TermKind.options, 'datatype']).describe('datatype: a list of allowed literal values, or a built-in datatype with bounds, lengths or a pattern'),
   /** For add: the new local name. For update/deprecate: CURIE of the existing term. */
   localName: opt(str),
-  existing: opt(str).describe('CURIE of the existing term (update/deprecate), or CURIE or IRI of the term to reuse'),
+  existing: opt(str).describe('CURIE of the existing term (update/deprecate/stop-reusing), or CURIE or IRI of the term to reuse'),
   label: opt(str),
   definition: opt(str),
   comment: opt(str),

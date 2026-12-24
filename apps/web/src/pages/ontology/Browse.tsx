@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { OntologyView, TermView } from '@concord/shared';
-import { Bug, ChevronDown, ChevronRight, Crosshair, LayoutTemplate, ListTree, Maximize, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, X } from 'lucide-react';
+import { Bug, ChevronDown, ChevronRight, Crosshair, LayoutTemplate, ListTree, Maximize, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, Unlink, X } from 'lucide-react';
 import { CodeEditForm, CodeListContents, NewCodeListPanel } from '../../components/CodeLists';
 import { useSession } from '../../lib/session';
 import { api, type TermDetail } from '../../api';
@@ -24,6 +24,7 @@ import { datatypeText } from '@concord/core/terms';
 import { formCovers } from '../../lib/datatypes';
 import { DatatypeForm, DefineTermPanel } from '../../components/DefineTerms';
 import { RemoveRuleForm, RuleForm, RuleNotesForm, canChange } from '../../components/ClassRules';
+import { StopReusingForm } from '../../components/StopReusing';
 import type { Restriction } from '@concord/core/types';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 
@@ -88,7 +89,7 @@ function TermDetailPanel({
   compact?: boolean;
   onClose?: () => void;
 }) {
-  const { id, label, view } = useOntology();
+  const { id, label, view, ontology } = useOntology();
   // The page already holds the whole ontology (its view), so a term's details, and what uses it,
   // come straight from there: following a link shows the term at once, with no request.
   const local = useMemo(() => (view.data ? termDetail(view.data, iri) : undefined), [view.data, iri]);
@@ -99,6 +100,7 @@ function TermDetailPanel({
   const [bugOpen, setBugOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [limiting, setLimiting] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [ruling, setRuling] = useState<'add' | { rule: Restriction; to: 'change' | 'remove' | 'reword' }>();
   const { session } = useSession();
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
@@ -108,13 +110,14 @@ function TermDetailPanel({
   useEffect(() => {
     setEditing(false);
     setLimiting(false);
+    setStopping(false);
     setRuling(undefined);
     setProposed(undefined);
   }, [id, iri]);
   useEffect(() => {
-    if (!editing && refocusEdit.current) document.getElementById(editId)?.focus();
+    if (!editing && !stopping && refocusEdit.current) document.getElementById(editId)?.focus();
     refocusEdit.current = false;
-  }, [editing, editId]);
+  }, [editing, stopping, editId]);
   useEffect(() => {
     if (!ruling && refocusRule.current) document.getElementById(`${editId}-rule`)?.focus();
     refocusRule.current = false;
@@ -160,6 +163,13 @@ function TermDetailPanel({
         <DatatypeForm key={`${id}|${t.iri}`} term={t} onCancel={() => setLimiting(false)} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
       </Card>
     );
+  const reused = (t.kind === 'class' || t.kind === 'objectProperty' || t.kind === 'datatypeProperty') && !!ontology.namespace && !t.iri.startsWith(ontology.namespace);
+  if (stopping && current && reused)
+    return (
+      <Card className="p-5">
+        <StopReusingForm key={`${id}|${t.iri}`} term={t} onSelect={onSelect} onCancel={() => { refocusEdit.current = true; setStopping(false); }} onProposed={(cr) => { setStopping(false); setProposed(cr); }} />
+      </Card>
+    );
   if (ruling && current && t.kind === 'class') {
     const form = { cls: t, onCancel: () => { refocusRule.current = true; setRuling(undefined); }, onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
     return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : ruling.to === 'change' ? <RuleForm change={ruling.rule} {...form} /> : ruling.to === 'reword' ? <RuleNotesForm rule={ruling.rule} {...form} /> : <RemoveRuleForm rule={ruling.rule} {...form} />}</Card>;
@@ -202,6 +212,11 @@ function TermDetailPanel({
           <Button id={editId} size="sm" variant="ghost" icon={PenLine} disabled={!current} onClick={() => setEditing(true)}>
             Edit
           </Button>
+          {reused && session?.user && (
+            <Button size="sm" variant="ghost" icon={Unlink} disabled={!current} onClick={() => setStopping(true)}>
+              Stop reusing
+            </Button>
+          )}
           <Button size="sm" variant="ghost" icon={Bug} onClick={() => setBugOpen(true)}>
             {compact ? 'Report a problem' : 'Report a problem with this term'}
           </Button>

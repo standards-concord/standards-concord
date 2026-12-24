@@ -114,6 +114,7 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   every list on the class and the property's own list allow. To change the codes, remove the rule and add the new one.
   `oneOf` can list datatypes instead (`['xsd:date', 'xsd:string']`), as values: stored as `only owl:Thing` with `dcterms:references`
   annotations, and `sh:in` in the shapes (docs/profiles.md, "Datatypes as values").
+- `stopReusingTerm { iri }`: takes back `reuseTerm`. Fails, saying what uses the term, while anything here does (`usesOfReused`).
 - `setProfile { profile: boolean }`: marks the ontology as a profile or not.
 - `setCodeList { property, scheme: IRI | null, onClass? }`: object properties only;
   replaces the entire range. Null removes it. With `onClass` the property itself is

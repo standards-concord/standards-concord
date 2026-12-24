@@ -27,7 +27,7 @@ export function literalFacts(ops: ChangeOp[], namespace: string, view?: Ontology
     const snapshot = new Set(literal);
     if (o.op === 'addDatatypeProperty') literal.add(namespace + o.localName);
     else if (o.op === 'addObjectProperty') literal.delete(namespace + o.localName);
-    else if (o.op === 'removeTerm') literal.delete(expandIRI(o.iri, prefixes));
+    else if (o.op === 'removeTerm' || o.op === 'stopReusingTerm') literal.delete(expandIRI(o.iri, prefixes));
     // A rename keeps the old name as a deprecated term of the same kind, so both names hold literal text.
     else if (o.op === 'renameTerm' && literal.has(expandIRI(o.iri, prefixes))) literal.add(namespace + o.newLocalName);
     return snapshot;
@@ -75,7 +75,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'addRestriction': case 'removeRestriction': case 'updateRestriction': return { ...op, classIri: iri(op.classIri), restriction: restriction(op.restriction) };
     case 'addDisjointness': case 'removeDisjointness': return { ...op, classes: op.classes.map(iri) };
     case 'deprecateTerm': case 'deprecateConcept': return { ...op, iri: iri(op.iri), ...(op.replacedBy && { replacedBy: iri(op.replacedBy) }) };
-    case 'setCharacteristics': case 'removeTerm': case 'renameTerm': case 'addImport': return { ...op, iri: iri(op.iri) };
+    case 'setCharacteristics': case 'removeTerm': case 'stopReusingTerm': case 'renameTerm': case 'addImport': return { ...op, iri: iri(op.iri) };
     case 'setProfile': return op;
     case 'setMetadata': {
       const set = { ...op.set };

@@ -909,8 +909,25 @@
    ],
    "additionalProperties": false
   },
+  "stopReusingTerm": {
+   "description": "Takes back `reuseTerm`. Fails, saying what uses the term, while anything here does.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "stopReusingTerm"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri"
+   ],
+   "additionalProperties": false
+  },
   "reuseTerm": {
-   "description": "Declares a term another vocabulary defines (schema:Place), so this ontology can say how it uses it: restrictions, domains and derived shapes. The term keeps its IRI and its owner.",
    "type": "object",
    "properties": {
     "op": {

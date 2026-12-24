@@ -13,6 +13,7 @@
  * found nothing major.
  */
 import type { ChangeClassification, ChangeLevel, ClassificationReason, DatatypeFacets, DatatypeView, FieldChange, OntologyDiff, TermChange } from './types.js';
+import { isReused, usesOfReused } from './reuse.js';
 import { NS, compactIRI, isBuiltinDatatype, isWellKnown } from './ns.js';
 import { P, T } from './graph.js';
 import type { OntologyGraph } from './graph.js';
@@ -61,6 +62,7 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'profile-set', level: 'major', description: 'The ontology became a profile: its rules about other vocabularies\' classes are no longer claims about everything in them, only about data that follows the profile, so what followed from them is retracted. Minor if it had no such rules.' },
   { id: 'profile-cleared', level: 'major', description: 'The ontology stopped being a profile: its rules about other vocabularies\' classes became claims about everything in them. Minor if it has no such rules.' },
   { id: 'term-removed', level: 'major', description: 'A declared term was removed: references to its IRI break. Prefer deprecation.' },
+  { id: 'reused-term-dropped', level: 'minor', description: 'The ontology no longer declares a class or property of another vocabulary that it said nothing more about. The term itself, and data that uses it, are as before.' },
   { id: 'term-kind-changed', level: 'major', description: 'A term changed kind (e.g. class to property, or object to datatype property).' },
   { id: 'namespace-changed', level: 'major', description: 'The ontology IRI, preferred namespace or preferred prefix changed.' },
   { id: 'superclass-removed', level: 'major', description: 'A named superclass was removed from an existing class: subsumption answers are retracted.' },
@@ -358,7 +360,9 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
     if (t.change === 'removed') {
       if (!added.has(t.iri)) {
         const wasDeprecated = t.fields.some((f) => f.field === 'deprecated' && f.removed.includes('true'));
-        emit(t.kind === 'concept' ? 'code-removed' : t.kind === 'conceptScheme' ? 'code-list-removed' : 'term-removed', t.iri, `${kind} ${name} was removed${wasDeprecated ? ' (it was deprecated; final removal is still breaking)' : ''}`);
+        const bare = before && (t.kind === 'class' || t.kind === 'objectProperty' || t.kind === 'datatypeProperty') && isReused(before, t.iri) && !usesOfReused(before, t.iri).some((u) => u.iri === t.iri || !u.iri);
+        if (bare) emit('reused-term-dropped', t.iri, `${name} is no longer reused here; the vocabulary that defines it still has it`);
+        else emit(t.kind === 'concept' ? 'code-removed' : t.kind === 'conceptScheme' ? 'code-list-removed' : 'term-removed', t.iri, `${kind} ${name} was removed${wasDeprecated ? ' (it was deprecated; final removal is still breaking)' : ''}`);
       }
       continue;
     }

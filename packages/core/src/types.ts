@@ -274,6 +274,8 @@ export type ChangeOp =
    * Declares a term another vocabulary defines (schema:Place), so this ontology can say how it uses
    * it: restrictions, domains and derived shapes. The term keeps its IRI and its owner.
    */
+  /** Takes back `reuseTerm`. Fails, saying what uses the term, while anything here does. */
+  | { op: 'stopReusingTerm'; iri: IRI }
   | { op: 'reuseTerm'; iri: IRI; kind: 'class' | 'objectProperty' | 'datatypeProperty'; label: string; comment?: string }
   | ({
       op: 'addIndividual';

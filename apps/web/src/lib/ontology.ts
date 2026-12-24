@@ -118,6 +118,8 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Change what is allowed by', tone: 'modify', title: label(op.iri), lines: [`Now allows: ${datatypeText(op, label)}`] };
     case 'reuseTerm':
       return { verb: `Reuse ${KIND_LABEL[op.kind].toLowerCase()}`, tone: 'add', title: op.label, lines: [`${op.iri}, defined by another vocabulary`, ...(op.comment ? [op.comment] : [])] };
+    case 'stopReusingTerm':
+      return { verb: 'Stop reusing', tone: 'remove', title: label(op.iri), lines: ['Nothing here uses it. The vocabulary that defines it still has it.'] };
     case 'addIndividual': {
       const lines = [`Instance of ${list(op.types)}`];
       if (op.definition) lines.unshift(`“${op.definition}”`);

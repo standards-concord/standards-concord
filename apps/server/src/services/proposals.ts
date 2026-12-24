@@ -69,6 +69,7 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
   const ops: ChangeOp[] = [];
   /** Restrictions on reused classes, which may name properties this proposal adds. */
   const late: ChangeOp[] = [];
+  const dropped: ChangeOp[] = [];
   /** Rules that others have taken the place of, which two entries about one class would both do. */
   const replaced = new Set<Restriction>();
   const r = (x: string, k: ProposedTerm['kind'] = 'class') => resolver.resolve(x, k);
@@ -162,6 +163,10 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
   for (const t of terms) {
     if (t.action === 'add' || t.action === 'reuse') continue;
     const iri = r(t.existing ?? t.localName ?? t.label ?? '', t.kind);
+    if (t.action === 'stop-reusing') {
+      dropped.push({ op: 'stopReusingTerm', iri });
+      continue;
+    }
     if (t.action === 'deprecate') {
       ops.push({ op: 'deprecateTerm', iri, reason: t.reason ?? 'Deprecated', replacedBy: t.replacedBy ? r(t.replacedBy, t.kind) : undefined });
       continue;
@@ -175,6 +180,8 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     if (t.disjointWith?.length) ops.push({ op: 'addDisjointness', classes: [iri, ...t.disjointWith.map((x) => r(x))] });
     if (t.characteristics) ops.push({ op: 'setCharacteristics', iri, characteristics: t.characteristics });
   }
+  // Last, so that a proposal can take away what used the term first.
+  ops.push(...dropped);
   return { ops, warnings: resolver.warnings };
 }
 
@@ -247,6 +254,8 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
       return `Set characteristics of ${compact(op.iri)} to ${op.characteristics.join(', ') || 'none'}`;
     case 'deprecateTerm':
       return `Deprecate ${compact(op.iri)}${op.replacedBy ? ` (replaced by ${compact(op.replacedBy)})` : ''}: ${op.reason}`;
+    case 'stopReusingTerm':
+      return `Stop reusing ${compact(op.iri)}`;
     case 'removeTerm':
       return `Remove ${compact(op.iri)}`;
     case 'renameTerm':

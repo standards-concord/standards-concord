@@ -7,7 +7,7 @@ import { clientIp } from '../oauth.js';
 import { DbRateStore } from '../rateLimitStore.js';
 import * as invites from '../services/invites.js';
 import * as ownership from '../services/ownership.js';
-import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, usedBy, validate } from '@concord/core';
+import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, isReused, usedBy, usesOfReused, validate } from '@concord/core';
 import type { LicenseStatus } from '@concord/core/licence';
 import type { OutputFormat } from '@concord/core/types';
 import type { ChangeRequestKind, DemoAccountInfo, GovernancePolicy, Meeting, Membership, OntologyClock, OntologyProject, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
@@ -432,7 +432,7 @@ export function apiRouter(): Router {
     const iri = expandIRI(String(req.params.iri), g.prefixes);
     const t = g.term(iri);
     if (!t) throw new HttpError(404, `No term ${req.params.iri}`);
-    res.json({ ...t, usedBy: usedBy(allTerms(g.view()), iri, (i) => compactIRI(i, g.prefixes)) });
+    res.json({ ...t, usedBy: usedBy(allTerms(g.view()), iri, (i) => compactIRI(i, g.prefixes)), ...(isReused(g, iri) && { reuseUses: usesOfReused(g, iri) }) });
   });
 
   r.get('/ontologies/:id/search', async (req, res) => {

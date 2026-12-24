@@ -32,7 +32,7 @@ const cases: ChangeOp[] = [
   { op: 'setCharacteristics', iri: old, characteristics: ['transitive'] },
   { op: 'deprecateTerm', iri: old, reason: old, replacedBy: old },
   { op: 'deprecateConcept', iri: old, reason: old, replacedBy: old },
-  { op: 'removeTerm', iri: old }, { op: 'renameTerm', iri: old, newLocalName: 'Before' },
+  { op: 'removeTerm', iri: old }, { op: 'stopReusingTerm', iri: old }, { op: 'renameTerm', iri: old, newLocalName: 'Before' },
   { op: 'setMetadata', set: { versionIRI: old, priorVersion: old, backwardCompatibleWith: [old], incompatibleWith: [old], creators: [old], contributors: [old], publisher: old, license: old, preferredNamespace: old, title: old, description: old } },
   { op: 'setProfile', profile: true },
   { op: 'addImport', iri: old },

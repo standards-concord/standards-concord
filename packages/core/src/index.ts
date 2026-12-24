@@ -28,6 +28,7 @@ export type { StampOptions } from './version.js';
 
 // Quality
 export { lint } from './lint.js';
+export { isReused, usesOfReused, type ReuseUse } from './reuse.js';
 export type { LintOptions } from './lint.js';
 export { LICENSE_STATUS_IRI, LICENSE_STATUS_TEXT, isLicenseStatus } from './licence.js';
 export { fairCheck } from './fair.js';
