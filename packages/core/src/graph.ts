@@ -14,6 +14,7 @@ import {
   cloneStore, firstObject, hasType, langLit, manchesterExpr, namedNode, nn, objects, readList,
   subjects, typedLit, quad, defaultGraph,
 } from './rdf.js';
+import { ANNOTATED_SOURCE, readRuleNotes } from './ruleNotes.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
 import { REMOTE_REFUSED, noRemoteDocuments } from './jsonld-loader.js';
@@ -138,6 +139,8 @@ const RULE_CLASS_SAYS = new Set([RDF_TYPE, P.label, P.comment, P.isDefinedBy, P.
 export class OntologyGraph {
   readonly store: Store;
   readonly prefixes: Record<string, string>;
+  /** The codes rules list, once read, by the rule's node. Set only while nothing can change those that are there. */
+  choices?: Map<string, IRI[] | undefined>;
 
   constructor(store: Store, prefixes: Record<string, string> = {}) {
     this.store = store;
@@ -270,7 +273,9 @@ export class OntologyGraph {
    */
   ruleClassOf(iri: string): RuleClass | undefined {
     const s = this.store;
-    if (!RULE_CLASS_NAME.test(iri) || s.countQuads(null, null, nn(iri), null) || s.countQuads(null, nn(iri), null, null)) return undefined;
+    if (!RULE_CLASS_NAME.test(iri) || s.countQuads(null, nn(iri), null, null)) return undefined;
+    // Its own rules' annotations may name it.
+    if (s.getQuads(null, null, nn(iri), null).some((q) => q.predicate.value !== ANNOTATED_SOURCE || q.subject.termType !== 'BlankNode')) return undefined;
     const about = s.getQuads(nn(iri), null, null, null);
     if (!about.every((q) => RULE_CLASS_SAYS.has(q.predicate.value) && (q.predicate.value !== RDF_TYPE || q.object.value === T.Class))) return undefined;
     if (!about.some((q) => q.predicate.value === P.subClassOf && q.object.termType === 'BlankNode')) return undefined;
@@ -425,9 +430,9 @@ export class OntologyGraph {
     const restrictions: Restriction[] = [];
     const superExprs: string[] = [];
     const conjuncts: NonNullable<ClassView['superClassConjuncts']> = [];
-    for (const { node, strength } of this.ruleNodes(iri)) {
+    for (const { node, holder, strength } of this.ruleNodes(iri)) {
       const r = this.restrictionOf(node);
-      if (r) restrictions.push({ ...r, ...(strength && { strength }) });
+      if (r) restrictions.push({ ...r, ...(strength && { strength }), ...readRuleNotes(s, holder, node) });
       else if (!strength) {
         const expression = manchesterExpr(s, node, this.prefixes);
         superExprs.push(expression);
@@ -485,12 +490,15 @@ export class OntologyGraph {
     return out;
   }
 
-  /** Parses an owl:Restriction blank node into the simple `Restriction` form. */
-  restrictionOf(node: Term): Restriction | undefined {
+  /**
+   * Parses an owl:Restriction blank node into the simple `Restriction` form. With `about`, only if it is about that
+   * property, and without spelling out the codes it lists: for looking through many rules.
+   */
+  restrictionOf(node: Term, about?: IRI): Restriction | undefined {
     const s = this.store;
     const one = (p: string) => firstObject(s, node, NS.owl + p);
     const prop = one('onProperty');
-    if (!prop || prop.termType !== 'NamedNode') return undefined;
+    if (!prop || prop.termType !== 'NamedNode' || (about !== undefined && prop.value !== about)) return undefined;
     const r: Restriction = { property: prop.value, kind: 'some' };
     const setFiller = (f: Term | undefined) => {
       if (!f) return;
@@ -498,7 +506,11 @@ export class OntologyGraph {
       const found = r.kind === 'only' ? this.codeListOf(f) : undefined;
       const list = found && hasType(s, found, T.ConceptScheme) ? found : undefined;
       if (f.termType === 'NamedNode' || list) r.filler = list ?? f.value;
-      else r.fillerExpression = manchesterExpr(s, f, this.prefixes);
+      else {
+        const codes = r.kind === 'only' ? this.choiceOf(f) : undefined;
+        if (!codes || about === undefined) r.fillerExpression = manchesterExpr(s, f, this.prefixes);
+        if (codes) r.oneOf = codes;
+      }
     };
     if (one('someValuesFrom')) { r.kind = 'some'; setFiller(one('someValuesFrom')); }
     else if (one('allValuesFrom')) { r.kind = 'only'; setFiller(one('allValuesFrom')); }
@@ -555,6 +567,22 @@ export class OntologyGraph {
     if (!r) return undefined;
     const restriction = this.restrictionOf(r);
     return restriction?.kind === 'value' && restriction.property === P.inScheme && restriction.filler && !restriction.literal ? restriction.filler : undefined;
+  }
+
+  /** The members of an anonymous owl:oneOf class that only lists IRIs (a rule's chosen codes), sorted. */
+  choiceOf(node: Term): IRI[] | undefined {
+    if (node.termType !== 'BlankNode') return undefined;
+    if (!this.choices) return this.readChoice(node);
+    if (!this.choices.has(node.value)) this.choices.set(node.value, this.readChoice(node));
+    return this.choices.get(node.value);
+  }
+
+  private readChoice(node: Term): IRI[] | undefined {
+    const about = this.store.getQuads(node, null, null, null);
+    const heads = about.filter((q) => q.predicate.value === NS.owl + 'oneOf');
+    if (heads.length !== 1 || !about.every((q) => q === heads[0] || (q.predicate.value === RDF_TYPE && q.object.value === T.Class))) return undefined;
+    const members = readList(this.store, heads[0].object as Term);
+    return members?.length && members.every((m) => m.termType === 'NamedNode') ? [...new Set(members.map((m) => m.value))].sort() : undefined;
   }
 
   /** A datatype the ontology defines, with its one definition read as a list of values or as facets when it is that simple. */
@@ -646,7 +674,7 @@ export function declareAnnotationProperties(store: Store, preds: string[]): void
 /* ------------------------------------------------------------------------ */
 
 export function restrictionKey(r: Restriction): string {
-  return [r.property, r.kind, r.filler ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? '', ...(r.strength ? [r.strength] : [])].join(' ');
+  return [r.property, r.kind, r.filler ?? (r.oneOf && `{${[...r.oneOf].sort().join(' ')}}`) ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? '', ...(r.strength ? [r.strength] : [])].join(' ');
 }
 
 function isEnOrPlain(t: Term): boolean {

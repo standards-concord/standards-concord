@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { beforeAll, expect, it } from 'vitest';
-import { OntologyGraph } from '@concord/core';
+import { OntologyGraph, applyChangeOps, toShacl } from '@concord/core';
 import { createApp } from '../src/app.js';
 import { openDb } from '../src/db.js';
 import type { ProposedTerm } from '../src/llm/schemas.js';
@@ -126,6 +126,17 @@ it('a fork can be marked as a profile, take rules, drop them again and follow up
   expect(proposed.status, JSON.stringify(proposed.body)).toBe(200);
   expect(proposed.body.changeRequest.ops).toEqual([{ op: 'setProfile', profile: true }]);
 }, 90_000);
+
+it('an agent’s proposal can allow some codes of a list', async () => {
+  const base = await OntologyGraph.fromTurtle(`${file('https://example.org/v#')}\n<https://example.org/v> a owl:Ontology .`);
+  const code = (localName: string) => ({ op: 'addConcept' as const, localName, label: localName, definition: localName, scheme: `${base.namespace}Kinds` });
+  const g = applyChangeOps(base, [{ op: 'addConceptScheme', localName: 'Kinds', label: 'kinds', definition: 'Kinds of place.' }, code('park'), code('shop'), { op: 'addObjectProperty', localName: 'placeKind', label: 'place kind', definition: 'Its kind.' }]).graph;
+  const terms = [{ action: 'update', kind: 'class', existing: 'schema:Place', restrictions: [{ property: `${g.namespace}placeKind`, kind: 'only', oneOf: [`${g.namespace}park`] }] }] as unknown as ProposedTerm[];
+  const { ops } = proposalToOps(g, terms);
+  expect(ops).toMatchObject([{ op: 'addRestriction', restriction: { kind: 'only', oneOf: [`${g.namespace}park`] } }]);
+  expect(describeOp(ops[0], (x) => x.replace(g.namespace, ''))).toMatch(/placeKind only one of park$/);
+  expect(await toShacl(applyChangeOps(g, ops).graph)).toMatch(/sh:in \(\s*\S*park\s*\)/);
+});
 
 it('an agent’s proposal can give advice, and change a must to advice', async () => {
   const g = await OntologyGraph.fromTurtle(file('https://example.org/v#'));

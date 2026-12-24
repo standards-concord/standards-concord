@@ -108,6 +108,11 @@ export async function releasePlan(project: OntologyProject): Promise<ReleasePlan
   return { changeRequestIds, changesLevel, level, version, ...(entailments ? { entailments } : {}) };
 }
 
+/** The number the next release would take at least if a change at this level were merged too (the reasoner may still raise it). */
+export async function versionWith(project: OntologyProject, level: ChangeLevel): Promise<string> {
+  return bumpVersion(countsFrom(project), maxLevel([changesLevelOf(project, await pendingChanges(project.id)), level]));
+}
+
 /** The number a release of these changes would take, if that is known without asking the reasoner. */
 export async function versionIfKnown(project: OntologyProject, changes: ChangeRequest[]): Promise<string | undefined> {
   const { version, entailments } = await releaseContents(project, changes, { asking: 'known' });

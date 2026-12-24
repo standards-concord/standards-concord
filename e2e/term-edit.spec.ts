@@ -57,6 +57,19 @@ test.describe('editing a term inline', () => {
     await expectNoCrash(page);
   });
 
+  // The new field used to take the focus a frame later. By then the next field could have it, so what was typed there
+  // ended up in the new one.
+  test('a new alternative label has the focus at once, so typing never lands in the wrong field', async ({ page }) => {
+    await openTerm(page, 'Skill');
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const focused = await editor(page).getByRole('button', { name: /^Add (another )?alternative label$/ }).evaluate((button: HTMLButtonElement) => {
+      button.click();
+      return document.activeElement?.getAttribute('aria-label');
+    });
+    expect(focused).toMatch(/^alternative label \d+$/);
+    await expectNoCrash(page);
+  });
+
   test('proposing an edit opens a change request and leaves the term unchanged until it merges', async ({ page }) => {
     const id = await openTerm(page, 'Skill');
     await page.getByRole('button', { name: 'Edit', exact: true }).click();

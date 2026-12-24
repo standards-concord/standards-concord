@@ -17,6 +17,7 @@ import path from 'node:path';
 import { NS, RDF_TYPE, localName } from './ns.js';
 import { literal, nn, typedLit } from './rdf.js';
 import type { OntologyGraph } from './graph.js';
+import { messageText } from './ruleNotes.js';
 import { deriveShapes, type DerivedShapes } from './shacl.js';
 import { primitiveOf } from './xsdTypes.js';
 import { codeModel, identifierFrom, JS_KEYWORDS, RESERVED_CLASSES, THING, type CodeModel } from './codemodel.js';
@@ -281,7 +282,7 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
     if (/\bILangString\b/.test(text)) needsLangString = true;
     const doc = c === thing
       ? `/** Any resource. Values whose class has no class of its own here are wrapped as ${c.name}. */`
-      : `/** ${commentSafe(`<${c.classIRI}>${labelOf(graph, c.classIRI)}`)} */`;
+      : classDoc(graph, c.classIRI);
     bodies.push(`${doc}\n${text}`);
   }
 
@@ -358,6 +359,13 @@ const uniqueName = (name: string, taken: Set<string>) => {
   while (taken.has(n)) n = `${name}${i++}`;
   return n;
 };
+/** The comment above a class: what it is, and what its rules tell the person whose data breaks them. */
+function classDoc(graph: OntologyGraph, iri: string): string {
+  const about = commentSafe(`<${iri}>${labelOf(graph, iri)}`);
+  const said = graph.classView(iri).restrictions.filter((r) => r.messages || r.nodeKind).map((r) => commentSafe(
+    `<${r.property}>${r.strength ? ` (advice: ${r.strength})` : ''}: ${[...(r.nodeKind ? ['each value needs a web address (an IRI).'] : []), ...(r.messages ?? []).map(messageText)].join(' ')}`));
+  return said.length ? `/**\n * ${about}\n${said.map((x) => ` * - ${x}\n`).join('')} */` : `/** ${about} */`;
+}
 function labelOf(graph: OntologyGraph, iri: string): string {
   const t = graph.term(iri);
   const def = t && 'definition' in t ? (t as { definition?: string }).definition : undefined;

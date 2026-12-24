@@ -1,0 +1,1797 @@
+{
+ "$comment": "Generated from ChangeOp in packages/core/src/types.ts by scripts/change-op-schema.mjs. Do not edit.",
+ "operations": {
+  "addConceptScheme": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addConceptScheme"
+    },
+    "localName": {
+     "type": "string",
+     "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
+    },
+    "label": {
+     "type": "string"
+    },
+    "definition": {
+     "type": "string"
+    },
+    "altLabels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "editorialNote": {
+     "type": "string",
+     "description": "Free-text editorial note, e.g. where the term came from."
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+    }
+   },
+   "required": [
+    "op",
+    "localName",
+    "label",
+    "definition"
+   ],
+   "additionalProperties": false
+  },
+  "addConcept": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addConcept"
+    },
+    "scheme": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "notation": {
+     "type": "string"
+    },
+    "broader": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "localName": {
+     "type": "string",
+     "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
+    },
+    "label": {
+     "type": "string"
+    },
+    "definition": {
+     "type": "string"
+    },
+    "altLabels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "editorialNote": {
+     "type": "string",
+     "description": "Free-text editorial note, e.g. where the term came from."
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+    },
+    "examples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "op",
+    "scheme",
+    "localName",
+    "label",
+    "definition"
+   ],
+   "additionalProperties": false
+  },
+  "reuseConcept": {
+   "description": "Put a term from another vocabulary (schema:EventCancelled) in a code list, keeping its address.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "reuseConcept"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "scheme": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "label": {
+     "type": "string"
+    },
+    "definition": {
+     "type": "string"
+    },
+    "notation": {
+     "type": "string"
+    },
+    "broader": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "scheme",
+    "label"
+   ],
+   "additionalProperties": false
+  },
+  "updateConcept": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "updateConcept"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "set": {
+     "type": "object",
+     "properties": {
+      "label": {
+       "type": "string"
+      },
+      "definition": {
+       "type": "string",
+       "description": "skos:definition — a genus–differentia definition is expected for classes."
+      },
+      "altLabels": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "editorialNote": {
+       "type": "string",
+       "description": "Free-text editorial note, e.g. where the term came from."
+      },
+      "examples": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "notation": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    },
+    "expect": {
+     "type": "object",
+     "properties": {
+      "label": {
+       "type": "string"
+      },
+      "definition": {
+       "type": "string",
+       "description": "skos:definition — a genus–differentia definition is expected for classes."
+      },
+      "altLabels": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "editorialNote": {
+       "type": "string",
+       "description": "Free-text editorial note, e.g. where the term came from."
+      },
+      "examples": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "notation": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "set"
+   ],
+   "additionalProperties": false
+  },
+  "moveConcept": {
+   "description": "Without `scheme`, null puts the code at the top of every list it is in; with it, only of that one.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "moveConcept"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "broader": {
+     "anyOf": [
+      {
+       "type": "string",
+       "format": "iri-or-curie"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "scheme": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "expect": {
+     "type": "object",
+     "properties": {
+      "broader": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "broader"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "broader"
+   ],
+   "additionalProperties": false
+  },
+  "addConceptToScheme": {
+   "description": "Puts a code that is in one list in another as well. Without `broader` it sits under a parent it already has there, or at the top.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addConceptToScheme"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "scheme": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "broader": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "scheme"
+   ],
+   "additionalProperties": false
+  },
+  "removeConceptFromScheme": {
+   "description": "Takes a code out of one of the lists it is in. It stays in the others.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "removeConceptFromScheme"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "scheme": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "scheme"
+   ],
+   "additionalProperties": false
+  },
+  "deprecateConcept": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "deprecateConcept"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "reason": {
+     "type": "string"
+    },
+    "replacedBy": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "reason"
+   ],
+   "additionalProperties": false
+  },
+  "setCodeList": {
+   "description": "With `onClass`, only on records of that class: the way to list values for a property of another vocabulary.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setCodeList"
+    },
+    "property": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "scheme": {
+     "anyOf": [
+      {
+       "type": "string",
+       "format": "iri-or-curie"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "onClass": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "property",
+    "scheme"
+   ],
+   "additionalProperties": false
+  },
+  "addClass": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addClass"
+    },
+    "subClassOf": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "equivalentTo": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "disjointWith": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "restrictions": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "property": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "some",
+         "only",
+         "min",
+         "max",
+         "exactly",
+         "value"
+        ]
+       },
+       "filler": {
+        "type": "string",
+        "format": "iri-or-curie",
+        "description": "Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal."
+       },
+       "oneOf": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+       },
+       "literal": {
+        "type": "string",
+        "description": "For `value` restrictions on datatype properties."
+       },
+       "cardinality": {
+        "type": "number"
+       },
+       "strength": {
+        "type": "string",
+        "enum": [
+         "should",
+         "may"
+        ],
+        "description": "Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms."
+       },
+       "messages": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string"
+          },
+          "language": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "text"
+         ],
+         "additionalProperties": false
+        },
+        "description": "What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims."
+       },
+       "nodeKind": {
+        "const": "iri",
+        "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+       },
+       "fillerExpression": {
+        "type": "string",
+        "description": "Manchester rendering of a complex (anonymous) filler, e.g. \"(vol:A or vol:B)\"."
+       }
+      },
+      "required": [
+       "property",
+       "kind"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "localName": {
+     "type": "string",
+     "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
+    },
+    "label": {
+     "type": "string"
+    },
+    "definition": {
+     "type": "string"
+    },
+    "comment": {
+     "type": "string"
+    },
+    "altLabels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "examples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "editorialNote": {
+     "type": "string",
+     "description": "Free-text editorial note, e.g. where the term came from."
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+    },
+    "mappings": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "iri-or-curie"
+      }
+     },
+     "description": "mapping annotations (skos:exactMatch/closeMatch/broadMatch/narrowMatch/relatedMatch, rdfs:seeAlso), keyed by the mapping property IRI."
+    }
+   },
+   "required": [
+    "op",
+    "localName",
+    "label",
+    "definition"
+   ],
+   "additionalProperties": false
+  },
+  "addObjectProperty": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addObjectProperty"
+    },
+    "codeList": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "domain": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "range": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "subPropertyOf": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "inverseOf": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "characteristics": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "functional",
+       "inverseFunctional",
+       "transitive",
+       "symmetric",
+       "asymmetric",
+       "reflexive",
+       "irreflexive"
+      ]
+     }
+    },
+    "localName": {
+     "type": "string",
+     "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
+    },
+    "label": {
+     "type": "string"
+    },
+    "definition": {
+     "type": "string"
+    },
+    "comment": {
+     "type": "string"
+    },
+    "altLabels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "examples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "editorialNote": {
+     "type": "string",
+     "description": "Free-text editorial note, e.g. where the term came from."
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+    },
+    "mappings": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "iri-or-curie"
+      }
+     },
+     "description": "mapping annotations (skos:exactMatch/closeMatch/broadMatch/narrowMatch/relatedMatch, rdfs:seeAlso), keyed by the mapping property IRI."
+    }
+   },
+   "required": [
+    "op",
+    "localName",
+    "label",
+    "definition"
+   ],
+   "additionalProperties": false
+  },
+  "addDatatypeProperty": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addDatatypeProperty"
+    },
+    "domain": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "range": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     },
+     "description": "XSD datatype IRI (full IRI)."
+    },
+    "subPropertyOf": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "functional": {
+     "type": "boolean"
+    },
+    "localName": {
+     "type": "string",
+     "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
+    },
+    "label": {
+     "type": "string"
+    },
+    "definition": {
+     "type": "string"
+    },
+    "comment": {
+     "type": "string"
+    },
+    "altLabels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "examples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "editorialNote": {
+     "type": "string",
+     "description": "Free-text editorial note, e.g. where the term came from."
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+    },
+    "mappings": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "iri-or-curie"
+      }
+     },
+     "description": "mapping annotations (skos:exactMatch/closeMatch/broadMatch/narrowMatch/relatedMatch, rdfs:seeAlso), keyed by the mapping property IRI."
+    }
+   },
+   "required": [
+    "op",
+    "localName",
+    "label",
+    "definition"
+   ],
+   "additionalProperties": false
+  },
+  "addDatatype": {
+   "description": "Defines a datatype: a closed list of values, or a built-in datatype narrowed by facets.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addDatatype"
+    },
+    "localName": {
+     "type": "string",
+     "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
+    },
+    "label": {
+     "type": "string"
+    },
+    "definition": {
+     "type": "string"
+    },
+    "comment": {
+     "type": "string"
+    },
+    "altLabels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "examples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "editorialNote": {
+     "type": "string",
+     "description": "Free-text editorial note, e.g. where the term came from."
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+    },
+    "mappings": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "iri-or-curie"
+      }
+     },
+     "description": "mapping annotations (skos:exactMatch/closeMatch/broadMatch/narrowMatch/relatedMatch, rdfs:seeAlso), keyed by the mapping property IRI."
+    },
+    "base": {
+     "type": "string",
+     "format": "iri-or-curie",
+     "description": "Built-in datatype IRI (full IRI)."
+    },
+    "values": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "The only values allowed. Not used together with facets."
+    },
+    "facets": {
+     "type": "object",
+     "properties": {
+      "minInclusive": {
+       "type": "string",
+       "description": "Bounds are decimal lexical forms (\"-90\", \"0.5\"), kept exactly as written."
+      },
+      "maxInclusive": {
+       "type": "string"
+      },
+      "minExclusive": {
+       "type": "string"
+      },
+      "maxExclusive": {
+       "type": "string"
+      },
+      "minLength": {
+       "type": "number"
+      },
+      "maxLength": {
+       "type": "number"
+      },
+      "pattern": {
+       "type": "string",
+       "description": "An XML Schema pattern, which matches the whole value."
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "op",
+    "localName",
+    "label",
+    "definition",
+    "base"
+   ],
+   "additionalProperties": false
+  },
+  "setDatatype": {
+   "description": "Replaces what an existing datatype of this ontology allows.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setDatatype"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "base": {
+     "type": "string",
+     "format": "iri-or-curie",
+     "description": "Built-in datatype IRI (full IRI)."
+    },
+    "values": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "The only values allowed. Not used together with facets."
+    },
+    "facets": {
+     "type": "object",
+     "properties": {
+      "minInclusive": {
+       "type": "string",
+       "description": "Bounds are decimal lexical forms (\"-90\", \"0.5\"), kept exactly as written."
+      },
+      "maxInclusive": {
+       "type": "string"
+      },
+      "minExclusive": {
+       "type": "string"
+      },
+      "maxExclusive": {
+       "type": "string"
+      },
+      "minLength": {
+       "type": "number"
+      },
+      "maxLength": {
+       "type": "number"
+      },
+      "pattern": {
+       "type": "string",
+       "description": "An XML Schema pattern, which matches the whole value."
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "base"
+   ],
+   "additionalProperties": false
+  },
+  "reuseTerm": {
+   "description": "Declares a term another vocabulary defines (schema:Place), so this ontology can say how it uses it: restrictions, domains and derived shapes. The term keeps its IRI and its owner.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "reuseTerm"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "class",
+      "objectProperty",
+      "datatypeProperty"
+     ]
+    },
+    "label": {
+     "type": "string"
+    },
+    "comment": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "kind",
+    "label"
+   ],
+   "additionalProperties": false
+  },
+  "addIndividual": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addIndividual"
+    },
+    "types": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "facts": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "localName": {
+     "type": "string",
+     "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
+    },
+    "label": {
+     "type": "string"
+    },
+    "altLabels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "editorialNote": {
+     "type": "string",
+     "description": "Free-text editorial note, e.g. where the term came from."
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+    },
+    "examples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "comment": {
+     "type": "string"
+    },
+    "mappings": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "iri-or-curie"
+      }
+     },
+     "description": "mapping annotations (skos:exactMatch/closeMatch/broadMatch/narrowMatch/relatedMatch, rdfs:seeAlso), keyed by the mapping property IRI."
+    },
+    "definition": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "op",
+    "types",
+    "localName",
+    "label"
+   ],
+   "additionalProperties": false
+  },
+  "updateAnnotations": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "updateAnnotations"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "set": {
+     "type": "object",
+     "properties": {
+      "label": {
+       "type": "string"
+      },
+      "definition": {
+       "type": "string",
+       "description": "skos:definition — a genus–differentia definition is expected for classes."
+      },
+      "comment": {
+       "type": "string"
+      },
+      "altLabels": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "examples": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "editorialNote": {
+       "type": "string",
+       "description": "Free-text editorial note, e.g. where the term came from."
+      },
+      "source": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+      },
+      "mappings": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "format": "iri-or-curie"
+        }
+       },
+       "description": "mapping annotations (skos:exactMatch/closeMatch/broadMatch/narrowMatch/relatedMatch, rdfs:seeAlso), keyed by the mapping property IRI."
+      }
+     },
+     "additionalProperties": false
+    },
+    "expect": {
+     "type": "object",
+     "properties": {
+      "label": {
+       "type": "string"
+      },
+      "definition": {
+       "type": "string",
+       "description": "skos:definition — a genus–differentia definition is expected for classes."
+      },
+      "altLabels": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "editorialNote": {
+       "type": "string",
+       "description": "Free-text editorial note, e.g. where the term came from."
+      },
+      "source": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+      },
+      "examples": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "comment": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false,
+     "description": "The values these fields had when the edit was proposed. Applying the op fails if any of them has changed since (e.g. another edit merged first), so a later merge never silently overwrites someone else's change."
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "set"
+   ],
+   "additionalProperties": false
+  },
+  "setSuperClasses": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setSuperClasses"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "superClasses": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "superClasses"
+   ],
+   "additionalProperties": false
+  },
+  "setDomainRange": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setDomainRange"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "domain": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "range": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    }
+   },
+   "required": [
+    "op",
+    "iri"
+   ],
+   "additionalProperties": false
+  },
+  "addRestriction": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addRestriction"
+    },
+    "classIri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "restriction": {
+     "type": "object",
+     "properties": {
+      "property": {
+       "type": "string",
+       "format": "iri-or-curie"
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "some",
+        "only",
+        "min",
+        "max",
+        "exactly",
+        "value"
+       ]
+      },
+      "filler": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal."
+      },
+      "oneOf": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+      },
+      "literal": {
+       "type": "string",
+       "description": "For `value` restrictions on datatype properties."
+      },
+      "cardinality": {
+       "type": "number"
+      },
+      "strength": {
+       "type": "string",
+       "enum": [
+        "should",
+        "may"
+       ],
+       "description": "Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms."
+      },
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       },
+       "description": "What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims."
+      },
+      "nodeKind": {
+       "const": "iri",
+       "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "fillerExpression": {
+       "type": "string",
+       "description": "Manchester rendering of a complex (anonymous) filler, e.g. \"(vol:A or vol:B)\"."
+      }
+     },
+     "required": [
+      "property",
+      "kind"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "op",
+    "classIri",
+    "restriction"
+   ],
+   "additionalProperties": false
+  },
+  "removeRestriction": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "removeRestriction"
+    },
+    "classIri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "restriction": {
+     "type": "object",
+     "properties": {
+      "property": {
+       "type": "string",
+       "format": "iri-or-curie"
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "some",
+        "only",
+        "min",
+        "max",
+        "exactly",
+        "value"
+       ]
+      },
+      "filler": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal."
+      },
+      "oneOf": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+      },
+      "literal": {
+       "type": "string",
+       "description": "For `value` restrictions on datatype properties."
+      },
+      "cardinality": {
+       "type": "number"
+      },
+      "strength": {
+       "type": "string",
+       "enum": [
+        "should",
+        "may"
+       ],
+       "description": "Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms."
+      },
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       },
+       "description": "What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims."
+      },
+      "nodeKind": {
+       "const": "iri",
+       "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "fillerExpression": {
+       "type": "string",
+       "description": "Manchester rendering of a complex (anonymous) filler, e.g. \"(vol:A or vol:B)\"."
+      }
+     },
+     "required": [
+      "property",
+      "kind"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "op",
+    "classIri",
+    "restriction"
+   ],
+   "additionalProperties": false
+  },
+  "updateRestriction": {
+   "description": "Changes a rule's message or address setting. What it leaves out stays; an empty list or null clears.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "updateRestriction"
+    },
+    "classIri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "restriction": {
+     "type": "object",
+     "properties": {
+      "property": {
+       "type": "string",
+       "format": "iri-or-curie"
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "some",
+        "only",
+        "min",
+        "max",
+        "exactly",
+        "value"
+       ]
+      },
+      "filler": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal."
+      },
+      "oneOf": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+      },
+      "literal": {
+       "type": "string",
+       "description": "For `value` restrictions on datatype properties."
+      },
+      "cardinality": {
+       "type": "number"
+      },
+      "strength": {
+       "type": "string",
+       "enum": [
+        "should",
+        "may"
+       ],
+       "description": "Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms."
+      },
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       },
+       "description": "What to tell the person whose data breaks the rule, once per language. Not part of what the rule claims."
+      },
+      "nodeKind": {
+       "const": "iri",
+       "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "fillerExpression": {
+       "type": "string",
+       "description": "Manchester rendering of a complex (anonymous) filler, e.g. \"(vol:A or vol:B)\"."
+      }
+     },
+     "required": [
+      "property",
+      "kind"
+     ],
+     "additionalProperties": false
+    },
+    "set": {
+     "type": "object",
+     "properties": {
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "nodeKind": {
+       "anyOf": [
+        {
+         "const": "iri"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "expect": {
+     "type": "object",
+     "properties": {
+      "messages": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "language": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     },
+     "additionalProperties": false,
+     "description": "The messages when the edit was proposed. Applying fails if they have changed since."
+    }
+   },
+   "required": [
+    "op",
+    "classIri",
+    "restriction",
+    "set"
+   ],
+   "additionalProperties": false
+  },
+  "addDisjointness": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addDisjointness"
+    },
+    "classes": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    }
+   },
+   "required": [
+    "op",
+    "classes"
+   ],
+   "additionalProperties": false
+  },
+  "removeDisjointness": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "removeDisjointness"
+    },
+    "classes": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    }
+   },
+   "required": [
+    "op",
+    "classes"
+   ],
+   "additionalProperties": false
+  },
+  "setCharacteristics": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setCharacteristics"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "characteristics": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "functional",
+       "inverseFunctional",
+       "transitive",
+       "symmetric",
+       "asymmetric",
+       "reflexive",
+       "irreflexive"
+      ]
+     }
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "characteristics"
+   ],
+   "additionalProperties": false
+  },
+  "deprecateTerm": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "deprecateTerm"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "reason": {
+     "type": "string"
+    },
+    "replacedBy": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "reason"
+   ],
+   "additionalProperties": false
+  },
+  "removeTerm": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "removeTerm"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri"
+   ],
+   "additionalProperties": false
+  },
+  "renameTerm": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "renameTerm"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "newLocalName": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "newLocalName"
+   ],
+   "additionalProperties": false
+  },
+  "setMetadata": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setMetadata"
+    },
+    "set": {
+     "type": "object",
+     "properties": {
+      "versionIRI": {
+       "type": "string",
+       "format": "iri-or-curie"
+      },
+      "versionInfo": {
+       "type": "string"
+      },
+      "priorVersion": {
+       "type": "string",
+       "format": "iri-or-curie"
+      },
+      "backwardCompatibleWith": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       }
+      },
+      "incompatibleWith": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       }
+      },
+      "title": {
+       "type": "string"
+      },
+      "description": {
+       "type": "string"
+      },
+      "license": {
+       "type": "string"
+      },
+      "creators": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "contributors": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "publisher": {
+       "type": "string"
+      },
+      "created": {
+       "type": "string"
+      },
+      "modified": {
+       "type": "string"
+      },
+      "issued": {
+       "type": "string"
+      },
+      "preferredPrefix": {
+       "type": "string"
+      },
+      "preferredNamespace": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "op",
+    "set"
+   ],
+   "additionalProperties": false
+  },
+  "setProfile": {
+   "description": "Marks the ontology as a profile, or stops it being one, moving its rules about borrowed classes to match.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setProfile"
+    },
+    "profile": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "op",
+    "profile"
+   ],
+   "additionalProperties": false
+  },
+  "addImport": {
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addImport"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    }
+   },
+   "required": [
+    "op",
+    "iri"
+   ],
+   "additionalProperties": false
+  }
+ }
+}

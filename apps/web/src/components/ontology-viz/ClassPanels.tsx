@@ -81,7 +81,7 @@ function SlotRow({ s, label, onSelect, model, compact }: { s: Slot; label: Label
           <span className="text-muted">Anything</span>
         )}
         {s.closed && <span className="ml-1 text-xs text-muted">(only)</span>}
-        {(extra.length > 0 || s.advice.length > 0) && (
+        {(extra.length > 0 || s.advice.length > 0 || s.address) && (
           <ul className="mt-1 space-y-0.5 text-xs text-muted">
             {extra.map((q, i) => (
               <li key={i}>
@@ -89,6 +89,12 @@ function SlotRow({ s, label, onSelect, model, compact }: { s: Slot; label: Label
                 {q.on !== s.from && <span> (from {label(q.on)})</span>}
               </li>
             ))}
+            {s.address && (
+              <li>
+                each with a web address
+                {s.address !== s.from && <span> (from {label(s.address)})</span>}
+              </li>
+            )}
             {s.advice.map((a, i) => (
               <li key={`advice-${i}`}>
                 {adviceText(a.rule, label)}

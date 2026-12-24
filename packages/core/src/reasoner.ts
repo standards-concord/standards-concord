@@ -15,12 +15,12 @@
  */
 import type { OwlProfileNote, ReasonerResult } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype } from './ns.js';
-import { P, T } from './graph.js';
-import type { OntologyGraph } from './graph.js';
+import { OntologyGraph, P, T } from './graph.js';
 import { cloneStore, literal, nn, objects, readList, removeAxiom, typedLit } from './rdf.js';
 import type { Literal, Quad, Store, Term } from 'n3';
 import { writeNTriples } from './turtle.js';
 import { assumeProfile } from './profile.js';
+import { withoutRuleNotes } from './ruleNotes.js';
 import { storeRevision } from './storeRevision.js';
 
 /** The ontology-only half of the structural reasoner: its classes, hierarchy, disjointness and unsatisfiable classes. */
@@ -280,7 +280,7 @@ const EASY_NUMBER = 10;
 
 /** Runs sparq on its own copy of the ontology, leaving out what it can't reason about. Everything it then reports holds of the whole ontology; it may miss something. */
 async function checkCopy(given: OntologyGraph, checkOwlDl: CheckOwlDl, budget: OwlReasonerOptions['budget'], withImports = true) {
-  const graph = assumeProfile(given);
+  const graph = assumeProfile(new OntologyGraph(withoutRuleNotes(given.store), given.prefixes));
   const run = async (maxNumber: number) => {
     const copy = reasonerCopy(graph, maxNumber);
     if (!withImports) for (const q of copy.store.getQuads(null, NS.owl + 'imports', null, null)) copy.store.removeQuad(q);

@@ -1,12 +1,12 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { OntologyView, TermView } from '@concord/shared';
-import { Bug, ChevronDown, ChevronRight, Crosshair, LayoutTemplate, ListTree, Maximize, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, X } from 'lucide-react';
+import { Bug, ChevronDown, ChevronRight, Crosshair, LayoutTemplate, ListTree, Maximize, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, X } from 'lucide-react';
 import { CodeEditForm, CodeListContents, NewCodeListPanel } from '../../components/CodeLists';
 import { useSession } from '../../lib/session';
 import { api, type TermDetail } from '../../api';
 import { useAsync } from '../../lib/hooks';
-import { KIND_LABEL, allTerms, restrictionText, type Labeler } from '../../lib/ontology';
+import { KIND_LABEL, allTerms, restrictionText, ruleNotes, type Labeler } from '../../lib/ontology';
 import { searchTerms, termDetail } from '@concord/core/terms';
 import { compactIri, datatypeName, plural } from '../../lib/format';
 import { buildModel, OWL_THING, type OntologyModel } from '../../lib/ontologyModel';
@@ -23,7 +23,7 @@ import { DiagramProposals, type ProposalRenderState } from '../../components/ont
 import { datatypeText } from '@concord/core/terms';
 import { formCovers } from '../../lib/datatypes';
 import { DatatypeForm, DefineTermPanel } from '../../components/DefineTerms';
-import { RemoveRuleForm, RuleForm } from '../../components/ClassRules';
+import { RemoveRuleForm, RuleForm, RuleNotesForm, canChange } from '../../components/ClassRules';
 import type { Restriction } from '@concord/core/types';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 
@@ -99,7 +99,7 @@ function TermDetailPanel({
   const [bugOpen, setBugOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [limiting, setLimiting] = useState(false);
-  const [ruling, setRuling] = useState<'add' | Restriction>();
+  const [ruling, setRuling] = useState<'add' | { rule: Restriction; to: 'change' | 'remove' | 'reword' }>();
   const { session } = useSession();
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
   const editId = useId();
@@ -162,7 +162,7 @@ function TermDetailPanel({
     );
   if (ruling && current && t.kind === 'class') {
     const form = { cls: t, onCancel: () => { refocusRule.current = true; setRuling(undefined); }, onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
-    return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : <RemoveRuleForm rule={ruling} {...form} />}</Card>;
+    return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : ruling.to === 'change' ? <RuleForm change={ruling.rule} {...form} /> : ruling.to === 'reword' ? <RuleNotesForm rule={ruling.rule} {...form} /> : <RemoveRuleForm rule={ruling.rule} {...form} />}</Card>;
   }
   const isClass = t.kind === 'class' && model.classes.has(t.iri);
   const isProp = t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'annotationProperty';
@@ -293,11 +293,22 @@ function TermDetailPanel({
                           {restrictionText(r, label)}
                         </button>
                       )}
-                      {session?.user && !r.fillerExpression && (
-                        <button type="button" className="ml-2 align-middle text-muted hover:text-danger" aria-label={`Remove the rule ${restrictionText(r, label)}`} onClick={() => setRuling(r)}>
-                          <X className="inline size-3.5" aria-hidden />
-                        </button>
+                      {session?.user && (!r.fillerExpression || r.oneOf) && (
+                        <span className="ml-1 whitespace-nowrap">
+                          {view.data && canChange(r, view.data) && (
+                            <button type="button" className="inline-flex size-6 items-center justify-center align-middle text-muted hover:text-accent" aria-label={`Change the rule ${restrictionText(r, label)}`} title="Change" onClick={() => setRuling({ rule: r, to: 'change' })}>
+                              <PenLine className="size-3.5" aria-hidden />
+                            </button>
+                          )}
+                          <button type="button" className="inline-flex size-6 items-center justify-center align-middle text-muted hover:text-accent" aria-label={`Change the message of the rule ${restrictionText(r, label)}`} title="Change its message" onClick={() => setRuling({ rule: r, to: 'reword' })}>
+                            <MessageSquareText className="size-3.5" aria-hidden />
+                          </button>
+                          <button type="button" className="inline-flex size-6 items-center justify-center align-middle text-muted hover:text-danger" aria-label={`Remove the rule ${restrictionText(r, label)}`} title="Remove" onClick={() => setRuling({ rule: r, to: 'remove' })}>
+                            <X className="size-3.5" aria-hidden />
+                          </button>
+                        </span>
                       )}
+                      {ruleNotes(r).map((line) => <p key={line} dir="auto" className="font-sans text-xs break-words whitespace-pre-line text-muted">{line}</p>)}
                     </li>
                   ))}
                 </ul>
