@@ -3,7 +3,7 @@ import addFormats from 'ajv-formats';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { config } from '../src/config.js';
 import { openDb, remove } from '../src/db.js';
@@ -11,6 +11,13 @@ import { refreshReleasePages } from '../src/public/routes.js';
 import { ontologyStore } from '../src/services/ontologyStore.js';
 import { findProject } from '../src/services/ontologies.js';
 import { seedDemo } from '../src/services/simulation.js';
+
+/** Formats that can't be written, as for an old release that a newer format has no way to say. */
+const broken = vi.hoisted(() => new Set<string>());
+vi.mock('@concord/core', async (original) => {
+  const core = await original<typeof import('@concord/core')>();
+  return { ...core, serialize: (...args: Parameters<typeof core.serialize>) => (broken.has(args[1]) ? Promise.reject(new Error('no way to say this')) : core.serialize(...args)) };
+});
 
 // One server for the file, so the addresses in what it serves stay the same.
 const app = createApp().listen(0);
@@ -89,6 +96,23 @@ describe('JSON Schema and JSON-LD context at the ontology address', () => {
     expect(await refreshReleasePages()).toBe(true);
     expect(await Promise.all(FILES.map(read))).toEqual(original);
     expect(await read('ontology.ttl')).toBe(turtle);
+  });
+
+  // One format that could not be written used to leave the release's page as it was, and to be tried again at every start.
+  it('refreshes a release’s page even if one of the files can’t be written', async () => {
+    const project = (await findProject('volunteering'))!;
+    const read = (name: string) => ontologyStore.readReleaseFile(project, '1.0.0', name);
+    const before = await Promise.all(FILES.map(read));
+    await ontologyStore.updateReleaseFiles(project, { '1.0.0': Object.fromEntries(FILES.map((f) => [f, null])) }, 'test: an older release');
+    await remove('kv', 'public-pages');
+    broken.add('jsonschema');
+    try {
+      expect(await refreshReleasePages()).toBe(true);
+      expect(await Promise.all(FILES.map(read))).toEqual([undefined, before[1]]);
+    } finally { broken.clear(); }
+    await remove('kv', 'public-pages');
+    await refreshReleasePages();
+    expect(await Promise.all(FILES.map(read))).toEqual(before);
   });
 
   it('offers both in the app', async () => {

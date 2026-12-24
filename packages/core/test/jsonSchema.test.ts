@@ -283,4 +283,14 @@ describe('a document that names its context by address', () => {
     expect(namedContext(written)).toBeUndefined();
     expect(namedContext('{"@context":{"a":"https://example.org/a"}}')).toBeUndefined();
   });
+
+  // Anyone can post data, and this runs before the check's own time limit: 80 KB of spaces once took 8 seconds, and 2 MB would take hours.
+  it('finds a context by its address quickly, whatever the text', () => {
+    const spaces = ' '.repeat(1_000_000);
+    const started = performance.now();
+    expect(namedContext(`{"@context":${spaces}1}`)).toBeUndefined();
+    expect(namedContext(`{"@context":[${spaces}1]}`)).toBeUndefined();
+    expect(namedContext(`{"@context" : [ "https://example.org/c" ]}`)).toBe('https://example.org/c');
+    expect(performance.now() - started).toBeLessThan(2_000);
+  }, 20_000);
 });

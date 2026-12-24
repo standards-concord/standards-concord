@@ -42,7 +42,8 @@ export function sniffDataFormat(text: string): DataFormat {
   return 'turtle';
 }
 
-const CONTEXT = /("@context"\s*:\s*\[?\s*)"([^"\\]+)"/;
+/** Anyone can send the text, so it is matched in linear time: two runs of spaces side by side would take minutes on a long one. */
+const CONTEXT = /("@context"\s*:\s*(?:\[\s*)?)"([^"\\]+)"/;
 
 /** The first context a JSON-LD document names by its address, if it does. */
 export const namedContext = (text: string): string | undefined => CONTEXT.exec(text)?.[2];

@@ -51,6 +51,15 @@ async function ontologySource(graph: OntologyGraph) {
   return hit;
 }
 
+/** Each loaded version's JSON-LD context. Writing one reads the whole ontology on the main thread, and anyone can ask for it. */
+const contexts = new WeakMap<OntologyGraph, string>();
+
+function ownContext(graph: OntologyGraph): string {
+  let context = contexts.get(graph);
+  if (context === undefined) contexts.set(graph, context = toDataContext(graph));
+  return context;
+}
+
 export { DEFAULT_DATA_BASE };
 
 export interface ValidateOptions {
@@ -78,7 +87,7 @@ export async function validateDataAgainst(project: OntologyProject, version: str
   // Contexts are never fetched, but this version's own is known, at the address asked or the site's own.
   const named = opts.format === 'jsonld' ? namedContext(text) : undefined;
   const own = named && [opts.shapesUrl?.replace(/\.shacl\.ttl$/, ''), versionUrl(project, version)].some((base) => named === `${base}.context.jsonld`);
-  const data = own ? writeOutContext(text, toDataContext(graph)) : text;
+  const data = own ? writeOutContext(text, ownContext(graph)) : text;
   const outcome = await runValidation({
     hash: source.hash,
     ontology: source.text,

@@ -63,7 +63,8 @@ describe('how a web address has to look', () => {
     expect(startProblem('https://')).toBeUndefined();
     expect(startProblem(' ')).toMatch(/Write how/);
     expect(startProblem('https://a b')).toMatch(/spaces/);
-    expect(startProblem('//a.example')).toMatch(/whole address/);
+    for (const start of ['//a.example', 'example.org', 'www.example.org/']) expect(startProblem(start), start).toMatch(/very beginning/);
+    expect(startProblem('http')).toBeUndefined();
     expect(startProblem(`https://${'a'.repeat(300)}`)).toMatch(/200/);
     for (const p of [HTTP, '^https://[a-z]+\\.example/', '#it$', '^(https://a/|https://b/)$']) expect(addressPatternProblem(p), p).toBeUndefined();
     expect(addressPatternProblem('^a|b$')).toMatch(/brackets/);

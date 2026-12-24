@@ -385,7 +385,12 @@ export async function refreshReleasePages(): Promise<boolean> {
         for (const format of DOWNLOAD_ORDER) {
           const name = `ontology.${FORMAT_INFO[format].extension}`;
           if (format === 'turtle' || (await ontologyStore.readReleaseFile(project, release.version, name)) !== undefined) continue;
-          files[name] = await serialize(graph, format, { name: project.slug, url: versionUrl(project, release.version) });
+          // As when it was published, a format that can't be written is left out, and the page is still refreshed.
+          try {
+            files[name] = await serialize(graph, format, { name: project.slug, url: versionUrl(project, release.version) });
+          } catch (err) {
+            console.warn(`[public] could not write ${name} for ${project.slug} ${release.version}: ${(err as Error).message}`);
+          }
         }
         // Existing snapshots and query files are history; only the rendered page is refreshed.
         if (recorded !== undefined) for (const name of Object.keys(files)) if (name === 'examples.json' || name.startsWith('examples/')) delete files[name];

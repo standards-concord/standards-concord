@@ -58,7 +58,8 @@ export function startProblem(start: string): string | undefined {
   if (start.length > MAX_START) return `The start of an address can have at most ${MAX_START} characters.`;
   // What an address can't hold would let no value through.
   if (/[\s<>"{}|\\^`\u0000-\u001f]/.test(start)) return 'An address can’t have spaces, quotes or any of < > { } | \\ ^ ` in it.';
-  if (!/^[A-Za-z][A-Za-z0-9+.-]*(:|$)/.test(start)) return 'Start with how the whole address starts, such as https://';
+  // Without its https://, "example.org" would let no value through. "http" is for http:// and https:// alike.
+  if (!/^([A-Za-z][A-Za-z0-9+.-]*:|https?$)/.test(start)) return 'Give the very beginning of the address, such as https:// or https://example.org/';
 }
 
 /** Why a pattern for an address can't be used, in words for the person who wrote it. */
