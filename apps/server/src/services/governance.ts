@@ -1,6 +1,7 @@
 import type {
   ApprovalRule,
   ChangeLevel,
+  ChangeRequest,
   ChangeRequestStatus,
   GovernanceEvaluation,
   GovernancePolicy,
@@ -228,6 +229,8 @@ export interface EvalInput {
   checksPassed?: boolean;
   /** Why the change's check couldn't be made (its edits don't apply, or it stopped): whatever the policy says, such a change is never approved. */
   couldNotCheck?: string;
+  /** The change has no edits, so there is nothing to approve yet: whatever the policy says, it is never approved. */
+  noEdits?: boolean;
   now: Date;
   /** Treat an open vote as closed (re-checking an approval that came from a vote). */
   voteClosed?: boolean;
@@ -243,8 +246,16 @@ export interface EvalInput {
    * be confirmed unchanged): lazy consensus or zero-approval rules then need one.
    */
   independentConfirmation?: string;
-  /** Users who are simulated personas; not used for logic, just passed through. */
+  /** The change that merged first and stopped this one from passing its checks, when that is known. */
+  overtakenBy?: ChangeRequest['overtakenBy'];
+  /** People's names, to say who is awaited. Without it only roles are named: what is stored should not carry names. */
+  nameOf?: (userId: string) => string | undefined;
 }
+
+const either = (xs: string[]) => new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(xs);
+const all = (xs: string[]) => new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(xs);
+/** More people than this are named by their role. */
+const FEW = 3;
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
@@ -337,6 +348,10 @@ export function settledBallot(b: { eligible: number; yes: number; no: number; ca
   return undefined;
 }
 
+/** Why a change's edits can't be applied: the one that merged first, when that is what happened. */
+const cannotApply = ({ overtakenBy: by, couldNotCheck }: EvalInput) =>
+  by ? `#${by.number} merged first and already ${by.terms.length ? `changes ${all(by.terms.map((t) => `“${t}”`))}` : 'changes what this one edits'}, so these edits no longer apply.` : `The change could not be checked against the working draft: ${couldNotCheck}`;
+
 export function evaluate(input: EvalInput): GovernanceEvaluation {
   const { policy, level, kind, members, now } = input;
   const r = effectiveRule(policy, level, kind);
@@ -368,7 +383,10 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     ...input.votes.filter((v) => kind === 'release' && v.veto && !v.withdrawnAt && rolesOf(members, v.userId).some((role) => r.vetoRoles.includes(role))).map((v) => v.userId),
   ];
   const objections = latest.filter((rev) => rev.decision === 'object' && !vetoedBy.includes(rev.userId));
-  const changesRequested = latest.filter((rev) => rev.decision === 'request-changes');
+  // Someone who has left can't look at a revision, so what they asked for stops counting, as their approval and vote
+  // do. Their objection still counts as opposition: it can only send a change to a vote, which ends, and otherwise
+  // removing whoever objected would let the change pass as if nobody had.
+  const changesRequested = latest.filter((rev) => rev.decision === 'request-changes' && rolesOf(members, rev.userId).length > 0);
   // A standing vote against is opposition too (it outlasts new edits, see votesOnEdits), so lazy consensus
   // mustn't read it as silence: like an objection, it sends the change to a vote.
   const lastVote = new Map<string, Vote>();
@@ -383,9 +401,26 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   const requiredApprovals = input.independentConfirmation ? Math.max(policyApprovals, 1) : policyApprovals;
   const validationOk = !input.couldNotCheck && (!policy.requireValidation || input.validationOk);
 
+  /** Who holds one of these roles and is still awaited, by name and role, if they are few enough to name. */
+  const named = (roles: Role[], awaited: (m: Membership) => boolean): string[] | undefined => {
+    const who = members.filter((m) => m.roles.some((role) => roles.includes(role)) && awaited(m)).map((m) => {
+      const name = input.nameOf?.(m.userId);
+      return name && `${name} (${policyRoleWord(policy, roles.find((role) => m.roles.includes(role))!)})`;
+    });
+    return who.length && who.length <= FEW && who.every((w) => !!w) ? (who as string[]) : undefined;
+  };
+  const missing = requiredApprovals - approvals;
+  const awaitedApprovals = () => {
+    const who = named(approverRoles, (m) => !approvedBy.includes(m.userId) && (!!r.selfApproval || !writers.has(m.userId)));
+    if (who?.length === missing) return `Waiting for ${all(who)} to approve.`;
+    return `Waiting for ${missing} more ${missing === 1 ? 'approval' : 'approvals'} from ${either(who && who.length > missing ? who : approverRoles.map((role) => policyRoleWord(policy, role)))}.`;
+  };
+
   // Votes
   let voteState: GovernanceEvaluation['vote'];
   let voteNeeded = !!r.vote;
+  /** Who can still vote, by name when they are few. */
+  let toVote = '';
   // Major changes still go to a vote by default, even under lazy consensus.
   if (r.vote && r.lazyConsensus && !opposed && (level !== 'major' || r.vote.onlyIfOpposed)) voteNeeded = false;
   if (r.vote && voteNeeded) {
@@ -395,6 +430,9 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     const latestVotes = new Map<string, Vote>();
     for (const v of [...ballots].sort(decisionOrder)) if (eligibleIds.includes(v.userId)) latestVotes.set(v.userId, v);
     const vs = [...latestVotes.values()];
+    const left = eligibleIds.filter((id) => !latestVotes.has(id));
+    const names = left.length <= FEW ? left.map((id) => input.nameOf?.(id)) : [];
+    toVote = names.length && names.every((x) => !!x) ? `Still to vote: ${all(names as string[])}.` : `${left.length} ${left.length === 1 ? 'person has' : 'people have'} not voted yet.`;
     const yes = vs.filter((v) => v.choice === 'yes').length;
     const no = vs.filter((v) => v.choice === 'no').length;
     const abstain = vs.filter((v) => v.choice === 'abstain').length;
@@ -418,6 +456,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       yes,
       no,
       abstain,
+      voters: vs.map((v) => v.userId),
       quorumMet,
       thresholdMet: yes + no > 0 && yes / (yes + no) >= r.vote.threshold - 1e-9,
       settled: settledBallot({
@@ -437,11 +476,17 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
 
   const terminal = ['merged', 'released', 'rejected', 'withdrawn', 'published', 'draft'];
   if (terminal.includes(input.status)) {
+    const unfit = input.status === 'draft' && kind === 'change' && input.couldNotCheck;
+    if (unfit) unmet.push(cannotApply(input));
     next =
       input.status === 'draft'
         ? input.kind === 'release'
           ? 'Publish it when it includes everything this version should.'
-          : 'The author needs to submit this for review.'
+          : input.noEdits
+            ? 'It has no edits yet. Add some, or close it with an answer.'
+            : unfit
+              ? 'Change the edits so they fit the working draft, then submit it for review.'
+              : 'The author needs to submit this for review.'
         : input.status === 'merged'
           ? 'Waiting to be included in the next release.'
           : 'No further action.';
@@ -449,17 +494,27 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     outcome = 'rejected';
     unmet.push(`Vetoed by a holder of a veto role (${roleList(r.vetoRoles)}).`);
     next = kind === 'release' ? 'This release was vetoed. Merge a change that settles the objection, then draft a new release.' : 'This change was vetoed. The author can revise it and submit a new request.';
+  } else if (input.noEdits) {
+    outcome = 'needs-work';
+    unmet.push('It has no edits, so there is nothing to approve.');
+    next = 'Add edits, or close it with an answer.';
+  } else if (!validationOk && (input.overtakenBy || input.couldNotCheck)) {
+    outcome = 'needs-work';
+    unmet.push(input.couldNotCheck ? cannotApply(input) : `#${input.overtakenBy!.number} merged first, and with it this change no longer passes its checks.`);
+    next = /has changed since this edit was proposed/.test(input.couldNotCheck ?? '')
+      ? 'Someone else’s change to the same text was merged first. Open Edit on yours to see what the draft says now, and save the wording you want.'
+      : input.overtakenBy ? `Edit this change so that it fits with #${input.overtakenBy.number}, or withdraw it.` : 'Edit this change so that it fits the working draft, or withdraw it.';
   } else if (!validationOk) {
     outcome = 'needs-work';
     // When the process's import rules fail, say which, after the usual sentence if the change's own checks fail too.
     const own = 'Validation must pass: the ontology must stay consistent with no lint errors.';
-    if (input.couldNotCheck && !policy.requireValidation) unmet.push(`The change could not be checked against the working draft: ${input.couldNotCheck}`);
-    else unmet.push(!input.validationProblems?.length ? own : `${input.checksPassed ? 'Validation must pass.' : own} ${input.validationProblems.join(' ')}`);
+    unmet.push(!input.validationProblems?.length ? own : `${input.checksPassed ? 'Validation must pass.' : own} ${input.validationProblems.join(' ')}`);
     next = 'Fix the validation errors (or ask the AI to revise the change).';
   } else if (changesRequested.length) {
     outcome = 'needs-work';
-    unmet.push(`${changesRequested.length} reviewer(s) requested changes.`);
-    next = 'The author should revise the change; reviewers can then re-approve.';
+    unmet.push(`${changesRequested.length} ${changesRequested.length === 1 ? 'person' : 'people'} requested changes.`);
+    const author = members.some((m) => m.userId === input.authorId) ? input.nameOf?.(input.authorId) : undefined;
+    next = `Waiting for ${author ?? 'the author'} to edit it or answer, then resubmit it.`;
   } else if (input.status === 'voting' && voteState) {
     const closed = input.voteClosed || (voteState.closesAt ? now.getTime() >= new Date(voteState.closesAt).getTime() : false);
     const everyoneVoted = voteState.cast >= voteState.eligible && voteState.eligible > 0;
@@ -484,7 +539,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       next = `${outcome === 'approved' ? 'The vote passed.' : 'The vote did not pass.'} It closed early: the ${left === 1 ? 'one vote' : `${left} votes`} still to come could not change the result.`;
     } else {
       outcome = 'voting';
-      next = `Voting closes ${voteState.closesAt}, or as soon as the votes still to come can't change the result. ${voteState.eligible - voteState.cast} eligible voter(s) have not voted yet.`;
+      next = `Voting closes ${voteState.closesAt}, or as soon as the votes still to come can't change the result. ${toVote}`;
     }
   } else {
     // review (or triage / needs-work being re-evaluated)
@@ -505,11 +560,18 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       }
     } else {
       outcome = 'review';
-      if (reviewPeriodOver && approvals >= requiredApprovals) next = 'Waiting for oversight to approve it.';
-      else if (opposed && r.lazyConsensus) next = `${opposition}; it will go to a vote when the comment period ends.`;
-      else if (approvals < requiredApprovals) next = `Needs ${requiredApprovals - approvals} more approval(s) from ${roleList(approverRoles)}.`;
+      const then = voteNeeded ? ' Then it goes to a vote.' : '';
+      const odi = odiFinalSay && !odiApproved ? named(['odi'], () => true) : undefined;
+      if (reviewPeriodOver && missing <= 0) next = `Waiting for ${odi ? either(odi) : 'oversight'} to approve it.`;
+      else if (opposed && r.lazyConsensus && voteNeeded)
+        // The comment period may be over and an approval still missing, or the other way round.
+        next =
+          missing <= 0
+            ? `${opposition}; it will go to a vote when the comment period ends (${reviewPeriodEndsAt}).`
+            : `${opposition}, so it goes to a vote once ${reviewPeriodOver ? '' : `the comment period ends (${reviewPeriodEndsAt}) and `}it is approved. ${awaitedApprovals()}`;
+      else if (missing > 0) next = `${awaitedApprovals()}${reviewPeriodOver ? '' : ` It is open for comment until ${reviewPeriodEndsAt}.`}${then}`;
       else if (r.lazyConsensus && !opposed && requiredApprovals === 0) next = `Accepted if nobody objects by ${reviewPeriodEndsAt}.`;
-      else next = `Waiting for the review period to end (${reviewPeriodEndsAt}).`;
+      else next = `Waiting for the review period to end (${reviewPeriodEndsAt}).${then}`;
     }
   }
 
@@ -523,6 +585,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     reviewPeriodOver,
     vote: voteState,
     vetoedBy,
+    ...(odiFinalSay && { oversight: odiApproved ? ('approved' as const) : ('missing' as const) }),
+    policyName: policy.name,
     validationOk,
     outcome,
     unmet,

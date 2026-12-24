@@ -981,7 +981,7 @@ describe('seventh review: nothing is rewritten, every read and write checks cons
     const base = (await list<ChangeRequest>(demoId))[0];
     // Not the cloned request's approval either: approvedFrom says which stage's rules approved a
     // request, and merging re-checks them, so a copy carrying another request's would be refused.
-    const cr = { ...structuredClone(base), id: `cr_seven_${Math.random().toString(36).slice(2, 8)}`, number: 6000 + Math.floor(Math.random() * 999), origin: { type: 'synthesis' as const, useCaseIds: [useCaseId] }, useCaseIds: [useCaseId], releaseId: undefined, mergedCommit: undefined, approvedFrom: undefined, ...fields } as ChangeRequest;
+    const cr = { ...structuredClone(base), id: `cr_seven_${Math.random().toString(36).slice(2, 8)}`, number: 6000 + Math.floor(Math.random() * 999), origin: { type: 'synthesis' as const, useCaseIds: [useCaseId] }, useCaseIds: [useCaseId], releaseId: undefined, mergedCommit: undefined, approvedFrom: undefined, approval: undefined, ...fields } as ChangeRequest;
     await put('changeRequests', cr, demoId);
     return cr;
   };
@@ -1024,6 +1024,17 @@ describe('seventh review: nothing is rewritten, every read and write checks cons
     const stillVisible = await author.get(`/api/change-requests/${cr.id}`);
     expect(stillVisible.body.approvedAs).toEqual(visible.body.approvedAs);
     expect(stillVisible.body.governance.approvedBy).toContain(approverId);
+    // The decision kept with a change names the same people, and who voted: withheld just the same.
+    const live = stillVisible.body.governance;
+    await put('changeRequests', { ...cr, approval: { ...live, vote: { open: false, yes: 1, no: 0, abstain: 0, eligible: 1, quorumMet: true, thresholdMet: true, closesAt: clock.iso(), voters: [vetoerId] } } } as ChangeRequest, demoId);
+    const kept = await author.get(`/api/change-requests/${cr.id}`);
+    expect(kept.body.approvalSource).toBe('recorded');
+    expect(kept.body.governance.vote.voters).toEqual([vetoerId]);
+    for (const url of [`/api/change-requests/${cr.id}`, `/api/ontologies/${demoId}/change-requests`]) {
+      const { text } = await outsider.get(url);
+      const own = url.endsWith(cr.id) ? text : JSON.stringify(JSON.parse(text).find((c: ChangeRequest) => c.id === cr.id));
+      for (const secret of [approverId, vetoerId, 'Private sign-off approver']) expect(own).not.toContain(secret);
+    }
   });
 
   it('a transcript saved after a withdrawal does not undo it (finding 1)', async () => {

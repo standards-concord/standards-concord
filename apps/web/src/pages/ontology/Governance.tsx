@@ -4,6 +4,7 @@ import { policyGaps, policyRoleLabel, ROLE_INFO } from '@concord/shared';
 import { Archive, Crown, EyeOff, GitPullRequest, LogOut, Package, Pencil, Save, UserPlus, Users, Scale, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
+import { mayGrantOversight } from '../../lib/governanceRules';
 import { plural, ringRoles } from '../../lib/format';
 import { LevelBadge, RoleChips } from '../../components/badges';
 import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
@@ -14,6 +15,7 @@ import { alwaysRules, RuleList, ruleSummary } from '../../components/PolicyRules
 import { scrollBehavior } from '../../lib/motion';
 import { useSession } from '../../lib/session';
 import { InvitationLinks } from './InvitationLinks';
+import { effectsOfSaving, PolicySaveDialog } from './PolicySave';
 import { LastOwnershipTransfer, OpenOwnershipTransfer } from './OwnershipTransfer';
 
 const LEVELS: ChangeLevel[] = ['patch', 'minor', 'major'];
@@ -76,6 +78,11 @@ function RulesTable({
   );
   return (
     <div className="overflow-x-auto">
+      {kind === 'release' && (
+        <p className="mb-3 text-sm text-muted">
+          A release has no reviews of its own, as its changes were reviewed one by one. Without a vote, a {policyRoleLabel(policy, 'steward')} or {policyRoleLabel(policy, 'owner')} publishes it when it is ready{policy.odiPrivilege === 'final-say' ? ', except that oversight votes on a major one' : ''}. Approvals and the review period count only where a vote is held just when someone objects.
+        </p>
+      )}
       <table className="w-full text-sm">
         <thead>
           <tr>
@@ -93,7 +100,7 @@ function RulesTable({
           {kind === 'change' && row('Own changes', 'An approver can approve what they wrote', (l, r) => <Toggle checked={!!r.selfApproval} onChange={(v) => set(l, { selfApproval: v || undefined })} disabled={disabled} ariaLabel={`Own changes (${l})`} />)}
           {row('Review period', 'Open for comment before approval', (l, r) => <NumberInput value={r.reviewPeriodDays} onChange={(n) => set(l, { reviewPeriodDays: n })} suffix="days" disabled={disabled} />)}
           {row('Lazy consensus', 'Approved automatically if no objections by the end of the review period', (l, r) => <Toggle checked={r.lazyConsensus} onChange={(v) => set(l, { lazyConsensus: v })} disabled={disabled} ariaLabel={`Lazy consensus (${l})`} />)}
-          {row('Vote', 'Also require a vote', (l, r) => (
+          {row('Vote', 'Also require a vote. At a threshold of 50%, a tie passes', (l, r) => (
             <div className="space-y-2">
               <Toggle checked={!!r.vote} onChange={(v) => (v ? setVote(l, {}) : set(l, { vote: undefined }))} label={r.vote ? 'On' : 'Off'} disabled={disabled} ariaLabel={`Vote (${l})`} />
               {r.vote && (
@@ -126,6 +133,10 @@ function RulesTable({
   );
 }
 
+/** What evaluate() on the server does with the say of someone who is no longer a member. */
+const stopsCounting = (whose: 'Your' | 'Their') =>
+  `${whose} approvals, requests for changes and votes stop counting on anything still open. Only an objection still counts, to stop a change passing on silence.`;
+
 function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: OwnershipTransferView | null; onTransfer: () => Promise<unknown>; /** A new one opens the section at its invitation form. */ inviteKey?: number }) {
   const { id, ontology, hasRole, holdsRole, reload } = useOntology();
   const { session } = useSession();
@@ -148,6 +159,8 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
   // The server checks the same: only an owner makes owners, one at a time under a single owner, and by whatever a transfer needs.
   const canAddOwner = isOwner && ownership.model === 'group' && (ownership.transfer === 'owner-decides' || !!session?.user?.isPlatformAdmin);
   const ownerChipLocked = (roles: Role[]) => (roles.includes('owner') ? owners.length === 1 : !canAddOwner);
+  const overseen = ontology.members.some((m) => m.roles.includes('odi'));
+  const canGrantOversight = mayGrantOversight(ontology.members, me?.roles ?? [], session?.user?.isPlatformAdmin);
   const act = useAction(async (fn: () => Promise<unknown>) => {
     await fn();
     // A change of members can end an open proposal.
@@ -206,7 +219,7 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
                   <Chip
                     key={r}
                     active={m.roles.includes(r)}
-                    disabled={!canManage || act.pending || (r === 'owner' && ownerChipLocked(m.roles))}
+                    disabled={!canManage || act.pending || (r === 'owner' && ownerChipLocked(m.roles)) || (r === 'odi' && !m.roles.includes('odi') && !canGrantOversight)}
                     onClick={() => void act.run(() => api.setMemberRoles(id, m.userId, m.roles.includes(r) ? m.roles.filter((x) => x !== r) : [...m.roles, r]))}
                   >
                     {policyRoleLabel(ontology.governance, r)}
@@ -223,9 +236,12 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
               {editing === m.userId && isOwner && ownerChipLocked(m.roles) && (
                 <p className="w-full text-xs text-muted">{m.roles.includes('owner') ? 'An ontology always has an owner. Use Transfer ownership below to hand it over.' : ownership.model === 'single' ? 'This policy has one owner at a time. Transfer ownership, below, puts them in the present owner’s place. To have several, change Ownership in the policy first.' : 'To make someone an owner, use Transfer ownership below.'}</p>
               )}
+              {editing === m.userId && canManage && !m.roles.includes('odi') && !canGrantOversight && (
+                <p className="w-full text-xs text-muted">Only {overseen ? `someone with the ${policyRoleLabel(ontology.governance, 'odi')} role` : 'an owner'} can give someone the {policyRoleLabel(ontology.governance, 'odi')} role.</p>
+              )}
             </div>
             {holdsRole('owner', 'steward') && m.userId !== me?.userId && (!m.roles.includes('owner') || (isOwner && owners.length > 1)) && (
-              <button className="p-1 text-muted hover:text-danger" title="Remove member" onClick={() => confirm(`Remove ${m.user?.name}?`) && void act.run(() => api.removeMember(id, m.userId))}>
+              <button className="p-1 text-muted hover:text-danger" title="Remove member" onClick={() => confirm(`Remove ${m.user?.name ?? 'this member'}? They lose their roles here. ${stopsCounting('Their')} What they contributed stays, under their name.`) && void act.run(() => api.removeMember(id, m.userId))}>
                 <Trash2 className="size-4" />
               </button>
             )}
@@ -297,7 +313,7 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
             icon={LogOut}
             disabled={onlyOwner}
             loading={leave.pending}
-            onClick={() => confirm(`Leave ${ontology.title}? You lose your roles here${me.roles.some((r) => r !== 'contributor') ? ', and need an invitation to get them back' : ''}. What you contributed stays.`) && void leave.run(me.userId)}
+            onClick={() => confirm(`Leave ${ontology.title}? You lose your roles here${me.roles.some((r) => r !== 'contributor') ? ', and need an invitation to get them back' : ''}. ${stopsCounting('Your')} What you contributed stays, under your name.`) && void leave.run(me.userId)}
           >
             Leave this group
           </Button>
@@ -534,9 +550,17 @@ export function GovernanceTab() {
     section?.scrollIntoView({ behavior: scrollBehavior() });
     section?.querySelector<HTMLElement>('button[aria-expanded]')?.focus({ preventScroll: true });
   };
-  const save = useAction(async () => {
+  const [effects, setEffects] = useState<ReturnType<typeof effectsOfSaving>>([]);
+  const save = useAction(async (confirmed: boolean) => {
+    if (!confirmed) {
+      // Read now, not when the page opened: a vote may have started since.
+      const [changes, releases, owner] = await Promise.all([api.changeRequests(id), api.releases(id), api.ownershipTransfer(id)]);
+      const next = effectsOfSaving(ontology.governance, policy, { changes, releases, transfer: owner });
+      if (next.length) return setEffects(next);
+    }
     await api.setGovernance(id, policy);
     await reload();
+    setEffects([]);
     setEditing(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
@@ -563,7 +587,7 @@ export function GovernanceTab() {
       <Button variant="ghost" onClick={discard}>
         {dirty ? 'Discard' : 'Cancel'}
       </Button>
-      <Button variant="primary" icon={Save} disabled={!dirty} loading={save.pending} onClick={() => void save.run()}>
+      <Button variant="primary" icon={Save} disabled={!dirty} loading={save.pending} onClick={() => void save.run(false)}>
         Save policy
       </Button>
     </div>
@@ -589,7 +613,8 @@ export function GovernanceTab() {
       </div>
       {!canEdit && <p className="rounded-lg bg-surface-2 px-4 py-2.5 text-sm text-muted">You can read the policy; only the ontology’s owners can change it.</p>}
       {editing && <p className="rounded-lg bg-accent-soft px-4 py-2.5 text-sm">Editing the policy. Nothing changes for anyone until you save; the summary below previews your edits.</p>}
-      <InlineError error={save.error} />
+      <InlineError error={effects.length ? undefined : save.error} />
+      {effects.length > 0 && <PolicySaveDialog effects={effects} pending={save.pending} error={<InlineError error={save.error} />} onSave={() => void save.run(true)} onClose={() => setEffects([])} />}
       <HeldVersions />
       {transfer.data?.status === 'open' && <OpenOwnershipTransfer transfer={transfer.data} onChange={transfer.setData} />}
 

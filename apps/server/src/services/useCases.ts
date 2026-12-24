@@ -36,6 +36,7 @@ import { drafted } from './aiDisclosure.js';
 import { ensureContributor, getProject, isGroupMember, members, rolesFor } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { proposalToOps, toLocalName } from './proposals.js';
+import { quotedIn, quotesPerson } from './quotes.js';
 import { solid, transcriptToTurtle } from './solid.js';
 import { syncUseCase } from './traceability.js';
 import { getUser, logActivity } from './users.js';
@@ -202,7 +203,8 @@ const visibleTo = async (id: string, viewer?: User) => {
 export async function crWithheld(cr: Pick<ChangeRequest, 'origin' | 'useCaseIds' | 'ontologyId'>, viewer?: User) {
   if (cr.origin.type === 'meeting') {
     const m = await get<{ ontologyId: string; createdBy?: string }>('meetings', cr.origin.meetingId);
-    if (!m || !await canSeeMeeting(m, viewer)) return true;
+    // Once a meeting is deleted, the use cases kept from it say who may see what was made of it. Without any, nobody can tell.
+    if (m ? !await canSeeMeeting(m, viewer) : await provenanceUnknown(cr)) return true;
   }
   return someAsync(await crSources(cr), async (id) => !await visibleTo(id, viewer));
 }
@@ -313,7 +315,9 @@ export const listUseCases = async (ontologyId: string, viewer?: User) =>
  */
 export async function present(u: UseCase, viewer?: User): Promise<UseCase> {
   if (viewer && viewer.id === u.authorId) return u;
-  return await presentToOthers(u, viewer);
+  const out = await presentToOthers(u, viewer);
+  // Only the person quoted is told so here; everyone else in the group sees who it quotes on its page (useCaseDetail).
+  return (await quotesPerson(u, viewer)) ? { ...out, quotesYou: true } : out;
 }
 
 /**
@@ -414,7 +418,7 @@ export function completeness(u: Pick<UseCase, 'sections' | 'competencyQuestions'
 async function saveUseCase(u: UseCase) { return transaction(async () => {
   const before = await get<UseCase>('useCases', u.id);
   // A withdrawal is final: a save from work that started earlier (an interview turn, drafting) never undoes it.
-  if (before?.withdrawnAt && !u.withdrawnAt) Object.assign(u, { withdrawnAt: before.withdrawnAt, visibility: before.visibility, status: before.status });
+  if (before?.withdrawnAt && !u.withdrawnAt) Object.assign(u, { withdrawnAt: before.withdrawnAt, withdrawnFor: before.withdrawnFor, visibility: before.visibility, status: before.status });
   if (u.visibility === 'public' && !u.number) u.number = await nextNumber(u.ontologyId);
   else if (u.visibility === 'group' && !u.number && !u.groupNumber) u.groupNumber = await nextNumber(u.ontologyId, 'groupNumber');
   // A renamed use case keeps its old titles, so redaction still recognises them.
@@ -478,7 +482,7 @@ export async function createUseCase(
   project: OntologyProject,
   author: User,
   init: Partial<
-    Pick<UseCase, 'sections' | 'competencyQuestions' | 'terms' | 'source' | 'sourceRef' | 'sourceLines' | 'status' | 'visibility' | 'anonymous' | 'resolution' | 'changeRequestIds'>
+    Pick<UseCase, 'sections' | 'competencyQuestions' | 'terms' | 'source' | 'sourceRef' | 'sourceLines' | 'quotes' | 'status' | 'visibility' | 'anonymous' | 'resolution' | 'changeRequestIds'>
   >,
 ): Promise<UseCase> { return transaction(async () => {
   const now = clock.iso();
@@ -495,6 +499,7 @@ export async function createUseCase(
     source,
     sourceRef: init.sourceRef,
     sourceLines: init.sourceLines,
+    ...(init.quotes ? { quotes: init.quotes } : {}),
     status: init.status ?? 'draft',
     visibility,
     anonymous: init.anonymous,
@@ -523,6 +528,8 @@ export async function visibleActivity(items: ActivityItem[], viewer?: User): Pro
   // A loop, not flatMap(): each check reads the store.
   const out: ActivityItem[] = [];
   for (const a of items) {
+    // Who joined, left or changed roles is for whoever can see the member list: anyone signed in.
+    if (a.type.startsWith('member.') && !viewer) continue;
     const uc = a.link?.match(/\/use-cases\/([^/?#]+)/)?.[1];
     if (uc) {
       const u = await get<UseCase>('useCases', uc);
@@ -538,6 +545,8 @@ export async function visibleActivity(items: ActivityItem[], viewer?: User): Pro
       const cr = await get<ChangeRequest>('changeRequests', crId);
       if (cr && (await crWithheld(cr, viewer))) continue;
     }
+    // That a meeting was deleted (never which) is for the working group, as meetings are.
+    if (a.type === 'meeting.deleted' && !(await isGroupMember(a.ontologyId ?? '', viewer))) continue;
     const mtg = a.link?.match(/\/meetings\/([^/?#]+)/)?.[1];
     if (mtg) {
       const m = await get<{ ontologyId: string; createdBy?: string }>('meetings', mtg);
@@ -567,9 +576,19 @@ export async function updateUseCase(
   const editor = await canTriage(u.ontologyId, actor);
   if (!isAuthor(u, actor) && !editor) throw new HttpError(403, 'Only the author or an editor can change this use case');
   if (patch.sections) u.sections = { ...u.sections, ...patch.sections };
-  if (patch.competencyQuestions) u.competencyQuestions = patch.competencyQuestions.map((q) => withExpected({ ...q, id: q.id || newId('cq'), status: q.status ?? 'draft' }, q.expected));
+  if (patch.competencyQuestions) {
+    const before = new Map(u.competencyQuestions.map((q) => [q.id, q]));
+    u.competencyQuestions = patch.competencyQuestions.map((q) => {
+      const was = before.get(q.id);
+      // Asking something else: the test (and its expected answer) was written for the old question, so it goes too.
+      if (was && sameWords(was.question) !== sameWords(q.question) && q.sparql === was.sparql) q = { id: q.id, question: q.question, exampleAnswer: q.exampleAnswer, terms: q.terms, status: 'untested' };
+      return withExpected({ ...q, id: q.id || newId('cq'), status: q.status ?? 'draft' }, q.expected);
+    });
+  }
   if (patch.terms) u.terms = patch.terms;
   if (patch.links) u.links = patch.links;
+  // Said where the group sees it, since a change already drafted from it keeps the earlier words.
+  const reworded = !!(patch.sections || patch.competencyQuestions) && u.status !== 'draft' && u.visibility !== 'private' && !u.withdrawnAt;
   if (patch.visibility && patch.visibility !== u.visibility) await setVisibility(u, actor, patch.visibility, false);
   if (patch.status && patch.status !== u.status) {
     if (['accepted', 'deferred', 'out-of-scope', 'closed'].includes(patch.status)) return await triageUseCase(u, actor, patch.status);
@@ -578,8 +597,11 @@ export async function updateUseCase(
     else if (patch.status === 'draft' && isAuthor(u, actor)) u.status = 'draft';
     else throw new HttpError(409, `A use case can't be moved to ${patch.status} by hand`);
   }
-  return await saveUseCase(u);
+  await saveUseCase(u);
+  if (reworded) await logActivity({ ontologyId: u.ontologyId, actorId: actor.id, type: 'usecase.edited', message: `edited ${useCaseLabel(u)} ${u.sections.name ?? ''}`.trim(), link: `/o/${u.ontologyId}/use-cases/${u.id}` });
+  return u;
 }); }
+const sameWords = (q: string) => (q.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' ');
 
 /** A question with its expected answer read from untrusted input (none when the input has none). */
 function withExpected<Q extends { expected?: CqExpected }>(q: Q, input: unknown): Q {
@@ -629,11 +651,18 @@ export async function runQuestion(id: string, actor: User, questionId: string): 
 export async function setVisibility(u: UseCase, actor: User, visibility: UseCaseVisibility, save = true) { return transaction(async () => {
   if (!isAuthor(u, actor)) throw new HttpError(403, 'Only the author can change who sees a use case');
   if (!['private', 'group', 'public'].includes(visibility)) throw new HttpError(400, 'visibility must be private, group or public');
+  if (u.withdrawnFor && visibility !== 'private') throw new HttpError(409, withdrawnForMessage(u));
   if (u.anonymous && visibility === 'group') throw new HttpError(409, 'An anonymised use case is either public or withdrawn.');
   if (u.anonymous && visibility === 'private') return await withdrawUseCase(u, actor);
   const from = u.visibility;
   u.visibility = visibility;
-  if (visibility !== 'private') u.withdrawnAt = undefined;
+  if (visibility !== 'private') {
+    u.withdrawnAt = undefined;
+    // Its author has checked what is left of it.
+    delete u.recheck;
+    // The draft without names was the other way of sharing it, so this answers it. It is written again if they ask.
+    if (visibility === 'group' && u.anonymisation?.status === 'proposed') u.anonymisation = { ...u.anonymisation, status: 'declined', decidedAt: clock.iso() };
+  }
   // Sharing a finished private draft submits it for triage.
   if (from === 'private' && visibility !== 'private' && u.status === 'draft' && await interviewDone(u)) u.status = 'triage';
   if (save) await saveUseCase(u);
@@ -651,11 +680,7 @@ export async function setVisibility(u: UseCase, actor: User, visibility: UseCase
  */
 export async function withdrawUseCase(u: UseCase, actor: User) { return transaction(async () => {
   if (!isAuthor(u, actor)) throw new HttpError(404, `useCase ${u.id} not found`);
-  u.withdrawnAt = clock.iso();
-  u.visibility = 'private';
-  u.status = 'archived';
-  await saveUseCase(u);
-  for (const fn of noLongerPublic) await fn(u);
+  await takeBack(u);
   if (u.anonymous) {
     const original = (await list<UseCase>('useCases', u.ontologyId)).find((o) => o.anonymisation?.publishedId === u.id);
     if (original) {
@@ -664,6 +689,58 @@ export async function withdrawUseCase(u: UseCase, actor: User) { return transact
     }
   }
   return u;
+}); }
+
+const withdrawnForMessage = (u: UseCase) => `${u.withdrawnFor!.name} withdrew the words this use case quotes, so it can’t be shared again. You can describe the need afresh in a new use case, without quoting them.`;
+
+/**
+ * Someone a use case quotes takes their words back. The whole use case goes with them, as when its author withdraws
+ * it, since what they said can't be told apart from the rest. Only its author still sees it, and can't share it again.
+ */
+export async function withdrawWords(u: UseCase, actor: User) { return transaction(async () => {
+  if (u.withdrawnAt || !(await canSee(u, actor))) throw new HttpError(404, `useCase ${u.id} not found`);
+  if (!(await quotesPerson(u, actor))) throw new HttpError(403, 'Only someone this use case quotes can withdraw their words from it');
+  u.withdrawnFor = { name: actor.name, userId: actor.id, at: clock.iso() };
+  // The anonymised version says it too, without the name, and they have no way to reach it.
+  const copy = u.anonymisation?.publishedId ? await get<UseCase>('useCases', u.anonymisation.publishedId) : undefined;
+  if (copy && !copy.withdrawnAt) await takeBack(copy);
+  delete u.anonymisation;
+  await takeBack(u);
+  return u;
+}); }
+
+async function takeBack(u: UseCase) {
+  u.withdrawnAt = clock.iso();
+  u.visibility = 'private';
+  u.status = 'archived';
+  await saveUseCase(u);
+  for (const fn of noLongerPublic) await fn(u);
+}
+
+/** Use cases that quote this person and that they can see: for telling them so. */
+export const useCasesQuoting = async (ontologyId: string, user: User) =>
+  filterAsync(await allUseCases(ontologyId), async (u) => u.source === 'meeting' && !u.withdrawnAt && (await canSee(u, user)) && (await quotesPerson(u, user)));
+
+/**
+ * Lines this use case drew on were taken out of its meeting. It goes back to its author alone, who checks it before
+ * sharing it again, so everything made from it (changes, documents, activity) is hidden from everyone else as for
+ * any private use case. Its record of who said what follows the transcript's new numbering.
+ */
+export async function returnToCheck(id: string, gone: (text: string) => boolean) { return transaction(async () => {
+  const u = await getUseCase(id);
+  // The exact words it kept as evidence go: its author can't edit those away.
+  const clean = <T extends { evidence?: string[] }>(t: T): T => (t.evidence ? { ...t, evidence: t.evidence.filter((e) => !gone(e)) } : t);
+  u.terms = u.terms.map(clean);
+  if (!u.withdrawnAt) {
+    u.visibility = 'private';
+    u.recheck = { at: clock.iso() };
+    // An anonymised version may say it too. One that doesn't stays; a draft nobody has published is written again.
+    const copy = u.anonymisation?.status === 'published' && u.anonymisation.publishedId ? await get<UseCase>('useCases', u.anonymisation.publishedId) : undefined;
+    const says = !!copy && strings([{ ...copy.sections, notes: undefined }, copy.competencyQuestions.map((q) => [q.question, q.exampleAnswer]), copy.terms.map((t) => [t.label, t.definition])]).some(gone);
+    if (copy && says && !copy.withdrawnAt) await takeBack(copy);
+    if (!copy || says) delete u.anonymisation;
+  }
+  await saveUseCase(u);
 }); }
 
 const interviewDone = async (u: UseCase) =>
@@ -689,11 +766,13 @@ export async function triageUseCase(u: UseCase, actor: User, status: UseCaseStat
   if (u.status === 'draft' || u.status === 'archived') throw new HttpError(409, `This use case is ${u.status === 'draft' ? "a draft the author hasn't submitted" : 'archived by its author'}, so it can't be triaged until they submit it`);
   if (!['accepted', 'deferred', 'out-of-scope', 'closed', 'triage'].includes(status)) throw new HttpError(400, 'status must be accepted, deferred, out-of-scope, closed or triage');
   const project = await getProject(u.ontologyId);
+  // Confirming one that a release closed keeps the version that did.
+  const closedIn = u.status === 'closed' ? u.resolution?.version : undefined;
   u.status = status;
   u.resolution =
     status === 'triage'
       ? undefined
-      : { status, note: note?.trim() || undefined, by: actor.id, at: clock.iso(), ...(status === 'closed' ? { version: project.currentVersion !== '0.0.0' ? project.currentVersion : undefined } : {}) };
+      : { status, note: note?.trim() || undefined, by: actor.id, at: clock.iso(), ...(status === 'closed' ? { version: closedIn ?? (project.currentVersion !== '0.0.0' ? project.currentVersion : undefined) } : {}) };
   await saveUseCase(u);
   // Accepting a use case that already has changes in flight picks their status up straight away.
   if (status === 'accepted') await syncUseCase(u);
@@ -801,7 +880,8 @@ export async function crForViewer<T extends ChangeRequest>(cr: T, viewer?: User)
     const d = cr as unknown as Partial<ChangeRequestDetail>;
     return { ...shown, ...('reviews' in d ? {
       reviews: [], votes: [],
-      governance: d.governance ? { ...d.governance, approvedBy: [], vetoedBy: [] } : undefined,
+      governance: d.governance ? { ...d.governance, approvedBy: [], vetoedBy: [], unmet: [], next: 'Its details are not shown to you, so what it waits for isn’t either.', ...(d.governance.vote && { vote: { ...d.governance.vote, voters: undefined } }) } : undefined,
+      approvalSource: d.approvalSource,
       author: d.author,
     } : {}) } as unknown as T;
   }
@@ -877,12 +957,12 @@ export function restrictDraft(d: Partial<AnonymisedDraft>): AnonymisedDraft {
   };
 }
 
-/** Names that must never appear: the author, their organisation, and the people in this ontology's group. */
-async function knownIdentifiers(ontologyId: string, author: User): Promise<string[]> {
+/** Names that must never appear: the author, their organisation, the people in this ontology's group, and anyone it quotes. */
+async function knownIdentifiers(ontologyId: string, author: User, u: UseCase): Promise<string[]> {
   const people = (await Promise.all((await members(ontologyId))
     .map(async (m) => await getUserName(m.userId))))
     .filter((x): x is string => !!x);
-  return [...new Set([author.name, author.organisation, ...people].filter((x): x is string => !!x && x.trim().length >= 2))];
+  return [...new Set([author.name, author.organisation, ...people, ...(await quotedIn(u)).map((q) => q.name)].filter((x): x is string => !!x && x.trim().length >= 2))];
 }
 const getUserName = async (id: string) => (await get<User>('users', id))?.name;
 
@@ -999,10 +1079,11 @@ export function heuristicAnonymise(u: Pick<UseCase, 'sections' | 'competencyQues
 /** Ask the model (or the offline stand-in) for an anonymised synthetic version, and store it as a proposal for the author. */
 export async function proposeAnonymised(u: UseCase, actor: User): Promise<UseCase> {
   if (!isAuthor(u, actor)) throw new HttpError(404, `useCase ${u.id} not found`);
-  if (u.visibility !== 'private') throw new HttpError(409, 'Only private use cases get an anonymised version; this one is already shared.');
+  if (u.visibility === 'public') throw new HttpError(409, 'This use case is already public, so an anonymised version would not hide who described it.');
+  if (u.withdrawnFor) throw new HttpError(409, withdrawnForMessage(u));
   if (u.anonymous) throw new HttpError(409, 'This is already an anonymised version.');
   const project = await getProject(u.ontologyId);
-  const known = await knownIdentifiers(project.id, actor);
+  const known = await knownIdentifiers(project.id, actor, u);
   const { value } = await llm.json<AnonymisedDraft>({
     task: 'anonymise',
     system: ANONYMISER,
@@ -1033,7 +1114,8 @@ export async function publishAnonymised(ref: UseCase | string, actor: User, edit
   // Checked on the record as stored now: of two publications at once, the second finds it published.
   const u = await current(ref);
   if (!isAuthor(u, actor)) throw new HttpError(404, `useCase ${u.id} not found`);
-  if (u.visibility !== 'private' || u.anonymous) throw new HttpError(409, 'Only private use cases get an anonymised version');
+  if (u.visibility === 'public' || u.anonymous) throw new HttpError(409, 'Only use cases that aren’t public get an anonymised version');
+  if (u.withdrawnFor) throw new HttpError(409, withdrawnForMessage(u));
   const draft = u.anonymisation?.draft;
   if (!draft) throw new HttpError(409, 'There is no anonymised version to publish yet');
   if (u.anonymisation?.status === 'published' && u.anonymisation.publishedId) throw new HttpError(409, 'An anonymised version is already published');
@@ -1043,7 +1125,7 @@ export async function publishAnonymised(ref: UseCase | string, actor: User, edit
     terms: edited?.terms ?? draft.terms,
     changes: draft.changes,
   });
-  final.warnings = identifyingWarnings(final, await knownIdentifiers(u.ontologyId, actor));
+  final.warnings = identifyingWarnings(final, await knownIdentifiers(u.ontologyId, actor, u));
   const project = await getProject(u.ontologyId);
   const published = await createUseCase(project, actor, {
     source: u.source,

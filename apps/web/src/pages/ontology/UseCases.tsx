@@ -160,6 +160,8 @@ export function UseCasesTab() {
                     </Link>
                     <UseCaseStatusBadge status={uc.status} version={uc.resolution?.version} />
                     <VisibilityBadge visibility={uc.visibility} anonymous={uc.anonymous} />
+                    {uc.quotesYou && <Badge tone="accent" title="It was made from what you said in a meeting. Open it to read it, or to withdraw your words.">Quotes you</Badge>}
+                    {uc.recheck && <Badge tone="warn">Check before sharing again</Badge>}
                     {isPrivate && uc.anonymisation?.status === 'proposed' && <Badge tone="warn">Anonymised version waiting for you</Badge>}
                   </div>
                   {uc.sections.goal && <p className="mt-1 line-clamp-1 text-sm text-muted">{uc.sections.goal}</p>}

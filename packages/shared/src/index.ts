@@ -2,6 +2,7 @@
  * Platform domain types and the HTTP API contract shared by server and web.
  * Ontology-level types come from @concord/core.
  */
+import type { VoteRules } from './decisions.js';
 import type {
   ChangeClassification,
   ChangeLevel,
@@ -98,8 +99,8 @@ export interface WaitingItem {
   id: string;
   ontologyId: string;
   ontologyTitle: string;
-  kind: 'change' | 'release' | 'ownership' | 'publication';
-  /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news only). */
+  kind: 'change' | 'release' | 'ownership' | 'publication' | 'use-case' | 'report';
+  /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news, or a reported problem). */
   action: string;
   /** What it is asked about: "#12: Add shifts", "release v1.2.0". */
   subject: string;
@@ -112,7 +113,7 @@ export interface WaitingItem {
   deadline?: string;
   /** When its reminder fell due: set from then until the deadline, if the ontology's policy has reminders on. */
   remindedAt?: string;
-  /** What others said about the person's own change since they last opened it. */
+  /** What happened to something of theirs since they last opened it. The only reason for the item when it has the item's id. */
   news?: { id: string; text: string; at: string };
 }
 /** The person's private feed. `url` is only given once, when it is made. */
@@ -146,11 +147,13 @@ export interface InviteInput {
   note?: string;
 }
 export interface InviteLookup {
-  ontology: { id: string; title: string; slug: string };
+  ontology: { id: string; title: string; slug: string; description?: string };
   roles: Role[];
   invitedBy: string;
   expiresAt: string;
   state: InviteState;
+  /** The signed-in person already holds every role it gives, so there is nothing to accept. */
+  already?: boolean;
 }
 
 /**
@@ -652,7 +655,7 @@ export const USE_CASE_STATUS_INFO: Record<UseCaseStatus, { label: string; descri
   accepted: { label: 'Accepted', description: 'In scope. Waiting for a change to the ontology.', open: true },
   'in-progress': { label: 'In progress', description: 'A change request proposes the terms it needs.', open: true },
   addressed: { label: 'Addressed', description: 'The change is merged into the working draft and waits for the next release.', open: true },
-  closed: { label: 'Closed', description: 'Covered by a published version of the ontology.', open: false },
+  closed: { label: 'Closed', description: 'Its changes are in a published version, or an editor says it is covered.', open: false },
   deferred: { label: 'Deferred', description: 'In scope, but not for now.', open: false },
   'out-of-scope': { label: 'Out of scope', description: 'The ontology will not cover this.', open: false },
   archived: { label: 'Archived', description: 'Withdrawn or superseded.', open: false },
@@ -733,6 +736,14 @@ export interface UseCase {
   transcriptUrl?: string;
   /** For private use cases: where the author's copy lives in their Solid pod. */
   podUrl?: string;
+  /** Who it quotes, when it was made from a call: names as the transcript has them, and the member each is, if one is. */
+  quotes?: { name: string; userId?: string }[];
+  /** Computed for the viewer: it quotes them, and someone else wrote it up. */
+  quotesYou?: boolean;
+  /** Lines it drew on were removed from its meeting: it went back to its author, to check before sharing it again. */
+  recheck?: { at: string };
+  /** Someone it quotes withdrew their words, so it can't be shared again. */
+  withdrawnFor?: { name: string; userId: string; at: string };
   /** Titles it had before, still kept out of anything published. */
   formerTitles?: string[];
   /**
@@ -776,8 +787,10 @@ export interface UseCaseTrace {
 
 export interface UseCaseDetail extends UseCase {
   trace: UseCaseTrace;
-  /** What the viewer may do. */
-  can: { edit: boolean; triage: boolean; changeVisibility: boolean; withdraw: boolean };
+  /** The people it quotes, other than its author. For its author and the working group. */
+  quoting?: string[];
+  /** What the viewer may do. `editText`: change its words, as its author. `withdrawWords`: take it back because it quotes them. */
+  can: { edit: boolean; editText?: boolean; triage: boolean; changeVisibility: boolean; withdraw: boolean; withdrawWords?: boolean };
 }
 
 /* ------------------------------------------------------------------------ */
@@ -816,6 +829,9 @@ export interface TranscriptLine {
   /** seconds from start */
   t?: number;
 }
+
+/** The speaker of lines that name nobody: minutes, notes and headings, kept as written. */
+export const NOTES_SPEAKER = 'Notes';
 
 export interface MeetingAnalysis {
   summary: string;
@@ -961,8 +977,28 @@ export interface Meeting {
   status: 'scheduled' | 'live' | 'processing' | 'analysed' | 'error';
   createdAt: string;
   createdBy: string;
+  /** The day it was held (YYYY-MM-DD), when someone has said. Otherwise only when it was uploaded is known. */
+  heldOn?: string;
+  /** Lines people have taken out of the transcript since: how many, and when last. Never what they said. */
+  linesRemoved?: { count: number; at: string; by: string };
   /** Use cases that came from this call (computed by the server, filtered to what the viewer can see). */
   useCases?: (UseCaseRef & { sourceLines?: number[]; analysisTitle?: string })[];
+}
+
+/** When a meeting was held, or for an upload nobody has dated, when it was uploaded. */
+export function meetingDate(m: Pick<Meeting, 'heldOn' | 'calendar' | 'source' | 'createdAt'>): { at: string; uploaded?: boolean } {
+  if (m.heldOn) return { at: m.heldOn };
+  if (m.calendar) return { at: m.calendar.start };
+  return m.source === 'upload' || m.source === 'google-drive' ? { at: m.createdAt, uploaded: true } : { at: m.createdAt };
+}
+
+/** One change to a transcript: `was` is the line as the person saw it, so a line that changed meanwhile isn't edited by mistake. */
+export interface TranscriptEdit {
+  index: number;
+  was: string;
+  remove?: boolean;
+  speaker?: string;
+  text?: string;
 }
 
 /** What the co-lead bot can do on this server, for the Meetings page. */
@@ -1236,8 +1272,14 @@ export interface GovernanceEvaluation {
      * closes at once with that result, before its closing date and without waiting for everyone.
      */
     settled?: 'pass' | 'fail';
+    /** Whose votes are in the tally. Absent on older records. */
+    voters?: string[];
   };
   vetoedBy: string[];
+  /** Whether oversight has approved it, where the policy says it must. Absent where it needn't, and on older records. */
+  oversight?: 'approved' | 'missing';
+  /** The policy it was decided under. Absent on older records. */
+  policyName?: string;
   validationOk: boolean;
   /** What would be the next status if evaluated now. */
   outcome: ChangeRequestStatus;
@@ -1400,7 +1442,13 @@ export interface ChangeRequest {
    */
   privacyFindings?: PrivacyFinding[];
   /** An editor approved exactly what merging this request publishes (see needsPublicationApproval). */
-  privacyCleared?: { by: string; at: string; fingerprint: string; title: string; kgcl: string[] };
+  privacyCleared?: { by: string; at: string; fingerprint: string; title: string; kgcl: string[]; /** The working draft it was approved against. Absent on older approvals. */ base?: string };
+  /** The change that merged first and stopped this one from passing its checks, and the terms both touch (their names). */
+  overtakenBy?: { id: string; number: number; terms: string[] };
+  /** The rejected or withdrawn change whose edits this one proposes again. */
+  proposesAgain?: { id: string; number: number };
+  /** Closed without a change, with an answer for whoever asked. Its status is withdrawn. */
+  closedWith?: { by: string; at: string; answer: string };
   /** Merging stopped until an editor approves what it publishes. */
   heldForPublication?: boolean;
   releaseId?: string;
@@ -1411,6 +1459,10 @@ export interface ChangeRequest {
   statusSince: string;
   /** Which stage approved it, so the approval can be re-checked before merging. */
   approvedFrom?: 'review' | 'voting';
+  /** The rules its vote opened with: a policy changed meanwhile doesn't move the goalposts. Set while it is, or was last, decided by a vote. */
+  voteRules?: VoteRules;
+  /** The evaluation as it stood when the change was merged, rejected or withdrawn. Absent on changes decided before Concord kept it. */
+  approval?: GovernanceEvaluation;
   /** When the request entered review (review period is measured from here). */
   reviewStartedAt?: string;
   /** When the proposed edits last changed; reviews before this no longer count. */
@@ -1556,20 +1608,37 @@ export interface ForkSyncResult {
   message: string;
 }
 
+/** Someone named in a record who no longer has a role here. */
+export type FormerMember = Pick<User, 'name' | 'avatarUrl' | 'simulated'>;
+
 export interface ChangeRequestDetail extends ChangeRequest {
   /** Why a release vote is holding an approved request, evaluated when read. */
   mergeHold?: string;
+  /** The open or decided change that proposes this one's edits again, if someone has. */
+  proposedAgainAs?: { id: string; number: number };
+  /** Approved, and only waiting for an editor to approve exactly what it publishes. */
+  awaitingPublication?: boolean;
   /** The use cases it addresses that the viewer can see. */
   useCases?: UseCaseRef[];
   reviews: Review[];
   votes: Vote[];
   governance: GovernanceEvaluation;
+  /** Where `governance` comes from (see ReleaseApprovalSource). A change is never `bootstrap`. Absent on copies a device kept from before this. */
+  approvalSource?: ReleaseApprovalSource;
+  /** Names for people in its history who have left the group since. Only for signed-in viewers, as the member list is. */
+  people?: Record<string, FormerMember>;
   author?: Pick<User, 'id' | 'name' | 'avatarUrl' | 'simulated'>;
   /** The latest result from each connected app that has tested this change. */
   appChecks?: AppCheckResult[];
   /** Fingerprint of the ontology this change would produce (working draft head plus the edits). */
   revision?: string;
 }
+
+/** The status people see: a change held until an editor approves what it publishes is approved, though stored as "needs work". */
+export const shownStatus = (cr: Pick<ChangeRequest, 'status' | 'heldForPublication'>): ChangeRequestStatus => (cr.status === 'needs-work' && cr.heldForPublication ? 'approved' : cr.status);
+
+/** Whether a change request reports a problem rather than proposing a particular change: it may need only an answer. */
+export const isReport = (cr: Pick<ChangeRequest, 'kind' | 'origin'>) => cr.kind === 'bug' || cr.origin.type === 'bug-report' || cr.origin.type === 'public-report' || (cr.origin.type === 'agent' && !!cr.origin.reportId);
 
 /** The release drafting would make now (GET /api/ontologies/:id/releases/next). */
 export interface ReleasePlan {
@@ -1642,6 +1711,10 @@ export interface ReleaseDetail extends ReleaseListItem {
   veto?: { userId: string; reason: string; at: string; liftedAt?: string; ended?: 'lifted' | 'moved-on' | 'role' };
   governance: GovernanceEvaluation;
   approvalSource: ReleaseApprovalSource;
+  /** As ChangeRequestDetail.people. */
+  people?: Record<string, FormerMember>;
+  /** Published with a migration script, at /def/<slug>/<version>/migration.rq. */
+  migrationScript?: true;
   changeRequests: Pick<ChangeRequest, 'id' | 'number' | 'title' | 'classification'>[];
 }
 
@@ -1679,8 +1752,10 @@ export interface PublicUseCaseBase {
   scenarios: string[];
   competencyQuestions: { question: string; exampleAnswer?: string }[];
   status: Exclude<UseCaseStatus, 'draft' | 'archived'>;
-  /** The version that covers it, once closed. */
+  /** The version it was closed in. */
   coveredIn?: string;
+  /** Why it counts as covered: every question it asks has a test that passes, or an editor said so. Absent: not checked. */
+  covered?: 'questions' | 'editor';
   sourceKind: UseCaseSource | 'synthetic';
 }
 
@@ -1693,8 +1768,12 @@ export interface RequirementItem {
   termIris: string[];
   /** Terms it needs that the ontology doesn't have (yet): it can't be met while any are missing. */
   missingTerms?: string[];
-  status: 'met' | 'partial' | 'open';
+  /** unchecked: changes for it are in, but nobody has checked that they meet it. */
+  status: 'met' | 'partial' | 'unchecked' | 'open';
 }
+
+/** A document from before checks were recorded counted released changes as "met": all that is known is that they are in. */
+export const notChecked = <S extends string>(status: S) => (status === 'met' || status === 'partial' ? 'unchecked' : status) as Exclude<S, 'met' | 'partial'> | 'unchecked';
 
 /**
  * A release's "Use cases and requirements" document: the use cases told as one running
@@ -1723,7 +1802,14 @@ export interface RequirementsDocument {
    */
   unpublished?: { group: number };
   /** Coverage of the public use cases at this version. */
-  coverage: { total: number; closed: number; addressed: number; open: number };
+  coverage: {
+    total: number;
+    closed: number;
+    addressed: number;
+    open: number;
+    /** Those whose questions pass, or an editor confirmed. Absent in documents from before this was checked: not known. */
+    covered?: number;
+  };
   /** Set when serving a published document from which withdrawn use cases were removed. */
   withdrawnNote?: string;
   /**
@@ -2115,6 +2201,7 @@ export interface SessionInfo {
  *
  * Ontologies
  *  GET  /api/me/waiting [?ontologyId=]             -> WaitingItem[]
+ *  POST /api/me/waiting/seen {ontologyId, id}      -> 204   (they opened the page this news is about; `id` is the news's)
  *  GET  /api/ontologies                            -> OntologySummary[]
  *  POST /api/ontologies {title, description, prefix, namespace?, domain?, governanceTemplate?} -> OntologySummary
  *  GET  /api/ontologies/:id                        -> OntologySummary & { members: (Membership & {user: User})[] }
@@ -2303,3 +2390,5 @@ export interface QueryChatResponse {
 }
 export * from './workflowYaml.js';
 export * from './policyGaps.js';
+export * from './decisions.js';
+export * from './describeOps.js';

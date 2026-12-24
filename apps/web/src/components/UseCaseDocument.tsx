@@ -250,7 +250,7 @@ export function CompetencyQuestions({
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-subtle">Questions the ontology must be able to answer will appear here.</p>
+        <p className="text-xs text-subtle">{compact ? 'No questions yet, so nobody can check that the ontology supports this. Its author can add them with Edit.' : 'Questions the ontology must be able to answer will appear here.'}</p>
       )}
     </section>
   );

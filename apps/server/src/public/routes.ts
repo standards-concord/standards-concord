@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router, type Request, type Response } from 'express';
-import { bumpVersion, exampleFiles, type WorkedExample, DATA_MEDIA_TYPES, FORMAT_INFO, npmPackage, serialize, toShacl, toShaclc, toWrapperClasses, withWrapperImport, WRAPPER_CDN, type OntologyGraph } from '@concord/core';
+import { bumpVersion, compactIRI, exampleFiles, type WorkedExample, DATA_MEDIA_TYPES, FORMAT_INFO, npmPackage, serialize, toShacl, toShaclc, toWrapperClasses, withWrapperImport, WRAPPER_CDN, type OntologyGraph } from '@concord/core';
+import { allTerms } from '@concord/core/terms';
 import type { OutputFormat } from '@concord/core/types';
 import type { OntologyProject, Release } from '@concord/shared';
 import { clock } from '../clock.js';
@@ -9,6 +10,7 @@ import { config } from '../config.js';
 import { get, HttpError, list, put, transaction } from '../db.js';
 import { findProject } from '../services/ontologies.js';
 import { ontologyStore } from '../services/ontologyStore.js';
+import { previousVersion } from '../services/releaseNotes.js';
 import { releaseForViewer } from '../services/releases.js';
 import { renderMarkdown, requirementsDocument } from '../services/requirements.js';
 import { holdLegacy, isHeld, readOntology } from './holds.js';
@@ -36,6 +38,7 @@ export { PUBLIC_BASE };
  *                               (?deps=bare imports "@rdfjs/wrapper" by name instead of from a CDN); also .ts and .d.ts
  *   /def/<slug>/<version>.tgz   the same classes as an npm package: npm install <this URL>
  *   /def/<slug>/<version>.shaclc  standard SHACL compact syntax (?syntax=extended keeps shape names)
+ *   /def/<slug>/<version>/migration.rq  moves data from the version before a breaking one to it
  *   /def/<slug>/<version>/SKILL.md  an agent skill for producing and checking data that uses this version (skill.ts)
  *
  * Browsers get the HTML page; anything asking for RDF (or JavaScript, or
@@ -188,7 +191,7 @@ export async function pageInput(
   project: OntologyProject,
   version: string,
   base: string,
-  opts: { relativeDownloads?: boolean; release?: Release; graph?: Awaited<ReturnType<typeof ontologyStore.at>>; requirements?: PublishedRequirements; examples?: WorkedExample[] } = {},
+  opts: { relativeDownloads?: boolean; release?: Release; graph?: Awaited<ReturnType<typeof ontologyStore.at>>; requirements?: PublishedRequirements; examples?: WorkedExample[]; /** Whether a migration script goes with it; read from the stored release unless given. */ migration?: boolean } = {},
 ): Promise<OntologyPageInput> {
   const isDraft = version === 'draft';
   const graph = opts.graph ?? (await ontologyStore.at(project, isDraft ? 'working' : version));
@@ -210,6 +213,8 @@ export async function pageInput(
   const mod = await toWrapperClasses(graph, { name: project.slug });
   const withGetter = mod.classes.filter((c) => c.datasetGetter);
   const example = withGetter.find((c) => c.properties.length > 1 && !c.extends) ?? withGetter[0];
+  const notes = release && !isDraft ? (await releaseForViewer(release, undefined)).notes : undefined;
+  const migration = !isDraft && (opts.migration ?? (await ontologyStore.readReleaseFile(project, version, MIGRATION_FILE)) !== undefined);
   return {
     project,
     code: {
@@ -224,7 +229,11 @@ export async function pageInput(
     view: graph.view({ includeVocabularyDeclarations: true }),
     kind: isDraft ? 'draft' : 'release',
     version,
-    release: release && !isDraft ? { level: release.level, notes: (await releaseForViewer(release, undefined)).notes, publishedAt: release.publishedAt, githubUrl: release.githubUrl, aiUse: release.aiUse } : undefined,
+    release: release && !isDraft ? {
+      level: release.level, notes: notes ?? '', publishedAt: release.publishedAt, githubUrl: release.githubUrl, aiUse: release.aiUse,
+      ...(migration && { migrationHref: opts.relativeDownloads ? MIGRATION_FILE : `${root}/${version}/${MIGRATION_FILE}` }),
+      ...(release.level === 'major' && { removedUnsaid: await removedUnsaid(project, release, graph, notes ?? '') }),
+    } : undefined,
     releases: releases.map((r) => ({ version: r.version, level: r.level, publishedAt: r.publishedAt, href: `${root}/${r.version}` })),
     latestVersion: latest,
     downloads,
@@ -236,6 +245,27 @@ export async function pageInput(
     persistentId: persistentIdRules(project, base),
     generatedAt: clock.iso(),
   };
+}
+
+/** The SPARQL update that moves data from the last version to a breaking one, stored with it. */
+const MIGRATION_FILE = 'migration.rq';
+
+/**
+ * Terms a breaking version removed that its notes don't name, worked out from the stored versions: notes drafted before
+ * they listed every change left some out, and published notes are never rewritten.
+ */
+async function removedUnsaid(project: OntologyProject, release: Release, graph: OntologyGraph, notes: string): Promise<string[]> {
+  const before = previousVersion(await ontologyStore.versions(project), release.version);
+  if (!before || (await isHeld(project, before))) return [];
+  try {
+    const said = notes.replaceAll('\\', '').toLowerCase();
+    return allTerms((await ontologyStore.at(project, before)).view({ includeVocabularyDeclarations: true }))
+      .filter((t) => t.iri.startsWith(project.namespace) && !graph.term(t.iri))
+      .filter((t) => ![t.label, compactIRI(t.iri, { [project.prefix]: project.namespace })].some((name) => name && said.includes(name.toLowerCase())))
+      .map((t) => t.label ?? t.iri);
+  } catch {
+    return [];
+  }
 }
 
 export const REQUIREMENTS_SNAPSHOT = 'requirements.json';
@@ -271,15 +301,16 @@ export async function releasePageFiles(
   graph: Awaited<ReturnType<typeof ontologyStore.at>>,
   given?: PublishedRequirements,
   givenExamples?: WorkedExample[],
+  migration?: boolean,
 ): Promise<Record<string, string>> {
   const requirements = given ?? await releaseRequirements(project, release.version);
   const examples = givenExamples ?? await liveExamples(project, graph);
-  const input = await pageInput(project, release.version, config.publicUrl, { relativeDownloads: true, release, graph, requirements, examples });
+  const input = await pageInput(project, release.version, config.publicUrl, { relativeDownloads: true, release, graph, requirements, examples, migration });
   return { 'index.html': renderOntologyPage(input), [SKILL_FILE]: renderAgentSkill(input), [REQUIREMENTS_SNAPSHOT]: snapshotFile(requirements), ...exampleFiles(examples, graph.ontologyIRI) };
 }
 
 /** Files of a release made from its ontology alone. The rest quote use cases. */
-const ONTOLOGY_FILES = [...Object.values(FORMAT_INFO).map((f) => `ontology.${f.extension}`), 'migration.rq'];
+const ONTOLOGY_FILES = [...Object.values(FORMAT_INFO).map((f) => `ontology.${f.extension}`), MIGRATION_FILE];
 
 /**
  * A published release's files for someone keeping a copy (services/record.ts): the ontology's files as published, and
@@ -685,6 +716,24 @@ export function publicRouter(): Router {
     }
   });
   // The agent skill for a version: generated from the same public input as its page, so it says no more than the page does.
+  r.get(`${PUBLIC_BASE}/:slug/:version/${MIGRATION_FILE}`, async (req, res, next) => {
+    try {
+      const project = await findProject(String(req.params.slug));
+      if (!project) throw new HttpError(404, 'Not found');
+      const requested = String(req.params.version);
+      const version = requested === 'latest' ? await latestVersion(project) : requested;
+      if (!version || !(await ontologyStore.versions(project)).includes(version)) throw new HttpError(404, 'Not found');
+      res.set('Access-Control-Allow-Origin', '*');
+      if (await isHeld(project, version)) return held(res, project, version, 'turtle');
+      const script = await ontologyStore.readReleaseFile(project, version, MIGRATION_FILE);
+      if (script === undefined) throw new HttpError(404, `${project.title} ${version} has no migration script: only versions that can break data made for the one before have one.`);
+      res.set('Cache-Control', requested === 'latest' ? 'no-cache' : 'public, max-age=300');
+      res.set('Content-Disposition', `attachment; filename="${project.slug}-${version}-${MIGRATION_FILE}"`);
+      res.type('application/sparql-update; charset=utf-8').send(script);
+    } catch (err) {
+      next(err);
+    }
+  });
   r.get(`${PUBLIC_BASE}/:slug/:version/${SKILL_FILE}`, async (req, res, next) => {
     try {
       const project = await findProject(String(req.params.slug));

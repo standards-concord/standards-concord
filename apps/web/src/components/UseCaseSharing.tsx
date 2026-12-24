@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import type { AnonymisedDraft, UseCaseDetail, UseCaseRef, UseCaseStatus, UseCaseVisibility } from '@concord/shared';
+import type { UseCaseDetail, UseCaseRef, UseCaseStatus, UseCaseVisibility } from '@concord/shared';
 import { USE_CASE_STATUS_INFO, VISIBILITY_INFO, useCaseLabel } from '@concord/shared';
 import { EyeOff, Globe, Lock, RefreshCw, ShieldCheck, Users, VenetianMask, type LucideIcon } from 'lucide-react';
 import { api } from '../api';
 import { useAction } from '../lib/hooks';
-import { Badge, Button, Field, InlineError, Input, Textarea, cx } from './ui';
+import { formatDate } from '../lib/format';
+import { Badge, Button, Dialog, InlineError, cx } from './ui';
+import { UseCaseFields, fromForm, toForm, type DraftForm } from './UseCaseFields';
 
 /* ---------------------------------------------------------------- badges */
 
@@ -62,9 +64,79 @@ export function UseCaseRefLink({ ontologyId, r, showStatus = true }: { ontologyI
 
 /* ---------------------------------------------------------------- sharing */
 
+const REACH: Record<UseCaseVisibility, number> = { private: 0, group: 1, public: 2 };
+const nameList = (names: string[]) => new Intl.ListFormat('en-GB').format(names);
+
+/** Whether its author is offered an anonymised version, or has one: always while it is private, and for a shared one once they ask. */
+export const offersAnonymised = (uc: UseCaseDetail) => uc.can.changeVisibility && !uc.withdrawnAt && (uc.visibility === 'private' || (uc.visibility === 'group' && ['proposed', 'published'].includes(uc.anonymisation?.status ?? '')));
+
+/** Showing it to more people takes a second, deliberate step, and is where the version without names is offered. */
+function ShareDialog({ uc, to, onClose, onChange, onShare, pending, error }: { uc: UseCaseDetail; to: UseCaseVisibility; onClose: () => void; onChange: (u: UseCaseDetail) => void; onShare: () => void; pending: boolean; error: unknown }) {
+  const isPublic = to === 'public';
+  const quoting = uc.quoting ?? [];
+  // A draft already waiting is what they are taken back to; otherwise one is written.
+  const anonymise = useAction(async () => {
+    if (uc.anonymisation?.status !== 'proposed') onChange(await api.proposeAnonymised(uc.id));
+    onClose();
+    setTimeout(() => document.getElementById('anonymised-version')?.scrollIntoView({ block: 'start' }), 50);
+  });
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={isPublic ? 'Make this use case public?' : 'Share this use case with the working group?'}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          {uc.anonymisation?.status !== 'published' && (
+            <Button icon={VenetianMask} loading={anonymise.pending} disabled={pending} onClick={() => void anonymise.run()}>
+              Use an anonymised version
+            </Button>
+          )}
+          <Button variant="primary" loading={pending} disabled={anonymise.pending} onClick={onShare}>
+            {isPublic ? 'Make it public' : 'Share it'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <p>
+          {isPublic ? 'Anyone on the internet will be able to read it, with your name, straight away.' : 'Everyone in the working group will be able to read it, with your name.'} Check that it names nobody, and gives nothing away, that it shouldn’t.
+        </p>
+        {quoting.length > 0 && (
+          <p>
+            <strong>It quotes {nameList(quoting)}</strong>, from a meeting. Ask {quoting.length === 1 ? 'them' : 'each of them'} first. {quoting.length === 1 ? 'They' : 'Any of them'} can withdraw their words if they are a member.
+          </p>
+        )}
+        {uc.recheck && <RecheckNote uc={uc} />}
+        <p className="text-muted">
+          {isPublic ? 'You can take it back later, except from a version of the ontology published in the meantime. ' : ''}An anonymised version has no names in it. It is public, and you read and edit it before it is published.
+        </p>
+        <InlineError error={error || anonymise.error} />
+      </div>
+    </Dialog>
+  );
+}
+
+export function RecheckNote({ uc }: { uc: UseCaseDetail }) {
+  const crs = uc.trace.changeRequests;
+  return (
+    <p className="rounded-lg bg-warn-soft p-3 text-sm">
+      Words this use case drew on were removed from its meeting on {formatDate(uc.recheck?.at)}, so only you can see it now. Take out anything that came from them before you share it again.
+      {crs.length > 0 && ` ${crs.map((c) => `#${c.number}`).join(', ')}, drafted from it, will be shown again with it: check ${crs.length === 1 ? 'that' : 'those'} too.`}
+    </p>
+  );
+}
+
 /** The author's choice of who sees the use case. */
 export function VisibilityPicker({ uc, onChange }: { uc: UseCaseDetail; onChange: (u: UseCaseDetail) => void }) {
-  const set = useAction(async (v: UseCaseVisibility) => onChange(await api.setUseCaseVisibility(uc.id, v)));
+  const [asking, setAsking] = useState<UseCaseVisibility>();
+  const set = useAction(async (v: UseCaseVisibility) => {
+    onChange(await api.setUseCaseVisibility(uc.id, v));
+    setAsking(undefined);
+  });
   return (
     <fieldset>
       <legend className="mb-2 text-sm font-medium">Who can see this use case?</legend>
@@ -79,7 +151,7 @@ export function VisibilityPicker({ uc, onChange }: { uc: UseCaseDetail; onChange
               role="radio"
               aria-checked={on}
               disabled={set.pending || !uc.can.changeVisibility}
-              onClick={() => !on && void set.run(v)}
+              onClick={() => !on && (REACH[v] > REACH[uc.visibility] ? setAsking(v) : void set.run(v))}
               className={cx(
                 'flex w-full items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors disabled:cursor-not-allowed',
                 on ? 'border-accent bg-accent-soft/40' : 'border-line hover:bg-surface-2',
@@ -94,58 +166,10 @@ export function VisibilityPicker({ uc, onChange }: { uc: UseCaseDetail; onChange
           );
         })}
       </div>
-      <InlineError error={set.error} />
+      {asking ? <ShareDialog uc={uc} to={asking} onClose={() => setAsking(undefined)} onChange={onChange} onShare={() => void set.run(asking)} pending={set.pending} error={set.error} /> : <InlineError error={set.error} />}
     </fieldset>
   );
 }
-
-const lines = (s: string) =>
-  s
-    .split('\n')
-    .map((x) => x.trim())
-    .filter(Boolean);
-
-type DraftForm = {
-  name: string;
-  goal: string;
-  actors: string;
-  description: string;
-  requirements: string;
-  scope: string;
-  scenarios: string;
-  steps: string;
-  questions: { question: string; exampleAnswer: string }[];
-  terms: { label: string; kind: AnonymisedDraft['terms'][number]['kind']; definition: string }[];
-};
-
-const toForm = (d: AnonymisedDraft): DraftForm => ({
-  name: d.sections.name ?? '',
-  goal: d.sections.goal ?? '',
-  actors: d.sections.actors ?? '',
-  description: d.sections.description ?? '',
-  requirements: d.sections.requirements ?? '',
-  scope: d.sections.scope ?? '',
-  scenarios: (d.sections.usageScenarios ?? []).join('\n'),
-  steps: (d.sections.basicFlow ?? []).map((f) => f.description).join('\n'),
-  questions: d.competencyQuestions.map((q) => ({ question: q.question, exampleAnswer: q.exampleAnswer ?? '' })),
-  terms: d.terms.map((t) => ({ label: t.label, kind: t.kind, definition: t.definition ?? '' })),
-});
-
-/** Exactly what will be published: the server cuts it to the same fields. */
-const fromForm = (f: DraftForm): Partial<AnonymisedDraft> => ({
-  sections: {
-    name: f.name,
-    goal: f.goal,
-    actors: f.actors,
-    description: f.description,
-    requirements: f.requirements,
-    scope: f.scope,
-    usageScenarios: lines(f.scenarios),
-    basicFlow: lines(f.steps).map((description, i) => ({ step: i + 1, description })),
-  },
-  competencyQuestions: f.questions.filter((q) => q.question.trim()).map((q) => ({ question: q.question, ...(q.exampleAnswer.trim() ? { exampleAnswer: q.exampleAnswer } : {}) })),
-  terms: f.terms.filter((t) => t.label.trim()).map((t) => ({ label: t.label, kind: t.kind, ...(t.definition.trim() ? { definition: t.definition } : {}) })),
-});
 
 /**
  * The anonymised, synthetic version of a private use case, offered to its author.
@@ -198,7 +222,7 @@ export function AnonymisedVersion({ uc, onChange, ontologyId }: { uc: UseCaseDet
           <ShieldCheck className="size-4 text-ok" /> Anonymised version published
         </p>
         <p className="mt-1 text-muted">
-          “{draft.sections.name}” is public with no name attached, and goes through triage like any other use case. Your original stays private. You can withdraw the published version from its page.{' '}
+          “{draft.sections.name}” is public with no name attached, and goes through triage like any other use case. {uc.visibility === 'private' ? 'Your original stays private.' : 'The working group still has your original, so its members can tell it is yours.'} You can withdraw the published version from its page.{' '}
           {id && (
             <Link className="text-accent hover:underline" to={`/o/${ontologyId}/use-cases/${id}`}>
               View the published version
@@ -211,12 +235,12 @@ export function AnonymisedVersion({ uc, onChange, ontologyId }: { uc: UseCaseDet
 
   const warnings = draft.warnings ?? [];
   return (
-    <section aria-label="Anonymised version" className="rounded-lg border border-accent/40 bg-accent-soft/20 p-4">
+    <section id="anonymised-version" aria-label="Anonymised version" className="scroll-mt-20 rounded-lg border border-accent/40 bg-accent-soft/20 p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold">
           <VenetianMask className="size-4 text-accent" /> Anonymised version for publication
         </h3>
-        {a.status === 'declined' ? <Badge tone="neutral">You kept it private</Badge> : <Badge tone="warn">Waiting for your OK</Badge>}
+        {a.status === 'declined' ? <Badge tone="neutral">{uc.visibility === 'private' ? 'You kept it private' : 'Not published'}</Badge> : <Badge tone="warn">Waiting for your OK</Badge>}
       </div>
       <p className="mb-3 text-xs text-muted">
         This is everything that would be published, with <strong>no name attached</strong>, so the working group has a use case to justify adding these terms. The assistant tries to swap out names, places and anything identifying, but it can miss things, so read every field and edit what you need. Nothing is published unless you agree. Once a release includes it, the copy in that release on GitHub can’t be recalled; you can withdraw it from Concord at any time.
@@ -231,58 +255,7 @@ export function AnonymisedVersion({ uc, onChange, ontologyId }: { uc: UseCaseDet
           </ul>
         </div>
       )}
-      <div className="space-y-3">
-        <Field label="Title">
-          <Input value={form.name} onChange={(e) => set({ name: e.target.value })} />
-        </Field>
-        <Field label="Goal">
-          <Textarea rows={2} value={form.goal} onChange={(e) => set({ goal: e.target.value })} />
-        </Field>
-        <Field label="Actors">
-          <Input value={form.actors} onChange={(e) => set({ actors: e.target.value })} />
-        </Field>
-        <Field label="Description">
-          <Textarea rows={2} value={form.description} onChange={(e) => set({ description: e.target.value })} />
-        </Field>
-        <Field label="Requirements">
-          <Textarea rows={2} value={form.requirements} onChange={(e) => set({ requirements: e.target.value })} />
-        </Field>
-        <Field label="Scope">
-          <Textarea rows={2} value={form.scope} onChange={(e) => set({ scope: e.target.value })} />
-        </Field>
-        <Field label="Scenarios" hint="One per line.">
-          <Textarea rows={3} value={form.scenarios} onChange={(e) => set({ scenarios: e.target.value })} />
-        </Field>
-        <Field label="Main steps" hint="One per line.">
-          <Textarea rows={3} value={form.steps} onChange={(e) => set({ steps: e.target.value })} />
-        </Field>
-        <fieldset className="space-y-2">
-          <legend className="text-xs font-medium">Competency questions and example answers</legend>
-          {form.questions.map((q, i) => (
-            <div key={i} className="grid gap-1.5 sm:grid-cols-[1fr_1fr_auto]">
-              <Input aria-label={`Question ${i + 1}`} value={q.question} onChange={(e) => set({ questions: form.questions.map((x, j) => (j === i ? { ...x, question: e.target.value } : x)) })} />
-              <Input aria-label={`Example answer ${i + 1}`} placeholder="Example answer" value={q.exampleAnswer} onChange={(e) => set({ questions: form.questions.map((x, j) => (j === i ? { ...x, exampleAnswer: e.target.value } : x)) })} />
-              <Button size="sm" variant="ghost" onClick={() => set({ questions: form.questions.filter((_, j) => j !== i) })}>
-                Remove
-              </Button>
-            </div>
-          ))}
-          {!form.questions.length && <p className="text-xs text-muted">No questions.</p>}
-        </fieldset>
-        <fieldset className="space-y-2">
-          <legend className="text-xs font-medium">Terms</legend>
-          {form.terms.map((t, i) => (
-            <div key={i} className="grid gap-1.5 sm:grid-cols-[1fr_2fr_auto]">
-              <Input aria-label={`Term ${i + 1}`} value={t.label} onChange={(e) => set({ terms: form.terms.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />
-              <Input aria-label={`Definition ${i + 1}`} placeholder="Definition" value={t.definition} onChange={(e) => set({ terms: form.terms.map((x, j) => (j === i ? { ...x, definition: e.target.value } : x)) })} />
-              <Button size="sm" variant="ghost" onClick={() => set({ terms: form.terms.filter((_, j) => j !== i) })}>
-                Remove
-              </Button>
-            </div>
-          ))}
-          {!form.terms.length && <p className="text-xs text-muted">No terms.</p>}
-        </fieldset>
-      </div>
+      <UseCaseFields form={form} set={set} />
       {!!draft.changes.length && (
         <details className="mt-3 text-xs">
           <summary className="cursor-pointer text-accent">What the assistant changed ({draft.changes.length})</summary>
@@ -306,7 +279,7 @@ export function AnonymisedVersion({ uc, onChange, ontologyId }: { uc: UseCaseDet
         </Button>
         {a.status !== 'declined' && (
           <Button variant="ghost" icon={EyeOff} loading={decline.pending} disabled={pending} onClick={() => void decline.run()}>
-            Keep it private
+            {uc.visibility === 'private' ? 'Keep it private' : 'Don’t publish it'}
           </Button>
         )}
       </div>

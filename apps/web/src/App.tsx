@@ -13,6 +13,7 @@ import { RouteBoundary } from './components/RouteBoundary';
 import { PagePending } from './components/PagePending';
 import { NewcomerPrompt } from './components/NewcomerPrompt';
 import { lazyPage } from './lib/routeChunks';
+import { pageName, usePageTitle } from './lib/pageTitle';
 
 const JoinPage = lazyPage('join', () => import('./pages/Join').then((m) => ({ default: m.JoinPage })));
 const FederationPage = lazyPage('federation-detail', () => import('./pages/Federations').then((m) => ({ default: m.FederationPage })));
@@ -129,6 +130,7 @@ function SettingsRoute() {
 
 function Routed() {
   const loc = useLocation();
+  usePageTitle('page', pageName(loc.pathname));
   return (
     <ErrorBoundary resetKey={loc.pathname}>
       <RouteBoundary>

@@ -46,11 +46,13 @@ it.each(['human', 'autopilot'] as const)('records %s sign-offs at merge and keep
   expect(merged.approvedAs?.approvers).toEqual(record);
   if (mode === 'autopilot') {
     expect(merged.revision).not.toBe(approved.revision);
-    expect(merged.governance.approvedBy).toEqual([]);
+    // Merging moves the draft, which autopilot's approval was for: the decision used to lose it at once.
+    expect(merged.governance.approvedBy).toEqual([reviewer.id]);
   }
   await removeMember(project.id, reviewer.id);
   const afterDeparture = await detail(await getCR(cr.id));
-  expect(afterDeparture.governance.approvedBy).toEqual([]);
+  expect(afterDeparture.governance.approvedBy).toEqual([reviewer.id]);
+  expect(afterDeparture.approvalSource).toBe('recorded');
   expect(afterDeparture.approvedAs?.approvers).toEqual(record);
 
   await withdrawUseCase(source, owner);

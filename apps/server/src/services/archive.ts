@@ -45,9 +45,10 @@ const STILL_ALLOWED = [
   /^POST \/ontologies\/[^/]+\/(sparql|query-chat)$/,
   /^DELETE \/ontologies\/[^/]+\/(members|invites)\/[^/]+$/,
   /^(POST|DELETE) \/ontologies\/[^/]+\/ownership-transfer(\/.*)?$/,
-  /^POST \/use-cases\/[^/]+\/(withdraw|visibility)$/,
+  /^POST \/use-cases\/[^/]+\/(withdraw|withdraw-words|visibility)$/,
   /^POST \/use-cases\/[^/]+\/anonymise\/decline$/,
-  /^PATCH \/meetings\/[^/]+$/,
+  /^(PATCH|DELETE) \/meetings\/[^/]+$/,
+  /^POST \/meetings\/[^/]+\/change-preview$/,
   /^POST \/meetings\/[^/]+\/(end|bot\/dismiss)$/,
   /^POST \/change-requests\/[^/]+\/(withdraw|seen)$/,
 ];

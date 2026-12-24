@@ -1,5 +1,5 @@
 import type { Cookie, Page } from '@playwright/test';
-import { test, expect, settle, signIn, signInAsPersona, uniq } from './fixtures';
+import { decideAgainst, test, expect, settle, signIn, signInAsPersona, uniq } from './fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -142,13 +142,12 @@ test('a change with no objection is accepted when the Call for Consensus ends, a
   const b = await draftAndSubmit(page, `Catalogue${uniq()}`);
   await signInAsPersona(page, 'Aisha Rahman');
   await page.reload();
-  await actions(page).getByRole('textbox').fill('This overlaps the existing catalogue definition.');
-  await actions(page).getByRole('button', { name: 'Object' }).click();
+  await decideAgainst(page, 'Object', 'This overlaps the existing catalogue definition.');
   await expect(actions(page)).toContainText('You previously chose “object”.');
   // Aisha's later approval withdraws her own objection. Gareth's still needs a Chair.
   await signInAsPersona(page, 'Gareth Lewis');
   await page.reload();
-  await actions(page).getByRole('button', { name: 'Object' }).click();
+  await decideAgainst(page, 'Object', 'Catalogue is too broad.');
   await expect(actions(page)).toContainText('You previously chose “object”.');
   await tick(page, 8);
 

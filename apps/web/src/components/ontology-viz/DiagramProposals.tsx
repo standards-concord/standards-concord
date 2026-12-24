@@ -35,20 +35,29 @@ export interface ProposalRenderState {
 }
 
 /** Key this component by account and ontology so no form state crosses either boundary. */
-export function DiagramProposals({ userId, ontologyId, view, label, selected, onSelect, children }: {
+export function DiagramProposals({ userId, ontologyId, view, label, selected, onSelect, open = 0, onOpened, children }: {
   userId?: string;
   ontologyId: string;
   view: OntologyView;
   label: Labeler;
   selected?: string;
   onSelect: (iri: string) => void;
+  /** Goes up each time the reader asks to propose from elsewhere on the page, which opens the panel. */
+  open?: number;
+  /** Told once it has, so coming back to the diagram later doesn't open it again. */
+  onOpened?: () => void;
   children: (state: ProposalRenderState) => ReactNode;
 }) {
   const namespace = termNamespace(view.metadata, view.prefixes);
   const [savedDraft, setDraft] = useState<ProposalDraft>(() => userId ? readProposalDraft(userId, ontologyId) : { items: [], title: '', description: '', namespace });
   const draft = useMemo(() => rebaseProposalDraft(savedDraft, namespace), [savedDraft, namespace]);
   const validationError = draft.storageError ?? proposalError(view, draft.items, namespace);
-  const [on, setOn] = useState(false);
+  const [on, setOn] = useState(open > 0);
+  useEffect(() => {
+    if (!open) return;
+    setOn(true);
+    onOpened?.();
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const [action, setAction] = useState<Action>();
   const [form, setForm] = useState<FormValues>({ label: '', definition: '', localName: '', first: '', second: '', range: XSD + 'string', howMany: 'any', mode: 'replace' });
   const [nameChanged, setNameChanged] = useState(false);
@@ -240,6 +249,11 @@ export function DiagramProposals({ userId, ontologyId, view, label, selected, on
                 <Field label="Type">
                   <Select value={form.range} onChange={(e) => setForm((f) => ({ ...f, range: e.target.value }))}>
                     {PROPOSAL_DATATYPES.map(([iri, name]) => <option key={iri} value={iri}>{name}</option>)}
+                    {!!view.conceptSchemes?.length && (
+                      <optgroup label="A code from a list">
+                        {view.conceptSchemes.filter((s) => !s.deprecated).map((s) => <option key={s.iri} value={s.iri}>{names(s.iri)}</option>)}
+                      </optgroup>
+                    )}
                   </Select>
                 </Field>
               )}

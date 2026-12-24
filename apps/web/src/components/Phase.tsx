@@ -159,19 +159,21 @@ const CR_LABEL: Record<ChangeRequestStatus, string> = {
   'needs-work': 'Needs work',
 };
 
-export function ChangeStatusBubble({ status, hasVote }: { status: ChangeRequestStatus; hasVote: boolean }) {
+export function ChangeStatusBubble({ status: stored, hasVote, awaitingPublication, closed }: { status: ChangeRequestStatus; hasVote: boolean; /** Approved, and held until an editor approves what it publishes. */ awaitingPublication?: boolean; /** Closed with an answer, which is stored as withdrawn. */ closed?: boolean }) {
+  const status = awaitingPublication ? 'approved' : stored;
+  const label = closed ? 'Closed' : (CR_LABEL[status] ?? status);
   const steps = CR_FLOW.filter((s) => s.id !== 'voting' || hasVote || status === 'voting');
   const terminal = status === 'rejected' || status === 'withdrawn' || status === 'needs-work';
   const idx = status === 'needs-work' ? steps.findIndex((s) => s.id === 'review') : terminal ? -1 : steps.findIndex((s) => s.id === status);
   return (
     <PhaseBubble
-      label={CR_LABEL[status] ?? status}
-      ariaLabel={`Status: ${CR_LABEL[status] ?? status}. Show how change requests progress`}
+      label={label}
+      ariaLabel={`Status: ${label}. Show how change requests progress`}
       title="How a change request progresses"
       steps={steps}
       current={idx}
       tone={CR_TONE[status]}
-      note={status === 'needs-work' ? 'Sent back for more work: revise and resubmit.' : terminal ? `This request was ${status}.` : undefined}
+      note={awaitingPublication ? 'Approved, waiting for an editor to approve what it publishes.' : closed ? 'This request was closed with an answer.' : status === 'needs-work' ? 'Sent back for more work: revise and resubmit.' : terminal ? `This request was ${status}.` : undefined}
     />
   );
 }

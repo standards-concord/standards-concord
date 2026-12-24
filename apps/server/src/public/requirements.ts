@@ -39,6 +39,8 @@ export interface PublicUseCaseView {
   status: PublicUseCaseStatus | string;
   /** The version that addressed (or closed) the use case. */
   addressedIn?: string;
+  /** Why it counts as covered: its questions pass, or an editor said so. Absent when nobody has checked. */
+  covered?: 'questions' | 'editor';
   /** Display name of the contributor. Omitted when anonymous. */
   attribution?: string;
   /** True for an anonymised synthetic version of a private use case. */
@@ -50,7 +52,7 @@ export interface RequirementView {
   id: string;
   text: string;
   useCaseIds: string[];
-  status: 'met' | 'partial' | 'open' | string;
+  status: 'met' | 'partial' | 'unchecked' | 'open' | string;
   /** Ontology terms that meet it. */
   termIris?: string[];
 }
@@ -65,6 +67,8 @@ export interface RequirementsDocumentView {
   /** useCaseIds: the use cases each section draws on, kept so a section can be dropped if one is withdrawn. */
   sections?: { id: string; heading: string; markdown: string; useCaseIds?: string[] }[];
   requirements?: RequirementView[];
+  /** How many of its use cases are covered. Absent in documents from before that was checked. */
+  covered?: number;
 }
 
 export interface PublishedRequirements {
@@ -90,6 +94,7 @@ interface SourceUseCase {
   competencyQuestions?: { question: string; exampleAnswer?: string }[];
   status: string;
   coveredIn?: string;
+  covered?: 'questions' | 'editor';
   anonymised?: boolean;
   attribution?: string;
   origin?: { kind: string; label?: string; date?: string; href?: string };
@@ -102,6 +107,7 @@ interface SourceDocument {
   sections?: { id: string; heading: string; markdown: string; useCaseIds?: string[] }[];
   requirements?: { id: string; text: string; useCaseIds: string[]; termIris?: string[]; status: string }[];
   useCases?: SourceUseCase[];
+  coverage?: { covered?: number };
 }
 
 /**
@@ -117,6 +123,7 @@ export function toPublishedRequirements(doc: SourceDocument | undefined, useCase
       intro: doc.intro,
       sections: doc.sections?.map((s) => ({ id: s.id, heading: s.heading, markdown: s.markdown, ...(s.useCaseIds ? { useCaseIds: s.useCaseIds } : {}) })),
       requirements: doc.requirements?.map((r) => ({ id: r.id, text: r.text, useCaseIds: r.useCaseIds, termIris: r.termIris, status: r.status })),
+      ...(doc.coverage?.covered === undefined ? {} : { covered: doc.coverage.covered }),
     },
     useCases: useCases.map((u) => ({
       id: u.id,
@@ -129,6 +136,7 @@ export function toPublishedRequirements(doc: SourceDocument | undefined, useCase
       competencyQuestions: u.competencyQuestions,
       status: u.status,
       addressedIn: u.coveredIn,
+      ...(u.covered ? { covered: u.covered } : {}),
       anonymised: u.anonymised,
       attribution: u.anonymised ? undefined : u.attribution,
       origin: u.origin && { kind: u.origin.kind, label: u.origin.label, date: u.origin.date, href: u.origin.href && /^https?:/i.test(u.origin.href) ? u.origin.href : undefined },
@@ -178,6 +186,7 @@ export async function requirementsFor(project: OntologyProject, raw: PublishedRe
       generatedAt: d.generatedAt,
       sections: d.sections?.filter((x) => x.useCaseIds && !x.useCaseIds.some((id) => gone.has(id)) && !citesGone(x.markdown)),
       requirements: d.requirements?.filter((r) => !r.useCaseIds.some((id) => gone.has(id))),
+      ...(d.covered === undefined ? {} : { covered: useCases.filter((u) => u.covered).length }),
     },
     useCases,
     withdrawn: gone.size,
