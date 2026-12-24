@@ -90,7 +90,7 @@ function buildServer(user: User, agentName: string) {
       const rows = await Promise.all(
         (await list<OntologyProject>('ontologies')).map(async (p) => {
           const v = (await ontologyStore.working(p)).view();
-          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: stageOf(p), classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length, url: link(`/o/${p.id}`) };
+          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: stageOf(p), classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length + (v.eitherProperties?.length ?? 0), url: link(`/o/${p.id}`) };
         }),
       );
       return json(rows);

@@ -91,7 +91,7 @@ function SlotRow({ s, label, onSelect, model, compact }: { s: Slot; label: Label
             ))}
             {s.address && (
               <li>
-                each with a web address
+                {s.property.kind === 'eitherProperty' ? 'each link with a web address' : 'each with a web address'}
                 {s.address !== s.from && <span> (from {label(s.address)})</span>}
               </li>
             )}

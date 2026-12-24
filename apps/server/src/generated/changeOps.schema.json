@@ -445,6 +445,14 @@
         },
         "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
        },
+       "anyOf": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "description": "For `only` on a property that takes links or text, instead of a filler: the kinds of value allowed, any of them. Classes, owl:Thing (a link to anything), datatypes, rdfs:Literal (any text, number or date) and code lists."
+       },
        "literal": {
         "type": "string",
         "description": "For `value` restrictions on datatype properties."
@@ -977,6 +985,118 @@
    ],
    "additionalProperties": false
   },
+  "addEitherProperty": {
+   "description": "A property whose values may be links or text: `range` names both kinds (docs/either-properties.md).",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "addEitherProperty"
+    },
+    "domain": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "range": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    },
+    "localName": {
+     "type": "string",
+     "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
+    },
+    "label": {
+     "type": "string"
+    },
+    "definition": {
+     "type": "string"
+    },
+    "comment": {
+     "type": "string"
+    },
+    "altLabels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "examples": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "editorialNote": {
+     "type": "string",
+     "description": "Free-text editorial note, e.g. where the term came from."
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "dcterms:source — a use case, meeting or URL the term was elicited from."
+    },
+    "mappings": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "iri-or-curie"
+      }
+     },
+     "description": "mapping annotations (skos:exactMatch/closeMatch/broadMatch/narrowMatch/relatedMatch, rdfs:seeAlso), keyed by the mapping property IRI."
+    }
+   },
+   "required": [
+    "op",
+    "range",
+    "localName",
+    "label",
+    "definition"
+   ],
+   "additionalProperties": false
+  },
+  "setPropertyKind": {
+   "description": "Makes a property take links or text (`eitherProperty`), or only one of them. Its rules move with it. `range` is what the values can be afterwards; without it, what they were, and any text (or a link to anything) as well.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setPropertyKind"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "eitherProperty",
+      "objectProperty",
+      "datatypeProperty"
+     ]
+    },
+    "range": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     }
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "kind"
+   ],
+   "additionalProperties": false
+  },
   "addDatatype": {
    "description": "Defines a datatype: a closed list of values, or a built-in datatype narrowed by facets.",
    "type": "object",
@@ -1156,9 +1276,10 @@
     "kind": {
      "type": "string",
      "enum": [
-      "class",
+      "eitherProperty",
       "objectProperty",
-      "datatypeProperty"
+      "datatypeProperty",
+      "class"
      ]
     },
     "label": {
@@ -1166,6 +1287,14 @@
     },
     "comment": {
      "type": "string"
+    },
+    "range": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "iri-or-curie"
+     },
+     "description": "For an `eitherProperty`: what its values can be. Without it, a link to anything or text."
     }
    },
    "required": [
@@ -1459,6 +1588,14 @@
        },
        "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
       },
+      "anyOf": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "description": "For `only` on a property that takes links or text, instead of a filler: the kinds of value allowed, any of them. Classes, owl:Thing (a link to anything), datatypes, rdfs:Literal (any text, number or date) and code lists."
+      },
       "literal": {
        "type": "string",
        "description": "For `value` restrictions on datatype properties."
@@ -1556,6 +1693,14 @@
         "format": "iri-or-curie"
        },
        "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+      },
+      "anyOf": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "description": "For `only` on a property that takes links or text, instead of a filler: the kinds of value allowed, any of them. Classes, owl:Thing (a link to anything), datatypes, rdfs:Literal (any text, number or date) and code lists."
       },
       "literal": {
        "type": "string",
@@ -1655,6 +1800,14 @@
         "format": "iri-or-curie"
        },
        "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in."
+      },
+      "anyOf": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "format": "iri-or-curie"
+       },
+       "description": "For `only` on a property that takes links or text, instead of a filler: the kinds of value allowed, any of them. Classes, owl:Thing (a link to anything), datatypes, rdfs:Literal (any text, number or date) and code lists."
       },
       "literal": {
        "type": "string",

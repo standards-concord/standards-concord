@@ -691,7 +691,7 @@ function Upstream({ fed }: { fed: FederationDetail }) {
     const out = await api.proposeUpstream(fed.slug, { ontologyId: target, terms: picked });
     nav(`/o/${out.changeRequest.ontologyId}/changes/${out.changeRequest.id}`);
   });
-  const candidates = (cmp.data?.terms ?? []).filter((t) => t.relation === 'only-b' && (t.kind === 'class' || t.kind === 'objectProperty' || t.kind === 'datatypeProperty'));
+  const candidates = (cmp.data?.terms ?? []).filter((t) => t.relation === 'only-b' && (t.kind === 'class' || t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'eitherProperty'));
   return (
     <section aria-labelledby="upstream-title" className="mt-10 space-y-3">
       <h2 id="upstream-title" className="text-xl font-bold">

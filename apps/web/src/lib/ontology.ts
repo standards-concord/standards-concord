@@ -2,6 +2,7 @@ import type { ChangeOp, OntologyView, TermView } from '@concord/shared';
 import { type FieldRuleWords, fieldRuleText, fieldRuleWords } from '@concord/core/field-rules';
 import type { FieldRule, Restriction, RuleMessage, ClassView, PropertyView } from '@concord/core/types';
 import { compactIri, datatypeName, localName } from './format';
+import { choiceWords } from './valueKinds';
 import { allTerms, datatypeText } from '@concord/core/terms';
 
 export type Labeler = ((iri: string) => string) & {
@@ -36,6 +37,7 @@ export const KIND_LABEL: Record<TermView['kind'], string> = {
   objectProperty: 'Object property',
   datatypeProperty: 'Datatype property',
   annotationProperty: 'Annotation property',
+  eitherProperty: 'Link or text',
   datatype: 'Datatype',
   individual: 'Individual', conceptScheme: 'Code list', concept: 'Code',
 };
@@ -44,7 +46,7 @@ export const KIND_LABEL: Record<TermView['kind'], string> = {
 export function restrictionText(r: Restriction, label: Labeler): string {
   if (r.strength) return `${restrictionText({ ...r, strength: undefined }, label)} (advice: ${r.strength})`;
   const p = label(r.property);
-  const f = r.filler ? label(r.filler) : r.oneOf ? `one of ${r.oneOf.map(label).join(', ')}` : r.literal !== undefined ? JSON.stringify(r.literal) : 'Thing';
+  const f = r.filler ? label(r.filler) : r.oneOf ? `one of ${r.oneOf.map(label).join(', ')}` : r.anyOf ? choiceWords(r.anyOf, label) : r.literal !== undefined ? JSON.stringify(r.literal) : 'Thing';
   switch (r.kind) {
     case 'some':
     case 'only':
@@ -61,9 +63,9 @@ export function restrictionText(r: Restriction, label: Labeler): string {
 }
 
 /** What a rule tells people, and what it asks of its values' names, one line each. */
-export function ruleNotes({ messages, nodeKind }: { messages?: RuleMessage[]; nodeKind?: 'iri' | null }): string[] {
+export function ruleNotes({ messages, nodeKind, anyOf }: { messages?: RuleMessage[]; nodeKind?: 'iri' | null; anyOf?: string[] }, either = !!anyOf): string[] {
   return [
-    ...(nodeKind ? ['Each value must have a web address'] : []),
+    ...(nodeKind ? [either ? 'Each link must have a web address' : 'Each value must have a web address'] : []),
     ...(messages ?? []).map((m) => `Message${m.language && m.language !== 'en' ? ` in ${languageName(m.language)}` : ''}: “${m.text}”`),
   ];
 }
@@ -109,25 +111,31 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Add class', tone: 'add', title: op.label || op.localName, lines };
     }
     case 'addObjectProperty':
-    case 'addDatatypeProperty': {
+    case 'addDatatypeProperty':
+    case 'addEitherProperty': {
       const lines: string[] = [];
       if (op.definition) lines.push(`“${op.definition}”`);
       if (op.domain?.length) lines.push(`Domain: ${list(op.domain)}`);
-      if (op.range?.length) lines.push(`Range: ${list(op.range)}`);
-      if (op.subPropertyOf?.length) lines.push(`Sub-property of ${list(op.subPropertyOf)}`);
+      if (op.range?.length) lines.push(op.op === 'addEitherProperty' ? `Its values: ${choiceWords(op.range, label)}` : `Range: ${list(op.range)}`);
+      if (op.op !== 'addEitherProperty' && op.subPropertyOf?.length) lines.push(`Sub-property of ${list(op.subPropertyOf)}`);
       if (op.op === 'addObjectProperty') {
         if (op.codeList) lines.push(`Code list: ${label(op.codeList)}`);
         if (op.inverseOf) lines.push(`Inverse of ${label(op.inverseOf)}`);
         if (op.characteristics?.length) lines.push(`Characteristics: ${op.characteristics.join(', ')}`);
-      } else if (op.functional) lines.push('Functional');
-      return { verb: op.op === 'addObjectProperty' ? 'Add object property' : 'Add datatype property', tone: 'add', title: op.label || op.localName, lines };
+      } else if (op.op === 'addDatatypeProperty' && op.functional) lines.push('Functional');
+      return { verb: op.op === 'addObjectProperty' ? 'Add object property' : op.op === 'addEitherProperty' ? 'Add property that takes links or text' : 'Add datatype property', tone: 'add', title: op.label || op.localName, lines };
     }
+    case 'setPropertyKind':
+      return {
+        verb: 'Change the kind of', tone: 'modify', title: label(op.iri),
+        lines: [{ eitherProperty: 'Its values can now be links or text', objectProperty: 'Its values are now always links', datatypeProperty: 'Its values are now always text, numbers or dates' }[op.kind], ...(op.range?.length ? [`Its values: ${choiceWords(op.range, label)}`] : [])],
+      };
     case 'addDatatype':
       return { verb: 'Add datatype', tone: 'add', title: op.label || op.localName, lines: [...(op.definition ? [`“${op.definition}”`] : []), `Allows: ${datatypeText(op, label)}`] };
     case 'setDatatype':
       return { verb: 'Change what is allowed by', tone: 'modify', title: label(op.iri), lines: [`Now allows: ${datatypeText(op, label)}`] };
     case 'reuseTerm':
-      return { verb: `Reuse ${KIND_LABEL[op.kind].toLowerCase()}`, tone: 'add', title: op.label, lines: [`${op.iri}, defined by another vocabulary`, ...(op.comment ? [op.comment] : [])] };
+      return { verb: `Reuse ${op.kind === 'eitherProperty' ? 'property that takes links or text' : KIND_LABEL[op.kind].toLowerCase()}`, tone: 'add', title: op.label, lines: [`${op.iri}, defined by another vocabulary`, ...('range' in op && op.range?.length ? [`Its values: ${choiceWords(op.range, label)}`] : []), ...(op.comment ? [op.comment] : [])] };
     case 'addIndividual': {
       const lines = [`Instance of ${list(op.types)}`];
       if (op.definition) lines.unshift(`“${op.definition}”`);
@@ -205,5 +213,5 @@ export function isClass(t: TermView): t is ClassView {
   return t.kind === 'class';
 }
 export function isProperty(t: TermView): t is PropertyView {
-  return t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'annotationProperty';
+  return t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'eitherProperty' || t.kind === 'annotationProperty';
 }

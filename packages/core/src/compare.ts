@@ -22,6 +22,7 @@ import type { Term } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { NS } from './ns.js';
 import { canonical } from './rdf.js';
+import { HAS_RULE, eitherRules } from './eitherRules.js';
 import { heldRules, restrictionString } from './diff.js';
 import { isRuleNote, messageText } from './ruleNotes.js';
 import { sha256Hex } from './canon.js';
@@ -90,19 +91,23 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
   };
 
   const out = new Map<string, TermFacts>();
-  const terms = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes];
+  const terms = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes];
   for (const t of terms) {
     if (t.iri === g.ontologyIRI || out.has(t.iri)) continue;
     const all: string[] = [];
     const logical = new Set<string>();
+    const either = t.kind === 'class' ? eitherRules(store, t.iri) : [];
     for (const q of store.getQuads(t.iri, null, null, null)) {
       const line = `<${q.predicate.value}> ${canonical(store, q.object as Term)}`;
       all.push(line);
       if (isAnnotation(q.predicate.value)) continue;
       // Named superclasses are compared through the entailed set below, so a restated hierarchy isn't a difference.
       if (q.predicate.value === SUBCLASS && q.object.termType === 'NamedNode') continue;
+      // A rule about a property that takes links or text is read below, without its message.
+      if (q.predicate.value === HAS_RULE && either.some((x) => x.node.value === q.object.value)) continue;
       logical.add(line);
     }
+    for (const { rule } of either) if (!rule.strength) logical.add(`<${HAS_RULE}> ${restrictionString(rule)}`);
     // A profile's rules say the same about data as claims do. Advice says nothing that has to hold.
     for (const r of heldRules(g, t.iri)) {
       all.push(`(${r.strength ?? 'profile'}) ${r.line}`);

@@ -12,17 +12,21 @@ import { Button, Field, InlineError, Input, Select, Textarea } from './ui';
 import { Reason, SaveButtons, useFormLifetime } from './CodeLists';
 import { CodePicker } from './CodePicker';
 import { PROPOSED } from './DefineTerms';
+import { eitherProperties } from '../lib/valueKinds';
+import { KindPicker, useKindsProblem } from './ValueKinds';
 
 const COUNTS = [['', 'Any number'], ['min', 'At least'], ['exactly', 'Exactly'], ['max', 'At most']] as const;
 
 export const STRENGTHS = [['must', 'Must: data that breaks it isn’t valid'], ['should', 'Should: advice, so data that breaks it gets a warning'], ['may', 'May: a suggestion, only noted']] as const;
-const sameRule = (a: Restriction, b: Restriction) => a.property === b.property && a.kind === b.kind && a.cardinality === b.cardinality && a.filler === b.filler && sameCodes(a.oneOf, b.oneOf);
+const sameRule = (a: Restriction, b: Restriction) => a.property === b.property && a.kind === b.kind && a.cardinality === b.cardinality && a.filler === b.filler && sameCodes(a.oneOf, b.oneOf) && sameCodes(a.anyOf, b.anyOf);
 const sameCodes = (a?: string[], b?: string[]) => (!a && !b) || (!!a && !!b && a.length === b.length && a.every((x) => b.includes(x)));
 /** The view's text for a set of codes is only for display: the codes themselves say what the rule is. */
 const plain = ({ fillerExpression, ...r }: Restriction): Restriction => (r.oneOf || fillerExpression === undefined ? r : { ...r, fillerExpression });
 
 /** In the "Its values are" choice, a list with this in front of its address stands for some of its codes. */
 const SOME = 'some:';
+/** In the same choice: any one of several kinds, for a property that takes links or text. */
+const CHOICE = 'choice';
 /** The list a rule's codes come from: the one that holds most of them. None when it names something else than codes. */
 function listOf(rule: Restriction, v: OntologyView): string | undefined {
   const codes = (rule.oneOf ?? []).map((iri) => v.concepts.find((c) => c.iri === iri));
@@ -81,13 +85,13 @@ export function MessageFields({ value, onChange, example = 'Say where the visit 
 }
 
 /** Asks for values that have an address, for a property that links to things. */
-function AddressField({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+function AddressField({ checked, onChange, either }: { either?: boolean; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="flex items-start gap-2 text-sm">
       <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--accent)]" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>
-        <span className="block font-medium">Each value must have a web address</span>
-        <span className="block text-xs text-muted">Data has to link to something with an address of its own (an IRI). Details written in place, with no address, won’t do.</span>
+        <span className="block font-medium">{either ? 'Each link must have a web address' : 'Each value must have a web address'}</span>
+        <span className="block text-xs text-muted">Data has to link to something with an address of its own (an IRI). Details written in place, with no address, won’t do.{either && ' Text is not affected.'}</span>
       </span>
     </label>
   );
@@ -108,7 +112,10 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   const [reason, setReason] = useState('');
   const { ref, alive } = useFormLifetime();
   const byLabel = <T extends { iri: string }>(terms: T[]) => terms.filter((t) => !TEXT_ANNOTATIONS.has(t.iri)).sort((a, b) => label(a.iri).localeCompare(label(b.iri)));
-  const links = v.objectProperties.some((p) => p.iri === property);
+  const either = eitherProperties(v).find((p) => p.iri === property);
+  const links = !!either || v.objectProperties.some((p) => p.iri === property);
+  const [kinds, setKinds] = useState<string[]>([]);
+  const problem = useKindsProblem(kinds, false);
   const n = /^\d{1,9}$/.test(number.trim()) ? Number(number) : undefined;
   const strength = strictness === 'must' ? {} : { strength: strictness };
   const list = type.startsWith(SOME) ? type.slice(SOME.length) : undefined;
@@ -119,14 +126,15 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   const counted: Restriction[] = count && n !== undefined ? [{ property, kind: count, cardinality: n, ...strength }] : [];
   // An address is asked of the values, whatever else is. On its own it needs a rule to be on.
   const values: Restriction[] = list ? (chosen.length ? [{ property, kind: 'only', oneOf: chosen, ...strength }] : [])
-    : type ? [{ property, kind: 'only', filler: type, ...strength }]
-      : needsAddress && !counted.length ? [{ property, kind: 'only', filler: THING, ...strength }] : [];
+    : type === CHOICE ? [{ property, kind: 'only', anyOf: kinds, ...strength }]
+      : type ? [{ property, kind: 'only', filler: type, ...strength }]
+        : needsAddress && !counted.length ? [{ property, kind: 'only', ...(either ? { anyOf: either.range } : { filler: THING }), ...strength }] : [];
   const rules = [...counted, ...values].map((r, i, all): Restriction => ({ ...r, ...(said.length && { messages: said }), ...(needsAddress && i === all.length - 1 && { nodeKind: 'iri' }) }));
   // By what it says: the page reads its rules again whenever the window gets focus.
   const isChanged = (r: Restriction) => !!change && sameRule(r, change) && r.strength === change.strength;
   const there = (r: Restriction) => cls.restrictions.find((x) => sameRule(x, r) && x.strength === r.strength);
   // The same rule, meant more or less strongly, is swapped for this one. So are the codes a rule as strong as this one allows.
-  const swapped = (r: Restriction) => cls.restrictions.filter((x) => (sameRule(x, r) ? x.strength !== r.strength : r.oneOf && x.oneOf && x.kind === 'only' && x.property === r.property && x.strength === r.strength));
+  const swapped = (r: Restriction) => cls.restrictions.filter((x) => (sameRule(x, r) ? x.strength !== r.strength : ((r.oneOf && x.oneOf) || (r.anyOf && x.anyOf)) && x.kind === 'only' && x.property === r.property && x.strength === r.strength));
   const replaced = change ? (rules.some((r) => isChanged(r) && there(r)) ? [] : [change]) : rules.flatMap((r) => (there(r) ? [] : swapped(r)));
   /** The messages a rule has now, with these in place of any in the same language. A rule being changed shows all it has, so these are the ones to keep. */
   const over = (old: RuleMessage[] = []) => (change ? said : [...old.filter((m) => !said.some((x) => x.language === m.language)), ...said]);
@@ -150,9 +158,10 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   const limits = [v.objectProperties.find((p) => p.iri === property)?.codeList, ...cls.restrictions.filter((r) => r.kind === 'only' && !r.strength && r.property === property).map((r) => r.filler)].filter((x) => v.conceptSchemes.some((s) => s.iri === x));
   const outside = list ? limits.flatMap((l) => { const out = codes.filter((c) => chosen.includes(c.iri) && !c.inScheme.includes(l!)); return out.length ? [{ list: l!, out }] : []; })[0] : undefined;
   const borrowed = !cls.iri.startsWith(ontology.namespace);
-  const valid = !!property && changes.length > 0 && (!list || chosen.length > 0) && (!count || n !== undefined) && twice(said) === undefined;
+  const valid = !!property && changes.length > 0 && (!list || chosen.length > 0) && !(type === CHOICE && problem) && (!count || n !== undefined) && twice(said) === undefined;
   const choose = (value: string) => {
     setType(value);
+    if (value === CHOICE && either) setKinds(either.range);
     const iri = value.startsWith(SOME) ? value.slice(SOME.length) : undefined;
     // Start from what a rule for this property allows already, if its codes come from this list.
     setChosen((iri && cls.restrictions.find((r) => r.kind === 'only' && r.property === property && listOf(r, v) === iri)?.oneOf) || []);
@@ -178,7 +187,7 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
             <option value={[...TEXT_ANNOTATIONS][1]}>Comment (rdfs:comment)</option>
           </optgroup>
           <optgroup label="Properties">
-            {byLabel([...v.datatypeProperties, ...v.objectProperties]).map((p) => <option key={p.iri} value={p.iri}>{label(p.iri)}</option>)}
+            {byLabel([...v.datatypeProperties, ...v.objectProperties, ...eitherProperties(v)]).map((p) => <option key={p.iri} value={p.iri}>{label(p.iri)}</option>)}
           </optgroup>
         </Select>
       </Field>
@@ -193,13 +202,15 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
       <Field label="Its values are">
         <Select value={type} onChange={(e) => choose(e.target.value)} disabled={!property}>
           <option value="">Anything the property allows</option>
-          {links ? (
+          {either && <><option value={CHOICE}>Any one of several kinds</option><option value={THING}>A link to anything</option></>}
+          {links && (
             <>
               <optgroup label="Things of the class">{byLabel(v.classes).map((c) => <option key={c.iri} value={c.iri}>{label(c.iri)}</option>)}</optgroup>
               {v.conceptSchemes.length > 0 && <optgroup label="Codes from the list">{byLabel(v.conceptSchemes).map((c) => <option key={c.iri} value={c.iri}>{label(c.iri)}</option>)}</optgroup>}
               {v.conceptSchemes.length > 0 && <optgroup label="Only some codes from the list">{byLabel(v.conceptSchemes).map((c) => <option key={c.iri} value={SOME + c.iri}>Some of {label(c.iri)}</option>)}</optgroup>}
             </>
-          ) : (
+          )}
+          {(either || !links) && (
             <>
               {!!v.datatypes?.length && <optgroup label="Datatypes defined here">{byLabel(v.datatypes).map((d) => <option key={d.iri} value={d.iri}>{label(d.iri)}</option>)}</optgroup>}
               <optgroup label="Standard datatypes">{Object.entries(DATATYPE_NAMES).map(([iri, name]) => <option key={iri} value={iri}>{name}</option>)}</optgroup>
@@ -208,7 +219,9 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
         </Select>
       </Field></>}
       {list && <CodePicker key={list} legend={`Allowed codes from “${label(list)}”`} codes={codes} chosen={chosen} onChange={setChosen} />}
-      {links && <AddressField checked={address} onChange={setAddress} />}
+      {type === CHOICE && <KindPicker legend="Its values can be" value={kinds} onChange={setKinds} lists />}
+      {type === CHOICE && problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
+      {links && <AddressField either={!!either} checked={address} onChange={setAddress} />}
       <Field label="How strict is it?">
         <Select value={strictness} onChange={(e) => setStrictness(e.target.value as typeof strictness)}>
           {STRENGTHS.map(([k, text]) => <option key={k} value={k}>{text}</option>)}
@@ -242,9 +255,10 @@ export function RuleNotesForm({ cls, rule, onCancel, onProposed }: { cls: ClassV
   const [reason, setReason] = useState('');
   const { ref, alive } = useFormLifetime();
   useEffect(() => ref.current?.querySelector('textarea')?.focus(), [ref]);
-  const links = v.objectProperties.some((p) => p.iri === rule.property);
+  const either = eitherProperties(v).some((p) => p.iri === rule.property);
+  const links = either || v.objectProperties.some((p) => p.iri === rule.property);
   // A rule that is only there to ask for an address says nothing without it: that one is removed instead.
-  const bare = rule.kind === 'only' && rule.filler === THING;
+  const bare = !either && rule.kind === 'only' && rule.filler === THING;
   const said = written(messages);
   const reworded = messagesKey(said) !== messagesKey(had);
   const moved = address !== !!rule.nodeKind;
@@ -266,7 +280,7 @@ export function RuleNotesForm({ cls, rule, onCancel, onProposed }: { cls: ClassV
       <p className="font-mono text-sm break-words">{text}</p>
       <p className="text-sm text-muted">A new message changes only what people read. {links && !bare && 'Asking for a web address can make existing data fail. '}{PROPOSED}</p>
       <MessageFields value={messages} onChange={setMessages} />
-      {links && !bare && <AddressField checked={address} onChange={setAddress} />}
+      {links && !bare && <AddressField either={either} checked={address} onChange={setAddress} />}
       <Reason value={reason} onChange={setReason} />
       <InlineError error={save.error} />
       <SaveButtons cancel={onCancel} save={() => void save.run(false)} pending={save.pending} disabled={!valid} />

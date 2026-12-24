@@ -6,7 +6,7 @@ import type { ChangeRequest, UseCase } from '@concord/shared';
 export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
   const v = graph.view();
   const c = (iri: string) => compactIRI(iri, v.prefixes);
-  const r = (x: Restriction) => `${c(x.property)} ${x.kind}${x.cardinality !== undefined ? ` ${x.cardinality}` : ''} ${x.filler ? c(x.filler) : x.oneOf ? `{${x.oneOf.map(c).join(', ')}}` : (x.literal ?? '')}`.trim() + (x.strength ? ` [advice: ${x.strength}]` : '') + (x.nodeKind ? ' [each value needs a web address]' : '') + (x.messages ?? []).map((m) => ` [message: ${JSON.stringify(m.text)}]`).join('');
+  const r = (x: Restriction) => `${c(x.property)} ${x.kind}${x.cardinality !== undefined ? ` ${x.cardinality}` : ''} ${x.filler ? c(x.filler) : x.oneOf ? `{${x.oneOf.map(c).join(', ')}}` : x.anyOf ? x.anyOf.map(c).join(' or ') : (x.literal ?? '')}`.trim() + (x.strength ? ` [advice: ${x.strength}]` : '') + (x.nodeKind ? ' [each value needs a web address]' : '') + (x.messages ?? []).map((m) => ` [message: ${JSON.stringify(m.text)}]`).join('');
   const words = fieldRuleWords(v, c);
   const line = (t: TermView) => {
     const dep = t.deprecated ? ' [DEPRECATED' + (t.replacedBy ? ` → ${c(t.replacedBy)}` : '') + ']' : '';
@@ -20,10 +20,10 @@ export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
     if (t.kind === 'conceptScheme') return `Code list ${c(t.iri)} “${t.label ?? ''}”${dep}${def}`;
     if (t.kind === 'concept') return `Code ${c(t.iri)} “${t.label ?? ''}”${t.notation ? ` (${t.notation})` : ''} in ${t.inScheme.map(c).join(', ')}${t.broader.length ? ` under ${t.broader.map(c).join(', ')}` : ''}${dep}${def}`;
     if (t.kind === 'datatype') return `Datatype ${c(t.iri)} "${t.label ?? ''}" = ${t.base ? datatypeText(t, c) : (t.expressions ?? []).join(' and ') || 'undefined'}${dep}${def}`;
-    const kind = t.kind === 'objectProperty' ? 'ObjectProperty' : t.kind === 'datatypeProperty' ? 'DataProperty' : 'AnnotationProperty';
+    const kind = t.kind === 'objectProperty' ? 'ObjectProperty' : t.kind === 'datatypeProperty' ? 'DataProperty' : t.kind === 'eitherProperty' ? 'EitherProperty (links or text)' : 'AnnotationProperty';
     return `${kind} ${c(t.iri)} "${t.label ?? ''}" ${t.domain.map(c).join('|') || '⊤'} → ${t.codeList ? `code list ${c(t.codeList)}` : t.range.map(c).join('|') || '⊤'}${t.characteristics.length ? ` (${t.characteristics.join(',')})` : ''}${dep}${def}`;
   };
-  const terms: TermView[] = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes];
+  const terms: TermView[] = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes];
   const prefixes = Object.entries(v.prefixes)
     .map(([p, ns]) => `@prefix ${p}: <${ns}> .`)
     .join('\n');

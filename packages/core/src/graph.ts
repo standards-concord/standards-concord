@@ -17,6 +17,7 @@ import {
 import { ANNOTATED_SOURCE, readRuleNotes } from './ruleNotes.js';
 import { fieldRuleOf } from './fieldRuleGraph.js';
 import { heldRuleKey } from './fieldRules.js';
+import { eitherRules, isEither, valueKinds } from './eitherRules.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
 import { REMOTE_REFUSED, noRemoteDocuments } from './jsonld-loader.js';
@@ -245,7 +246,7 @@ export class OntologyGraph {
       if (t === T.Class || t === T.RdfsClass) kinds.add('class');
       else if (t === T.ObjectProperty || (Object.values(CHARACTERISTIC_TYPES).includes(t) && t !== CHARACTERISTIC_TYPES.functional)) kinds.add('objectProperty');
       else if (t === T.DatatypeProperty) kinds.add('datatypeProperty');
-      else if (t === T.AnnotationProperty) kinds.add('annotationProperty');
+      else if (t === T.AnnotationProperty) kinds.add(isEither(this.store, iri) ? 'eitherProperty' : 'annotationProperty');
       else if (t === T.NamedIndividual) kinds.add('individual');
       else if (t === T.Datatype) kinds.add('datatype');
     }
@@ -324,7 +325,8 @@ export class OntologyGraph {
       ...Object.entries(CHARACTERISTIC_TYPES).filter(([k]) => k !== 'functional').flatMap(([, t]) => named(t)),
     ]);
     const dtIris = uniqSorted(named(T.DatatypeProperty));
-    const apIris = uniqSorted(named(T.AnnotationProperty));
+    const apIris = uniqSorted(named(T.AnnotationProperty)).filter((i) => !isEither(this.store, i));
+    const eitherIris = uniqSorted(named(T.AnnotationProperty)).filter((i) => isEither(this.store, i));
     const datatypeIris = uniqSorted(named(T.Datatype).filter((i) => !isBuiltinDatatype(i)));
     const classSet = new Set(classIris);
     const indIris = uniqSorted([
@@ -340,6 +342,7 @@ export class OntologyGraph {
       objectProperties: objIris.map((i) => this.propertyView(i, 'objectProperty')),
       datatypeProperties: dtIris.map((i) => this.propertyView(i, 'datatypeProperty')),
       annotationProperties: apIris.map((i) => this.propertyView(i, 'annotationProperty')),
+      ...(eitherIris.length && { eitherProperties: eitherIris.map((i) => this.propertyView(i, 'eitherProperty')) }),
       datatypes: datatypeIris.map((i) => this.datatypeView(i)),
       individuals: indIris.map((i) => this.individualView(i)),
       conceptSchemes: named(T.ConceptScheme).sort().map((i) => this.conceptSchemeView(i)),
@@ -356,6 +359,7 @@ export class OntologyGraph {
     if (kinds.has('class')) return this.classView(iri);
     if (kinds.has('objectProperty')) return this.propertyView(iri, 'objectProperty');
     if (kinds.has('datatypeProperty')) return this.propertyView(iri, 'datatypeProperty');
+    if (kinds.has('eitherProperty')) return this.propertyView(iri, 'eitherProperty');
     if (kinds.has('annotationProperty')) return this.propertyView(iri, 'annotationProperty');
     if (kinds.has('datatype') && !isBuiltinDatatype(iri)) return this.datatypeView(iri);
     if (kinds.has('individual')) return this.individualView(iri);
@@ -449,6 +453,7 @@ export class OntologyGraph {
         if (parts) conjuncts.push({ expression, ...parts });
       }
     }
+    for (const { rule } of eitherRules(s, iri)) restrictions.push(rule);
     const eq = [...objects(s, iri, P.equivalentClass), ...subjects(s, P.equivalentClass, iri)];
     const disjoint = new Set<string>([
       ...objects(s, iri, P.disjointWith), ...subjects(s, P.disjointWith, iri),
@@ -556,7 +561,7 @@ export class OntologyGraph {
       kind,
       ...this.annotations(iri),
       domain: named(dom),
-      range: named(rng),
+      range: kind === 'eitherProperty' ? valueKinds(s, iri) : named(rng),
       codeList,
       domainExpressions: nonEmpty(dom.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
       rangeExpressions: codeList ? undefined : nonEmpty(rng.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
@@ -649,7 +654,7 @@ export class OntologyGraph {
     const facts: Record<IRI, string[]> = {};
     for (const q of s.getQuads(nn(iri), null, null, null)) {
       const p = q.predicate.value;
-      if (p === RDF_TYPE || ANNOTATION_PREDICATES.has(p) || hasType(s, p, T.AnnotationProperty)) continue;
+      if (p === RDF_TYPE || ANNOTATION_PREDICATES.has(p) || (hasType(s, p, T.AnnotationProperty) && !isEither(s, p))) continue;
       (facts[p] ??= []).push(q.object.value);
     }
     for (const k of Object.keys(facts)) facts[k].sort();
@@ -684,7 +689,7 @@ export function declareAnnotationProperties(store: Store, preds: string[]): void
 /* ------------------------------------------------------------------------ */
 
 export function restrictionKey(r: Restriction): string {
-  return [r.property, r.kind, r.filler ?? (r.oneOf && `{${[...r.oneOf].sort().join(' ')}}`) ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? '', ...(r.strength ? [r.strength] : [])].join(' ');
+  return [r.property, r.kind, r.filler ?? (r.oneOf && `{${[...r.oneOf].sort().join(' ')}}`) ?? (r.anyOf && `(${[...r.anyOf].sort().join(' or ')})`) ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? '', ...(r.strength ? [r.strength] : [])].join(' ');
 }
 
 function isEnOrPlain(t: Term): boolean {

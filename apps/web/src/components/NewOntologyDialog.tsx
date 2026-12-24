@@ -18,6 +18,8 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
   const [form, setForm] = useState({ title: '', prefix: '', description: '', domain: '', governanceTemplate: '' as GovernanceTemplateId | '', creditCreator: false, profile: false, turtle: '', namespace: '', license: '' });
   const [fromFile, setFromFile] = useState(false);
   const [fileError, setFileError] = useState<string>();
+  // What was read differently from how the file says it: shown before the new ontology opens.
+  const [made, setMade] = useState<{ id: string; notes: string[] }>();
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const create = useAction(async () => {
     const o = await api.createOntology({
@@ -31,8 +33,11 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
       namespace: form.namespace.trim() || undefined,
       ...(fromFile && { turtle: form.turtle, license: form.license.trim() || undefined }),
     });
-    onClose();
-    nav(`/o/${o.id}`);
+    if (o.importNotes?.length) setMade({ id: o.id, notes: o.importNotes });
+    else {
+      onClose();
+      nav(`/o/${o.id}`);
+    }
     // In the background: the list counts every ontology, and the new one's first validation can be slow.
     void ontologies.reload();
   });
@@ -59,6 +64,15 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
       .join('')
       .toLowerCase()
       .slice(0, 6);
+  if (made)
+    return (
+      <Dialog open={open} onClose={onClose} title="Your ontology is ready" footer={<Button variant="primary" onClick={() => { onClose(); nav(`/o/${made.id}`); }}>Open the ontology</Button>}>
+        <div className="space-y-3 text-sm">
+          <p>Concord read part of the file differently from how it was written, so check {made.notes.length > 1 ? 'these' : 'this'}:</p>
+          <ul className="list-disc space-y-2 pl-5">{made.notes.map((n) => <li key={n} className="break-words">{n}</li>)}</ul>
+        </div>
+      </Dialog>
+    );
   return (
     <Dialog
       open={open}

@@ -14,6 +14,7 @@ export function ownTermsView(view: OntologyView, namespace: string, ontologyIRI 
     classes: view.classes.filter(own),
     objectProperties: view.objectProperties.filter(own),
     datatypeProperties: view.datatypeProperties.filter(own),
+    ...(view.eitherProperties && { eitherProperties: view.eitherProperties.filter(own) }),
     annotationProperties: view.annotationProperties.filter(own),
     datatypes: view.datatypes?.filter(own),
     individuals: view.individuals.filter(own),

@@ -197,9 +197,10 @@ export async function createProject(
   let importedVersion: string | undefined;
   let importedVersionIRI: string | undefined;
   let retracts = false;
+  let importNotes: string[] | undefined;
   if (input.turtle) {
     try {
-      ({ graph, version: importedVersion, versionIRI: importedVersionIRI, retracts } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license, profile: input.profile }));
+      ({ graph, version: importedVersion, versionIRI: importedVersionIRI, retracts, notes: importNotes } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license, profile: input.profile }));
       if (input.creditCreator === true && !graph.metadata().creators.length) setMetadata(graph, { creators: [owner.name] });
     } catch (err) {
       if (err instanceof ImportOntologyError) throw new HttpError(400, err.message);
@@ -249,6 +250,7 @@ export async function createProject(
     ...(importedVersion && { importedVersion }),
     ...(importedVersion && retracts && { importedAsProfile: true }),
     ...(input.turtle && { startedFromFile: true }),
+    ...(importNotes?.length && { importNotes: importNotes.slice(0, 100) }),
     ownerIds: [owner.id],
     governance: template(input.governanceTemplate),
     createdAt: now,
@@ -467,7 +469,7 @@ export async function summary(p: OntologyProject, { withHealth = true, withGraph
     stats: {
       ...(view && {
         classes: view.classes.length,
-        properties: view.objectProperties.length + view.datatypeProperties.length,
+        properties: view.objectProperties.length + view.datatypeProperties.length + (view.eitherProperties?.length ?? 0),
         individuals: view.individuals.length,
       }),
       // Only the use cases this viewer can see, so the count doesn't reveal private ones.

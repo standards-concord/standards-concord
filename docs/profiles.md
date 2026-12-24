@@ -44,7 +44,7 @@ This is OWL 2's way to say something about an axiom. The rule is still asserted,
 - **For versions**, a message is a patch. Asking for an address is major and no longer asking is minor; on advice, either is minor.
 - **Elsewhere**: LinkML keeps both in an `owl_rules` annotation, which only Concord reads. Generated code has them in its comments and doesn't check addresses itself.
 
-Any absolute IRI counts as a web address, `urn:` ones included, and nobody checks that it opens. A message is plain text of up to 500 characters, with no placeholders for the value found. Domains, ranges and characteristics can't carry a message, only rules on a class.
+Any absolute IRI counts as a web address, `urn:` ones included, and nobody checks that it opens. A message is plain text of up to 500 characters, with no placeholders for the value found. Domains, ranges and characteristics can't carry a message, only rules on a class. A property that takes [links or text](either-properties.md) keeps its rules, with their messages, strength and web address, in a form of its own.
 
 An ontology that uses neither has the same files as before.
 

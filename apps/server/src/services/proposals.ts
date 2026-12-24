@@ -33,7 +33,7 @@ export class TermResolver {
     newTerms: { localName: string }[] = [],
   ) {
     const view = graph.view();
-    const all = [...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...view.annotationProperties, ...(view.datatypes ?? []), ...view.individuals, ...view.concepts, ...view.conceptSchemes];
+    const all = [...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...(view.eitherProperties ?? []), ...view.annotationProperties, ...(view.datatypes ?? []), ...view.individuals, ...view.concepts, ...view.conceptSchemes];
     for (const t of all) {
       this.byName.set(localNameOf(t.iri).toLowerCase(), t.iri);
       if (t.label) this.byName.set(t.label.toLowerCase(), t.iri);
@@ -79,6 +79,7 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       kind: x.kind,
       filler: x.filler ? r(x.filler) : undefined,
       ...(x.oneOf?.length && { oneOf: x.oneOf.map((code) => r(code, 'individual')) }),
+      ...(x.anyOf?.length && { anyOf: x.anyOf.map((k) => r(k)) }),
       cardinality: x.cardinality,
       ...(x.strength && x.strength !== 'must' && { strength: x.strength }),
       ...(x.message?.trim() && { messages: [{ text: x.message, language: 'en' }] }),
@@ -87,7 +88,7 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
   /** Adds a class's rules. One that is there already at another strength is swapped for the new one, and keeps its message unless given another. */
   const ruleOps = (classIri: string, t: ProposedTerm): ChangeOp[] =>
     restrictions(t).flatMap((restriction, i, all): ChangeOp[] => {
-      const key = (x: Restriction) => restrictionKey({ ...x, strength: undefined, property: expandIRI(x.property, graph.prefixes), filler: x.filler && expandIRI(x.filler, graph.prefixes), ...(x.oneOf && { oneOf: x.oneOf.map((code) => expandIRI(code, graph.prefixes)) }) });
+      const key = (x: Restriction) => restrictionKey({ ...x, strength: undefined, property: expandIRI(x.property, graph.prefixes), filler: x.filler && expandIRI(x.filler, graph.prefixes), ...(x.oneOf && { oneOf: x.oneOf.map((code) => expandIRI(code, graph.prefixes)) }), ...(x.anyOf && { anyOf: x.anyOf.map((k) => expandIRI(k, graph.prefixes)) }) });
       const cls = graph.term(expandIRI(classIri, graph.prefixes));
       const same = cls?.kind === 'class' ? cls.restrictions.find((x) => key(x) === key(restriction)) : undefined;
       const { message, webAddress } = t.restrictions![i];
@@ -135,12 +136,12 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       resolver.warnings.push(`<${iri}> was not reused: only classes and properties of other vocabularies can be.`);
       continue;
     }
-    if (!graph.isDeclared(iri)) ops.push({ op: 'reuseTerm', iri, kind: t.kind, label: t.label ?? localNameOf(iri), comment: t.comment });
+    if (!graph.isDeclared(iri)) ops.push({ op: 'reuseTerm', iri, kind: t.kind, label: t.label ?? localNameOf(iri), comment: t.comment, ...(t.kind === 'eitherProperty' && t.range?.length && { range: t.range.map((x) => r(x)) }) });
     late.push(...ruleOps(iri, t), ...betweenOps(iri, t));
   }
 
   // Adds first (datatypes, classes, then properties, then individuals) so later references resolve.
-  const order = { datatype: 0, class: 1, objectProperty: 2, datatypeProperty: 3, individual: 4 } as const;
+  const order = { datatype: 0, class: 1, objectProperty: 2, datatypeProperty: 3, eitherProperty: 3, individual: 4 } as const;
   for (const t of [...adds].sort((a, b) => order[a.kind] - order[b.kind])) {
     const base = {
       localName: t.localName,
@@ -167,6 +168,8 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
         range: t.range?.map((x) => r(x)) ?? [NS.xsd + 'string'],
         functional: t.characteristics?.includes('functional'),
       });
+    else if (t.kind === 'eitherProperty')
+      ops.push({ op: 'addEitherProperty', ...base, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)) ?? [NS.owl + 'Thing', NS.xsd + 'string'] });
     else ops.push({ op: 'addIndividual', ...base, types: (t.types ?? []).map((x) => r(x)) });
   }
 
@@ -183,7 +186,11 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     if (Object.values(set).some((v) => v !== undefined)) ops.push({ op: 'updateAnnotations', iri, set: JSON.parse(JSON.stringify(set)) });
     if (t.kind === 'datatype' && (t.values || t.facets)) ops.push({ op: 'setDatatype', iri, base: t.base ? r(t.base) : (currentBase(iri) ?? NS.xsd + 'string'), values: t.values, facets: t.facets });
     if (t.superClasses) ops.push({ op: 'setSuperClasses', iri, superClasses: t.superClasses.map((x) => r(x)) });
-    if (t.domain || t.range) ops.push({ op: 'setDomainRange', iri, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)) });
+    const kinds = graph.kindsOf(expandIRI(iri, graph.prefixes));
+    const becomes = t.kind === 'eitherProperty' && !kinds.has('eitherProperty') && (kinds.has('objectProperty') || kinds.has('datatypeProperty'));
+    if (becomes) ops.push({ op: 'setPropertyKind', iri, kind: 'eitherProperty', ...(t.range && { range: t.range.map((x) => r(x)) }) });
+    const range = becomes ? undefined : t.range?.map((x) => r(x));
+    if (t.domain || range) ops.push({ op: 'setDomainRange', iri, domain: t.domain?.map((x) => r(x)), range });
     ops.push(...ruleOps(iri, t), ...betweenOps(iri, t));
     if (t.disjointWith?.length) ops.push({ op: 'addDisjointness', classes: [iri, ...t.disjointWith.map((x) => r(x))] });
     if (t.characteristics) ops.push({ op: 'setCharacteristics', iri, characteristics: t.characteristics });
@@ -224,6 +231,10 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
       return `Add object property ${op.localName} (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${op.codeList ? `code list ${compact(op.codeList)}` : (op.range ?? []).map(compact).join(' or ') || 'any'}): ${op.definition}`;
     case 'addDatatypeProperty':
       return `Add datatype property ${op.localName} (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${(op.range ?? []).map(compact).join(' or ') || 'literal'}): ${op.definition}`;
+    case 'addEitherProperty':
+      return `Add property ${op.localName}, which takes links or text (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${op.range.map(compact).join(' or ')}): ${op.definition}`;
+    case 'setPropertyKind':
+      return `Make ${compact(op.iri)} ${{ eitherProperty: 'take links or text', objectProperty: 'an object property, which takes only links', datatypeProperty: 'a datatype property, which takes only text and other values' }[op.kind] ?? op.kind}${op.range?.length ? ` (${op.range.map(compact).join(' or ')})` : ''}`;
     case 'addDatatype':
       return `Add datatype ${op.localName} (${datatypeText(op, compact)}): ${op.definition}`;
     case 'setDatatype':
@@ -241,7 +252,7 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
     case 'setDomainRange':
       return `Set ${compact(op.iri)} ${op.domain ? `domain ${op.domain.map(compact).join(', ')}` : ''} ${op.range ? `range ${op.range.map(compact).join(', ')}` : ''}`.trim();
     case 'addRestriction':
-      return `Add restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind} ${op.restriction.cardinality ?? ''} ${op.restriction.filler ? compact(op.restriction.filler) : op.restriction.oneOf ? `one of ${op.restriction.oneOf.map(compact).join(', ')}` : op.restriction.literal ?? ''}`.replace(/\s+/g, ' ').trimEnd() + strengthText(op.restriction) + notesText(op.restriction);
+      return `Add restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind} ${op.restriction.cardinality ?? ''} ${op.restriction.filler ? compact(op.restriction.filler) : op.restriction.oneOf ? `one of ${op.restriction.oneOf.map(compact).join(', ')}` : op.restriction.anyOf ? op.restriction.anyOf.map(compact).join(' or ') : op.restriction.literal ?? ''}`.replace(/\s+/g, ' ').trimEnd() + strengthText(op.restriction) + notesText(op.restriction);
     case 'removeRestriction':
       return `Remove restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind}${strengthText(op.restriction)}`;
     case 'updateRestriction': {

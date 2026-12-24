@@ -6,7 +6,7 @@ import { CodeEditForm, CodeListContents, NewCodeListPanel } from '../../componen
 import { useSession } from '../../lib/session';
 import { api, type TermDetail } from '../../api';
 import { useAsync } from '../../lib/hooks';
-import { KIND_LABEL, allTerms, restrictionText, ruleNotes, type Labeler } from '../../lib/ontology';
+import { KIND_LABEL, allTerms, isProperty, restrictionText, ruleNotes, type Labeler } from '../../lib/ontology';
 import { searchTerms, termDetail } from '@concord/core/terms';
 import { compactIri, datatypeName, plural } from '../../lib/format';
 import { buildModel, OWL_THING, type OntologyModel } from '../../lib/ontologyModel';
@@ -22,6 +22,8 @@ import { useOntology } from './Layout';
 import { DiagramProposals, type ProposalRenderState } from '../../components/ontology-viz/DiagramProposals';
 import { datatypeText } from '@concord/core/terms';
 import { formCovers } from '../../lib/datatypes';
+import { PropertyKindForm } from '../../components/PropertyKind';
+import { ANY_LINK, ANY_TEXT, eitherProperties, kindWords } from '../../lib/valueKinds';
 import { DatatypeForm, DefineTermPanel } from '../../components/DefineTerms';
 import { RemoveRuleForm, RuleForm, RuleNotesForm, canChange } from '../../components/ClassRules';
 import { FieldRuleList, type FieldRuling } from '../../components/FieldRules';
@@ -61,6 +63,20 @@ function IriList({ iris, label, onSelect, empty = '—' }: { iris: string[]; lab
         <span key={i}>
           <TermLink iri={i} label={label} onSelect={onSelect} />
           {idx < iris.length - 1 && <span className="text-muted">,</span>}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** The kinds a value can be any one of. */
+function KindList({ iris, label, onSelect }: { iris: string[]; label: Labeler; onSelect: (i: string) => void }) {
+  return (
+    <span className="inline-flex flex-wrap gap-x-1.5">
+      {iris.map((i, n) => (
+        <span key={i}>
+          {n > 0 && <span className="text-muted">or </span>}
+          {i === ANY_LINK || i === ANY_TEXT ? kindWords(i, label) : <TermLink iri={i} label={label} onSelect={onSelect} />}
         </span>
       ))}
     </span>
@@ -175,8 +191,14 @@ function TermDetailPanel({
     }
     return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : ruling.to === 'change' ? <RuleForm change={ruling.rule} {...form} /> : ruling.to === 'reword' ? <RuleNotesForm rule={ruling.rule} {...form} /> : <RemoveRuleForm rule={ruling.rule} {...form} />}</Card>;
   }
+  if (limiting && current && isProperty(t))
+    return (
+      <Card className="p-5">
+        <PropertyKindForm key={`${id}|${t.iri}`} term={t} onCancel={() => setLimiting(false)} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
+      </Card>
+    );
   const isClass = t.kind === 'class' && model.classes.has(t.iri);
-  const isProp = t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'annotationProperty';
+  const isProp = t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'eitherProperty' || t.kind === 'annotationProperty';
   const slotCount = isClass ? model.allSlots(t.iri).reduce((n, g) => n + g.slots.length, 0) : 0;
   const above = isClass ? model.ancestors(t.iri).map((x) => model.classes.get(x)).filter((k): k is ClassView => !!k?.fieldRules) : [];
   const between = t.kind === 'class' ? (t.fieldRules?.length ?? 0) + above.reduce((n, k) => n + k.fieldRules!.length, 0) : 0;
@@ -259,8 +281,9 @@ function TermDetailPanel({
             <Row k="Domain">
               <IriList iris={t.domain} label={label} onSelect={onSelect} empty="Any (unconstrained)" />
             </Row>
-            <Row k="Range">
-              {t.codeList ? <>Codes from <TermLink iri={t.codeList} label={label} onSelect={onSelect} /></> : <IriList iris={t.range} label={label} onSelect={onSelect} empty="Any (unconstrained)" />}
+            <Row k={t.kind === 'eitherProperty' ? 'A value is' : 'Range'}>
+              {t.kind === 'eitherProperty' ? <KindList iris={t.range} label={label} onSelect={onSelect} /> : t.codeList ? <>Codes from <TermLink iri={t.codeList} label={label} onSelect={onSelect} /></> : <IriList iris={t.range} label={label} onSelect={onSelect} empty="Any (unconstrained)" />}
+              {session?.user && current && t.kind !== 'annotationProperty' && <Button size="sm" variant="ghost" icon={PenLine} className="ml-2" aria-label="Change what its values can be" onClick={() => setLimiting(true)}>Change</Button>}
             </Row>
           </>
         )}
@@ -322,7 +345,7 @@ function TermDetailPanel({
                           </button>
                         </span>
                       )}
-                      {ruleNotes(r).map((line) => <p key={line} dir="auto" className="font-sans text-xs break-words whitespace-pre-line text-muted">{line}</p>)}
+                      {ruleNotes(r, model.properties.get(r.property)?.kind === 'eitherProperty').map((line) => <p key={line} dir="auto" className="font-sans text-xs break-words whitespace-pre-line text-muted">{line}</p>)}
                     </li>
                   ))}
                 </ul>
@@ -639,7 +662,7 @@ export function BrowseTab() {
   const { session } = useSession();
   const [params, setParams] = useSearchParams();
   const selected = params.get('term') ?? undefined;
-  const adding = (['code-list', 'datatype', 'reuse'] as const).find((x) => x === params.get('new'));
+  const adding = (['code-list', 'datatype', 'link-or-text', 'reuse'] as const).find((x) => x === params.get('new'));
   const raw = params.get('view');
   // The Graph view was removed (the Diagram shows the same model, with each class's data): old links open the Diagram.
   const mode: Mode = raw === 'graph' || raw === 'diagram' ? 'diagram' : 'tree';
@@ -731,12 +754,12 @@ export function BrowseTab() {
   if (view.error && !view.data) return <ErrorCard error={view.error} onRetry={view.reload} />;
   if (!view.data || !model) return <Loading label="Loading ontology…" />;
   const v = view.data;
-  const properties = [...v.objectProperties, ...v.datatypeProperties];
+  const properties = [...v.objectProperties, ...v.datatypeProperties, ...eitherProperties(v)];
   const uses = (iri: string) => properties.filter((p) => p.domain.includes(iri) || p.range.includes(iri)).length;
   const roots = v.classes.filter((c) => [...c.superClasses, ...(c.superClassConjuncts ?? []).flatMap((x) => x.classes)].every((iri) => iri === OWL_THING))
     .sort((a, b) => uses(b.iri) - uses(a.iri) || label(a.iri).localeCompare(label(b.iri)));
   // Nothing in any list on the left: individuals count as terms too.
-  const empty = !v.classes.length && !v.objectProperties.length && !v.datatypeProperties.length && !v.individuals.length && !v.conceptSchemes?.length && !v.datatypes?.length;
+  const empty = !v.classes.length && !properties.length && !v.individuals.length && !v.conceptSchemes?.length && !v.datatypes?.length;
   const codeCounts = new Map((v.conceptSchemes ?? []).map((s) => [s.iri, (v.concepts ?? []).filter((c) => c.inScheme.includes(s.iri)).length]));
   // In the canvas views the navigation folds away so the drawing gets the room.
   const showNav = navOpen ?? !canvas;
@@ -769,6 +792,7 @@ export function BrowseTab() {
           <ClassTree model={model} label={label} selected={selected} onSelect={select} />
           <PropList title="Object properties" items={v.objectProperties} selected={selected} onSelect={select} label={label} />
           <PropList title="Datatype properties" items={v.datatypeProperties} selected={selected} onSelect={select} label={label} />
+          <PropList title="Link or text" items={eitherProperties(v)} selected={selected} onSelect={select} label={label} />
           <PropList title="Datatypes" items={v.datatypes ?? []} selected={selected} onSelect={select} label={label} />
           <PropList title="Individuals" items={v.individuals} selected={selected} onSelect={select} label={label} />
           <PropList title="Code lists" items={v.conceptSchemes ?? []} selected={selected} onSelect={select} label={label} counts={codeCounts} />
@@ -776,7 +800,7 @@ export function BrowseTab() {
       )}
       {session?.user && (
         <div className="mt-3 flex flex-wrap gap-1">
-          {([['code-list', 'New code list'], ['datatype', 'New datatype'], ['reuse', 'Reuse a term']] as const).map(([what, text]) => (
+          {([['code-list', 'New code list'], ['datatype', 'New datatype'], ['link-or-text', 'New link or text property'], ['reuse', 'Reuse a term']] as const).map(([what, text]) => (
             <Button key={what} size="sm" variant="ghost" icon={Plus} onClick={() => update((p) => { p.delete('term'); p.delete('view'); p.set('new', what); })}>{text}</Button>
           ))}
         </div>

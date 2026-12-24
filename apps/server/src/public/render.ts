@@ -86,6 +86,7 @@ const KIND_LABEL: Record<TermView['kind'], string> = {
   class: 'Class',
   objectProperty: 'Object property',
   datatypeProperty: 'Datatype property',
+  eitherProperty: 'Link or text property',
   annotationProperty: 'Annotation property',
   datatype: 'Datatype',
   individual: 'Individual', conceptScheme: 'Code list', concept: 'Code',
@@ -161,7 +162,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const id = pageIds(anchors.values());
   const ownSchemes = new Set((view.conceptSchemes ?? []).map((s) => s.iri));
   // A code that is also a class, property or individual already has its entry (and its anchor) there.
-  const entered = new Set([...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...view.annotationProperties, ...(view.datatypes ?? []), ...view.individuals].map((t) => t.iri));
+  const entered = new Set([...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...(view.eitherProperties ?? []), ...view.annotationProperties, ...(view.datatypes ?? []), ...view.individuals].map((t) => t.iri));
   const outsideListCodes = (view.concepts ?? []).filter((c) => !c.inScheme.some((s) => ownSchemes.has(s)));
   const strayCodes = outsideListCodes.filter((c) => !entered.has(c.iri));
   // ...and that entry carries what the code would have said: its value, its list and its broader code.
@@ -170,6 +171,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     { id: id('sec-classes'), title: 'Classes', terms: view.classes },
     { id: id('sec-object-properties'), title: 'Object properties', terms: view.objectProperties },
     { id: id('sec-datatype-properties'), title: 'Datatype properties', terms: view.datatypeProperties },
+    { id: id('sec-either-properties'), title: 'Link or text properties', terms: view.eitherProperties ?? [] },
     { id: id('sec-annotation-properties'), title: 'Annotation properties', terms: view.annotationProperties },
     { id: id('sec-datatypes'), title: 'Datatypes', terms: view.datatypes ?? [] },
     { id: id('sec-individuals'), title: 'Individuals', terms: view.individuals },
@@ -193,7 +195,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const refs = (iris: string[]) => iris.map(ref).join('<span class="sep">, </span>');
   const messagesHtml = (messages: RuleMessage[] = []) => messages.map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('');
   const restriction = (r: Restriction) => {
-    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">one of</span> ${refs(r.oneOf)}` : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
+    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">one of</span> ${refs(r.oneOf)}` : r.anyOf ? r.anyOf.map(ref).join(' <span class="kw">or</span> ') : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
     return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${messagesHtml(r.messages)}`;
   };
 
@@ -217,7 +219,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const push = (m: Map<string, string[]>, k: string, v: string) => m.set(k, [...(m.get(k) ?? []), v]);
   for (const c of view.classes) for (const s of c.superClasses) push(subClasses, s, c.iri);
   for (const i of view.individuals) for (const t of i.types) push(instances, t, i.iri);
-  for (const p of [...view.objectProperties, ...view.datatypeProperties, ...view.annotationProperties]) {
+  for (const p of [...view.objectProperties, ...view.datatypeProperties, ...(view.eitherProperties ?? []), ...view.annotationProperties]) {
     for (const d of p.domain) push(domainOf, d, p.iri);
     for (const r of p.range) push(rangeOf, r, p.iri);
     for (const s of p.superProperties) push(subProperties, s, p.iri);
@@ -421,6 +423,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     { n: view.classes.length, label: 'classes', href: `#${id('sec-classes')}` },
     { n: view.objectProperties.length, label: 'object properties', href: `#${id('sec-object-properties')}` },
     { n: view.datatypeProperties.length, label: 'datatype properties', href: `#${id('sec-datatype-properties')}` },
+    ...(view.eitherProperties?.length ? [{ n: view.eitherProperties.length, label: 'link or text properties', href: `#${id('sec-either-properties')}` }] : []),
     ...(view.datatypes?.length ? [{ n: view.datatypes.length, label: 'datatypes', href: `#${id('sec-datatypes')}` }] : []),
     { n: view.individuals.length, label: 'individuals', href: `#${id('sec-individuals')}` },
   ];

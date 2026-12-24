@@ -105,7 +105,7 @@ export function layoutDiagram(model: OntologyModel, scope: Set<string>, opts: Di
       const groups = opts.inherited ? model.allSlots(iri) : [{ from: iri, slots: model.ownSlots(iri) }];
       for (const grp of groups)
         for (const s of grp.slots)
-          if (s.property.kind === 'datatypeProperty' || s.range.every(isDatatype) && s.range.length)
+          if (s.property.kind === 'datatypeProperty' || s.property.kind === 'eitherProperty' || s.range.every(isDatatype) && s.range.length)
             lines.push({ text: slotLine(s, label) + (preview?.terms.has(s.property.iri) ? ' (proposed)' : ''), proposed: preview?.terms.has(s.property.iri), rows: [], inherited: grp.from !== iri, conflict: !!s.conflict, iri: s.property.iri });
     }
     // Always show pending attributes, even on a class whose existing rows are capped.
