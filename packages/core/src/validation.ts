@@ -15,7 +15,7 @@ import { DataFactory, Parser, Store } from 'n3';
 import type { Literal, Quad, Term } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { NS, RDF_TYPE, compactIRI } from './ns.js';
-import { copyBlankSubtree, literalToNT, nn } from './rdf.js';
+import { copyBlankSubtree, literalToNT, nn, readList } from './rdf.js';
 import { dataConsistency } from './reasoner.js';
 import { writeNTriples, writeTurtle } from './turtle.js';
 
@@ -389,13 +389,15 @@ export interface ValidateOptions {
  * relies on: node shapes with class targets and property shapes; property
  * shapes with a plain property path whose checks read only the focus node's
  * own values for that property and those values' types; and qualified value
- * shapes that only check a value's class or datatype. The SHACL predicates
+ * shapes and alternatives (sh:or) that only check a value's class or datatype. The SHACL predicates
  * each kind of shape may use; anything else, anywhere, means one run.
+ * (Lengths and patterns: a blank node breaks them in one run and may not in a
+ * batch, but the datatype the derived shapes put beside them reports it.)
  */
-const SHAPE_ANNOTATIONS = ['name', 'description', 'order', 'group', 'severity', 'message', 'deactivated'];
+const SHAPE_ANNOTATIONS = ['name', 'codeIdentifier', 'description', 'order', 'group', 'severity', 'message', 'deactivated'];
 const ALLOWED: Record<'node' | 'property' | 'value', Set<string>> = {
   node: new Set(['targetClass', 'property', ...SHAPE_ANNOTATIONS].map((k) => SH + k)),
-  property: new Set(['path', 'datatype', 'class', 'minCount', 'maxCount', 'hasValue', 'in', 'qualifiedValueShape', 'qualifiedMinCount', 'qualifiedMaxCount', ...SHAPE_ANNOTATIONS].map((k) => SH + k)),
+  property: new Set(['path', 'datatype', 'class', 'minCount', 'maxCount', 'hasValue', 'in', 'or', 'nodeKind', 'minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive', 'minLength', 'maxLength', 'pattern', 'qualifiedValueShape', 'qualifiedMinCount', 'qualifiedMaxCount', ...SHAPE_ANNOTATIONS].map((k) => SH + k)),
   value: new Set(['class', 'datatype'].map((k) => SH + k)),
 };
 
@@ -418,6 +420,13 @@ function derivedStructure(shapes: Store): boolean {
   }
   for (const q of shapes.getQuads(null, SH + 'property', null, null)) mark(q.object as Term, 'property');
   for (const q of shapes.getQuads(null, SH + 'qualifiedValueShape', null, null)) mark(q.object as Term, 'value');
+  for (const q of shapes.getQuads(null, SH + 'or', null, null)) {
+    const alternatives = readList(shapes, q.object as Term);
+    if (!alternatives?.length) return false;
+    for (const a of alternatives) mark(a, 'value');
+  }
+  // A batch writes blank nodes as IRIs, so only the node kind that takes both reads the same there.
+  for (const q of shapes.getQuads(null, SH + 'nodeKind', null, null)) if (q.object.value !== SH + 'BlankNodeOrIRI') return false;
   for (const q of shapes.getQuads(null, SH + 'path', null, null)) if (q.object.termType !== 'NamedNode') return false;
   for (const q of shapes.getQuads(null, null, null, null)) {
     if (!q.predicate.value.startsWith(SH)) continue;
@@ -499,15 +508,16 @@ export class ShapesValidator {
    * many constraints could make a huge one. For the derived shapes the data is
    * therefore checked in batches of focus nodes, each with only the triples
    * its checks read (the focus nodes' own triples, the types of their values,
-   * and every rdfs:subClassOf triple), and only the first `limit` results are
-   * kept: the rest are counted and dropped batch by batch.
+   * and every rdfs:subClassOf triple), and only the first `limit` results, violations before advice,
+   * are kept: the rest are counted and dropped batch by batch.
    */
   async validate(data: Quad[], context: Quad[] = [], opts: ValidateOptions = {}): Promise<ValidatedReport> {
     const limit = opts.limit ?? Infinity;
     const { SparqStore } = await import('@sparq-org/sparq');
     const store = await SparqStore.fromString('', 'ntriples');
     const counts: Record<Severity, number> = { Violation: 0, Warning: 0, Info: 0 };
-    const rows: { result: ShaclResult; source: string }[] = [];
+    // The first `limit` of each severity, so that advice never crowds a failure out of the report.
+    const kept: Record<Severity, { result: ShaclResult; source: string }[]> = { Violation: [], Warning: [], Info: [] };
     let conforms = true;
     const batched = !!this.batching && opts.batched !== false;
     // Blank nodes become IRIs under a prefix made for this run, which no IRI in the data or shapes uses.
@@ -518,7 +528,7 @@ export class ShapesValidator {
       for (const r of raw.results) {
         const result = this.toResult(r, blankPrefix);
         counts[result.severity] = (counts[result.severity] ?? 0) + 1;
-        if (rows.length < limit) rows.push({ result, source: r.sourceShape });
+        if (kept[result.severity].length < limit) kept[result.severity].push({ result, source: r.sourceShape });
       }
     };
     try {
@@ -527,7 +537,7 @@ export class ShapesValidator {
     } finally {
       store.free();
     }
-    rows.sort((x, y) => {
+    const rows = [...kept.Violation, ...kept.Warning, ...kept.Info].slice(0, limit).sort((x, y) => {
       const a = x.result;
       const b = y.result;
       return severityRank(a.severity) - severityRank(b.severity) || a.focusNode.localeCompare(b.focusNode) || (a.path ?? '').localeCompare(b.path ?? '');

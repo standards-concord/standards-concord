@@ -2,10 +2,12 @@
  * Competency questions (Grüninger & Fox): SPARQL queries run against the ontology
  * plus example data in an in-memory sparq store, and whole-ontology validation.
  */
-import type { CompetencyQuestionResult, CqExpected, FairContext, ReasonerResult, ValidationReport } from './types.js';
+import type { CompetencyQuestionResult, CqExpected, FairContext, Issue, ReasonerResult, ValidationReport } from './types.js';
 import type { OntologyGraph } from './graph.js';
 import type { Quad, Term } from 'n3';
 import { lint } from './lint.js';
+import { compactIRI } from './ns.js';
+import { allTerms } from './termIndex.js';
 import { fairCheck } from './fair.js';
 import { owlReasoner, structuralReasoner } from './reasoner.js';
 import { checkImports, type ImportClosure } from './imports.js';
@@ -157,6 +159,35 @@ export interface ValidateOptions {
    * ontology imports anything, the reasoner runs on the ontology together with its imports.
    */
   imports?: ImportClosure;
+  /**
+   * The ontology before the change being checked. Lint errors it already has are warnings here, so an ontology
+   * brought in with some can still be changed, and fixed bit by bit. Errors the change adds still fail it.
+   */
+  before?: OntologyGraph;
+}
+
+/** What a rename carries over from the old term to the new one: not its name, which the change chose. */
+const CARRIED = new Set(['missing-label', 'missing-definition', 'multiple-labels', 'multiple-definitions', 'datatype-range-is-class', 'object-range-is-datatype']);
+
+/** Turns errors `before` already had into warnings, including ones the change made smaller but didn't finish off. */
+function markExisting(issues: Issue[], before: OntologyGraph, after: OntologyGraph): Issue[] {
+  const old = lint(before, { strict: true }).filter((i) => i.severity === 'error');
+  if (!old.length) return issues;
+  // A renamed term is new here, with its old self deprecated in its favour.
+  const was = new Map<string, string>();
+  for (const t of allTerms(after.view())) if (t.deprecated && t.replacedBy && !before.isDeclared(t.replacedBy) && before.isDeclared(t.iri)) was.set(t.replacedBy, t.iri);
+  const named = (iri: string | undefined) => (iri && was.get(iri)) ?? iri;
+  const count = (i: Issue) => Number(/ has (\d+) /.exec(i.message)?.[1] ?? 0);
+  const label = (i: Issue) => /^label "[^]*" is used by/.exec(i.message)?.[0];
+  const same = (i: Issue, o: Issue) => {
+    if (i.code !== o.code) return false;
+    if (i.code === 'label-collision') return label(i) === label(o) && i.terms!.every((t) => o.terms!.includes(named(t)!));
+    if (i.code === 'undeclared-term') return i.iri === o.iri;
+    if ((CARRIED.has(i.code) ? named(i.iri) : i.iri) !== o.iri) return false;
+    if (i.code === 'multiple-labels') return count(i) <= count(o);
+    return i.message === (i.iri === o.iri ? o.message : o.message.replace(compactIRI(o.iri!, before.prefixes), compactIRI(i.iri!, after.prefixes)));
+  };
+  return issues.map((i): Issue => (i.severity === 'error' && old.some((o) => same(i, o)) ? { ...i, severity: 'warning', existing: true } : i));
 }
 
 /**
@@ -165,7 +196,7 @@ export interface ValidateOptions {
  * cannot classify every class, validation does not pass: the gate fails closed.
  */
 export async function validate(graph: OntologyGraph, opts: ValidateOptions = {}): Promise<ValidationReport> {
-  const issues = lint(graph, { strict: true });
+  const issues = opts.before ? markExisting(lint(graph, { strict: true }), opts.before, graph) : lint(graph, { strict: true });
   const fair = fairCheck(graph, opts.fair);
   const reason = (g: OntologyGraph) => (opts.reasoner === 'structural' ? Promise.resolve(structuralReasoner(g)) : (opts.owlReasoner ?? owlReasoner)(g));
   const withImports = opts.imports && (opts.imports.imported.length > 0 || opts.imports.unresolved.length > 0) ? await checkImports(graph, opts.imports, reason) : undefined;

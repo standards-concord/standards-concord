@@ -35,6 +35,8 @@ export interface DocStore {
   get<T>(collection: Collection, id: string): Promise<T | undefined>;
   /** Every document in a collection, or only those with this `parent`, oldest first. */
   list<T>(collection: Collection, parent?: string): Promise<T[]>;
+  /** The documents in a collection whose top-level `field` is this string, oldest first. */
+  listWhere<T>(collection: Collection, field: string, value: string): Promise<T[]>;
   /** Insert or replace. `parent` is the indexed foreign key used for listing (usually an ontology id). Keeps the original creation time. */
   put<T extends { id: string }>(collection: Collection, doc: T, parent?: string): Promise<T>;
   remove(collection: Collection, id: string): Promise<void>;
@@ -177,6 +179,10 @@ export class Pending {
 export const BUSY_TIMEOUT_MS = 5000;
 
 const FIELD = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export function checkCollection(collection: Collection): Collection {
+  if (!FIELD.test(collection)) throw new Error(`Bad collection name ${collection}`);
+  return collection;
+}
 export function checkField(field: string) {
   if (!FIELD.test(field)) throw new Error(`Bad field name ${field}`);
 }

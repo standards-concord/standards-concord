@@ -308,13 +308,14 @@ export function Dialog({ open, onClose, title, children, footer, wide }: { open:
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
     window.addEventListener('keydown', onKey);
-    ref.current?.querySelector<HTMLElement>('input,textarea,select')?.focus();
+    // The first field, or the dialog itself: focus must never stay on the page behind.
+    (ref.current?.querySelector<HTMLElement>('input,textarea,select') ?? ref.current)?.focus();
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal aria-labelledby={titleId} className={cx('flex max-h-[92vh] w-full flex-col rounded-t-2xl border border-line bg-surface shadow-2xl sm:rounded-2xl', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
+      <div ref={ref} role="dialog" aria-modal aria-labelledby={titleId} tabIndex={-1} className={cx('outline-none flex max-h-[92vh] w-full flex-col rounded-t-2xl border border-line bg-surface shadow-2xl sm:rounded-2xl', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <h2 id={titleId} className="text-base font-semibold">{title}</h2>
           <button onClick={onClose} className="rounded-md p-1 text-muted hover:bg-surface-2" aria-label="Close">

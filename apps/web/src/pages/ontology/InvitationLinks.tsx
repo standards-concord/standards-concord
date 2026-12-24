@@ -8,7 +8,7 @@ import { formatDate, plural, relativeTime, roleLabel } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { useOntology } from './Layout';
 
-export function InvitationLinks({ children }: { children?: ReactNode }) {
+export function InvitationLinks({ children, openKey }: { children?: ReactNode; openKey?: unknown }) {
   const { id, hasRole } = useOntology();
   const { now } = useSession();
   // Invitations are deliberately never kept in the offline store.
@@ -30,7 +30,7 @@ export function InvitationLinks({ children }: { children?: ReactNode }) {
   const grantable: Role[] = ['steward', 'editor', 'reviewer', 'member', 'contributor', ...(hasRole('odi') ? ['odi' as const] : [])];
   const active = (links.data ?? []).filter((invite) => invite.state === 'active' && new Date(invite.expiresAt).getTime() > now()).length;
   return (
-    <Disclosure className="border-t border-line px-5 py-4" title="Invite people" summary={active ? plural(active, 'active link') : undefined}>
+    <Disclosure className="border-t border-line px-5 py-4" openKey={openKey} title="Invite people" summary={active ? plural(active, 'active link') : undefined}>
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void create.run(); }}>
         <fieldset className="space-y-2">
           <legend className="mb-2 text-sm font-medium">Roles</legend>

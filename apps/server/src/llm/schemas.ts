@@ -63,18 +63,29 @@ export const InterviewTurnSchema = z.object({
 export type InterviewTurn = z.infer<typeof InterviewTurnSchema>;
 
 export const RestrictionSchema = z.object({
-  property: str.describe('CURIE of an existing property, or localName of a property added in this proposal'),
+  property: str.describe('CURIE of an existing property, or localName of a property added in this proposal. rdfs:label and rdfs:comment need no declaration, and take a datatype as filler'),
   kind: z.enum(['some', 'only', 'min', 'max', 'exactly', 'value']),
   filler: opt(str).describe('CURIE/localName of a class, or an xsd datatype CURIE such as xsd:string'),
   cardinality: opt(z.number()),
+  strength: opt(z.enum(['must', 'should', 'may'])).describe('must (the default): data that breaks it fails. should: advice, data gets a warning but stays valid. may: a suggestion, noted only. To change how strongly an existing rule is meant, repeat it with the new strength'),
+});
+
+export const FacetsSchema = z.object({
+  minInclusive: opt(str).describe('A plain number written as text, such as "-90"'),
+  maxInclusive: opt(str),
+  minExclusive: opt(str),
+  maxExclusive: opt(str),
+  minLength: opt(z.number()),
+  maxLength: opt(z.number()),
+  pattern: opt(str).describe('An XML Schema pattern; it has to match the whole value'),
 });
 
 export const ProposedTermSchema = z.object({
-  action: z.enum(['add', 'update', 'deprecate']),
-  kind: TermKind,
+  action: z.enum(['add', 'update', 'deprecate', 'reuse']).describe('reuse declares a term of another vocabulary (such as schema:Place) so this ontology can put restrictions, domains and ranges on it'),
+  kind: z.enum([...TermKind.options, 'datatype']).describe('datatype: a list of allowed literal values, or a built-in datatype with bounds, lengths or a pattern'),
   /** For add: the new local name. For update/deprecate: CURIE of the existing term. */
   localName: opt(str),
-  existing: opt(str).describe('CURIE of the existing term (update/deprecate only)'),
+  existing: opt(str).describe('CURIE of the existing term (update/deprecate), or CURIE or IRI of the term to reuse'),
   label: opt(str),
   definition: opt(str),
   comment: opt(str),
@@ -85,6 +96,9 @@ export const ProposedTermSchema = z.object({
   domain: opt(z.array(str)),
   range: opt(z.array(str)),
   characteristics: opt(z.array(z.enum(['functional', 'inverseFunctional', 'transitive', 'symmetric', 'asymmetric', 'reflexive', 'irreflexive']))),
+  base: opt(str).describe('For datatypes: the built-in datatype it narrows, such as xsd:string or xsd:decimal'),
+  values: opt(z.array(str)).describe('For datatypes: the only values allowed. Give values or facets, not both'),
+  facets: opt(FacetsSchema).describe('For datatypes: bounds for numbers, or lengths and a pattern for text'),
   types: opt(z.array(str)).describe('For individuals: class CURIEs/localNames'),
   replacedBy: opt(str),
   reason: opt(str).describe('Why this change is needed; for deprecations, the reason recorded in the ontology'),

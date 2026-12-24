@@ -94,6 +94,8 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
 
 - `addConceptScheme { localName, label, definition, altLabels?, editorialNote?, source? }`
 - `addConcept { scheme, localName, label, definition, notation?, broader?, altLabels?, examples?, editorialNote?, source? }`
+- `reuseConcept { scheme, iri, label, definition?, notation?, broader? }`: a code another
+  vocabulary defines, kept at its own address.
 - `updateConcept { iri, set, expect? }`: codes or schemes; `set`/`expect` fields are
   `label`, `definition`, `notation`, `altLabels`, `examples`, `editorialNote`.
   Schemes have no notation or examples. Empty text/list clears a field, except
@@ -102,8 +104,14 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
 - `moveConcept { iri, broader: IRI | null }`: null makes a top-level code.
 - `deprecateConcept { iri, reason, replacedBy? }`: replacement is a different
   code in the same scheme. Deprecation retains membership and data validity.
-- `setCodeList { property, scheme: IRI | null }`: object properties only;
-  replaces the entire range. Null removes it. `addObjectProperty.codeList`
+- `addRestriction`/`removeRestriction { classIri, restriction }`: `restriction.strength` is `should`
+  or `may` for advice (docs/profiles.md); leave it out for a must.
+- `setProfile { profile: boolean }`: marks the ontology as a profile or not.
+- `setCodeList { property, scheme: IRI | null, onClass? }`: object properties only;
+  replaces the entire range. Null removes it. With `onClass` the property itself is
+  left alone and the class gets an `only` restriction whose filler is the list (the
+  same as `addRestriction`). Use it for another vocabulary's property, whose range
+  is not ours to set. `addObjectProperty.codeList`
   provides the same encoding at creation and is mutually exclusive with range.
 
 Code names follow individual naming; scheme names use UpperCamelCase. Notation

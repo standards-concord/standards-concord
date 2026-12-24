@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ClassView, OntologyView, PropertyView, Restriction } from '@concord/core/types';
 import { OntologyGraph } from '@concord/core';
 import volunteering from '../../../../packages/core/fixtures/volunteering.ttl?raw';
-import { buildModel, cardWords, slotCard, type OntologyModel } from './ontologyModel';
+import { adviceText, buildModel, cardWords, slotCard, type OntologyModel } from './ontologyModel';
 
 const NS = 'https://example.org/t#';
 const I = (l: string) => NS + l;
@@ -35,6 +35,26 @@ const animals = [cls('Animal'), cls('Cat', { sup: ['Animal'] }), cls('Dog', { su
 const hasPet = prop('hasPet', { range: [I('Animal')] });
 
 describe('ontology model: cardinality semantics', () => {
+  it('shows rules about rdfs:label, which no ontology declares', () => {
+    const label = 'http://www.w3.org/2000/01/rdf-schema#label';
+    const room = cls('Room', { r: [{ property: label, kind: 'exactly', cardinality: 1 }, { property: label, kind: 'only', filler: 'http://www.w3.org/2001/XMLSchema#string' }] });
+    const m = model([room, cls('Hall', { sup: ['Room'] })], []);
+    for (const c of ['Room', 'Hall']) expect(m.allSlots(I(c)).flatMap((g) => g.slots).map((s) => [s.property.iri, s.min, s.max, s.range])).toEqual([[label, 1, 1, ['http://www.w3.org/2001/XMLSchema#string']]]);
+    expect(m.unsummarised(I('Room'))).toEqual([]);
+  });
+
+  it('lists advice without limiting anything by it', () => {
+    const should = (x: Restriction): Restriction => ({ ...x, strength: 'should' });
+    const m = model([...animals, cls('Owner', { r: [r('hasPet', 'max', undefined, 3), should(r('hasPet', 'min', undefined, 1)), should(r('hasPet', 'only', 'Dog'))] }), cls('Breeder', { sup: ['Owner'] })], [hasPet]);
+    for (const c of ['Owner', 'Breeder']) {
+      const s = slot(m, c, 'hasPet')!;
+      expect([slotCard(s), s.range, s.closed, s.from]).toEqual(['0..3', [I('Animal')], false, I('Owner')]);
+      expect(s.advice.map((a) => adviceText(a.rule, (x) => x.slice(NS.length)))).toEqual(['Should: at least 1', 'Should: only Dog']);
+    }
+    // Advice alone still lists the property, with any number of values.
+    expect(slotCard(slot(model([...animals, cls('Owner', { r: [should(r('hasPet', 'some', 'Dog'))] })], [hasPet]), 'Owner', 'hasPet')!)).toBe('0..*');
+  });
+
   it('does not turn "max 1 Cat" plus "some Dog" into "exactly 1 Dog"', () => {
     const m = model([...animals, cls('Owner', { r: [r('hasPet', 'max', 'Cat', 1), r('hasPet', 'some', 'Dog')] })], [hasPet]);
     const s = slot(m, 'Owner', 'hasPet')!;

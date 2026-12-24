@@ -6,10 +6,10 @@ import { Parser, Store } from 'n3';
 import { termNamespace } from './termRules.js';
 import type { Quad, Term, Literal } from 'n3';
 import type {
-  ConceptView, ConceptSchemeView, ClassView, IndividualView, IRI, OntologyMetadata, OntologyView, PropertyCharacteristic,
-  PropertyView, Restriction, TermAnnotations, TermView,
+  ConceptView, ConceptSchemeView, ClassView, DatatypeFacets, DatatypeView, IndividualView, IRI, OntologyMetadata, OntologyView, PropertyCharacteristic,
+  PropertyView, Restriction, RuleStrength, TermAnnotations, TermView,
 } from './types.js';
-import { NS, RDF_TYPE, STANDARD_PREFIXES, isSafeNamespace, isSafePrefix, today } from './ns.js';
+import { NS, RDF_TYPE, STANDARD_PREFIXES, isBuiltinDatatype, isSafeNamespace, isSafePrefix, today } from './ns.js';
 import {
   cloneStore, firstObject, hasType, langLit, manchesterExpr, namedNode, nn, objects, readList,
   subjects, typedLit, quad, defaultGraph,
@@ -93,6 +93,25 @@ export function declareSkos(store: Store): void {
   for (const [iri, type] of SKOS_DECLARATIONS) store.addQuad(nn(iri), nn(RDF_TYPE), nn(type));
 }
 
+/**
+ * A class that only holds rules (docs/profiles.md): `X subClassOf target` and the rules, annotated with the class whose
+ * data they check. It lets a rule be written down without claiming that everything in `target` obeys it.
+ */
+export interface RuleClass {
+  iri: string;
+  target: string;
+  /** Missing for the musts of a profile. */
+  strength?: RuleStrength;
+}
+export const RULES_FOR = NS.sh + 'targetClass';
+export const RULE_SEVERITY = NS.sh + 'severity';
+export const SEVERITY_IRI: Record<RuleStrength, string> = { should: NS.sh + 'Warning', may: NS.sh + 'Info' };
+/** `<ontology> dcterms:type prof:Profile` marks a profile. */
+export const PROFILE = { p: NS.dcterms + 'type', o: NS.prof + 'Profile' };
+
+/** The facets a DatatypeDefinition can hold. */
+export const DATATYPE_FACETS = new Set(['minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive', 'minLength', 'maxLength', 'pattern']);
+
 export interface EmptyOntologyOptions {
   iri: string;
   namespace: string;
@@ -111,6 +130,10 @@ const DEFAULT_LICENSE = 'https://creativecommons.org/licenses/by/4.0/';
 export function looksLikeIRI(s: string): boolean {
   return /^(https?|urn|ftp):/i.test(s.trim()) && !/\s/.test(s.trim());
 }
+
+/** How `ruleHolder` names a rule class, and all that it writes on one. */
+const RULE_CLASS_NAME = /-(rules|should|may)(-\d+)?$/;
+const RULE_CLASS_SAYS = new Set([RDF_TYPE, P.label, P.comment, P.isDefinedBy, P.subClassOf, RULES_FOR, RULE_SEVERITY]);
 
 export class OntologyGraph {
   readonly store: Store;
@@ -219,6 +242,7 @@ export class OntologyGraph {
       else if (t === T.DatatypeProperty) kinds.add('datatypeProperty');
       else if (t === T.AnnotationProperty) kinds.add('annotationProperty');
       else if (t === T.NamedIndividual) kinds.add('individual');
+      else if (t === T.Datatype) kinds.add('datatype');
     }
     if (!kinds.has('individual') && types.some((t) => this.isClassIri(t))) kinds.add('individual');
     if (types.includes(T.Concept)) { kinds.delete('individual'); kinds.add('concept'); }
@@ -235,6 +259,45 @@ export class OntologyGraph {
     return hasType(this.store, iri, T.Class) || hasType(this.store, iri, T.RdfsClass);
   }
 
+  /** Whether this is a profile: its rules about borrowed classes hold only for data that follows it. */
+  get isProfile(): boolean {
+    return !!this.ontologyIRI && objects(this.store, this.ontologyIRI, PROFILE.p).some((o) => o.value === PROFILE.o);
+  }
+
+  /**
+   * The rule class this IRI names, if it is one: named as Concord names them, holding a rule, saying nothing else, and
+   * used nowhere else. Any other class with a sh:targetClass is someone's own, and is never hidden or tidied away.
+   */
+  ruleClassOf(iri: string): RuleClass | undefined {
+    const s = this.store;
+    if (!RULE_CLASS_NAME.test(iri) || s.countQuads(null, null, nn(iri), null) || s.countQuads(null, nn(iri), null, null)) return undefined;
+    const about = s.getQuads(nn(iri), null, null, null);
+    if (!about.every((q) => RULE_CLASS_SAYS.has(q.predicate.value) && (q.predicate.value !== RDF_TYPE || q.object.value === T.Class))) return undefined;
+    if (!about.some((q) => q.predicate.value === P.subClassOf && q.object.termType === 'BlankNode')) return undefined;
+    const targets = objects(s, iri, RULES_FOR);
+    if (targets.length !== 1 || targets[0].termType !== 'NamedNode' || !hasType(s, iri, T.Class)) return undefined;
+    const target = targets[0].value;
+    const named = objects(s, iri, P.subClassOf).filter((t) => t.termType === 'NamedNode');
+    if (target === iri || named.length !== 1 || named[0].value !== target) return undefined;
+    const severity = firstObject(s, iri, RULE_SEVERITY)?.value;
+    if (!severity || severity === NS.sh + 'Violation') return { iri, target };
+    const strength = (Object.keys(SEVERITY_IRI) as RuleStrength[]).find((k) => SEVERITY_IRI[k] === severity);
+    // Advice is only ever simple rules, so an expression here is someone's own class.
+    return strength && objects(s, iri, P.subClassOf).every((t) => t.termType !== 'BlankNode' || this.restrictionOf(t)) ? { iri, target, strength } : undefined;
+  }
+
+  /** Every rule class, or those holding rules for one class. */
+  ruleClasses(target?: string): RuleClass[] {
+    return this.store.getSubjects(nn(RULES_FOR), target ? nn(target) : null, null)
+      .map((t) => t.value).sort().map((iri) => this.ruleClassOf(iri)).filter((r) => r !== undefined);
+  }
+
+  /** The anonymous superclasses that are a class's rules, wherever they are held. */
+  ruleNodes(cls: string): { holder: string; node: Term; strength?: RuleStrength }[] {
+    return [{ iri: cls, strength: undefined }, ...this.ruleClasses(cls)].flatMap((r) =>
+      objects(this.store, r.iri, P.subClassOf).filter((t) => t.termType === 'BlankNode').map((node) => ({ holder: r.iri, node, ...(r.strength && { strength: r.strength }) })));
+  }
+
   /* ---------------------------------------------------------------------- */
   /* View projection                                                         */
   /* ---------------------------------------------------------------------- */
@@ -246,13 +309,16 @@ export class OntologyGraph {
     const uniqSorted = (xs: string[]) => [...new Set(xs)].sort();
     const ont = this.ontologyIRI;
 
-    const classIris = uniqSorted([...named(T.Class), ...named(T.RdfsClass)].filter((i) => i !== T.Thing && i !== T.Nothing));
+    // A rule class shows as rules of the class it is about, never as a term.
+    const ruleClasses = new Set(this.ruleClasses().map((r) => r.iri));
+    const classIris = uniqSorted([...named(T.Class), ...named(T.RdfsClass)].filter((i) => i !== T.Thing && i !== T.Nothing && !ruleClasses.has(i)));
     const objIris = uniqSorted([
       ...named(T.ObjectProperty),
       ...Object.entries(CHARACTERISTIC_TYPES).filter(([k]) => k !== 'functional').flatMap(([, t]) => named(t)),
     ]);
     const dtIris = uniqSorted(named(T.DatatypeProperty));
     const apIris = uniqSorted(named(T.AnnotationProperty));
+    const datatypeIris = uniqSorted(named(T.Datatype).filter((i) => !isBuiltinDatatype(i)));
     const classSet = new Set(classIris);
     const indIris = uniqSorted([
       ...named(T.NamedIndividual),
@@ -267,6 +333,7 @@ export class OntologyGraph {
       objectProperties: objIris.map((i) => this.propertyView(i, 'objectProperty')),
       datatypeProperties: dtIris.map((i) => this.propertyView(i, 'datatypeProperty')),
       annotationProperties: apIris.map((i) => this.propertyView(i, 'annotationProperty')),
+      datatypes: datatypeIris.map((i) => this.datatypeView(i)),
       individuals: indIris.map((i) => this.individualView(i)),
       conceptSchemes: named(T.ConceptScheme).sort().map((i) => this.conceptSchemeView(i)),
       concepts: named(T.Concept).sort().map((i) => this.conceptView(i)),
@@ -283,6 +350,7 @@ export class OntologyGraph {
     if (kinds.has('objectProperty')) return this.propertyView(iri, 'objectProperty');
     if (kinds.has('datatypeProperty')) return this.propertyView(iri, 'datatypeProperty');
     if (kinds.has('annotationProperty')) return this.propertyView(iri, 'annotationProperty');
+    if (kinds.has('datatype') && !isBuiltinDatatype(iri)) return this.datatypeView(iri);
     if (kinds.has('individual')) return this.individualView(iri);
     return undefined;
   }
@@ -315,6 +383,7 @@ export class OntologyGraph {
       issued: lit(NS.dcterms + 'issued'),
       preferredPrefix: lit(NS.vann + 'preferredNamespacePrefix'),
       preferredNamespace: lit(NS.vann + 'preferredNamespaceUri'),
+      profile: this.isProfile || undefined,
       imports: iri ? objects(this.store, iri, NS.owl + 'imports').map((t) => t.value).sort() : [],
     }) as OntologyMetadata;
   }
@@ -352,21 +421,18 @@ export class OntologyGraph {
 
   classView(iri: string): ClassView {
     const s = this.store;
-    const superClasses: IRI[] = [];
+    const superClasses = objects(s, iri, P.subClassOf).filter((t) => t.termType === 'NamedNode').map((t) => t.value);
     const restrictions: Restriction[] = [];
     const superExprs: string[] = [];
     const conjuncts: NonNullable<ClassView['superClassConjuncts']> = [];
-    for (const o of objects(s, iri, P.subClassOf)) {
-      if (o.termType === 'NamedNode') superClasses.push(o.value);
-      else if (o.termType === 'BlankNode') {
-        const r = this.restrictionOf(o);
-        if (r) restrictions.push(r);
-        else {
-          const expression = manchesterExpr(s, o, this.prefixes);
-          superExprs.push(expression);
-          const parts = this.conjunctsOf(o);
-          if (parts) conjuncts.push({ expression, ...parts });
-        }
+    for (const { node, strength } of this.ruleNodes(iri)) {
+      const r = this.restrictionOf(node);
+      if (r) restrictions.push({ ...r, ...(strength && { strength }) });
+      else if (!strength) {
+        const expression = manchesterExpr(s, node, this.prefixes);
+        superExprs.push(expression);
+        const parts = this.conjunctsOf(node);
+        if (parts) conjuncts.push({ expression, ...parts });
       }
     }
     const eq = [...objects(s, iri, P.equivalentClass), ...subjects(s, P.equivalentClass, iri)];
@@ -428,7 +494,10 @@ export class OntologyGraph {
     const r: Restriction = { property: prop.value, kind: 'some' };
     const setFiller = (f: Term | undefined) => {
       if (!f) return;
-      if (f.termType === 'NamedNode') r.filler = f.value;
+      // A list this ontology doesn't declare stays an expression: read as a filler it would pass for a class.
+      const found = r.kind === 'only' ? this.codeListOf(f) : undefined;
+      const list = found && hasType(s, found, T.ConceptScheme) ? found : undefined;
+      if (f.termType === 'NamedNode' || list) r.filler = list ?? f.value;
       else r.fillerExpression = manchesterExpr(s, f, this.prefixes);
     };
     if (one('someValuesFrom')) { r.kind = 'some'; setFiller(one('someValuesFrom')); }
@@ -488,6 +557,46 @@ export class OntologyGraph {
     return restriction?.kind === 'value' && restriction.property === P.inScheme && restriction.filler && !restriction.literal ? restriction.filler : undefined;
   }
 
+  /** A datatype the ontology defines, with its one definition read as a list of values or as facets when it is that simple. */
+  datatypeView(iri: string): DatatypeView {
+    const s = this.store;
+    const defs = objects(s, iri, P.equivalentClass);
+    const simple = defs.length === 1 ? this.datatypeDefinitionOf(defs[0]) : undefined;
+    return clean({
+      iri,
+      kind: 'datatype' as const,
+      ...this.annotations(iri),
+      ...simple,
+      expressions: simple ? undefined : nonEmpty(defs.map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
+    }) as DatatypeView;
+  }
+
+  private datatypeDefinitionOf(node: Term): Pick<DatatypeView, 'base' | 'values' | 'facets'> | undefined {
+    const s = this.store;
+    if (node.termType === 'NamedNode') return isBuiltinDatatype(node.value) ? { base: node.value } : undefined;
+    const oneOf = firstObject(s, node, NS.owl + 'oneOf');
+    if (oneOf) {
+      const items = readList(s, oneOf) as Literal[] | undefined;
+      const types = new Set(items?.map((t) => (t.termType === 'Literal' && !t.language ? t.datatype.value : '')));
+      if (!items?.length || types.size !== 1 || types.has('')) return undefined;
+      // In the order written, which people read meaning into (low, medium, high); comparisons ignore it.
+      return { base: [...types][0], values: [...new Set(items.map((t) => t.value))] };
+    }
+    const base = firstObject(s, node, NS.owl + 'onDatatype');
+    if (base?.termType !== 'NamedNode' || !isBuiltinDatatype(base.value)) return undefined;
+    const list = firstObject(s, node, NS.owl + 'withRestrictions');
+    const facets: Record<string, string | number> = {};
+    for (const f of (list && readList(s, list)) ?? []) {
+      for (const q of s.getQuads(f as any, null, null, null)) {
+        const name = q.predicate.value.startsWith(NS.xsd) ? q.predicate.value.slice(NS.xsd.length) : '';
+        // The same facet twice, or one with no field of its own, is left to the expression.
+        if (!DATATYPE_FACETS.has(name) || name in facets) return undefined;
+        facets[name] = name.endsWith('Length') ? Number(q.object.value) : q.object.value;
+      }
+    }
+    return { base: base.value, facets: Object.keys(facets).length ? (facets as DatatypeFacets) : undefined };
+  }
+
   conceptSchemeView(iri: string): ConceptSchemeView {
     return { iri, kind: 'conceptScheme', ...this.annotations(iri), topConcepts: subjects(this.store, P.topConceptOf, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort() };
   }
@@ -537,7 +646,7 @@ export function declareAnnotationProperties(store: Store, preds: string[]): void
 /* ------------------------------------------------------------------------ */
 
 export function restrictionKey(r: Restriction): string {
-  return [r.property, r.kind, r.filler ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? ''].join(' ');
+  return [r.property, r.kind, r.filler ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? '', ...(r.strength ? [r.strength] : [])].join(' ');
 }
 
 function isEnOrPlain(t: Term): boolean {

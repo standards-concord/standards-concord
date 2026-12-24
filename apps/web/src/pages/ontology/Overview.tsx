@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { ChangeRequestStatus } from '@concord/shared';
 import { Circle, CircleCheck } from 'lucide-react';
-import { askOf, odiApprovedFromTimeline } from '../../lib/asks';
 import { scrollBehavior } from '../../lib/motion';
 import { api } from '../../api';
 import { useAsync, useLocalStorage } from '../../lib/hooks';
@@ -10,14 +9,17 @@ import { useOntologies } from '../../lib/ontologies';
 import { forgetKept } from '../../lib/kept';
 import { formatDate, plural, relativeTime, ringRoles } from '../../lib/format';
 import { useSession } from '../../lib/session';
-import { canPublishRelease } from '../../lib/governanceRules';
+import { WaitingWhy } from '../../components/Waiting';
 import { ActivityFeed } from '../../components/ActivityFeed';
 import { LevelBadge, RoleChips, RoleRingLegend, StatusPill } from '../../components/badges';
 import { Disclosure } from '../../components/Disclosure';
 import { ValidationDetails } from '../../components/Validation';
 import { ImportsSection } from '../../components/Imports';
 import { EditOntologyDetailsDialog } from '../../components/OntologyDetails';
+import { ProfileDialog } from '../../components/ProfileSetting';
+import { PROFILE_HINT } from '../../lib/profile';
 import { Avatar, Button, ErrorCard, Loading } from '../../components/ui';
+import { RUNNING_A_GROUP } from '../../lib/install';
 import { useOntology } from './Layout';
 
 /** Links inside sentences are underlined in every look, so they never rely on colour alone. */
@@ -37,10 +39,11 @@ export function OverviewTab() {
   const me = session?.user?.id;
   const [hiddenSteps, setHiddenSteps] = useLocalStorage(`concord:first-steps:${me ?? 'guest'}:${o.id}`, false);
   const [editingDetails, setEditingDetails] = useState(false);
-  const firstSteps = !!me && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
+  const [settingProfile, setSettingProfile] = useState(false);
+  const firstSteps = !!me && !o.archivedAt && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
   const validation = useAsync(() => api.validation(id, 'working'), [id], { keep: `validation|${id}|working` });
   const changes = useAsync(() => api.changeRequests(id), [id], { keep: `changeRequests|${id}|` });
-  const releases = useAsync(() => api.releases(id), [id], { keep: `releases|${id}` });
+  const waitingHere = useAsync(() => api.waiting(id), [id, me], { keep: `waiting|${id}` });
   const useCases = useAsync(() => api.useCases(id), [id], { keep: `useCases|${id}` });
   const loc = useLocation();
   const wantsHealth = loc.hash === '#health';
@@ -68,19 +71,9 @@ export function OverviewTab() {
   const inProgress = (changes.data ?? [])
     .filter((cr) => IN_PROGRESS.includes(cr.status) && (cr.status !== 'draft' || cr.authorId === me))
     .sort((a, b) => IN_PROGRESS.indexOf(a.status) - IN_PROGRESS.indexOf(b.status) || b.updatedAt.localeCompare(a.updatedAt));
-  const asks = inProgress.flatMap((cr) => {
-    const verb = askOf(cr, o.governance, {
-      roles: myRoles,
-      me,
-      isAdmin: !!session?.user?.isPlatformAdmin,
-      odiApproved: odiApprovedFromTimeline(cr, members),
-    });
-    return verb ? [{ cr, verb }] : [];
-  });
-  const waitingReleases = canPublishRelease(myRoles, session?.user?.isPlatformAdmin)
-    ? (releases.data ?? []).filter((r) => r.status === 'draft' && r.changeRequestIds.length > 0)
-    : [];
-  const waiting = asks.length + waitingReleases.length;
+  const waiting = waitingHere.data ?? [];
+  const asks = waiting.filter((w) => w.kind === 'change');
+  const waitingReleases = waiting.filter((w) => w.kind === 'release');
   const questionCount = useCases.data?.filter((u) => !u.withdrawnAt && u.status !== 'archived').reduce((n, u) => n + u.competencyQuestions.length, 0);
 
   return (
@@ -111,7 +104,7 @@ export function OverviewTab() {
                 </li>
               ))}
             </ol>
-            <p className="mt-4 text-sm text-muted">Decisions follow the {o.governance.name} policy. Change it under <Link className={proseLink} to={`/o/${id}/governance`}>Governance</Link>.</p>
+            <p className="mt-4 text-sm text-muted">Decisions follow the {o.governance.name} policy. Change it under <Link className={proseLink} to={`/o/${id}/governance`}>Governance</Link>. <a className={proseLink} href={RUNNING_A_GROUP} target="_blank" rel="noreferrer">Guide to running a group</a></p>
           </section>
         )}
         <section aria-label="About this ontology">
@@ -153,6 +146,13 @@ export function OverviewTab() {
               </Row>
               {(o.stats.individuals ?? 0) > 0 && <Row term="Individuals">{o.stats.individuals}</Row>}
               {o.domain && <Row term="Subject area">{o.domain}</Row>}
+              {view.data && (
+                <Row term="Profile">
+                  {view.data.metadata.profile ? 'Yes. ' : 'No. '}
+                  <span className="text-muted">{view.data.metadata.profile ? 'Its rules about other vocabularies’ classes hold only for data that follows it.' : PROFILE_HINT}</span>
+                  {me && <Button variant="ghost" size="sm" className="ml-1" onClick={() => setSettingProfile(true)}>{view.data.metadata.profile ? 'Stop being a profile' : 'Make it a profile'}</Button>}
+                </Row>
+              )}
               <Row term="Created">{formatDate(o.createdAt)}</Row>
               {o.github && (
                 <Row term="Published to">
@@ -169,24 +169,20 @@ export function OverviewTab() {
           </Disclosure>
         </section>
 
-        {waiting > 0 && (
+        {waiting.length > 0 && (
           <section className="overview-asks bg-accent p-6 text-accent-fg" aria-labelledby="asks-title" data-testid="overview-asks">
             <h2 id="asks-title" className="text-xl font-bold">
-              {waitingReleases.length ? (waiting === 1 ? 'One item is waiting for you' : `${waiting} items are waiting for you`) : asks.length === 1 ? 'One change is waiting for you' : `${asks.length} changes are waiting for you`}
+              {waitingReleases.length ? (waiting.length === 1 ? 'One item is waiting for you' : `${waiting.length} items are waiting for you`) : asks.length === 1 ? 'One change is waiting for you' : `${asks.length} changes are waiting for you`}
             </h2>
-            <ul className="mt-3 space-y-1.5">
-              {asks.slice(0, 5).map(({ cr, verb }) => (
-                <li key={cr.id}>
-                  <Link to={`/o/${id}/changes/${cr.id}`} className="underline decoration-1 underline-offset-[0.2em] hover:decoration-2">
-                    {verb} #{cr.number}: {cr.title}
+            <ul className="mt-3 space-y-2">
+              {[...asks.slice(0, 5), ...waitingReleases].map((item) => (
+                <li key={item.id}>
+                  <Link to={item.link} className="underline decoration-1 underline-offset-[0.2em] hover:decoration-2">
+                    {item.action} {item.subject}
                   </Link>
-                </li>
-              ))}
-              {waitingReleases.map((r) => (
-                <li key={r.id}>
-                  <Link to={`/o/${id}/releases/${r.id}`} className="underline decoration-1 underline-offset-[0.2em] hover:decoration-2">
-                    Review draft release v{r.version} ({plural(r.changeRequestIds.length, 'change')})
-                  </Link>
+                  <span className="block text-sm">
+                    <WaitingWhy item={item} />
+                  </span>
                 </li>
               ))}
             </ul>
@@ -305,6 +301,7 @@ export function OverviewTab() {
         </section>
       </div>
 
+      {settingProfile && <ProfileDialog onClose={() => setSettingProfile(false)} />}
       {editingDetails && <EditOntologyDetailsDialog key={o.id} ontology={o} onClose={() => setEditingDetails(false)} onSaved={async (details) => {
         forgetKept(`ontology|${details.id}`);
         forgetKept(`ontology|${details.slug}`);

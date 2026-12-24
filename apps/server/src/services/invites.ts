@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Invite, InviteInput, InviteLookup, InviteState, Role, User } from '@concord/shared';
 import { roleWord } from '@concord/shared';
-import { addDays, clock } from '../clock.js';
+import { addDays, clock, onOntologyClock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, list, put, transaction } from '../db.js';
 import { newId } from '../ids.js';
-import { getProject, requireRole, rolesFor, setRoles } from './ontologies.js';
+import { getProject, refuseArchived, requireRole, rolesFor, setRoles } from './ontologies.js';
 import { getUser, logActivity } from './users.js';
 import { reconcile as reconcileAutopilot } from './appChecks.js';
 
@@ -82,13 +82,15 @@ async function lookup(doc: InviteDoc): Promise<InviteLookup> {
 }
 /** Public details on a known inactive link let the page still link to the standard. */
 export async function lookupInvite(secret: string) {
-  const info = await lookup(await findInvite(secret));
+  const doc = await findInvite(secret);
+  const info = await onOntologyClock(doc.ontologyId, () => lookup(doc));
   return { info, status: info.state === 'active' ? 200 : 410 };
 }
 export const inactiveMessage = (state: InviteState) => `This invitation link has ${state === 'used up' ? 'been used up' : state === 'revoked' ? 'been revoked' : 'expired'}.`;
 
 export async function acceptInvite(secret: string, actor: User) {
-  const result = await transaction(async () => {
+  const { ontologyId } = await findInvite(secret);
+  const result = await onOntologyClock(ontologyId, () => transaction(async () => {
     const doc = await findInvite(secret);
     const existing = await rolesFor(doc.ontologyId, actor.id);
     if (actor.simulated || existing.includes('agent'))
@@ -96,6 +98,7 @@ export async function acceptInvite(secret: string, actor: User) {
     const state = stateOf(doc);
     // An inactive link can only acknowledge roles already held; it must never restore removed privileges.
     if (doc.roles.every((role) => existing.includes(role))) return { ontologyId: doc.ontologyId };
+    await refuseArchived(doc.ontologyId);
     if (state !== 'active') throw new HttpError(410, inactiveMessage(state));
     const alreadyUsed = doc.usedBy.some((use) => use.userId === actor.id);
     await setRoles(doc.ontologyId, actor.id, [...existing, ...doc.roles]);
@@ -107,7 +110,7 @@ export async function acceptInvite(secret: string, actor: User) {
         message: `joined as ${doc.roles.map(roleWord).join(', ')}, invited by ${await creatorName(doc)}`, link: `/o/${doc.ontologyId}/governance#roles` });
     }
     return { ontologyId: doc.ontologyId };
-  });
+  }));
   // Reconciliation may run checks and take their locks, so it follows the membership transaction. A retry
   // that finds the roles already held runs it again: the first attempt may have failed after saving them.
   await reconcileAutopilot(result.ontologyId, [actor.id]);

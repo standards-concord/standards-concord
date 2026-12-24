@@ -2,6 +2,8 @@ import { needsPublicationApproval } from './changeRequests.js';
 import { releaseAiUse } from './aiDisclosure.js';
 import {
   bumpVersion,
+  entailmentReasons,
+  entailmentsCanRaise,
   exampleFiles,
   diffOntologies,
   FORMAT_INFO,
@@ -9,27 +11,29 @@ import {
   serialize,
   stampRelease,
 } from '@concord/core';
-import type { ChangeLevel, OutputFormat } from '@concord/core/types';
-import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleaseDetail, ReleaseListItem, User, Vote } from '@concord/shared';
-import { canCastVote, policyRoleWord } from '@concord/shared';
-import { clock } from '../clock.js';
+import type { OntologyGraph } from '@concord/core';
+import type { ChangeLevel, ClassificationReason, OutputFormat } from '@concord/core/types';
+import { hierarchyInWorker } from '../reasoner/pool.js';
+import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleasePlan, ReleaseDetail, ReleaseListItem, User, Vote } from '@concord/shared';
+import { canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleWord, releaseVote } from '@concord/shared';
+import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { config } from '../config.js';
-import { get, HttpError, list, mustGet, put, transaction } from '../db.js';
+import { get, HttpError, inTransaction, list, mustGet, put, transaction } from '../db.js';
 import { releasePageFiles, releaseRequirements, REQUIREMENTS_SNAPSHOT, snapshotFile } from '../public/routes.js';
 import { liveExamples } from '../public/examples.js';
 import { anyHeld, historyApproved, holdReleaseIfDraftHeld } from '../public/holds.js';
 import { newId } from '../ids.js';
 import { markReleased, withOntologyLocks } from './changeRequests.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
-import { evaluate } from './governance.js';
-import { getProject, members, requireRole, rolesFor, updateProject } from './ontologies.js';
+import { effectiveRule, evaluate, voteOnlyIfOpposed } from './governance.js';
+import { getProject, members, refuseArchived, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { enqueueGitHubPublish, runGitHubPublish, runGitHubPublishes } from './githubOutbox.js';
 import { ontologyStore } from './ontologyStore.js';
 import { draftForRelease, markPublished, prepareForRelease, renderMarkdown, stillPublishable, withdrawnSince } from './requirements.js';
 import { crForViewer, crWithheld, withConsentLock } from './useCases.js';
 import { someAsync } from '../asyncList.js';
 import { syncUseCasesForCR } from './traceability.js';
-import { logActivity } from './users.js';
+import { getUser, logActivity } from './users.js';
 
 const LEVEL_ORDER: ChangeLevel[] = ['patch', 'minor', 'major'];
 const maxLevel = (levels: ChangeLevel[]) => levels.reduce<ChangeLevel>((m, l) => (LEVEL_ORDER.indexOf(l) > LEVEL_ORDER.indexOf(m) ? l : m), 'patch');
@@ -65,13 +69,132 @@ async function pendingChanges(ontologyId: string) {
     .sort((a, b) => a.number - b.number);
 }
 
-function releaseContents(project: OntologyProject, changes: ChangeRequest[]) {
-  const level = maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
-  const version = bumpVersion(project.currentVersion, level);
-  return { changeRequestIds: changes.map((c) => c.id), level, version, versionIRI: versionIRI(project, version) };
+/**
+ * The release's level and number. The level is the highest of its changes' levels, raised to major when the
+ * reasoner finds that, together, they change what the previous release's classes entail (entailments.ts): edits
+ * each classified against the draft as it was can add up to more than any one of them.
+ *
+ * The comparison is worked out once per release contents (the previous version and the changes merged since) and
+ * remembered, so page views and the publish path don't reason again. With `asking: 'known'` (inside a database
+ * transaction, which must not wait for the reasoner, not even for a comparison already running) contents without a
+ * finished comparison get an entailment-unchecked note instead; callers compare first, outside it (see draftRelease).
+ */
+async function releaseContents(project: OntologyProject, changes: ChangeRequest[], opts: { asking?: Asking; working?: OntologyGraph } = {}) {
+  const ruled = changesLevelOf(project, changes);
+  const entailments = await releaseEntailments(project, changes, opts.asking ?? 'compare', opts.working);
+  const level = maxLevel([ruled, ...(entailments ?? []).map((r) => r.level)]);
+  const version = bumpVersion(countsFrom(project), level);
+  return { changeRequestIds: changes.map((c) => c.id), level, version, versionIRI: versionIRI(project, version), entailments };
 }
 
-function sameChanges(r: Release, changes: ChangeRequest[]) {
+/**
+ * An ontology started from a file, before its first release, has something to release with no change merged: the file.
+ * That release is at least minor, with or without changes, whatever version the file says it was: all its terms are new here, so it needs the approval
+ * that new terms need. It is major if the ontology was made a profile on the way in, as making it one here would be.
+ */
+const releasableAsImported = (project: OntologyProject) => (!!project.startedFromFile || !!project.importedVersion) && project.currentVersion === '0.0.0';
+const changesLevelOf = (project: OntologyProject, changes: ChangeRequest[]): ChangeLevel =>
+  maxLevel([...(releasableAsImported(project) ? [project.importedAsProfile ? 'major' as const : 'minor' as const] : []), ...changes.map((c) => c.classification?.level ?? 'minor')]);
+
+/** The version the next release counts on from: the last one here or, before any, the one an imported file said it was. */
+const countsFrom = (project: OntologyProject) => (project.currentVersion !== '0.0.0' ? project.currentVersion : project.importedVersion ?? project.currentVersion);
+
+/** The release that drafting now would make, for the Draft a release dialog: its number and level, and why. */
+export async function releasePlan(project: OntologyProject): Promise<ReleasePlan> {
+  const changes = await pendingChanges(project.id);
+  const changesLevel = changesLevelOf(project, changes);
+  if (!changes.length) return { changeRequestIds: [], changesLevel, level: changesLevel, version: bumpVersion(countsFrom(project), changesLevel), ...(releasableAsImported(project) && { asImported: true as const }) };
+  const { changeRequestIds, level, version, entailments } = await releaseContents(project, changes);
+  return { changeRequestIds, changesLevel, level, version, ...(entailments ? { entailments } : {}) };
+}
+
+/** The number a release of these changes would take, if that is known without asking the reasoner. */
+export async function versionIfKnown(project: OntologyProject, changes: ChangeRequest[]): Promise<string | undefined> {
+  const { version, entailments } = await releaseContents(project, changes, { asking: 'known' });
+  return entailments?.some((r) => r.rule === 'entailment-unchecked') ? undefined : version;
+}
+
+/**
+ * What a release's working draft is made of: the ontology, its last release and the changes merged since (the draft
+ * only moves by merging or releasing). Their levels are in the key too: a request checked again keys anew.
+ */
+const contentsKey = (project: OntologyProject, changes: ChangeRequest[]) =>
+  JSON.stringify([project.id, project.currentVersion, changes.map((c) => [c.id, c.classification?.level ?? 'minor'])]);
+/** Comparisons the reasoner is working on, by contents key: everyone asking for the same contents shares one. */
+const comparing = new Map<string, Promise<ClassificationReason[] | undefined>>();
+/** Finished comparisons by contents key, most recent last. Only these (and `undecided`) are read inside a transaction. */
+const settled = new Map<string, ClassificationReason[] | undefined>();
+const MAX_COMPARED = 64;
+/**
+ * The last answer for contents the reasoner gave no verdict on (it may have been a timeout), and when. Drafting
+ * uses it; page views reuse it for a few minutes rather than ask the reasoner again on every view; the plan and
+ * drafting ask again.
+ */
+const undecided = new Map<string, { at: number; reasons: ClassificationReason[] }>();
+const UNDECIDED_REUSE_MS = 5 * 60_000;
+
+const remember = <V>(m: Map<string, V>, key: string, value: V) => {
+  m.delete(key);
+  m.set(key, value);
+  if (m.size > MAX_COMPARED) m.delete(m.keys().next().value!);
+};
+
+/**
+ * How to get the comparison: `compare` asks the reasoner unless a finished answer is known (sharing one in
+ * progress); `preview` also reuses a recent no-verdict answer; `known` never waits (inside a transaction) and,
+ * without a finished answer, returns a note.
+ */
+type Asking = 'compare' | 'preview' | 'known';
+
+/** Compares the last release with the working draft, unless there is none or the changes are already major. */
+async function releaseEntailments(project: OntologyProject, changes: ChangeRequest[], asking: Asking, working?: OntologyGraph): Promise<ClassificationReason[] | undefined> {
+  const ruled = maxLevel(changes.map((c) => c.classification?.level ?? 'minor'));
+  if (!entailmentsCanRaise(ruled) || project.currentVersion === '0.0.0') return undefined;
+  const key = contentsKey(project, changes);
+  if (settled.has(key)) {
+    const out = settled.get(key);
+    remember(settled, key, out);
+    return out;
+  }
+  const last = undecided.get(key);
+  if (last && (asking === 'known' || (asking === 'preview' && Date.now() - last.at < UNDECIDED_REUSE_MS))) return last.reasons;
+  if (asking === 'known') {
+    return [{ rule: 'entailment-unchecked', level: 'patch', message: `What ${project.currentVersion} and this release entail was not compared, because more changes merged while the release was being drafted. Draft it again to compare them.` }];
+  }
+  // Never wait for the reasoner while holding the writer lock. Tests make this loud; in production, settle for the note.
+  if (inTransaction()) {
+    if (process.env.VITEST !== undefined) throw new Error('A release comparison was awaited inside a database transaction');
+    console.warn(`releases: a comparison for ${project.id} was asked for inside a database transaction; using what is already known`);
+    return await releaseEntailments(project, changes, 'known');
+  }
+  const running = comparing.get(key);
+  if (running) return await running;
+  const job = (async () => {
+    let prior: OntologyGraph;
+    try {
+      prior = await ontologyStore.at(project, project.currentVersion);
+    } catch (err) {
+      return [{ rule: 'entailment-unchecked', level: 'patch', message: `Version ${project.currentVersion} could not be read to compare what it entails (${(err as Error).message}). The level rests on the changes' own levels.` }] satisfies ClassificationReason[];
+    }
+    return await entailmentReasons(prior, working ?? (await ontologyStore.working(project)), { hierarchy: hierarchyInWorker, prior: project.currentVersion });
+  })();
+  comparing.set(key, job);
+  if (process.env.VITEST !== undefined) releaseTesting.comparing?.();
+  try {
+    const out = await job;
+    // An answer that says the reasoner gave no verdict is not settled: it may have been a timeout.
+    if (out?.some((r) => r.rule === 'entailment-unchecked')) remember(undecided, key, { at: Date.now(), reasons: out });
+    else {
+      undecided.delete(key);
+      remember(settled, key, out);
+    }
+    return out;
+  } finally {
+    comparing.delete(key);
+  }
+}
+
+function sameChanges(r: Pick<Release, 'changeRequestIds'>, changes: ChangeRequest[]) {
   const ids = new Set(r.changeRequestIds);
   return ids.size === changes.length && changes.every((c) => ids.has(c.id));
 }
@@ -91,7 +214,7 @@ export async function releaseGovernance(r: Release, until?: string) {
     votes: (await list<Vote>('votes', r.id)).filter((v) => !until || v.at <= until),
     members: await members(r.ontologyId),
     validationOk: true,
-    now: clock.now(),
+    now: nowFor(r.ontologyId),
   });
 }
 
@@ -103,7 +226,7 @@ export async function releaseApproval(r: Release): Promise<{ governance: Governa
   // No record: re-evaluate with today's policy, but only with the votes cast before the decision.
   const decidedAt = r.status === 'published' ? (r.publishedAt ?? r.statusSince) : r.statusSince;
   const governance = await releaseGovernance(r, decidedAt);
-  // Releases are only drafted from merged changes, so a published release with none is the set-up release.
+  // No record and no changes: the set-up release. (An imported file released as it is has none either, but records its approval.)
   if (r.status === 'published' && !r.changeRequestIds.length) return { governance, approvalSource: 'bootstrap' };
   return { governance, approvalSource: 'current-policy' };
 }
@@ -126,27 +249,32 @@ async function withheldNow(r: Release) {
 export async function releaseForViewer(r: Release, viewer?: User): Promise<Release> {
   const crs = (await Promise.all(r.changeRequestIds.map((id) => get<ChangeRequest>('changeRequests', id)))).filter((c): c is ChangeRequest => !!c);
   if (!await someAsync(crs, (c) => crWithheld(c, viewer))) return r;
-  return { ...r, notes: draftNotes(await getProject(r.ontologyId), await Promise.all(crs.map((c) => crForViewer(c, viewer))), r.level, r.version, 'the previous release') };
+  return { ...r, notes: draftNotes(await getProject(r.ontologyId), await Promise.all(crs.map((c) => crForViewer(c, viewer))), r.level, r.version, 'the previous release', r.entailments) };
 }
 
 const changedVote = 'The merged changes no longer match the release vote. Redraft the release for a fresh decision.';
 const changedNotes = 'More changes have merged. Redraft the release and review your release notes before publishing.';
 const voteNeeded = 'The merged changes now require a vote. Redraft the release to open it.';
+const endedVote = 'The policy no longer asks for a vote on this release, so its vote was closed. Draft the release again.';
+const policyVote = 'The policy now asks for a vote on this release. Redraft it to open one.';
 class StaleReleaseVote extends HttpError {}
 
 /** Preview the same version, changes and generated notes as publication, without rewriting a ballot or a steward's notes. */
 async function releasePreview(r: Release): Promise<ReleaseListItem> {
   if (r.status !== 'draft' && r.status !== 'voting') return r;
   const changes = await pendingChanges(r.ontologyId);
-  if (sameChanges(r, changes)) return r;
+  if (sameChanges(r, changes)) {
+    const { governance } = await getProject(r.ontologyId);
+    return r.status === 'draft' && releaseVote(governance, r.level) ? { ...r, redraftReason: policyVote } : r;
+  }
   if (r.status === 'voting') return { ...r, redraftReason: changedVote };
   if (r.notesBy) return { ...r, redraftReason: changedNotes };
   const project = await getProject(r.ontologyId);
-  const contents = releaseContents(project, changes);
+  const contents = await releaseContents(project, changes, { asking: 'preview' });
   return {
     ...r, ...contents,
-    notes: draftNotes(project, changes, contents.level, contents.version),
-    redraftReason: project.governance.releases[contents.level].vote ? voteNeeded : undefined,
+    notes: draftNotes(project, changes, contents.level, contents.version, undefined, contents.entailments),
+    redraftReason: releaseVote(project.governance, contents.level) ? voteNeeded : undefined,
   };
 }
 
@@ -164,6 +292,7 @@ export async function releaseDetail(stored: Release, viewer?: User): Promise<Rel
   return {
     ...await releaseForViewer(r, viewer),
     votes: await list<Vote>('votes', r.id),
+    veto: await vetoOn(r),
     ...(await releaseApproval(r)),
     changeRequests: crs.map((c) => ({ id: c.id, number: c.number, title: c.title, classification: c.classification })),
   };
@@ -179,32 +308,69 @@ const published = (c: ChangeRequest, text: string) => (!needsPublicationApproval
 const publishedEdits = (c: ChangeRequest) => (!needsPublicationApproval(c) ? (c.kgcl ?? []) : (c.privacyCleared?.kgcl ?? []));
 
 /** Release notes grouped by level, from the merged change requests. */
-function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: ChangeLevel, version: string, prior: string = project.currentVersion) {
+function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: ChangeLevel, version: string, prior: string = project.currentVersion, entailments?: ClassificationReason[]) {
   const by = (l: ChangeLevel) => crs.filter((c) => (c.classification?.level ?? 'minor') === l);
   const section = (title: string, items: ChangeRequest[]) =>
     items.length ? `### ${title}\n\n${items.map((c) => `- #${c.number} ${published(c, c.title)}${publishedEdits(c).length ? `\n${publishedEdits(c).slice(0, 6).map((k) => `  - \`${k}\``).join('\n')}` : ''}`).join('\n')}\n` : '';
-  const header = prior === '0.0.0' ? `${version} is the first release.`
+  const header = prior === '0.0.0' && !crs.length ? `${version} is the first release here: the ontology as it was in the file it was started from${project.importedAsProfile ? ', made a profile' : ''}${project.importedVersion ? `, which said it was version ${project.importedVersion}` : ''}.`
+    : prior === '0.0.0' ? `${version} is the first release.`
     : level === 'major'
       ? `**Breaking release.** ${version} is not backward compatible with ${prior}. Existing data may need migrating; a SPARQL migration script is included as \`migration.rq\`.`
       : `${version} is backward compatible with ${prior}.`;
-  return [header, section('Breaking changes', by('major')), section('New terms and features', by('minor')), section('Fixes and clarifications', by('patch'))]
+  // Differences the reasoner found between the releases, which no one change accounts for.
+  const entailed = (entailments ?? []).filter((x) => x.level === 'major');
+  const reasoned = entailed.length ? `### Changes in what existing classes entail\n\nTogether, these changes alter what the reasoner concludes about classes that were already in ${prior}:\n\n${entailed.map((x) => `- ${x.message}`).join('\n')}\n` : '';
+  return [header, reasoned, section('Breaking changes', by('major')), section('New terms and features', by('minor')), section('Fixes and clarifications', by('patch'))]
     .filter(Boolean)
     .join('\n');
 }
 
-/** In one transaction, so two drafts started at once can't both find no draft and each create one. */
-export async function draftRelease(stale: OntologyProject, actor: User | undefined, notes?: string): Promise<Release> { return transaction(async () => {
+/**
+ * In one transaction, so two drafts started at once can't both find no draft and each create one. The reasoner
+ * runs first, outside it (it can take a while, and the transaction holds the writer lock); inside, contents it has
+ * not compared (a merge landed in between) are compared again outside, a few times, before settling for a note.
+ */
+export const draftRelease = (stale: OntologyProject, actor: User | undefined, notes?: string, keepWritten = false): Promise<Release> => onOntologyClock(stale.id, () => draftNow(stale, actor, notes, keepWritten));
+
+async function draftNow(stale: OntologyProject, actor: User | undefined, notes: string | undefined, keepWritten: boolean): Promise<Release> {
+  for (let attempt = 1; ; attempt++) {
+    const before = await getProject(stale.id);
+    const changes = await pendingChanges(before.id);
+    if (changes.length) await releaseEntailments(before, changes, 'compare');
+    if (process.env.VITEST !== undefined) await releaseTesting.afterCompare?.();
+    try {
+      return await draftWith(stale, actor, notes, attempt < DRAFT_TRIES, keepWritten);
+    } catch (e) {
+      if (!(e instanceof ContentsMoved)) throw e;
+    }
+  }
+}
+const DRAFT_TRIES = 3;
+/** Tests only (under VITEST): `afterCompare` runs between comparing the contents and the drafting transaction, e.g. to merge something; `comparing` as a comparison starts; `drafting` as the drafting transaction starts. */
+export const releaseTesting: { afterCompare?: () => Promise<void>; comparing?: () => void; drafting?: () => void } = {};
+/** The release's contents changed between comparing them and drafting: compare again, outside the transaction. */
+class ContentsMoved extends Error {}
+
+async function draftWith(stale: OntologyProject, actor: User | undefined, notes: string | undefined, retry: boolean, keepWritten: boolean): Promise<Release> { return transaction(async () => {
+  if (process.env.VITEST !== undefined) releaseTesting.drafting?.();
   const project = await getProject(stale.id);
   if (actor) await requireRole(project.id, actor, ['steward', 'owner'], 'draft a release');
+  await refuseArchived(project.id);
   let existing = (await listReleases(project.id)).find((r) => r.status === 'draft' || r.status === 'voting');
+  if (keepWritten && existing?.notesBy) throw new HttpError(409, `Somebody wrote the notes of the v${existing.version} draft. Open it in Concord to redraft or publish it, so they aren’t lost.`);
   const crs = await pendingChanges(project.id);
-  if (!crs.length) throw new HttpError(409, 'There are no merged changes waiting to be released');
+  if (!crs.length && !releasableAsImported(project)) throw new HttpError(409, 'There are no merged changes waiting to be released');
+  if (!existing) await refuseVetoed(project.id, crs);
+  // Before anything is written: contents the reasoner hasn't compared yet are compared outside the transaction.
+  const ruled = maxLevel(crs.map((c) => c.classification?.level ?? 'minor'));
+  const key = contentsKey(project, crs);
+  if (retry && entailmentsCanRaise(ruled) && project.currentVersion !== '0.0.0' && !settled.has(key) && !undecided.has(key)) throw new ContentsMoved();
   if (existing?.status === 'voting' && !sameChanges(existing, crs)) {
     // Close the overtaken ballot and leave all its votes on its own id.
     await advanceRelease(existing);
     existing = undefined;
   }
-  const contents = releaseContents(project, crs);
+  const contents = await releaseContents(project, crs, { asking: 'known' });
   const now = clock.iso();
   const r: Release = {
     id: newId('rel'),
@@ -215,7 +381,7 @@ export async function draftRelease(stale: OntologyProject, actor: User | undefin
     statusSince: now,
     ...existing,
     ...contents,
-    notes: notes ?? draftNotes(project, crs, contents.level, contents.version),
+    notes: notes ?? draftNotes(project, crs, contents.level, contents.version, undefined, contents.entailments),
   };
   // Notes a steward wrote are theirs to publish; drafted ones are rebuilt as the release is published.
   r.notesBy = notes !== undefined && actor ? actor.id : undefined;
@@ -236,15 +402,24 @@ async function openVoteIfNeeded(r: Release): Promise<Release> { return transacti
     r.status = 'voting';
     r.statusSince = clock.iso();
     await save(r);
-    await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message: `vote opened on release ${r.version} (${g.rule.vote.durationDays} days, quorum ${Math.round(g.rule.vote.quorum * 100)}%)`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+    const { governance } = await getProject(r.ontologyId);
+    // A Call for Consensus opens no vote: one opens only if someone votes No (voteOnRelease logs that).
+    const message = voteOnlyIfOpposed(g.rule, r.level)
+      ? `call for consensus opened on release ${r.version} (${g.rule.reviewPeriodDays} days; a No opens a vote)`
+      : onlyOversightApproves(governance, r.level)
+      ? `asked oversight to approve release ${r.version} (${g.rule.vote.durationDays} days)`
+      : `vote opened on release ${r.version} (${g.rule.vote.durationDays} days, quorum ${Math.round(g.rule.vote.quorum * 100)}%)`;
+    await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message, link: `/o/${r.ontologyId}/releases/${r.id}` });
   }
   return r;
 }); }
 
-export async function voteOnRelease(stale: Release, actor: User, choice: Vote['choice'], comment?: string) {
+export const voteOnRelease = (stale: Release, actor: User, choice: Vote['choice'], comment?: string) => onOntologyClock(stale.ontologyId, () => voteNow(stale, actor, choice, comment));
+
+async function voteNow(stale: Release, actor: User, choice: Vote['choice'], comment?: string) {
   // The vote only counts on the release as it is stored now, checked in the same transaction it is written in:
   // a vote begun before the release was published (or closed) is refused, not recorded against it.
-  const r = await transaction(async () => {
+  const decided = await transaction(async () => {
     const now = await mustGet<Release>('releases', stale.id);
     if (now.status !== 'voting') throw new HttpError(409, 'There is no open vote on this release');
     if (!sameChanges(now, await pendingChanges(now.ontologyId))) throw new StaleReleaseVote(409, changedVote);
@@ -253,19 +428,114 @@ export async function voteOnRelease(stale: Release, actor: User, choice: Vote['c
     // A passed ballot can stay in 'voting' until someone publishes it.
     const at = clock.iso();
     if (g.vote?.closesAt && at >= g.vote.closesAt) throw new HttpError(409, 'The ballot on this release has closed');
-    if (!g.rule.vote || !canCastVote(roles, g.rule.vote.voterRoles)) {
-      const { governance } = await getProject(now.ontologyId);
+    const { governance } = await getProject(now.ontologyId);
+    // An unopposed Call for Consensus is decided when its period ends, even before the tick publishes the release.
+    // Only oversight's approval can still be missing, and it can still be given.
+    if (!g.vote && g.reviewPeriodOver && !(oversightMustApprove(governance, now.level) && roles.includes('odi'))) throw new HttpError(409, 'The call for consensus on this release has ended');
+    if (!canVoteOnRelease(governance, now.level, g.rule, roles)) {
       const voters = g.rule.vote?.voterRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
       throw new HttpError(403, `Only ${voters || 'voters'} can vote on releases`);
     }
-    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at } satisfies Vote, now.id);
-    return now;
+    // A ballot that has passed (its result settled, or everyone voted) is closed too, though the release waits in
+    // 'voting' to be published: nobody can change a vote that decided it.
+    if (g.outcome === 'approved') throw new HttpError(409, 'The ballot on this release has closed: it passed');
+    // Numbered, as a change request's are: the ontology's clock can have been put back since an earlier vote.
+    const seq = Math.max(0, ...(await list<Vote>('votes', now.id)).map((v) => v.seq ?? 0)) + 1;
+    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: now.id, userId: actor.id, roles, choice, comment, at, seq } satisfies Vote, now.id);
+    return { release: now, objected: !g.vote && !!(await releaseGovernance(now)).vote };
   });
+  const { release: r, objected } = decided;
   await logActivity({ ontologyId: r.ontologyId, actorId: actor.id, type: 'release.voted', message: `voted ${choice} on release ${r.version}`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+  if (objected) {
+    const vote = (await releaseGovernance(r)).rule.vote!;
+    await logActivity({ ontologyId: r.ontologyId, type: 'release.vote', message: `an objection put release ${r.version} to a vote (${vote.durationDays} days from the call, ${Math.round(vote.threshold * 100)}% in favour needed)`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+  }
   return Object.assign(stale, await advanceRelease(r));
 }
 
-export async function advanceRelease(stale: Release): Promise<Release> {
+/**
+ * Stops a release that has not been published: someone in a veto role for its level objects to it, with a reason. It
+ * is for drafts too, as a release with no vote rule has no other point where anyone but its publisher has a say.
+ */
+export const vetoRelease = (stale: Release, actor: User, reason: string, seen?: string[]) => onOntologyClock(stale.ontologyId, () => vetoNow(stale, actor, reason, seen));
+
+async function vetoNow(stale: Release, actor: User, reason: string, seen?: string[]) {
+  const release = await transaction(async () => {
+    const r = await mustGet<Release>('releases', stale.id);
+    if (r.status !== 'draft' && r.status !== 'voting') throw new HttpError(409, `This release is already ${r.status}`);
+    const pending = await pendingChanges(r.ontologyId);
+    // What merged while they were looking may be what settles their objection, so a veto never covers it unseen.
+    if (seen && !sameChanges({ changeRequestIds: seen }, pending)) throw new HttpError(409, 'More changes have merged since you opened this release. Check them before you veto it.');
+    if (!sameChanges(r, pending)) {
+      if (r.status === 'voting') throw new StaleReleaseVote(409, changedVote);
+      // More merged since it was drafted: the veto is on what the release page shows, which is all of it.
+      const project = await getProject(r.ontologyId);
+      Object.assign(r, await releaseContents(project, pending, { asking: 'known' }));
+      if (!r.notesBy) r.notes = draftNotes(project, pending, r.level, r.version, undefined, r.entailments);
+    }
+    const { governance } = await getProject(r.ontologyId);
+    const { vetoRoles } = (await releaseGovernance(r)).rule;
+    const roles = await rolesFor(r.ontologyId, actor.id);
+    if (!roles.some((role) => vetoRoles.includes(role))) {
+      const holders = vetoRoles.map((role) => policyRoleWord(governance, role)).join(' / ');
+      throw new HttpError(403, holders ? `Only ${holders} can veto this release` : 'The policy lets nobody veto this release');
+    }
+    const seq = Math.max(0, ...(await list<Vote>('votes', r.id)).map((v) => v.seq ?? 0)) + 1;
+    await put('votes', { id: newId('vote'), subjectType: 'release', subjectId: r.id, userId: actor.id, roles, choice: 'no', veto: true, comment: reason, at: clock.iso(), seq } satisfies Vote, r.id);
+    // Decided as an open release is, so what is recorded says who stopped it and what the vote stood at.
+    r.approval = await releaseGovernance({ ...r, status: 'voting' });
+    r.status = 'rejected';
+    r.statusSince = clock.iso();
+    await save(r);
+    await logActivity({ ontologyId: r.ontologyId, actorId: actor.id, type: 'release.vetoed', message: `vetoed release ${r.version}`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+    return r;
+  });
+  return Object.assign(stale, release);
+}
+
+/** Takes back one's own veto. The release stays rejected, but the same changes can be drafted again. */
+export const liftVeto = (stale: Release, actor: User) => onOntologyClock(stale.ontologyId, () => transaction(async () => {
+  const r = await mustGet<Release>('releases', stale.id);
+  const mine = (await list<Vote>('votes', r.id)).find((v) => v.veto && !v.withdrawnAt && v.userId === actor.id);
+  if (!mine) throw new HttpError(409, 'You have no veto on this release');
+  await put('votes', { ...mine, withdrawnAt: clock.iso() }, r.id);
+  await logActivity({ ontologyId: r.ontologyId, actorId: actor.id, type: 'release.veto-lifted', message: `lifted their veto on release ${r.version}`, link: `/o/${r.ontologyId}/releases/${r.id}` });
+  return r;
+}));
+
+/**
+ * The veto on a release, and what ended it, if anything has: its holder lifted it, they no longer hold a role with one,
+ * or something else has merged or been released since. Until then the same changes can't be released.
+ */
+async function vetoOn(r: Release, now?: { decided?: Release; pending: ChangeRequest[] }): Promise<ReleaseDetail['veto']> {
+  const v = (await list<Vote>('votes', r.id)).find((x) => x.veto);
+  if (!v) return undefined;
+  const { governance } = await getProject(r.ontologyId);
+  const roles = await rolesFor(r.ontologyId, v.userId);
+  const decided = now ? now.decided : lastDecided(await listReleases(r.ontologyId));
+  const pending = now ? now.pending : await pendingChanges(r.ontologyId);
+  const ended = v.withdrawnAt ? 'lifted' : decided?.id !== r.id || !sameChanges(r, pending) ? 'moved-on' : !effectiveRule(governance, r.level, 'release').vetoRoles.some((role) => roles.includes(role)) ? 'role' : undefined;
+  return { userId: v.userId, reason: v.comment ?? '', at: v.at, ...(v.withdrawnAt && { liftedAt: v.withdrawnAt }), ...(ended && { ended }) };
+}
+const lastDecided = (all: Release[]) => all.find((r) => r.status === 'published' || r.status === 'rejected');
+
+/** Otherwise whoever drafts releases could draft the vetoed one again and publish it straight away. */
+async function refuseVetoed(ontologyId: string, pending: ChangeRequest[]) {
+  const last = lastDecided(await listReleases(ontologyId));
+  const veto = last && (await vetoOn(last, { decided: last, pending }));
+  if (veto && !veto.ended)
+    throw new HttpError(409, `${(await getUser(veto.userId))?.name ?? 'A member'} vetoed release ${last.version}, which has the same changes: “${veto.reason}” Merge a change that settles it, or ask them to lift the veto.`);
+}
+
+/** After the policy changes: it may have settled, or done away with, the vote on the open release. */
+export async function reconsiderRelease(ontologyId: string) {
+  const open = (await listReleases(ontologyId)).find((r) => r.status === 'voting');
+  if (open) await advanceRelease(open);
+}
+
+export const advanceRelease = (stale: Release): Promise<Release> => onOntologyClock(stale.ontologyId, () => decideNow(stale));
+
+async function decideNow(stale: Release): Promise<Release> {
   // Decided and written in one transaction, from the stored release and its votes as they are now.
   const decide = () => transaction(async () => {
     const now = await mustGet<Release>('releases', stale.id);
@@ -275,6 +545,11 @@ export async function advanceRelease(stale: Release): Promise<Release> {
       // Keep the tally, even for a passed ballot. The release no longer matches what members voted on.
       g.outcome = 'rejected';
       g.next = changedVote;
+      g.unmet = [g.next];
+    } else if (!g.rule.vote && g.outcome !== 'rejected') {
+      // The policy has dropped the vote, so nothing could settle this one, and it would hold up merges for ever.
+      g.outcome = 'rejected';
+      g.next = endedVote;
       g.unmet = [g.next];
     }
     if (g.outcome !== 'rejected') return { release: now, autoPublish: g.outcome === 'approved' && g.rule.autoMerge };
@@ -313,7 +588,8 @@ const releaseSnapshot = (r: Release) => JSON.stringify([r.status, r.version, r.l
 async function publishable(r: Release, refreshed: boolean): Promise<{ ok: boolean; why: string; approval: GovernanceEvaluation }> {
   const approval = await transaction(() => releaseGovernance(r));
   if (refreshed && approval.rule.vote) return { ok: false, why: voteNeeded, approval };
-  if (r.status === 'draft') return { ok: true, why: '', approval };
+  // Drafted under a policy that asked for no vote, and the policy (or what it means) has changed since.
+  if (r.status === 'draft') return approval.rule.vote ? { ok: false, why: policyVote, approval } : { ok: true, why: '', approval };
   if (r.status !== 'voting') return { ok: false, why: `Release is ${r.status}`, approval };
   return approval.outcome === 'approved' ? { ok: true, why: '', approval } : { ok: false, why: approval.unmet.join('; ') || approval.next, approval };
 }
@@ -323,6 +599,8 @@ export async function publishRelease(r: Release, actor: User | undefined, expect
   // Holding the working-draft lock from reading the draft to committing the
   // release, so no merge can land in between (and be erased by the release).
   // The consent lock is taken first (withOntologyLocks): no use case can be withdrawn while it is published.
+  // A draft whose changes moved on is refreshed under the locks. Its comparison is normally remembered already: the
+  // release page that offered Publish previewed the same contents (releasePreview).
   return withOntologyLocks(r.ontologyId, () => publishNow(r, actor, expectedVersion));
 }
 
@@ -336,7 +614,7 @@ async function publishNow(stale: Release, actor: User | undefined, expectedVersi
   const refreshed = r.status === 'draft' && !sameChanges(r, changes);
   if (refreshed) {
     if (r.notesBy) throw new HttpError(409, changedNotes);
-    Object.assign(r, releaseContents(project, changes));
+    Object.assign(r, await releaseContents(project, changes, { working }));
   } else if (r.status === 'voting' && !sameChanges(r, changes)) {
     throw new StaleReleaseVote(409, changedVote);
   }
@@ -378,7 +656,7 @@ async function publishNow(stale: Release, actor: User | undefined, expectedVersi
   }
   // Drafted notes are rebuilt now, from what editors approved (a draft made before approval existed
   // never reaches the page); notes a steward wrote are published as they wrote them.
-  if (!r.notesBy) r.notes = draftNotes(project, changes, r.level, r.version);
+  if (!r.notesBy) r.notes = draftNotes(project, changes, r.level, r.version, undefined, r.entailments);
   // How AI was used across its changes, from what each recorded when it merged (merged changes don't change).
   const aiUse = releaseAiUse(changes);
   // What goes into the public files is what anyone may see: nothing from a use case withdrawn since. The
@@ -485,9 +763,16 @@ export async function releaseTick(): Promise<number> {
   }
   for (const p of await list<OntologyProject>('ontologies')) {
     // The next tick checks waiting merges before it drafts another ballot.
-    if (rejected.has(p.id) || !p.governance.automation.autoDraftRelease) continue;
+    if (p.archivedAt || rejected.has(p.id) || !p.governance.automation.autoDraftRelease) continue;
     if (!(await pendingChanges(p.id)).length) continue;
-    if ((await listReleases(p.id)).some((r) => r.status === 'draft' || r.status === 'voting')) continue;
+    const all = await listReleases(p.id);
+    if (all.some((r) => r.status === 'draft' || r.status === 'voting')) continue;
+    // A release the group turned down isn't put back on its own while its changes are the same: a redraft under a
+    // Call for Consensus would pass on silence, and one with a mandatory vote that nobody joins would be re-balloted
+    // for ever, holding merges. A new merge, or a steward or owner drafting it by hand, puts it to the group again.
+    const pending = await pendingChanges(p.id);
+    const last = all.find((r) => r.status === 'published' || r.status === 'rejected');
+    if (last?.status === 'rejected' && sameChanges(last, pending)) continue;
     await draftRelease(p, undefined);
     changed++;
   }

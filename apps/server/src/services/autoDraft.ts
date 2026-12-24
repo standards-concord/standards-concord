@@ -1,5 +1,5 @@
 import type { OntologyProject, UseCase } from '@concord/shared';
-import { clock } from '../clock.js';
+import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { get, list, put, transaction } from '../db.js';
 import { concordDrafter } from './users.js';
 import { ModelUnavailableError, readyToDraft, synthesise } from './useCases.js';
@@ -54,25 +54,25 @@ export const autoDraftDeps = { synthesise };
  * waiting use cases have settled. Returns how many requests were drafted (0 or 1).
  */
 export async function autoDraftTick(): Promise<number> {
-  const now = clock.now().getTime();
-  const due: { p: OntologyProject; queue: Queued[] }[] = [];
+  const due: { p: OntologyProject; queue: Queued[]; now: number; waited: number }[] = [];
   for (const p of await list<OntologyProject>('ontologies')) {
-    if (!p.governance?.automation?.autoDraftChanges) continue;
+    if (p.archivedAt || !p.governance?.automation?.autoDraftChanges) continue;
+    const now = nowFor(p.id).getTime();
     const queue = (await list<UseCase>('useCases', p.id)).filter((u) => waiting(u, now, p.governance.automation.autoDraftChangesSince));
     if (!queue.length) continue;
     const times = queue.map((u) => Date.parse(u.autoDraft.queuedAt));
     // Still arriving: wait, so they are drafted together.
     if (now - Math.max(...times) < AUTO_DRAFT.quietMs && now - Math.min(...times) < AUTO_DRAFT.maxWaitMs) continue;
     if (recentAttempts(await get<AutoDraftLog>('kv', logId(p.id)), now).length >= AUTO_DRAFT.perDay) continue;
-    due.push({ p, queue: queue.sort((a, b) => a.autoDraft.queuedAt.localeCompare(b.autoDraft.queuedAt)) });
+    due.push({ p, queue: queue.sort((a, b) => a.autoDraft.queuedAt.localeCompare(b.autoDraft.queuedAt)), now, waited: now - Math.min(...times) });
   }
-  const next = due.sort((a, b) => a.queue[0].autoDraft.queuedAt.localeCompare(b.queue[0].autoDraft.queuedAt))[0];
+  const next = due.sort((a, b) => b.waited - a.waited)[0];
   if (!next) return 0;
   // After a batch failed, its use cases go one at a time (see afterFailure).
   const [oldest] = next.queue;
   const batch = oldest.autoDraft.alone ? [oldest] : next.queue.filter((u) => !u.autoDraft.alone).slice(0, AUTO_DRAFT.batch);
   try {
-    return (await draftFor(next.p.id, batch, now)) ? 1 : 0;
+    return (await onOntologyClock(next.p.id, () => draftFor(next.p.id, batch, next.now))) ? 1 : 0;
   } catch (err) {
     // Logged and left: the attempt already counts against the daily cap (and, unless the model was unavailable, the use cases).
     console.warn(`[auto-draft] ${next.p.slug}: ${(err as Error).message}`);

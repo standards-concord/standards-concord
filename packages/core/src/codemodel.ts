@@ -16,7 +16,7 @@
  *   wrapper members, imported helpers or JavaScript words.
  */
 import { NS, localName } from './ns.js';
-import type { DerivedShapes, PropShape } from './shacl.js';
+import type { DerivedNodeShape, DerivedShapes, PropShape } from './shacl.js';
 import { XSD_BASE } from './xsdTypes.js';
 
 export { XSD_BASE };
@@ -141,7 +141,14 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
   // Class names, unique and clear of everything else the module defines.
   const taken = new Set<string>();
   const names = new Map<string, string>();
-  for (const s of shapes) names.set(s.iri, allocate(identifierFrom(localName(s.targetClass), 'pascal'), taken, RESERVED_CLASSES));
+  // The ontology's own classes first, so reusing another vocabulary's Person never renames the Person apps already import.
+  const isOwn = (s: DerivedNodeShape) => s.targetClass.startsWith(derived.namespace);
+  const nameAll = (list: DerivedNodeShape[]) => list.forEach((s) => names.set(s.iri, allocate(identifierFrom(localName(s.targetClass), 'pascal'), taken, RESERVED_CLASSES)));
+  nameAll(shapes.filter(isOwn));
+  // The module's own Thing wrapper keeps its name too, ahead of a reused schema:Thing.
+  const reused = shapes.filter((s) => !isOwn(s));
+  const keptThing = reused.length ? allocate('Thing', taken, RESERVED_CLASSES) : undefined;
+  nameAll(reused);
 
   type Raw = Omit<CodeProperty, 'name'>;
   type ValueType = Pick<CodeProperty, 'node' | 'datatype' | 'iri'>;
@@ -287,6 +294,11 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
       for (const ps of byIri.get(iri)!.properties) {
         if (!safeIri(ps.path)) continue;
         const prev = out.get(ps.path);
+        // Advice only says the property is used: data that doesn't follow it must still be readable.
+        if (ps.strength) {
+          if (!prev) out.set(ps.path, { path: ps.path, ...rangeType(ps.path) });
+          continue;
+        }
         const type = statedType(ps) ?? (prev ? {} : rangeType(ps.path));
         const own: Raw = { path: ps.path, ...type, minCount: ps.minCount, maxCount: ps.maxCount };
         // A type that only comes from the global range never widens an inherited one: the inherited type is
@@ -337,7 +349,7 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
   }
 
   const needThing = classes.some((c) => [...c.effective.values()].some((p) => p.node === THING));
-  const thingName = needThing ? allocate('Thing', taken, RESERVED_CLASSES) : undefined;
+  const thingName = needThing ? keptThing ?? allocate('Thing', taken, RESERVED_CLASSES) : undefined;
   return { classes, byShape, thingName, taken, notes: [...notes] };
 }
 

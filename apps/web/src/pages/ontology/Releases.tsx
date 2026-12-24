@@ -10,6 +10,7 @@ import { GitHubIcon, LevelBadge } from '../../components/badges';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorCard, Field, InlineError, Loading, Textarea, AnchorButton } from '../../components/ui';
 import { Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
+import { EntailmentReasons } from '../../components/EntailmentReasons';
 import { useOntology } from './Layout';
 
 const ORDER: ChangeLevel[] = ['patch', 'minor', 'major'];
@@ -24,6 +25,8 @@ export function bumpVersion(v: string, level: ChangeLevel): string {
 export function ReleaseStatus({ r }: { r: ReleaseListItem }) {
   if (r.redraftReason) return <Badge tone="warn">Redraft needed</Badge>;
   if (releaseBallotPassed(r)) return <Badge tone="ok">Approved</Badge>;
+  // A Call for Consensus nobody has objected to yet: no vote is open, so "Voting" would be wrong.
+  if (r.status === 'voting' && r.governance?.outcome === 'review') return <Badge tone="accent">Open for objections</Badge>;
   const tone = r.status === 'published' ? 'ok' : r.status === 'voting' ? 'accent' : r.status === 'rejected' ? 'danger' : 'outline';
   return <Badge tone={tone}>{r.status === 'published' ? 'Published' : r.status === 'voting' ? 'Voting' : r.status === 'rejected' ? 'Rejected' : 'Draft'}</Badge>;
 }
@@ -32,10 +35,18 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
   const { id, ontology } = useOntology();
   const nav = useNavigate();
   const merged = useAsync(async () => (open ? api.changeRequests(id, 'merged') : []), [id, open]);
+  // The server's plan: the changes' highest level, raised when the reasoner finds they alter what existing classes entail.
+  const plan = useAsync(async () => (open ? api.releasePlan(id) : undefined), [id, open]);
   const [notes, setNotes] = useState('');
   const crs = (merged.data ?? []).filter((c) => c.status === 'merged' && !c.releaseId);
-  const level = crs.reduce<ChangeLevel>((acc, c) => (ORDER.indexOf(c.classification?.level ?? 'patch') > ORDER.indexOf(acc) ? c.classification!.level : acc), 'patch');
-  const next = bumpVersion(ontology.currentVersion, level);
+  const changesLevel = crs.reduce<ChangeLevel>((acc, c) => (ORDER.indexOf(c.classification?.level ?? 'patch') > ORDER.indexOf(acc) ? c.classification!.level : acc), 'patch');
+  const firstFromFile = !!ontology.startedFromFile && ontology.currentVersion === '0.0.0';
+  const asImported = !crs.length && (plan.data ? !!plan.data.asImported : firstFromFile);
+  // Without the plan (the request failed), the changes' own level: drafting still works, and the server reasons then.
+  const level = plan.data?.level ?? (firstFromFile && changesLevel === 'patch' ? 'minor' : changesLevel);
+  const next = plan.data?.version ?? bumpVersion(ontology.currentVersion !== '0.0.0' ? ontology.currentVersion : ontology.importedVersion ?? '0.0.0', level);
+  const raised = !!plan.data && plan.data.level !== plan.data.changesLevel;
+  const planned = !!plan.data || !!plan.error;
   const draft = useAction(async () => {
     const r = await api.draftRelease(id, notes.trim() || undefined);
     onClose();
@@ -51,7 +62,7 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" loading={draft.pending} disabled={!crs.length} onClick={() => void draft.run()}>
+          <Button variant="primary" loading={draft.pending} disabled={(!crs.length && !asImported) || !planned} onClick={() => void draft.run()}>
             Draft v{next}
           </Button>
         </>
@@ -59,18 +70,25 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
     >
       {merged.error ? (
         <ErrorCard error={merged.error} onRetry={merged.reload} />
-      ) : !merged.data ? (
+      ) : !merged.data || !planned ? (
         <Loading />
-      ) : !crs.length ? (
+      ) : !crs.length && !asImported ? (
         <p className="text-sm text-muted">There are no merged changes waiting for a release. Merge approved change requests first.</p>
       ) : (
         <div className="space-y-4">
           <div className="flex items-center gap-3 rounded-lg bg-surface-2 p-3 text-sm">
-            <span className="font-mono text-muted">v{ontology.currentVersion}</span> → <span className="font-mono font-semibold">v{next}</span>
+            <span className="font-mono text-muted">v{(asImported && ontology.importedVersion) || ontology.currentVersion}</span> → <span className="font-mono font-semibold">v{next}</span>
             <LevelBadge level={level} />
-            <span className="text-xs text-muted">level = the highest of the included changes</span>
+            <span className="text-xs text-muted">{raised ? 'raised by the reasoner, see below' : asImported ? `the ontology as it was in the file${ontology.importedAsProfile ? ', made a profile' : ''}` : level !== changesLevel ? 'a first release is at least minor' : 'level = the highest of the included changes'}</span>
           </div>
-          <div>
+          {plan.error ? (
+            level !== 'major' && <p className="text-xs text-muted" role="note">The reasoner could not be asked what these changes entail just now. Drafting compares them, and may make the release major.</p>
+          ) : (
+            <EntailmentReasons reasons={plan.data?.entailments} prior={ontology.currentVersion} />
+          )}
+          {asImported ? (
+            <p className="text-sm text-muted">No changes have been merged yet. This releases the ontology as it was in the file you started from{ontology.importedAsProfile && ', made a profile. That is a breaking change: its rules about other vocabularies’ classes no longer hold for everyone’s data'}.</p>
+          ) : <div>
             <div className="mb-1 text-sm font-medium">Includes {crs.length} merged change{crs.length === 1 ? '' : 's'}</div>
             <ul className="divide-y divide-line rounded-lg border border-line">
               {crs.map((c) => (
@@ -81,8 +99,8 @@ function DraftReleaseDialog({ open, onClose }: { open: boolean; onClose: () => v
                 </li>
               ))}
             </ul>
-          </div>
-          <Field label="Release notes" hint="Leave blank and Concord will write them from the change requests.">
+          </div>}
+          <Field label="Release notes" hint={asImported ? 'Leave blank and Concord will write them.' : 'Leave blank and Concord will write them from the change requests.'}>
             <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </Field>
           <InlineError error={draft.error} />
@@ -120,7 +138,7 @@ export function ReleasesTab() {
         <Loading />
       ) : !list.data.length ? (
         <EmptyState icon={Rocket} title="No releases yet" action={<Button icon={Package} onClick={() => setOpen(true)}>Draft the first release</Button>}>
-          Once change requests are merged into the working draft, bundle them into a versioned release.
+          {ontology.startedFromFile ? 'Release the ontology as it was in the file, or merge some changes first.' : 'Once change requests are merged into the working draft, bundle them into a versioned release.'}
         </EmptyState>
       ) : (
         <ReleaseGroups releases={list.data} ontologyId={id} />

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { policyRoleLabel, type GovernanceEvaluation, type GovernancePolicy, type User } from '@concord/shared';
+import { policyRoleLabel, type GovernanceEvaluation, type GovernancePolicy, type MemberProfile } from '@concord/shared';
 import { ArrowRight, CircleCheck, CircleX, Clock, Hourglass, ShieldAlert, Vote as VoteIcon } from 'lucide-react';
 import { duration, formatDate, pct } from '../lib/format';
 import { useSession } from '../lib/session';
@@ -32,10 +32,11 @@ export function GovernancePanel({
   detailsOpen,
   subject = 'change',
   outcome,
+  notice,
 }: {
   g: GovernanceEvaluation;
   roleLabels?: GovernancePolicy['roleLabels'];
-  userById?: (id: string) => User | undefined;
+  userById?: (id: string) => MemberProfile | undefined;
   /** The viewer's available actions, shown with the blockers and next step rather than in a separate card. */
   actions?: ReactNode;
   /** Show the approval detail straight away, e.g. when the panel itself is already behind a disclosure. */
@@ -43,6 +44,8 @@ export function GovernancePanel({
   subject?: 'change' | 'release';
   /** A terminal decision replaces the next step, with approval details still available below. */
   outcome?: string;
+  /** Shown straight after the next step: something that step can't get past. */
+  notice?: ReactNode;
 }) {
   const { now } = useSession();
   useTick(30_000);
@@ -72,7 +75,7 @@ export function GovernancePanel({
             <span>
               In favour {pct(yesShare)} {v.thresholdMet ? <CircleCheck className="inline size-3 text-ok" /> : null}
             </span>
-            <span className="text-muted">threshold {pct(rule.vote.threshold)}</span>
+            <span className="text-muted">{rule.vote.threshold <= 0.01 ? 'one Yes is enough' : `threshold ${pct(rule.vote.threshold)}`}</span>
           </div>
           <ProgressBar value={yesShare} marker={rule.vote.threshold} tone={v.thresholdMet ? 'ok' : 'warn'} />
         </div>
@@ -118,6 +121,8 @@ export function GovernancePanel({
           {humaniseDates(g.next)}
         </span>
       </p>}
+
+      {!outcome && notice}
 
       {/* Vetoes */}
       {!outcome && g.vetoedBy.length > 0 && (

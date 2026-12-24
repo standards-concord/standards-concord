@@ -25,7 +25,7 @@ import { CHANGE_DRAFTER } from '../llm/prompts.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { fairContext } from './fairResolution.js';
 import { hostedImportClosure } from './importClosure.js';
-import { competencyTests, findProject, getProject, rolesFor, setRoles } from './ontologies.js';
+import { competencyTests, findProject, getProject, ensureContributor, refuseArchived } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { describeOp, proposalToOps } from './proposals.js';
 import { getUser, logActivity, publicUser } from './users.js';
@@ -230,6 +230,7 @@ function describe(g: OntologyGraph, key: string): string {
 
 function keyLabel(key: string, prefixes: Record<string, string>) {
   if (key.startsWith('import:')) return `owl:imports <${key.slice(7)}>`;
+  if (key === 'meta:profile') return 'whether the ontology is a profile';
   if (key.startsWith('meta:')) return `the ontology's ${key.slice(5)}`;
   return compactIRI(key, prefixes);
 }
@@ -249,11 +250,13 @@ function keysPerOp(base: OntologyGraph, ops: ChangeOp[]): string[][] {
   return ops.map((op) => {
     const keys = new Set<string>();
     if (op.op === 'addImport') keys.add(`import:${expand(op.iri, g.prefixes)}`);
+    else if (op.op === 'setProfile') keys.add('meta:profile');
     else if (op.op === 'setMetadata') for (const field of Object.keys(op.set)) if (!STAMPED.has(field)) keys.add(`meta:${field}`);
     try {
       const r = applyChangeOps(g, [op]);
       // The header is compared field by field (meta:/import: keys), never as one term: the fork stamps its own version.
-      for (const t of r.touched) if (t !== base.ontologyIRI) keys.add(t);
+      // Marking a profile moves rules but changes none, so only the mark can conflict.
+      if (op.op !== 'setProfile') for (const t of r.touched) if (t !== base.ontologyIRI) keys.add(t);
       g = r.graph;
     } catch {
       // Recorded edits always applied to their base; if not, fall back to the IRIs the edit names.
@@ -306,6 +309,9 @@ function outstanding(base: OntologyGraph, fork: OntologyGraph, edits: ChangeOp[]
   return { ops, perOp, keys: changed };
 }
 
+/** The properties that mark rule classes and profiles: declared as needed, never edited by anyone. */
+const RULE_WORDS = new Set(['http://www.w3.org/ns/shacl#targetClass', 'http://www.w3.org/ns/shacl#severity', 'http://purl.org/dc/terms/type']);
+
 /**
  * Terms whose content differs between two graphs, from a full triple
  * comparison: named subjects of changed triples, and the terms mentioned by
@@ -323,13 +329,17 @@ function changedTerms(a: OntologyGraph, b: OntologyGraph): string[] {
       // Engine-stamped provenance, and the declarations of the properties it uses.
       const stampedBy = /^http:\/\/purl\.org\/dc\/terms\/(created|modified|contributor|provenance)$/;
       const generated = stampedBy.test(named[2]) || stampedBy.test(named[1]);
-      if (named[1] !== header && !generated) out.add(named[1]);
+      // Rules held on a class of their own belong to the class they are about (docs/profiles.md).
+      const about = (a.ruleClassOf(named[1]) ?? b.ruleClassOf(named[1]))?.target ?? named[1];
+      if (named[1] !== header && !generated && !RULE_WORDS.has(named[1])) out.add(about);
       return;
     }
     for (const m of line.matchAll(/<([^>]+)>/g)) if (m[1] !== header && (a.term(m[1]) || b.term(m[1]))) out.add(m[1]);
   };
   for (const l of la) if (!lb.has(l)) visit(l);
   for (const l of lb) if (!la.has(l)) visit(l);
+  // Marking a profile moves rules without changing what is said of any class.
+  if (a.isProfile !== b.isProfile) for (const k of out) if (describe(a, k) === describe(b, k)) out.delete(k);
   // The header is compared field by field, as the fork's edits to it are keyed.
   const ma = a.metadata() as unknown as Record<string, unknown>;
   const mb = b.metadata() as unknown as Record<string, unknown>;
@@ -354,8 +364,12 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
       case 'addConcept':
         touch(namespace + op.localName, 'concept', op.label);
         break;
+      case 'reuseConcept':
+        touch(op.iri, 'concept', op.label);
+        break;
       case 'setCodeList':
-        touch(op.property, 'objectProperty');
+        if (op.onClass) touch(op.onClass, 'class');
+        else touch(op.property, 'objectProperty');
         break;
       case 'updateConcept':
       case 'moveConcept':
@@ -371,6 +385,15 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
       case 'addDatatypeProperty':
         touch(namespace + op.localName, 'datatypeProperty', op.label);
         break;
+      case 'addDatatype':
+        touch(namespace + op.localName, 'datatype', op.label);
+        break;
+      case 'setDatatype':
+        touch(op.iri, 'datatype');
+        break;
+      case 'reuseTerm':
+        touch(op.iri, op.kind, op.label);
+        break;
       case 'addIndividual':
         touch(namespace + op.localName, 'individual', op.label);
         break;
@@ -383,6 +406,7 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
         for (const c of op.classes) touch(c, 'class');
         break;
       case 'setMetadata':
+      case 'setProfile':
       case 'addImport':
         break;
       default:
@@ -498,6 +522,7 @@ async function uniqueForkSlug(p: OntologyProject, base: string) {
 }
 
 export async function createFork(p: OntologyProject, owner: User, input: { name: string; purpose?: string }): Promise<OntologyFork> {
+  await refuseArchived(p.id);
   const name = input.name.trim();
   if (!name) throw new HttpError(400, 'Give the fork a name');
   const slug = await uniqueForkSlug(p, slugify(name).replace(/^-+|-+$/g, '') || 'fork');
@@ -562,6 +587,8 @@ export interface ForkEditResult {
 
 function validationBrief(v: ValidationReport) {
   return {
+    // The fork's own checks. Its parent's import rules (governance importChecks) apply when the fork is proposed
+    // back as a change request, not to edits in the fork itself.
     passed: v.passed,
     reasoner: v.reasoner.available ? ('owl' as const) : ('structural' as const),
     consistent: v.reasoner.consistent && v.reasoner.unsatisfiable.length === 0,
@@ -591,6 +618,7 @@ async function requireConsistent(p: OntologyProject, graph: OntologyGraph, what:
 
 /** Add or change terms on the fork. Refuses edits that would make the ontology inconsistent. */
 export async function editFork(fork: OntologyFork, user: User | undefined, input: ForkEditInput): Promise<ForkEditResult> {
+  await refuseArchived(fork.ontologyId);
   requireOwner(fork, user, 'edit it');
   return locked(fork.id, async (f, from) => {
     requireOpen(f);
@@ -706,7 +734,8 @@ export async function proposeFork(fork: OntologyFork, user: User | undefined, in
         .filter(Boolean)
         .join('\n\n');
 
-    // Take a lease on the fork first (a conditional save), so no edit, sync, close or other
+    await ensureContributor(p, user);
+    // Take a lease on the fork next (a conditional save), so no edit, sync, close or other
     // proposal, in this process or another, starts while the change request is being made.
     f.proposing = { until: Date.now() + PROPOSE_LEASE_MS };
     const claimed = await save(f, from);
@@ -726,7 +755,6 @@ export async function proposeFork(fork: OntologyFork, user: User | undefined, in
         }
       }
     };
-    if (!(await rolesFor(p.id, user.id)).length) await setRoles(p.id, user.id, ['contributor']);
     // An open request from this fork, including one an interrupted proposal created but never
     // recorded on the fork: it is updated, not duplicated.
     const existing = await openCR(f);
@@ -761,6 +789,7 @@ export async function proposeFork(fork: OntologyFork, user: User | undefined, in
  * same term), or if the result would be inconsistent.
  */
 export async function syncFork(fork: OntologyFork, user: User | undefined): Promise<ForkSyncResult> {
+  await refuseArchived(fork.ontologyId);
   requireOwner(fork, user, 'sync it');
   return locked(fork.id, async (f, from) => {
     requireOpen(f);

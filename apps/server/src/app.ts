@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { mountAuth, sessionMiddleware } from './auth.js';
 import { syncClock } from './clock.js';
+import { ontologyClockScope } from './clockScope.js';
 import { config } from './config.js';
 import { HttpError, ReadOnlyError } from './db.js';
 import { mcpHandler } from './mcp.js';
@@ -13,6 +14,7 @@ import { publicRouter } from './public/routes.js';
 import { validationRouter } from './public/validate.js';
 import { apiRouter } from './routes/api.js';
 import { mountGithubAppWebhook } from './routes/githubApp.js';
+import { feedRoutes } from './routes/feeds.js';
 import { forkResolver } from './routes/forkResolver.js';
 import { dailyCron, scheduleAfterRequests } from './services/scheduler.js';
 import { solid } from './services/solid.js';
@@ -35,12 +37,13 @@ export function createApp(): express.Express {
     });
   // Scheduled work on Vercel: due work is looked for after requests (services/scheduler.ts).
   if (config.schedule === 'requests' && !config.readOnly) app.use(scheduleAfterRequests);
-  // The demo's governance clock may have been moved by another instance: load it before the request.
+  // An ontology's clock may have been moved by another instance: load them before the request.
   if (config.demoMode)
     app.use((_req, _res, next) => {
       syncClock().then(() => next(), next);
     });
   app.use(sessionMiddleware);
+  if (config.demoMode) app.use(ontologyClockScope);
 
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
@@ -68,6 +71,8 @@ export function createApp(): express.Express {
   // The daily Vercel Cron call: everything scheduled, due or not.
   app.get('/api/cron/daily', dailyCron);
   app.use('/api', apiRouter());
+  // People's private reminder feeds: the secret in the address is the only credential.
+  app.use('/feeds', feedRoutes());
   // Development forks, dereferenceable so applications can import them (/def/<ontology>/forks/<fork>).
   app.use(forkResolver());
   // Public, dereferenceable ontology and version IRIs (HTML or RDF by content negotiation),
@@ -79,7 +84,7 @@ export function createApp(): express.Express {
   // The built web app, with client-side routing fallback.
   if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
     app.use(express.static(config.webDist, { index: false, maxAge: '1h' }));
-    app.get(/^(?!\/(api|auth|mcp|people|def|\.well-known)\b).*/, (_req, res) => res.sendFile(path.join(config.webDist, 'index.html')));
+    app.get(/^(?!\/(api|auth|mcp|people|feeds|def|\.well-known)\b).*/, (_req, res) => res.sendFile(path.join(config.webDist, 'index.html')));
   }
 
   app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
@@ -99,8 +104,8 @@ export function createApp(): express.Express {
       return void res.status(413).json({ error: `That's too large to send${limit ? ` (the limit is ${Math.floor(limit / 1024 / 1024)} MB)` : ''}.` });
     }
     if (status >= 500) {
-      const privatePath = /(?:\/join\/|\/api\/invites\/)/i.test(req.path);
-      const loggedPath = req.path.replace(/(\/(?:join|api\/invites)\/)[^/]+/gi, '$1[redacted]');
+      const privatePath = /(?:\/join\/|\/api\/invites\/|\/feeds\/)/i.test(req.path);
+      const loggedPath = req.path.replace(/(\/(?:join|api\/invites|feeds)\/)[^/]+/gi, '$1[redacted]');
       // An exception can contain the request URL too: private paths only log the status.
       console.error(`[${req.method} ${loggedPath}]`, privatePath ? `HTTP ${status}` : err);
     }

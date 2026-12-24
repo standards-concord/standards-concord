@@ -1,6 +1,7 @@
+import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
-import { aiUseSummary, canCastVote, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type ReleaseDetail } from '@concord/shared';
-import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { aiUseSummary, canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type ReleaseDetail } from '@concord/shared';
+import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, ShieldAlert, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api, ApiError, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
@@ -11,12 +12,13 @@ import { ApprovalRecord } from '../../components/ApprovalRecord';
 import { PolicyGlance } from '../../components/PolicyRules';
 import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
-import { Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
+import { EntailmentReasons } from '../../components/EntailmentReasons';
+import { Button, Card, CardHeader, CopyButton, Dialog, ErrorCard, Field, InlineError, Loading, Textarea } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { MergePolicyNotice } from './MergePolicyNotice';
 import { ReleaseStatus } from './Releases';
-import { canPublishRelease, releaseBallotPassed } from '../../lib/governanceRules';
+import { canPublishRelease, releaseBallotPassed, voteOnlyIfOpposed } from '../../lib/governanceRules';
 
 export function ReleaseDetailPage() {
   const { releaseId = '' } = useParams();
@@ -38,9 +40,16 @@ export function ReleaseDetailPage() {
   const g = r.governance;
   const voterRoles = g.rule.vote?.voterRoles ?? [];
   // The same check the server uses to accept and count a vote.
-  const canVote = canCastVote(myRoles, voterRoles);
-  const myVote = r.votes.find((v) => v.userId === session?.user?.id);
+  const canVote = canVoteOnRelease(ontology.governance, r.level, g.rule, myRoles);
+  // Oversight approves a major release by voting yes on it; without a voting role too, that yes isn't in the count.
+  const oversees = canVote && oversightMustApprove(ontology.governance, r.level) && myRoles.includes('odi');
+  // Their latest: an earlier vote they changed is still on the record.
+  const myVote = r.votes.filter((v) => v.userId === session?.user?.id && !v.veto).sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || b.at.localeCompare(a.at))[0];
+  // A call for consensus that has ended can only still get oversight's approval.
+  const callEnded = !g.vote && g.reviewPeriodOver && !oversees;
   const vote = (c: VoteChoice) => act.run(() => api.voteRelease(r.id, c));
+  // Alone, there is nobody whose release to stop: they just don't publish it.
+  const canVeto = ontology.members.length > 1 && myRoles.some((role) => g.rule.vetoRoles.includes(role));
   const canPublish = canPublishRelease(myRoles, session?.user?.isPlatformAdmin);
   const canWrite = hasRole('editor', 'steward', 'owner');
 
@@ -80,6 +89,8 @@ export function ReleaseDetailPage() {
               </div>
             </Disclosure>
           </Card>
+          {/* Also shown apart from the notes: a steward's own notes don't list them. Compared against the version before this one. */}
+          <EntailmentReasons reasons={r.entailments} prior={r.status === 'draft' || r.status === 'voting' ? ontology.currentVersion : undefined} />
           <RequirementsCard r={r} canWrite={canWrite} onChange={() => void state.reload()} />
           {aiUseSummary(r.aiUse) && (
             <Card>
@@ -127,7 +138,18 @@ export function ReleaseDetailPage() {
           ) : r.status === 'rejected' ? (
             <>
               <Card className="p-5">
-                <p className="text-sm text-muted">This release attempt was rejected. Draft a new release to try again.</p>
+                {r.veto ? (
+                  <VetoNote veto={r.veto} name={userById(r.veto.userId)?.name ?? 'A former member'}>
+                    {!r.veto.ended && r.veto.userId === session?.user?.id && (
+                      <Button size="sm" loading={act.pending} onClick={() => void act.run(() => api.liftVeto(r.id))}>
+                        Lift the veto
+                      </Button>
+                    )}
+                    <InlineError error={act.error} />
+                  </VetoNote>
+                ) : (
+                  <p className="text-sm text-muted">This release attempt was rejected. Draft a new release to try again.</p>
+                )}
                 <PolicyGlance policy={ontology.governance} ontologyId={id} kind="release" title="Current release policy" className="mt-4 border-t border-line pt-3" />
               </Card>
               <ApprovalHistory r={r} userById={userById} />
@@ -151,27 +173,35 @@ export function ReleaseDetailPage() {
                       {r.status === 'voting' && !releaseBallotPassed(r) && (
                         <>
                           <div className="grid grid-cols-3 gap-2">
-                            <Button variant={myVote?.choice === 'yes' ? 'primary' : 'secondary'} icon={ThumbsUp} disabled={!canVote || act.pending} onClick={() => void vote('yes')}>
+                            <Button variant={myVote?.choice === 'yes' ? 'primary' : 'secondary'} icon={ThumbsUp} disabled={!canVote || callEnded || act.pending} onClick={() => void vote('yes')}>
                               Yes
                             </Button>
-                            <Button variant={myVote?.choice === 'no' ? 'danger' : 'secondary'} icon={ThumbsDown} disabled={!canVote || act.pending} onClick={() => void vote('no')}>
+                            <Button variant={myVote?.choice === 'no' ? 'danger' : 'secondary'} icon={ThumbsDown} disabled={!canVote || callEnded || act.pending} onClick={() => void vote('no')}>
                               No
                             </Button>
-                            <Button variant={myVote?.choice === 'abstain' ? 'subtle' : 'secondary'} icon={Minus} disabled={!canVote || act.pending} onClick={() => void vote('abstain')}>
+                            <Button variant={myVote?.choice === 'abstain' ? 'subtle' : 'secondary'} icon={Minus} disabled={!canVote || callEnded || act.pending} onClick={() => void vote('abstain')}>
                               Abstain
                             </Button>
                           </div>
+                          {/* A Call for Consensus on the release: nobody has to vote, and a No is the objection. */}
+                          {!g.vote && !g.reviewPeriodOver && voteOnlyIfOpposed(g.rule, r.level) && (
+                            <p className="text-xs text-muted">Silence counts as agreement. A No is an objection and turns this into a vote.</p>
+                          )}
+                          {oversees && <p className="text-xs text-muted">{onlyOversightApproves(ontology.governance, r.level) ? 'Your Yes approves' : 'Your Yes is also how oversight approves'} this release.</p>}
                           {!canVote && <p className="text-xs text-muted">Only {voterRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} can vote on releases at this level.</p>}
                         </>
                       )}
-                      <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish} onClick={() => void act.run(() => api.publishRelease(r.id, r.version))}>
+                      <Button variant="primary" icon={Rocket} className="w-full" loading={act.pending} disabled={!canPublish || (g.rule.autoMerge && r.status === 'voting' && !releaseBallotPassed(r))} onClick={() => void act.run(() => api.publishRelease(r.id, r.version))}>
                         Publish v{r.version}
                       </Button>
-                      {!canPublish && (
+                      {g.rule.autoMerge && r.status === 'voting' ? (
+                        <p className="text-xs text-muted">Published automatically as soon as the decision passes.</p>
+                      ) : !canPublish && (
                         <p className="text-xs text-muted">
                           A {policyRoleWord(ontology.governance, 'steward')} or {policyRoleWord(ontology.governance, 'owner')} publishes releases once approval conditions are met.
                         </p>
                       )}
+                      {canVeto && <VetoButton version={r.version} onVeto={(reason) => act.run(() => api.vetoRelease(r.id, reason, r.changeRequestIds))} error={act.error} />}
                       <InlineError error={act.error} />
                     </div>
                   }
@@ -182,6 +212,60 @@ export function ReleaseDetailPage() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Stops the release, for someone the policy gives a veto. Asks for the reason, which everyone sees. */
+function VetoButton({ version, onVeto, error }: { version: string; onVeto: (reason: string) => Promise<unknown>; error?: unknown }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const act = useAction(async () => onVeto(reason.trim()));
+  return (
+    <>
+      <Button variant="ghost" icon={ShieldAlert} className="w-full" onClick={() => setOpen(true)}>
+        Veto this release
+      </Button>
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={`Veto v${version}?`}
+        footer={
+          <>
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="danger" loading={act.pending} disabled={!reason.trim()} onClick={() => void act.run()}>
+              Veto the release
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm">This rejects the release, whatever the votes say. The same changes can’t be drafted again until you lift the veto or something else merges.</p>
+          <Field label="Why?" hint="Everyone who can see the release sees this.">
+            <Textarea value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <InlineError error={error} />
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+function VetoNote({ veto, name, children }: { veto: NonNullable<ReleaseDetail['veto']>; name: string; children: ReactNode }) {
+  return (
+    <div className="space-y-3 text-sm" data-testid="release-veto">
+      <p>
+        <strong className="font-medium">{name}</strong> vetoed this release on {formatDate(veto.at)}.
+      </p>
+      <blockquote className="border-l-2 border-line pl-3 whitespace-pre-wrap">{veto.reason}</blockquote>
+      <p className="text-muted">
+        {!veto.ended
+          ? 'The same changes can’t be released while the veto stands. Merge a change that settles it, or ask them to lift it.'
+          : veto.ended === 'moved-on'
+            ? 'The ontology has moved on since, so this veto no longer holds anything back.'
+            : `${veto.liftedAt ? `The veto was lifted on ${formatDate(veto.liftedAt)}.` : 'They no longer hold a role with a veto.'} Draft a new release to try again.`}
+      </p>
+      {children}
     </div>
   );
 }

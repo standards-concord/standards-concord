@@ -92,7 +92,7 @@ test.describe('Formats tab', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('@prefix');
 
     const download = page.waitForEvent('download');
-    await page.getByRole('link', { name: 'Download' }).click();
+    await page.getByRole('link', { name: 'Download', exact: true }).click();
     expect((await download).suggestedFilename()).toMatch(/\.ttl$/);
   });
 

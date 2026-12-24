@@ -550,7 +550,7 @@ function planOne(meetingId: string, now: Date) {
     const t = now.getTime();
     const start = new Date(cal.start).getTime();
     const end = new Date(cal.end).getTime();
-    const blocked = !!cal.skip || cal.approval === 'pending';
+    const blocked = !!cal.skip || cal.approval === 'pending' || !!(await get<OntologyProject>('ontologies', m.ontologyId))?.archivedAt;
     const withdraw = async () => { return transaction(async () => {
       m.withdrawn = true;
       beginRelease(m, 'cancel', 'idle');

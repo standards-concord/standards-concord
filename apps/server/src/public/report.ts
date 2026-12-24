@@ -225,7 +225,7 @@ function crossSite(req: Request): boolean {
 
 /* ------------------------------- the form ------------------------------- */
 
-const KIND: Record<TermView['kind'], string> = { class: 'Class', objectProperty: 'Object property', datatypeProperty: 'Datatype property', annotationProperty: 'Annotation property', individual: 'Individual', conceptScheme: 'Code list', concept: 'Code' };
+const KIND: Record<TermView['kind'], string> = { class: 'Class', objectProperty: 'Object property', datatypeProperty: 'Datatype property', annotationProperty: 'Annotation property', datatype: 'Datatype', individual: 'Individual', conceptScheme: 'Code list', concept: 'Code' };
 const nameOf = (t: TermView) => t.label?.trim() || t.iri.replace(/^.*[#/]/, '') || t.iri;
 
 
@@ -330,6 +330,7 @@ class ReportError extends Error {
 }
 
 async function submit(req: Request, res: Response, project: OntologyProject) {
+  if (project.archivedAt) throw new ReportError(409, 'This standard is archived, so its working group no longer takes reports.');
   const now = Date.now();
   // Before anything else, so posts that fail a check below are cleaned up after and limited too.
   await sweep(now);

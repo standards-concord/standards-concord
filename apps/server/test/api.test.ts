@@ -1814,8 +1814,10 @@ describe('inline term edits', () => {
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
     let done = false;
+    // 'close', not 'exit': 'exit' can fire before the last of its output is read, and a check of that output then
+    // saw '' (it failed CI on PR #35 that way).
     const exited = new Promise<{ code: number | null; signal: string | null }>((resolve) =>
-      child.on('exit', (code, signal) => {
+      child.on('close', (code, signal) => {
         done = true;
         resolve({ code, signal });
       }),
@@ -2516,7 +2518,7 @@ describe('inline term edits', () => {
     try {
       const owner = (await get<{ owner: string }>('kv', 'git-store'))?.owner;
       const demo = await simulation.resetAll();
-      // The reset wiped everything else, but not the hold, so reseeding (and everything after) still works.
+      // The reset clears the demo ontology, not the hold, so reseeding (and everything after) still works.
       expect(lost).not.toHaveBeenCalled();
       expect((await get<{ owner: string }>('kv', 'git-store'))?.owner).toBe(owner);
       expect(demo).toBeDefined();

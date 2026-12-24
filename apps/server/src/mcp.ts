@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Request, Response } from 'express';
 import * as z from 'zod';
+import { onOntologyClock } from './clock.js';
 import { config } from './config.js';
 import { list } from './db.js';
 import { reportGap, sparql } from './services/agents.js';
@@ -13,7 +14,8 @@ import { validateDataAgainst } from './services/dataValidation.js';
 import { latestVersion } from './public/routes.js';
 import { PUBLIC_BASE } from './public/w3id.js';
 import { createChangeRequest, detail, getCR } from './services/changeRequests.js';
-import { findProject } from './services/ontologies.js';
+import { createProject, findProject, refuseArchived, stageOf } from './services/ontologies.js';
+import { draftRelease, listReleases, publishRelease, releasePlan } from './services/releases.js';
 import { ontologyStore } from './services/ontologyStore.js';
 import { crForViewer, getUseCaseFor, listUseCases, setExpectedAnswer, withConsentLock } from './services/useCases.js';
 import { authenticateMcp, publicOrigin, refuseUnknownOrigin, resourceMetadataUrlFor } from './oauth.js';
@@ -73,7 +75,7 @@ function buildServer(user: User, agentName: string) {
     const p = await resolve(ref);
     if (!p) return fail(`No ontology called "${ref}". Call list_ontologies to see what exists.`);
     try {
-      return (await fn(p)) as never;
+      return (await onOntologyClock(p.id, () => fn(p))) as never;
     } catch (err) {
       return fail((err as Error).message);
     }
@@ -86,10 +88,37 @@ function buildServer(user: User, agentName: string) {
       const rows = await Promise.all(
         (await list<OntologyProject>('ontologies')).map(async (p) => {
           const v = (await ontologyStore.working(p)).view();
-          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: p.stage, classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length, url: link(`/o/${p.id}`) };
+          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: stageOf(p), classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length, url: link(`/o/${p.id}`) };
         }),
       );
       return json(rows);
+    },
+  );
+
+  server.registerTool(
+    'create_ontology',
+    {
+      title: 'Start an ontology',
+      description:
+        'Start a new ontology that the signed-in person owns. Only when they ask for one: to change or extend an ontology that exists, use propose_change or a fork. Pass turtle to start from an OWL file (Turtle or RDF/XML, without SHACL shapes): its terms, addresses and metadata are kept. Every later change goes through a change request.',
+      inputSchema: {
+        title: z.string().trim().min(1).max(200),
+        description: z.string().trim().min(1),
+        prefix: z.string().trim().min(1).max(20),
+        namespace: z.string().url().optional().describe('Where its terms live, ending in # or /. Leave it out for an address Concord makes, or the one the file uses'),
+        turtle: z.string().min(1).optional().describe('The ontology file to start from'),
+        license: z.string().url().optional().describe('Licence address, for a file that names none'),
+        governance: z.enum(['solo-maintainer', 'steward-led']).default('steward-led').describe('solo-maintainer: the owner approves their own changes. steward-led: someone else has to'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ governance, ...input }) => {
+      try {
+        const p = await createProject({ ...input, governanceTemplate: governance }, user);
+        return json({ slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, url: link(`/o/${p.id}`) });
+      } catch (err) {
+        return fail((err as Error).message);
+      }
     },
   );
 
@@ -147,7 +176,7 @@ function buildServer(user: User, agentName: string) {
     {
       title: 'Validate instance data',
       description:
-        'Check instance data against the ontology: the SHACL shapes derived from it (missing required properties, wrong value types, too many values), terms it does not define or has deprecated, and logical contradictions. The report\'s metadata section also says whether anything described as a dataset gives its licence, publisher, contact point, update schedule and source (advice: it never affects valid); ask the person for any that are missing rather than inventing them. The same check runs for POST <ontology IRI> on the website.',
+        'Check instance data against the ontology: the SHACL shapes derived from it (missing required properties, wrong value types, too many values), terms it does not define or has deprecated, and logical contradictions. SHACL warnings and infos are advice and never affect valid, but follow a warning unless the person has a reason not to. The report\'s metadata section also says whether anything described as a dataset gives its licence, publisher, contact point, update schedule and source (advice: it never affects valid); ask the person for any that are missing rather than inventing them. The same check runs for POST <ontology IRI> on the website.',
       inputSchema: {
         ontology: ontologyArg,
         data: z.string().optional().describe('The instance data, in the given format'),
@@ -172,6 +201,39 @@ function buildServer(user: User, agentName: string) {
         } finally {
           place.release();
         }
+      }),
+  );
+
+  server.registerTool(
+    'release_ontology',
+    {
+      title: 'Release an ontology',
+      description:
+        'Publish the changes merged since the last release as a new version, at a permanent address. Call it without a version first: it says what the next release would be and changes nothing. Then ask your user, and call it again with that version. Only an owner or steward may, and if the policy asks for a vote this opens the vote instead of publishing.',
+      inputSchema: {
+        ontology: ontologyArg,
+        version: z.string().optional().describe('The version to release, as the first call gave it. If something else was merged meanwhile and the number changed, nothing is released.'),
+        notes: z.string().max(5000).optional().describe('Release notes. Left out, Concord writes them from the changes. They never replace notes a person wrote.'),
+      },
+      // A published version can't be taken back.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    },
+    ({ ontology, version, notes }) =>
+      withProject(ontology, async (p) => {
+        const plan = await releasePlan(p);
+        if (!plan.changeRequestIds.length && !plan.asImported) return fail(`Nothing has been merged since version ${p.currentVersion}, so there is nothing to release.`);
+        const open = (await listReleases(p.id)).find((r) => ['draft', 'voting'].includes(r.status));
+        const already = open && { status: open.status, version: open.version, notes: open.notes, notesWrittenByHand: !!open.notesBy, sameChanges: open.changeRequestIds.join() === plan.changeRequestIds.join() };
+        if (!version) return json({ status: 'not released', version: plan.version, level: plan.level, changeRequests: plan.changeRequestIds, current: p.currentVersion, alreadyDrafted: already });
+        if (version !== plan.version) return fail(`The next release would be ${plan.version}, not ${version}. Nothing was released.`);
+        // One already drafted or voted on for these same changes is published as it stands, with the notes people gave it.
+        const drafted = already?.sameChanges && open?.version === version && (open.status === 'voting' || notes === undefined) ? open : undefined;
+        if (drafted && notes !== undefined) return fail(`The vote on ${version} is already open, so its notes can't change.`);
+        const draft = drafted ?? await draftRelease(p, user, notes, true);
+        const url = link(`/o/${p.id}/releases`);
+        if (draft !== drafted && draft.status === 'voting') return json({ status: 'voting', version: draft.version, next: 'The working group votes on this release. Concord publishes it when the vote passes.', url });
+        const r = await publishRelease(draft, user, version);
+        return json({ status: r.status, version: r.version, turtle: link(`/def/${p.slug}/${r.version}.ttl`), url });
       }),
   );
 
@@ -226,7 +288,8 @@ function buildServer(user: User, agentName: string) {
     async ({ id }) => {
       try {
         const cr = await getCR(id);
-        return json(await summariseCR(cr.id, (await resolve(cr.ontologyId))!, user));
+        const p = (await resolve(cr.ontologyId))!;
+        return json(await onOntologyClock(p.id, () => summariseCR(cr.id, p, user)));
       } catch {
         return fail(`No change request ${id}`);
       }
@@ -288,6 +351,7 @@ function buildServer(user: User, agentName: string) {
     async ({ useCase, questionId, expected }) => {
       try {
         const u = await getUseCaseFor(useCase, user);
+        await refuseArchived(u.ontologyId);
         const saved = await withConsentLock(u.ontologyId, () => setExpectedAnswer(useCase, user, questionId, expected));
         const q = saved.competencyQuestions.find((x) => x.id === questionId);
         return json({ useCase, questionId, expected: q?.expected ?? null, url: link(`/o/${u.ontologyId}/use-cases/${u.id}`) });
@@ -313,7 +377,7 @@ async function summariseCR(id: string, p: OntologyProject, viewer: User) {
     level: d.classification?.level,
     reasons: d.classification?.reasons.map((r) => `[${r.level}] ${r.message}`),
     validationPassed: d.validation?.passed,
-    errors: d.validation?.lint.filter((i) => i.severity === 'error').map((i) => i.message),
+    errors: [...(d.validation?.lint.filter((i) => i.severity === 'error').map((i) => i.message) ?? []), ...(d.validation?.processFailures ?? [])],
     next: d.governance.next,
     url: link(`/o/${p.id}/changes/${d.id}`),
   };

@@ -8,13 +8,16 @@
  *    without retracting anything about existing terms;
  *  - PATCH if the logical content is unchanged (annotation/metadata only).
  * The overall level is the maximum over all matching reasons; every matching
- * reason is returned so reviewers see why.
+ * reason is returned so reviewers see why. The rules compare asserted axioms;
+ * entailments.ts then compares what the two versions entail, when the rules
+ * found nothing major.
  */
-import type { ChangeClassification, ChangeLevel, ClassificationReason, FieldChange, OntologyDiff, TermChange } from './types.js';
+import type { ChangeClassification, ChangeLevel, ClassificationReason, DatatypeFacets, DatatypeView, FieldChange, OntologyDiff, TermChange } from './types.js';
 import { NS, compactIRI, isBuiltinDatatype, isWellKnown } from './ns.js';
 import { P, T } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 import { objects, readList } from './rdf.js';
+import { compare as compareDecimals } from './valuespace.js';
 
 export interface ClassificationRule {
   id: string;
@@ -42,12 +45,17 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'term-deprecated', level: 'minor', description: 'A term was marked owl:deprecated; the IRI is kept so existing data still resolves. Final removal comes later as a major change.' },
   { id: 'term-renamed', level: 'minor', description: 'A term was renamed OBO-style: a new IRI was minted and the old IRI deprecated with dcterms:isReplacedBy. Old data still resolves. (Removing the old IRI instead would be term-removed, MAJOR.)' },
   { id: 'term-undeprecated', level: 'minor', description: 'A deprecated term was restored; no existing data becomes invalid.' },
-  { id: 'axiom-relates-new-term', level: 'minor', description: 'A logical axiom on an existing term only relates it to a newly added term (e.g. an existing class placed beneath a new intermediate class, or a new inverse); no entailment over the old signature changes.' },
+  { id: 'axiom-relates-new-term', level: 'minor', description: 'A logical axiom on an existing term only relates it to a newly added term (e.g. an existing class placed beneath a new intermediate class, or a new inverse). If that changes what the old classes entail (the new class sits under another existing class), the reasoner comparison adds entailment-added.' },
   { id: 'mapping-added', level: 'minor', description: 'A mapping annotation (skos:exactMatch/closeMatch/broadMatch/narrowMatch/relatedMatch, rdfs:seeAlso) was added.' },
   { id: 'domain-range-broadened', level: 'minor', description: 'An object property domain/range was replaced by a superclass of the old one (or removed): existing data stays valid.' },
   { id: 'import-added', level: 'minor', description: 'An owl:imports was added (check with the reasoner that no new unsatisfiable classes appear).' },
   { id: 'individual-assertion-added', level: 'minor', description: 'A type or property assertion was added to an existing individual.' },
+  { id: 'advice-changed', level: 'minor', description: 'Advice (a "should" or "may" rule) was added to, removed from or changed on an existing class: it makes no logical claim, and data that breaks it still conforms.' },
   // MAJOR
+  { id: 'restriction-relaxed', level: 'major', description: 'A rule that was a must is now advice. Like removing the rule, this takes away something that data, code and the reasoner could rely on.' },
+  { id: 'advice-made-required', level: 'major', description: 'A rule that was advice is now a must: existing data that didn\'t follow it fails validation.' },
+  { id: 'profile-set', level: 'major', description: 'The ontology became a profile: its rules about other vocabularies\' classes are no longer claims about everything in them, only about data that follows the profile, so what followed from them is retracted. Minor if it had no such rules.' },
+  { id: 'profile-cleared', level: 'major', description: 'The ontology stopped being a profile: its rules about other vocabularies\' classes became claims about everything in them. Minor if it has no such rules.' },
   { id: 'term-removed', level: 'major', description: 'A declared term was removed: references to its IRI break. Prefer deprecation.' },
   { id: 'term-kind-changed', level: 'major', description: 'A term changed kind (e.g. class to property, or object to datatype property).' },
   { id: 'namespace-changed', level: 'major', description: 'The ontology IRI, preferred namespace or preferred prefix changed.' },
@@ -67,6 +75,9 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'range-narrowed', level: 'major', description: 'A property range was replaced by a subclass of the old range (or added where there was none).' },
   { id: 'domain-range-replaced', level: 'major', description: 'A property domain/range was replaced by an unrelated class.' },
   { id: 'datatype-range-changed', level: 'major', description: 'The datatype range of an existing datatype property changed.' },
+  { id: 'datatype-narrowed', level: 'major', description: 'A datatype the ontology defines allows fewer values than it did (a value was removed, a bound or length tightened, a pattern or facet added): existing data may fail validation.' },
+  { id: 'datatype-widened', level: 'minor', description: 'A datatype the ontology defines allows more values than it did (a value was added, a bound or length loosened, a facet removed): existing data stays valid.' },
+  { id: 'datatype-changed', level: 'major', description: 'A datatype the ontology defines changed in a way that is neither only wider nor only narrower (its base, or some facets loosened and others tightened).' },
   { id: 'superproperty-changed', level: 'major', description: 'A super-property of an existing property was added or removed.' },
   { id: 'inverse-changed', level: 'major', description: 'owl:inverseOf on an existing property changed.' },
   { id: 'import-removed', level: 'major', description: 'An owl:imports was removed or replaced.' },
@@ -74,6 +85,9 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'mapping-removed', level: 'major', description: 'A mapping annotation was removed: integrations relying on it break.' },
   { id: 'definition-reworded', level: 'patch', description: 'An existing definition was replaced with a new one. Patch only if it keeps the same referents (OBO principle 19), so governance asks someone other than the author to confirm that, even where patches need no approval.' },
   { id: 'meaning-changed', level: 'major', description: 'The person proposing a definition change said it changes what the term means. OBO principle 19 treats that as a different term, so it is reviewed as a breaking change.' },
+  { id: 'entailment-added', level: 'major', description: 'Together, the changes make the reasoner entail something new about classes that already existed: one is now a subclass of (or equivalent to) another, or can have no members, though no single edit says so (for example an existing class placed under a new class that sits under another existing class). Existing data is reclassified. Found by comparing what both versions entail over the earlier version\'s classes (after ecco), only when no other rule already made the change major.' },
+  { id: 'entailment-removed', level: 'major', description: 'Something the reasoner entailed about classes that already existed no longer follows: one is no longer a subclass of another, though no single edit removed that axiom. Queries that relied on it get fewer answers. Found by comparing what both versions entail, only when no other rule already made the change major.' },
+  { id: 'entailment-unchecked', level: 'patch', description: 'Informational: the reasoner gave no verdict on one of the versions (for example a construct outside OWL 2 DL, or its work budget ran out), so what they entail could not be compared and the level rests on the other rules.' },
   { id: 'label-or-definition-removed', level: 'major', description: 'The label or definition of an existing term was removed (also covers deprecated terms, OBO "M5").' },
 ];
 
@@ -150,9 +164,70 @@ function compareConstraint(oldSet: string[], newSet: string[], sub: (a: string, 
   return 'replaced';
 }
 
+const datatypeOf = (g: OntologyGraph | undefined, iri: string): DatatypeView | undefined => {
+  const t = g?.term(iri);
+  return t?.kind === 'datatype' ? t : undefined;
+};
+
+/** Whether a rule in a diff is advice, and the rule without how strongly it is meant (diff.ts, restrictionString). */
+const ADVICE = / \((should|may)\)$/;
+const isAdvice = (rule: string) => ADVICE.test(rule);
+const bare = (rule: string) => rule.replace(ADVICE, '');
+
+const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+
+/** Whether a datatype's new definition allows more values, fewer, or can't be put in one direction. */
+function compareDatatypes(a: DatatypeView | undefined, b: DatatypeView | undefined): 'narrowed' | 'widened' | 'changed' {
+  if (!a || !b || a.expressions || b.expressions || !a.base || a.base !== b.base) return 'changed';
+  if (a.values && b.values) {
+    const lost = a.values.some((v) => !b.values!.includes(v));
+    const gained = b.values.some((v) => !a.values!.includes(v));
+    return lost && gained ? 'changed' : lost ? 'narrowed' : 'widened';
+  }
+  if (a.values || b.values) {
+    // A list against the whole of its base; against facets, neither is known to hold the other.
+    if (a.values && !b.facets) return 'widened';
+    if (b.values && !a.facets) return 'narrowed';
+    return 'changed';
+  }
+  const x = a.facets ?? {};
+  const y = b.facets ?? {};
+  let wider = false;
+  let narrower = false;
+  const step = (n: number) => (n > 0 ? (narrower = true) : n < 0 ? (wider = true) : undefined);
+  // Both ends as one bound each: its value, then whether it leaves that value out.
+  for (const [side, sign] of [['min', 1], ['max', -1]] as const) {
+    const bound = (f: DatatypeFacets) => [f[`${side}Inclusive`], f[`${side}Exclusive`]] as const;
+    const [xi, xe] = bound(x);
+    const [yi, ye] = bound(y);
+    if (xi === yi && xe === ye) continue;
+    if ((xi !== undefined && xe !== undefined) || (yi !== undefined && ye !== undefined)) return 'changed';
+    const p = xi ?? xe;
+    const q = yi ?? ye;
+    // Dates, or numbers written like 1.0E2: which way they moved isn't worked out here.
+    if ([p, q].some((v) => v !== undefined && !PLAIN_NUMBER.test(v))) return 'changed';
+    if (p === undefined || q === undefined) step(p === undefined ? 1 : -1);
+    else step(sign * compareDecimals(q, p) || Number(ye !== undefined) - Number(xe !== undefined));
+  }
+  step((y.minLength ?? 0) - (x.minLength ?? 0));
+  if (x.maxLength !== y.maxLength) step((x.maxLength ?? Infinity) - (y.maxLength ?? Infinity));
+  if (x.pattern !== y.pattern) {
+    if (x.pattern !== undefined && y.pattern !== undefined) return 'changed';
+    step(x.pattern === undefined ? 1 : -1);
+  }
+  // Facets written differently but meaning the same (90 and 90.0) allow the same values.
+  return wider && narrower ? 'changed' : narrower ? 'narrowed' : 'widened';
+}
+
 /* ------------------------------------------------------------------------ */
 /* Classification                                                            */
 /* ------------------------------------------------------------------------ */
+
+/** Concord's own records of when a term changed: never read as facts. */
+const RECORDED = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
+/** Whether anything but the ontology itself and its classes, datatypes and properties has a value for it. */
+const usedByIndividual = (g: OntologyGraph | undefined, property: string): boolean =>
+  !!g && g.store.getQuads(null, property, null, null).some((q) => q.subject.value !== g.ontologyIRI && ![...g.kindsOf(q.subject.value)].some((k) => k === 'class' || k === 'datatype' || k.endsWith('Property')));
 
 export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after?: OntologyGraph, opts: ClassifyOptions = {}): ChangeClassification {
   const prefixes = { ...(before?.prefixes ?? {}), ...(after?.prefixes ?? {}) };
@@ -206,6 +281,13 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
             r.forEach((x) => emit('import-removed', t.iri, `ontology no longer imports ${x.slice(9).trim()}`));
           } else if ((k === 'iri' || k === 'preferredNamespace' || k === 'preferredPrefix') && r.length) {
             emit('namespace-changed', t.iri, `${k} changed: ${r.map((x) => x.slice(k.length + 1).trim()).join(', ')} → ${a.map((x) => x.slice(k.length + 1).trim()).join(', ') || '∅'}`);
+          } else if (k === 'profile') {
+            // Rules that are there on both sides are the ones whose meaning changes.
+            const held = [before, after].map((g) => new Set(g?.view().classes.filter((x) => !x.iri.startsWith(g.namespace) && (x.restrictions.some((y) => !y.strength) || x.superClassExpressions)).map((x) => x.iri)));
+            const moved = [...held[0]].filter((x) => held[1].has(x)).map(c).join(', ');
+            const level = moved || !before || !after ? undefined : 'minor';
+            if (a.length) emit('profile-set', t.iri, moved ? `the ontology is now a profile: its rules about ${moved} hold only for data that follows it, and are no longer claimed of everything in those classes` : 'the ontology is now a profile: rules about borrowed classes will hold only for data that follows it', level);
+            else emit('profile-cleared', t.iri, moved ? `the ontology is no longer a profile: its rules about ${moved} are now claimed of everything in those classes` : 'the ontology is no longer a profile', level);
           } else {
             emit('metadata-changed', t.iri, `ontology ${k} changed`);
           }
@@ -218,7 +300,11 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
     if (t.kind === 'annotationProperty' && (t.change === 'added' || t.change === 'removed') && isWellKnown(t.iri)) continue;
 
     if (t.change === 'added') {
-      if (removed.has(t.iri)) emit('term-kind-changed', t.iri, `${name} changed from ${removed.get(t.iri)!.kind} to ${t.kind}`);
+      const was = removed.get(t.iri);
+      // dcterms:title, declared for the ontology's own header, being reused for data: nothing said about data before.
+      // If an individual already uses it, its value becomes a fact, which a domain or a cardinality can turn on.
+      const reused = was?.kind === 'annotationProperty' && isWellKnown(t.iri) && (RECORDED.has(t.iri) || !usedByIndividual(before, t.iri));
+      if (was && !reused) emit('term-kind-changed', t.iri, `${name} changed from ${was.kind} to ${t.kind}`);
       else if (!renameTargets.has(t.iri)) emit(t.kind === 'concept' ? 'code-added' : t.kind === 'conceptScheme' ? 'code-list-added' : 'term-added', t.iri, `new ${kind} ${name}`);
       continue;
     }
@@ -316,11 +402,23 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           break;
         case 'restrictions':
           for (const a of f.added) {
+            const other = f.removed.find((r) => bare(r) === bare(a));
+            if (isAdvice(a)) {
+              if (other && !isAdvice(other)) emit('restriction-relaxed', t.iri, `a rule of ${name} is now advice: ${pretty(a)}`);
+              else emit('advice-changed', t.iri, `advice ${other ? 'changed on' : 'added to'} ${name}: ${pretty(a)}`);
+              continue;
+            }
+            if (other) {
+              emit('advice-made-required', t.iri, `advice about ${name} is now a must: ${pretty(a)}`);
+              continue;
+            }
             const kind = a.split(' ')[0];
             const rule = kind === 'only' ? 'restriction-universal-added' : kind === 'some' || kind === 'value' ? 'restriction-existential-added' : 'cardinality-added';
             emit(rule, t.iri, `restriction added to ${name}: ${pretty(a)}`);
           }
-          for (const r of f.removed) emit('restriction-removed', t.iri, `restriction removed from ${name}: ${pretty(r)}`);
+          for (const r of f.removed) if (f.added.some((a) => bare(a) === bare(r))) continue;
+          else if (isAdvice(r)) emit('advice-changed', t.iri, `advice removed from ${name}: ${pretty(r)}`);
+          else emit('restriction-removed', t.iri, `restriction removed from ${name}: ${pretty(r)}`);
           break;
         case 'domain': case 'range': {
           const beforeSet = constraintSet(t, f.field, before, 'before', renameMap);
@@ -334,6 +432,11 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           if (verdict === 'broadened') emit('domain-range-broadened', t.iri, msg + ' (broadened)');
           else if (verdict === 'narrowed') emit(f.field === 'domain' ? 'domain-narrowed' : 'range-narrowed', t.iri, msg + ' (narrowed)');
           else if (verdict === 'replaced') emit('domain-range-replaced', t.iri, msg + ' (unrelated)');
+          break;
+        }
+        case 'datatype': {
+          const verdict = compareDatatypes(datatypeOf(before, t.iri), datatypeOf(after, t.iri));
+          emit(`datatype-${verdict}`, t.iri, `values of ${name}: ${list(f.removed) || '∅'} → ${list(f.added) || '∅'} (${verdict})`);
           break;
         }
         case 'superProperties':

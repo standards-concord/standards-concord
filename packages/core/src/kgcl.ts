@@ -5,6 +5,7 @@
  *  - `migrationSparql` produces a SPARQL UPDATE that rewrites instance data from
  *    deprecated/renamed terms to their replacements (gist-style migration queries).
  */
+import { datatypeText } from './termIndex.js';
 import type { ChangeOp, OntologyDiff, Restriction } from './types.js';
 import { compactIRI, expandIRI } from './ns.js';
 import type { OntologyGraph } from './graph.js';
@@ -26,9 +27,9 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
   const restriction = (cls: string, r: Restriction, verb: 'create' | 'delete'): string => {
     const filler = r.filler ? c(r.filler) : r.literal !== undefined ? JSON.stringify(r.literal) : '?';
     // KGCL edges between classes denote existential restrictions (X SubClassOf p some Y).
-    if (r.kind === 'some') return `${verb} edge ${cls} ${c(r.property)} ${filler}`;
+    if (r.kind === 'some' && !r.strength) return `${verb} edge ${cls} ${c(r.property)} ${filler}`;
     const card = r.cardinality !== undefined ? ` ${r.cardinality}` : '';
-    return `# ${verb === 'create' ? 'add' : 'remove'} axiom (no KGCL form): ${cls} SubClassOf ${c(r.property)} ${r.kind}${card} ${filler}`;
+    return `# ${verb === 'create' ? 'add' : 'remove'} axiom (no KGCL form): ${cls} SubClassOf ${c(r.property)} ${r.kind}${card} ${filler}${r.strength ? ` (advice: ${r.strength})` : ''}`;
   };
   const out: string[] = [];
   for (const op of ops) {
@@ -39,11 +40,24 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       case 'addConcept':
         out.push(`# create code ${mint(op.localName)} “${op.label}”${op.notation ? ` (${op.notation})` : ''}`, `create edge ${mint(op.localName)} skos:inScheme ${c(op.scheme)}`, `create edge ${mint(op.localName)} ${op.broader ? 'skos:broader' : 'skos:topConceptOf'} ${c(op.broader ?? op.scheme)}`);
         break;
+      case 'reuseConcept':
+        out.push(`# reuse ${c(op.iri)} as a code “${op.label}”${op.notation ? ` (${op.notation})` : ''}`, `create edge ${c(op.iri)} skos:inScheme ${c(op.scheme)}`, `create edge ${c(op.iri)} ${op.broader ? 'skos:broader' : 'skos:topConceptOf'} ${c(op.broader ?? op.scheme)}`);
+        break;
+      case 'addDatatype':
+      case 'setDatatype': {
+        const id = op.op === 'addDatatype' ? mint(op.localName) : c(op.iri);
+        out.push(`# ${op.op === 'addDatatype' ? 'create' : 'redefine'} datatype ${id}: ${datatypeText(op, c)}`);
+        if (op.op === 'addDatatype') out.push(`add definition ${q(op.definition)} to ${id}`);
+        break;
+      }
+      case 'reuseTerm':
+        out.push(`# reuse ${op.kind} ${c(op.iri)} ${q(op.label)}`);
+        break;
       case 'moveConcept':
         out.push(`# move code ${c(op.iri)} ${op.broader ? `under ${c(op.broader)}` : 'to top level'}`);
         break;
       case 'setCodeList':
-        out.push(`# ${op.scheme ? `set code list ${c(op.scheme)} on` : 'clear code list on'} ${c(op.property)}`);
+        out.push(`# ${op.scheme ? `set code list ${c(op.scheme)} on` : 'clear code list on'} ${c(op.property)}${op.onClass ? ` for ${c(op.onClass)}` : ''}`);
         break;
       case 'addClass':
       case 'addObjectProperty':
@@ -113,6 +127,7 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
         break;
       }
       case 'setMetadata': out.push(`# set ontology metadata: ${Object.keys(op.set).join(', ')}`); break;
+      case 'setProfile': out.push(op.profile ? '# mark the ontology as a profile' : '# stop the ontology being a profile'); break;
       case 'addImport': out.push(`# add import <${op.iri}>`); break;
     }
   }

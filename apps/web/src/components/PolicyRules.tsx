@@ -23,6 +23,7 @@ export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', polic
   const parts: string[] = [];
   if (r.minApprovals > 0) parts.push(lazySkips ? `no sign-off unless someone objects (then ${signOffs})` : signOffs);
   else parts.push('no sign-off needed');
+  if (kind === 'change' && r.minApprovals > 0 && r.selfApproval) parts.push('authors can approve their own');
   if (r.reviewPeriodDays > 0) parts.push(`${plural(r.reviewPeriodDays, 'day')} open for comment`);
   if (lazySkips) parts.push('accepted if nobody objects');
   if (r.vote) {
@@ -57,6 +58,8 @@ export function alwaysRules(policy: GovernancePolicy): string[] {
     policy.odiPrivilege === 'veto' && 'Oversight can veto any change or release',
     policy.odiPrivilege === 'final-say' && 'Oversight can veto anything and must approve major changes and releases',
     policy.requireValidation && 'changes that fail validation can never be approved',
+    policy.importChecks?.failOnUnresolved && 'an import that can’t be loaded fails validation',
+    policy.importChecks?.failOnImportedUnsatisfiable && 'an unsatisfiable class in an imported ontology fails validation',
   ].filter(Boolean) as string[];
 }
 

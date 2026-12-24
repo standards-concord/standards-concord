@@ -7,7 +7,7 @@
 import type { Term } from 'n3';
 import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLocalName, isWellKnown, localName } from './ns.js';
-import { P, T, MAPPING_PROPERTIES } from './graph.js';
+import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 import { RDF_FIRST, RDF_REST, objects, readList } from './rdf.js';
 
@@ -41,6 +41,7 @@ export const LINT_REFERENCES = {
   skosBroader: 'SKOS Reference §8 (Semantic Relations)',
   skosNotation: 'SKOS Reference §6 (Notations)',
   skosDefinition: 'SKOS Reference §7 (Documentation Properties)',
+  profile: 'W3C Profiles Vocabulary (prof:Profile): a profile constrains the use of other vocabularies, it does not redefine them',
   propertyKind: 'OWL 2 DL: an IRI cannot be both an object and a datatype property',
 } as const;
 
@@ -50,6 +51,13 @@ const AXIOM_PREDICATES = [
   NS.owl + 'hasValue', NS.owl + 'complementOf', NS.owl + 'propertyDisjointWith', NS.owl + 'equivalentProperty',
 ];
 const LIST_AXIOMS = [NS.owl + 'unionOf', NS.owl + 'intersectionOf', NS.owl + 'members', NS.owl + 'oneOf', NS.owl + 'propertyChainAxiom'];
+
+/** What a statement about a borrowed term is called, for the axioms a profile can't keep to its own data. */
+const BORROWED_CLAIMS = new Map<string, string>([
+  [P.subClassOf, 'a superclass'], [P.equivalentClass, 'an equivalent class'], [P.disjointWith, 'a disjoint class'],
+  [P.domain, 'a domain'], [P.range, 'a range'], [P.subPropertyOf, 'a super-property'], [P.inverseOf, 'an inverse'],
+  ...Object.values(CHARACTERISTIC_TYPES).map((t): [string, string] => [t, 'a characteristic']),
+]);
 
 export interface LintOptions {
   strict?: boolean;
@@ -62,15 +70,16 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   const ns = graph.namespace;
   const v = graph.view();
   const c = (iri: string) => compactIRI(iri, graph.prefixes);
-  const push = (severity: IssueSeverity, code: string, message: string, iri: string | undefined, reference: string) =>
-    issues.push({ severity, code, message, ...(iri ? { iri } : {}), reference });
+  const push = (severity: IssueSeverity, code: string, message: string, iri: string | undefined, reference: string, terms?: string[]) =>
+    issues.push({ severity, code, message, ...(iri ? { iri } : {}), ...(terms ? { terms } : {}), reference });
   const sev = (strictLevel: IssueSeverity, lenient: IssueSeverity) => (strict ? strictLevel : lenient);
 
   const local = (t: TermView) => !!ns && t.iri.startsWith(ns);
   const classes = v.classes;
   const props = [...v.objectProperties, ...v.datatypeProperties];
-  const coreTerms: TermView[] = [...classes, ...props].filter(local);
-  const deprecated = new Set([...classes, ...props, ...v.individuals, ...v.annotationProperties, ...v.concepts, ...v.conceptSchemes].filter((t) => t.deprecated).map((t) => t.iri));
+  const datatypes = v.datatypes ?? [];
+  const coreTerms: TermView[] = [...classes, ...props, ...datatypes].filter(local);
+  const deprecated = new Set([...classes, ...props, ...datatypes, ...v.individuals, ...v.annotationProperties, ...v.concepts, ...v.conceptSchemes].filter((t) => t.deprecated).map((t) => t.iri));
   const labelOf = (iri: string) => graph.term(iri)?.label;
 
   /* --- annotations ------------------------------------------------------ */
@@ -134,6 +143,12 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   for (const t of classes.filter(local)) {
     if (!isValidLocalName(localName(t.iri), 'class')) {
       push(sev('error', 'warning'), 'naming-class-case', `class ${c(t.iri)} should be UpperCamelCase without spaces or underscores`, t.iri, LINT_REFERENCES.naming);
+    }
+  }
+  for (const t of datatypes.filter(local)) {
+    // Many vocabularies write datatypes as XML Schema does (xsd:dateTime), so either style passes.
+    if (!isValidLocalName(localName(t.iri), 'class') && !isValidLocalName(localName(t.iri), 'property')) {
+      push(sev('error', 'warning'), 'naming-datatype', `datatype ${c(t.iri)} should be letters and digits only`, t.iri, LINT_REFERENCES.naming);
     }
   }
   for (const t of props.filter(local)) {
@@ -203,7 +218,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (!rb) push('info', 'deprecated-without-replacement', `${c(iri)} is deprecated without dcterms:isReplacedBy`, iri, LINT_REFERENCES.deprecated);
     else if (deprecated.has(rb)) push('warning', 'misused-replaced-by', `${c(iri)} is replaced by ${c(rb)}, which is itself deprecated`, iri, LINT_REFERENCES.replacedBy);
   }
-  for (const t of [...classes, ...props, ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
+  for (const t of [...classes, ...props, ...datatypes, ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     if (!t.deprecated && t.replacedBy) push('warning', 'misused-replaced-by', `${c(t.iri)} has dcterms:isReplacedBy but is not deprecated`, t.iri, LINT_REFERENCES.replacedBy);
   }
   if (deprecated.size) {
@@ -213,7 +228,8 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       usedIn.get(dep)!.add(by);
     };
     for (const q of s.getQuads(null, null, null, null)) {
-      const subj = rootSubject(graph, q.subject as Term);
+      const root = rootSubject(graph, q.subject as Term);
+      const subj = root && (graph.ruleClassOf(root)?.target ?? root);
       if (!subj || deprecated.has(subj)) continue;
       const p = q.predicate.value;
       if (p === P.replacedBy || p === P.iaoReplacedBy || MAPPING_PROPERTIES.includes(p)) continue;
@@ -264,14 +280,14 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
 
   /* --- labels ----------------------------------------------------------- */
   const byLabel = new Map<string, string[]>();
-  for (const t of [...classes, ...props, ...v.individuals]) {
+  for (const t of [...classes, ...props, ...datatypes, ...v.individuals]) {
     if (t.deprecated || !t.label) continue;
     const key = t.label.trim().toLowerCase();
     byLabel.set(key, [...(byLabel.get(key) ?? []), t.iri]);
   }
   for (const [label, iris] of byLabel) {
     const uniq = [...new Set(iris)];
-    if (uniq.length > 1) push('error', 'label-collision', `label "${label}" is used by ${uniq.map(c).join(', ')}`, uniq[0], LINT_REFERENCES.labelCollision);
+    if (uniq.length > 1) push('error', 'label-collision', `label "${label}" is used by ${uniq.map(c).join(', ')}`, uniq[0], LINT_REFERENCES.labelCollision, uniq);
   }
 
   /* --- punning ------------------------------------------------------------ */
@@ -292,6 +308,20 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (q.subject.termType !== 'NamedNode') continue;
     if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd].some((n) => subj.startsWith(n)) && AXIOM_PREDICATES.includes(q.predicate.value)) {
       push('error', 'illegal-builtin-use', `axioms about built-in term ${c(subj)} are not allowed (${c(q.predicate.value)})`, subj, LINT_REFERENCES.builtin);
+    }
+  }
+
+  /* --- profiles ------------------------------------------------------------ */
+  if (graph.isProfile) {
+    const says = new Map<string, Set<string>>();
+    for (const q of s.getQuads(null, null, null, null)) {
+      const p = q.predicate.value;
+      const claim = BORROWED_CLAIMS.get(p) ?? (p === RDF_TYPE ? BORROWED_CLAIMS.get(q.object.value) : undefined);
+      if (!claim || q.subject.termType !== 'NamedNode' || q.subject.value.startsWith(ns)) continue;
+      says.set(q.subject.value, (says.get(q.subject.value) ?? new Set()).add(claim));
+    }
+    for (const [iri, claims] of says) {
+      push('warning', 'profile-claim', `this is a profile, but it still states ${[...claims].join(' and ')} of ${c(iri)}, which holds for everyone's data. Keep it only if the vocabulary ${c(iri)} comes from says the same; otherwise put a rule on the class that uses it`, iri, LINT_REFERENCES.profile);
     }
   }
 

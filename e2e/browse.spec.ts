@@ -1217,8 +1217,8 @@ test('Source is named, reachable by Tab and scrolls with arrow keys', async ({ p
   await expect(source).toHaveAttribute('tabindex', '0');
   await expect(source).toHaveAccessibleName('Turtle source');
   await page.getByRole('link', { name: 'Download', exact: true }).focus();
-  // Copy is before the source view in the tab order.
-  for (let n = 0; n < 4 && !await source.evaluate((el) => el === document.activeElement); n++) await page.keyboard.press('Tab');
+  // Copy, and for a member the copy of the whole record, are before the source view in the tab order.
+  for (let n = 0; n < 8 && !await source.evaluate((el) => el === document.activeElement); n++) await page.keyboard.press('Tab');
   await expect(source).toBeFocused();
   await expect(source.locator('xpath=../..')).toHaveCSS('outline-width', '2px');
   const scroller = source.locator('..');

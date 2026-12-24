@@ -2,10 +2,12 @@ import { useSearchParams } from 'react-router';
 import type { OutputFormat } from '@concord/shared';
 import { Download, Info } from 'lucide-react';
 import { api } from '../../api';
+import { useSession } from '../../lib/session';
 import { useAsync } from '../../lib/hooks';
 import { Card, ErrorCard, Loading, Select, AnchorButton } from '../../components/ui';
 import { CodeView } from '../../components/code/CodeView';
 import { FORMAT_LANGUAGE } from '../../components/code/languages';
+import { RUNNING_A_GROUP } from '../../lib/install';
 import { useOntology } from './Layout';
 import { publicPageUrl } from '../../lib/format';
 import { datasetClassName } from '../../lib/classes-hint';
@@ -81,7 +83,9 @@ const FORMATS: {
 ];
 
 export function SourceTab() {
-  const { id, ontology } = useOntology();
+  const { id, ontology, myRoles } = useOntology();
+  const { session } = useSession();
+  const mayDownloadRecord = myRoles.length > 0 || !!session?.user?.isPlatformAdmin;
   const [params, setParams] = useSearchParams();
   const format = (FORMATS.find((f) => f.id === params.get('format'))?.id ?? 'turtle') as OutputFormat;
   const ref = params.get('ref') ?? 'working';
@@ -139,6 +143,18 @@ export function SourceTab() {
         <p className="mt-1 pl-6">{meta.note}</p>
       </details>
       {format === 'typescript' && <ImportHint slug={ontology.slug} version={ref === 'working' ? 'draft' : ref} code={source.data} />}
+      {mayDownloadRecord && (
+        <section aria-labelledby="record-title" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line px-4 py-3">
+          <div className="min-w-0 max-w-[62ch] flex-1 basis-64 text-sm">
+            <h2 id="record-title" className="font-semibold">Keep a copy of everything</h2>
+            <p className="mt-1 text-muted">
+              One zip with the ontology, every release, and the record of how it was decided: change requests, reviews, votes, use cases and the policy.
+              It holds what you can see here, and no email addresses or secrets. <a className="text-accent hover:underline" href={`${RUNNING_A_GROUP}#keep-a-copy`} target="_blank" rel="noreferrer">What’s in it</a>
+            </p>
+          </div>
+          <AnchorButton href={api.recordUrl(id)} download={`${ontology.prefix}-record.zip`} icon={Download}>Download everything</AnchorButton>
+        </section>
+      )}
       <Card className="p-0">
         {/* Loading first: a request for a new format or version never shows the previous one's text or error. */}
         {source.loading ? (

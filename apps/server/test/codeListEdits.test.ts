@@ -5,7 +5,11 @@ import type { CodeListEditInput, OntologyProject, User } from '@concord/shared';
 const mocks = vi.hoisted(() => ({ working: vi.fn(), create: vi.fn(), roles: vi.fn(), setRoles: vi.fn() }));
 vi.mock('../src/services/ontologyStore.js', () => ({ ontologyStore: { working: mocks.working } }));
 vi.mock('../src/services/changeRequests.js', () => ({ createChangeRequest: mocks.create }));
-vi.mock('../src/services/ontologies.js', () => ({ rolesFor: mocks.roles, setRoles: mocks.setRoles }));
+vi.mock('../src/services/ontologies.js', () => ({
+  ensureContributor: async (p: { id: string }, u: { id: string }) => {
+    if (!(await mocks.roles(p.id, u.id)).length) await mocks.setRoles(p.id, u.id, ['contributor']);
+  },
+}));
 vi.mock('../src/services/budget.js', () => ({ withTriageBudget: (_user: unknown, f: () => Promise<unknown>) => f() }));
 import { proposeCodeListEdit } from '../src/services/codeListEdits.js';
 
@@ -93,6 +97,15 @@ describe('code list proposal service', () => {
     expect(await run({ ops: [{ op: 'setCodeList', property: ns + 'activity', scheme: null }] })).toMatchObject({ origin: { type: 'code-list-edit', scheme: ns + 'Activities' } });
     expect(await run({ ops: [{ op: 'updateConcept', iri: ns + 'Activities', set: { label: 'activity types' } }] })).toMatchObject({ title: 'Edit the code list “activities”' });
   });
+  it('sets a list on one class, and clears it with the old list as origin', async () => {
+    const status = 'https://schema.org/eventStatus';
+    const base = applyChangeOps(empty(), [scheme, code, { op: 'addClass', localName: 'Event', label: 'event', definition: 'An occurrence' }, { op: 'reuseTerm', iri: status, kind: 'objectProperty', label: 'event status' }]).graph;
+    mocks.working.mockResolvedValue(base);
+    const set = await run({ ops: [{ op: 'setCodeList', property: status, scheme: ns + 'Activities', onClass: ns + 'Event' }] });
+    expect(set).toMatchObject({ origin: { type: 'code-list-edit', scheme: ns + 'Activities' } });
+    mocks.working.mockResolvedValue(applyChangeOps(base, set.ops).graph);
+    expect(await run({ ops: [{ op: 'setCodeList', property: status, scheme: null, onClass: ns + 'Event' }] })).toMatchObject({ origin: { scheme: ns + 'Activities' } });
+  });
   it.each([
     {}, { ops: [] }, { ops: Array.from({ length: 51 }, () => scheme) },
     { ops: [{ op: 'removeTerm', iri: ns + 'garden' }] },
@@ -101,6 +114,7 @@ describe('code list proposal service', () => {
     { ops: [{ ...scheme, altLabels: Array(51).fill('x') }] },
     { ops: [scheme], submit: 'true' }, { ops: [scheme], reason: {} },
     { ops: [{ op: 'setCodeList', property: ns + 'activity', scheme: [] }] },
+    { ops: [{ op: 'setCodeList', property: ns + 'activity', scheme: ns + 'Activities', onClass: '' }] },
     { ops: [{ op: 'updateConcept', iri: ns + 'garden', set: {} }] },
     { ops: [{ op: 'updateConcept', iri: ns + 'garden', set: { label: 'x' }, expect: {} }] },
     { ops: [{ op: 'moveConcept', iri: ns + 'garden', broader: null, expect: { broader: null } }] },

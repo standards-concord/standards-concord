@@ -20,6 +20,7 @@ export const NS = {
   // Additions beyond the API.md minimum: common metadata vocabularies.
   dcat: 'http://www.w3.org/ns/dcat#',
   bibo: 'http://purl.org/ontology/bibo/',
+  prof: 'http://www.w3.org/ns/dx/prof/',
   xml: 'http://www.w3.org/XML/1998/namespace',
 } as const;
 

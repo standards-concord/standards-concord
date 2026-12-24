@@ -22,6 +22,9 @@ async function setup(rule: Record<string, unknown> = {}) {
   const reviewer = await person('Disclosure reviewer');
   const project = await createProject({ title: `AI disclosure ${randomUUID()}`, description: 'Say what the AI did.', prefix: 'disc' }, owner);
   project.governance.requireValidation = false;
+  // These tests are not about approval: they store a draft and publish it, which a policy with a vote on it refuses.
+  project.governance.odiPrivilege = 'none';
+  project.governance.releases.major.vote = undefined;
   project.governance.automation.autoDraftRelease = false;
   for (const r of Object.values(project.governance.changes)) Object.assign(r, { minApprovals: 1, reviewPeriodDays: 0, autoMerge: false, lazyConsensus: false, vote: undefined, ...rule });
   await updateProject(project);
@@ -98,11 +101,21 @@ describe('saying what the AI did', () => {
   });
 
   describe('who counts as checking AI-drafted edits', () => {
-    const vote = { voterRoles: ['member'], quorum: 0.5, threshold: 0.5, durationDays: 5 };
+    // Everyone must vote: a vote closes as soon as its result is certain, and with a lower quorum the first of two yes votes would settle it.
+    const vote = { voterRoles: ['member'], quorum: 1, threshold: 0.5, durationDays: 5 };
 
     it('a change merged with no one else approving it is not reviewed', async () => {
       const { owner, project } = await setup({ minApprovals: 0 });
       const cr = await drafted(project, owner, 'Unchecked');
+      expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
+      expect((await getCR(cr.id)).aiDisclosure).toBe('ai-unreviewed');
+    });
+
+    it('an author’s approval of their own change, where the policy lets it count, is not someone checking it', async () => {
+      const { owner, project } = await setup({ selfApproval: true, approverRoles: ['owner'] });
+      const cr = await drafted(project, owner, 'SelfApproved');
+      await addReview(await getCR(cr.id), owner, 'approve', undefined, cr.round);
+      expect((await getCR(cr.id)).status).toBe('approved');
       expect((await merge(await getCR(cr.id), owner)).status).toBe('merged');
       expect((await getCR(cr.id)).aiDisclosure).toBe('ai-unreviewed');
     });

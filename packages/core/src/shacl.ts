@@ -5,14 +5,14 @@
  * require them (`p some F` does not mean every value is an F).
  */
 import { DataFactory, Store } from 'n3';
-import type { Quad, Term } from 'n3';
+import type { Literal, Quad, Term } from 'n3';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
-import type { Restriction } from './types.js';
-import { NS, RDF_TYPE, localName } from './ns.js';
+import type { Restriction, RuleStrength } from './types.js';
+import { NS, RDF_TYPE, compactIRI, localName } from './ns.js';
 import { blankNode, canonical, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
 import { isDatatype } from './changes.js';
-import type { OntologyGraph } from './graph.js';
+import { SEVERITY_IRI, type OntologyGraph } from './graph.js';
 import { writeTurtle } from './turtle.js';
 import { codeModel, derivesFrom, type PropertyInfo } from './codemodel.js';
 import { boundDatatype, datatypeDefinitions, family, intersect, uncheckable, WHOLE_NUMBER_PATTERN } from './valuespace.js';
@@ -23,6 +23,8 @@ const SH = NS.sh;
 
 export interface PropShape {
   path: string;
+  /** Advice: breaking it is a warning (should) or a note (may), and generated code doesn't rely on it. */
+  strength?: RuleStrength;
   /** Allowed code IRIs (including deprecated codes). Empty means no value is allowed. */
   in?: string[];
   cls?: string;
@@ -30,6 +32,8 @@ export interface PropShape {
   minCount?: number;
   maxCount?: number;
   hasValue?: Term;
+  /** An object property with no class to check: its values still have to be things, not text or numbers. */
+  resource?: boolean;
   /** The value type is only the property's global range (from its domain), not a restriction on this class. */
   fromRange?: boolean;
   /**
@@ -49,6 +53,8 @@ export interface PropShape {
     max?: { value: string; inclusive: boolean };
     minLength?: number;
     maxLength?: number;
+    /** The only values allowed. */
+    oneOf?: Literal[];
     /** SHACL (XPath) patterns, already anchored. */
     patterns: string[];
   };
@@ -57,12 +63,12 @@ export interface PropShape {
   qualified: { shape: { cls?: string; datatype?: string }; min?: number; max?: number }[];
 }
 
-/** One derived node shape: the shape for a named class in the ontology's namespace. */
+/** One derived node shape: the shape for a class the ontology defines, or one it reuses and constrains. */
 export interface DerivedNodeShape {
   iri: string;
   targetClass: string;
   label?: string;
-  /** Named superclasses in the ontology's namespace (shapes exist for them too). */
+  /** Named superclasses that have shapes too. */
   superClasses: string[];
   properties: PropShape[];
 }
@@ -77,6 +83,8 @@ export interface DerivedShapes {
   /** IRI of the shapes graph (`<ontology>/shapes`), when the ontology has an IRI. */
   shapesIRI?: string;
   shapesNs: string;
+  /** Namespace of the ontology's own terms. */
+  namespace: string;
   prefixes: Record<string, string>;
   title?: string;
   source?: string;
@@ -93,7 +101,12 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
   const shapesNs = `${ont}/shapes#`;
   const pref = v.metadata.preferredPrefix ?? 'ont';
   const props = new Map([...v.objectProperties, ...v.datatypeProperties].map((p) => [p.iri, p]));
-  const own = v.classes.filter((k) => !k.deprecated && k.iri.startsWith(graph.namespace));
+  // This ontology's own classes, and classes of other vocabularies it declares and says something about: a
+  // restriction, or a property of its own on them. A term that is only mentioned gets no shape.
+  const ownDomains = new Set([...props.values()].filter((p) => !p.deprecated && p.iri.startsWith(graph.namespace)).flatMap((p) => domainMembers(graph, p.iri)));
+  const isOwn = (iri: string) => iri.startsWith(graph.namespace);
+  const own = v.classes.filter((k) => !k.deprecated && (isOwn(k.iri) || k.restrictions.length > 0 || ownDomains.has(k.iri)));
+  const shapeIri = shapeNames(shapesNs, own.map((k) => k.iri), graph);
   const ownIris = new Set(own.map((k) => k.iri));
   const shapes: DerivedNodeShape[] = [];
   const notes: string[] = [];
@@ -112,11 +125,14 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
   };
   const narrowerOrEqual = (a: ValueType, b: ValueType) =>
     a.datatype && b.datatype ? derivesFrom(a.datatype, b.datatype, bases) : a.cls && b.cls ? isSubClass(a.cls, b.cls) : false;
+  const schemes = new Set(v.conceptSchemes.map((k) => k.iri));
   for (const k of own) {
+    // One property shape per property and strength, musts first.
     const byPath = new Map<string, PropShape>();
-    const get = (p: string) => {
-      if (!byPath.has(p)) byPath.set(p, { path: p, qualified: [] });
-      return byPath.get(p)!;
+    const get = (p: string, strength?: RuleStrength) => {
+      const key = strength ? `${p} ${strength}` : p;
+      if (!byPath.has(key)) byPath.set(key, { path: p, ...(strength && { strength }), qualified: [] });
+      return byPath.get(key)!;
     };
     // Properties whose (named) domain is this class: value type from the range.
     for (const p of props.values()) {
@@ -126,26 +142,40 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       // Membership supplies the code-list range; independent restrictions still apply below.
       if (r && p.range.length === 1 && !p.codeList) {
         if (isDatatype(graph, r)) ps.datatype = r;
-        else ps.cls = r;
-        ps.fromRange = true;
+        // Everything is an owl:Thing, and data never says so.
+        else if (r !== NS.owl + 'Thing') ps.cls = r;
+        if (ps.datatype || ps.cls) ps.fromRange = true;
       }
       if (p.characteristics.includes('functional')) ps.maxCount = 1;
     }
-    for (const r of k.restrictions) applyRestriction(graph, get(r.property), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
+    const lists = new Map<PropShape, string[]>();
+    for (const r of k.restrictions)
+      if (r.kind === 'only' && r.filler && schemes.has(r.filler)) lists.set(get(r.property, r.strength), [...(lists.get(get(r.property, r.strength)) ?? []), r.filler]);
+      else applyRestriction(graph, get(r.property, r.strength), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
     for (const ps of byPath.values()) {
-      const codeList = props.get(ps.path)?.codeList;
-      if (codeList) {
-        ps.in = v.concepts.filter((c) => c.inScheme.includes(codeList)).map((c) => c.iri).sort();
+      const everywhere = ps.strength ? undefined : props.get(ps.path)?.codeList;
+      const named = [...(everywhere ? [everywhere] : []), ...(lists.get(ps) ?? [])];
+      // Another vocabulary's list whose codes aren't here can't say which values are allowed. An empty list of this ontology's own allows none.
+      const codeLists = named.filter((list) => (isOwn(list) && schemes.has(list)) || v.concepts.some((c) => c.inScheme.includes(list)));
+      for (const list of named) if (!codeLists.includes(list)) notes.push(`${compactIRI(k.iri, graph.prefixes)}, ${compactIRI(ps.path, graph.prefixes)}: the code list ${compactIRI(list, graph.prefixes)} has no codes in this ontology, so values are not checked against it.`);
+      if (codeLists.length) {
+        // The list names every allowed value. Data that uses a code doesn't also say what type the code is.
+        if (ps.fromRange) delete ps.cls;
+        delete ps.fromRange;
+        ps.in = v.concepts.filter((c) => codeLists.every((list) => c.inScheme.includes(list))).map((c) => c.iri).sort();
         ps.codeType = { datatype: NS.xsd + 'anyURI' };
       }
       combineDatatypes(k.iri, ps, defs, notes);
+      const checked = ps.cls || ps.in || ps.hasValue || ps.qualified.length;
+      // Asked of the graph, as the view leaves out SKOS's own properties (skos:broader).
+      if (!checked && graph.kindsOf(ps.path).has('objectProperty')) ps.resource = true;
     }
     shapes.push({
-      iri: `${shapesNs}${localName(k.iri)}Shape`,
+      iri: shapeIri.get(k.iri)!,
       targetClass: k.iri,
       label: k.label,
       superClasses: k.superClasses.filter((s) => ownIris.has(s) && s !== k.iri),
-      properties: [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path)),
+      properties: [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path) || ORDER.indexOf(a.strength) - ORDER.indexOf(b.strength)),
     });
   }
   return {
@@ -157,11 +187,30 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
     notes,
     shapesIRI: graph.ontologyIRI ? `${ont}/shapes` : undefined,
     shapesNs,
+    namespace: graph.namespace,
     prefixes: { ...graph.prefixes, sh: SH, [`${pref}sh`]: shapesNs },
     title: v.metadata.title ?? ont,
     source: v.metadata.versionIRI ?? ont,
     shapes,
   };
+}
+
+const ORDER = [undefined, 'should', 'may'];
+
+/** A shape IRI for each class. The ontology's own classes keep their plain name; a reused one takes its vocabulary's prefix when that is taken. */
+function shapeNames(shapesNs: string, classes: string[], graph: OntologyGraph): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  const own = (iri: string) => iri.startsWith(graph.namespace);
+  for (const iri of [...classes].sort((a, b) => Number(own(b)) - Number(own(a)) || a.localeCompare(b))) {
+    const prefix = Object.entries(graph.prefixes).filter(([p, ns]) => p && iri.startsWith(ns)).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))[0]?.[0];
+    const names = [localName(iri), ...(prefix && !own(iri) ? [`${prefix}-${localName(iri)}`] : [])].map((n) => `${n}Shape`);
+    let name = names.find((n) => !taken.has(n));
+    for (let i = 2; !name; i++) if (!taken.has(`${localName(iri)}Shape${i}`)) name = `${localName(iri)}Shape${i}`;
+    taken.add(name);
+    out.set(iri, shapesNs + name);
+  }
+  return out;
 }
 
 /**
@@ -191,14 +240,21 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
     if (cls) add(shape, SH + 'codeIdentifier', literal(cls.name));
 
     for (const ps of s.properties) {
-      const b = blankNode();
-      add(shape, SH + 'property', b);
-      add(b, SH + 'path', nn(ps.path));
-      const accessor = cls?.effective.get(ps.path)?.name;
+      const propertyShape = () => {
+        const b = blankNode();
+        add(shape, SH + 'property', b);
+        add(b, SH + 'path', nn(ps.path));
+        if (ps.strength) add(b, SH + 'severity', nn(SEVERITY_IRI[ps.strength]));
+        return b;
+      };
+      const b = propertyShape();
+      // The accessor's name goes on the property's first shape only.
+      const accessor = s.properties.find((x) => x.path === ps.path) === ps ? cls?.effective.get(ps.path)?.name : undefined;
       if (accessor) add(b, SH + 'codeIdentifier', literal(accessor));
       if (ps.in) add(b, SH + 'in', writeList(out, ps.in.map(nn)));
       if (ps.datatype) add(b, SH + 'datatype', nn(ps.datatype));
       if (ps.cls) add(b, SH + 'class', nn(ps.cls));
+      if (ps.resource) add(b, SH + 'nodeKind', nn(SH + 'BlankNodeOrIRI'));
       if (ps.values) {
         const vc = ps.values;
         if (vc.datatypes.length === 1) add(b, SH + 'datatype', nn(vc.datatypes[0]));
@@ -213,18 +269,16 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
         if (vc.max) add(b, SH + (vc.max.inclusive ? 'maxInclusive' : 'maxExclusive'), bound(vc.max));
         if (vc.minLength !== undefined) add(b, SH + 'minLength', int(vc.minLength));
         if (vc.maxLength !== undefined) add(b, SH + 'maxLength', int(vc.maxLength));
+        if (vc.oneOf) add(b, SH + 'in', writeList(out, vc.oneOf));
         // sh:pattern takes one pattern per property shape here, so SHACLC can write it.
         vc.patterns.forEach((pattern, i) => {
-          const pb = i === 0 ? b : blankNode();
-          if (i > 0) add(shape, SH + 'property', pb), add(pb, SH + 'path', nn(ps.path));
+          const pb = i === 0 ? b : propertyShape();
           add(pb, SH + 'pattern', literal(pattern));
         });
       }
       // Each further type gets a property shape of its own (SHACLC allows one datatype or class per property shape).
       for (const t of ps.alsoTypes ?? []) {
-        const tb = blankNode();
-        add(shape, SH + 'property', tb);
-        add(tb, SH + 'path', nn(ps.path));
+        const tb = propertyShape();
         add(tb, SH + (t.datatype ? 'datatype' : 'class'), nn((t.datatype ?? t.cls)!));
       }
       if (ps.minCount !== undefined) add(b, SH + 'minCount', int(ps.minCount));
@@ -232,11 +286,7 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
       if (ps.hasValue) add(b, SH + 'hasValue', ps.hasValue);
       for (const q of ps.qualified) {
         // Each qualified constraint needs its own property shape in SHACL.
-        const qb = q === ps.qualified[0] ? b : blankNode();
-        if (qb !== b) {
-          add(shape, SH + 'property', qb);
-          add(qb, SH + 'path', nn(ps.path));
-        }
+        const qb = q === ps.qualified[0] ? b : propertyShape();
         const vs = blankNode();
         add(qb, SH + 'qualifiedValueShape', vs);
         if (q.shape.cls) add(vs, SH + 'class', nn(q.shape.cls));
@@ -299,6 +349,8 @@ export async function toShaclc(graph: OntologyGraph, opts: ShaclcOptions = {}): 
   nameQualifiedShapes(store, derived.shapesNs);
   // Standard SHACLC has no place for shape names or the shapes graph's label and source.
   const dropped = opts.extended ? [] : [SH + 'name', NS.rdfs + 'label', NS.dcterms + 'source'];
+  // "At least 0" allows anything, and SHACLC writes it by saying nothing.
+  for (const p of ['minCount', 'qualifiedMinCount']) for (const q of store.getQuads(null, nn(SH + p), null, null)) if (Number(q.object.value) === 0) store.removeQuad(q);
   for (const p of dropped) for (const q of store.getQuads(null, nn(p), null, null)) store.removeQuad(q);
 
   const { write } = await import('shaclc-write');
@@ -331,20 +383,25 @@ export async function toShaclc(graph: OntologyGraph, opts: ShaclcOptions = {}): 
 /** shaclc-write's split of an IRI into namespace and local name. */
 const writerNamespace = (iri: string) => /^[^]*[#/]/.exec(iri)?.[0] ?? '';
 
+/** Properties whose SHACL values are part of the syntax: the type of a shape, and a node kind. */
+const SYNTAX = new Set([RDF_TYPE, SH + 'nodeKind']);
+
 /**
  * Swaps every IRI whose local name isn't safe to abbreviate for a placeholder
  * IRI with no namespace, which shaclc-write can only write in full. `restore`
- * puts the real IRIs back into the written text.
+ * puts the real IRIs back into the written text. So is a SHACL term used as a
+ * value (a property whose values are sh:NodeShapes): shaclc-write drops the
+ * `sh:`, and what is left is a keyword or nothing at all.
  */
 function shieldUnsafeIris(store: Store): { quads: Quad[]; restore: (text: string) => string } {
   const nonce = randomBytes(8).toString('hex');
   const swap = new Map<string, string>();
-  const shield = <T extends Term>(t: T): T => {
-    if (t.termType !== 'NamedNode' || SAFE_LOCAL.test(t.value.slice(writerNamespace(t.value).length))) return t;
+  const shield = <T extends Term>(t: T, asValue = false): T => {
+    if (t.termType !== 'NamedNode' || (!(asValue && t.value.startsWith(SH)) && SAFE_LOCAL.test(t.value.slice(writerNamespace(t.value).length)))) return t;
     if (!swap.has(t.value)) swap.set(t.value, `urn:x-concord-iri:${nonce}:${swap.size}`);
     return nn(swap.get(t.value)!) as unknown as T;
   };
-  const quads = store.getQuads(null, null, null, null).map((q) => DataFactory.quad(shield(q.subject), shield(q.predicate), shield(q.object), q.graph));
+  const quads = store.getQuads(null, null, null, null).map((q) => DataFactory.quad(shield(q.subject), shield(q.predicate), shield(q.object, !SYNTAX.has(q.predicate.value)), q.graph));
   const back = new Map([...swap].map(([iri, ph]) => [`<${ph}>`, `<${iri}>`]));
   const restore = (text: string) => (back.size ? text.replace(new RegExp(`<urn:x-concord-iri:${nonce}:\\d+>`, 'g'), (m) => back.get(m) ?? m) : text);
   return { quads, restore };
@@ -446,8 +503,8 @@ function rawUnicodeEscapes(text: string): string {
 
 const commentLine = (s: string) => s.replace(/[\r\n\u2028\u2029]+/g, ' ');
 
-/** A local name that is safe to write after a prefix in SHACLC (no path operators, escapes or trailing dots). */
-const SAFE_LOCAL = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+/** A local name that is safe to write after a prefix in SHACLC (no path operators, escapes or trailing dots), and that shaclc-parse reads whole: it drops an underscore and what follows it. */
+const SAFE_LOCAL = /^[A-Za-z][A-Za-z0-9-]*$/;
 
 function namedIris(store: Store): string[] {
   const out = new Set<string>();
@@ -487,18 +544,20 @@ const SHORT_FORM_DATATYPES = new Set([
 ]);
 
 /**
- * Writes other datatypes (xsd:anyURI, xsd:date, custom datatypes) as
+ * Writes node kinds and other datatypes (xsd:anyURI, xsd:date, custom datatypes) as
  * `datatype=…`, so they read back as datatypes, not classes. Only whole
  * tokens outside string literals, in property lines, are touched; the
  * round-trip check in toShaclc catches anything else.
  */
 function explicitDatatypes(text: string, store: Store, prefixes: Record<string, string>): string {
-  const tokens = new Set<string>();
+  const tokens = new Map<string, string>();
   for (const dt of new Set(store.getObjects(null, nn(SH + 'datatype'), null).map((o) => o.value))) {
     if (SHORT_FORM_DATATYPES.has(dt)) continue;
-    tokens.add(`<${dt}>`);
-    for (const [p, ns] of Object.entries({ ...prefixes, xsd: NS.xsd, rdf: NS.rdf })) if (dt.startsWith(ns)) tokens.add(`${p}:${dt.slice(ns.length)}`);
+    tokens.set(`<${dt}>`, `datatype=<${dt}>`);
+    for (const [p, ns] of Object.entries({ ...prefixes, xsd: NS.xsd, rdf: NS.rdf })) if (dt.startsWith(ns)) tokens.set(`${p}:${dt.slice(ns.length)}`, `datatype=${p}:${dt.slice(ns.length)}`);
   }
+  // shaclc-parse reads the short form of this one as two node kinds.
+  if (store.countQuads(null, nn(SH + 'nodeKind'), nn(SH + 'BlankNodeOrIRI'), null)) tokens.set('BlankNodeOrIRI', 'nodeKind=sh:BlankNodeOrIRI');
   if (!tokens.size) return text;
   return text
     .split('\n')
@@ -506,8 +565,8 @@ function explicitDatatypes(text: string, store: Store, prefixes: Record<string, 
     .join('\n');
 }
 
-/** Prefixes `datatype=` to whole tokens in `tokens`, skipping string literals, the insides of IRIs and the first token (the path). */
-function rewriteTokens(line: string, tokens: Set<string>): string {
+/** Replaces whole tokens with their form in `tokens`, skipping string literals, the insides of IRIs and the first token (the path). */
+function rewriteTokens(line: string, tokens: Map<string, string>): string {
   let out = '';
   let i = 0;
   let first = true;
@@ -535,7 +594,7 @@ function rewriteTokens(line: string, tokens: Set<string>): string {
     if (c === '<') j = line.indexOf('>', i) < 0 ? line.length : line.indexOf('>', i) + 1;
     else while (j < line.length && !/[\s"'|]/.test(line[j])) j++;
     const tok = line.slice(i, j);
-    out += !first && tokens.has(tok) ? `datatype=${tok}` : tok;
+    out += (!first && tokens.get(tok)) || tok;
     first = false;
     i = j;
   }
@@ -644,6 +703,14 @@ function combineDatatypes(cls: string, ps: PropShape, defs: ReturnType<typeof da
     return;
   }
   const decimal = v.root === NS.xsd + 'decimal';
+  if (v.oneOf) {
+    // sh:in compares whole literals, so it settles the datatype too; what else applies is kept beside it.
+    const base = v.oneOf[0].datatype.value;
+    ps.values = { datatypes: [base], min: v.min, max: v.max, minLength: v.minLength, maxLength: v.maxLength, oneOf: v.oneOf, patterns: v.patterns };
+    if (!single) ps.codeType = { datatype: base };
+    if (v.partial.length) notes.push(`${where}: values must be ${single ? `in ${all}` : `all of ${all}`}. The shapes check the list of values, but not ${v.partial.join(' or ')}.`);
+    return;
+  }
   // One datatype the ontology defines on a datatype Concord can't check by value (rdf:XMLLiteral, say) still needs
   // its values to be of that datatype: checking nothing would let any value through.
   const base = single && !v.root ? outsideBase(datatypes[0], defs) : undefined;

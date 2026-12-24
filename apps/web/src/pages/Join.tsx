@@ -1,6 +1,7 @@
 import { Link, useNavigate, useParams } from 'react-router';
 import { ROLE_INFO, type InviteLookup, type Role } from '@concord/shared';
 import { api, ApiError } from '../api';
+import { DemoAccountNotice } from '../components/DemoAccountNotice';
 import { Button, ErrorCard, InlineError, Loading } from '../components/ui';
 import { useAction, useAsync } from '../lib/hooks';
 import { formatDate } from '../lib/format';
@@ -37,6 +38,9 @@ export function JoinPage() {
         <h1 className="page-title">You've been invited to join {info.ontology.title}</h1>
         <p className="mt-4">as {rolesInWords(info.roles)}</p>
         <p className="mt-3 text-sm text-muted">Invited by {info.invitedBy}. This link expires on {formatDate(info.expiresAt, true)}.</p>
+        <DemoAccountNotice className="mt-6" returnTo={`/join/${encodeURIComponent(secret)}`}>
+          If you join with it, you lose your place in this group when you sign out or clear this browser’s data.
+        </DemoAccountNotice>
         <div className="mt-6">
           {session?.user ? <Button variant="primary" loading={join.pending} onClick={() => void join.run()}>Join as {session.user.name}</Button>
             : <Link className="font-medium text-accent underline" to={`/login?next=${encodeURIComponent(`/join/${secret}`)}`}>Sign in to accept</Link>}

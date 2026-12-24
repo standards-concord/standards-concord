@@ -1,4 +1,4 @@
-import { OntologyGraph, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
+import { applyImportRules, importOntology, ImportOntologyError, isSafeNamespace, OntologyGraph, setMetadata, setProfile, validate, type CompetencyQuestion, type OntologyGraph as Graph } from '@concord/core';
 import type { ValidationReport } from '@concord/core/types';
 import { fairContext } from './fairResolution.js';
 import type {
@@ -15,14 +15,14 @@ import type {
   User,
 } from '@concord/shared';
 import { ROLE_INFO, roleWord } from '@concord/shared';
-import { clock } from '../clock.js';
+import { clock, nowFor, ontologyOffset } from '../clock.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import { GOVERNANCE_TEMPLATES, template } from './governance.js';
 import { ontologyStore } from './ontologyStore.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { getUser, logActivity } from './users.js';
+import { getUser, logActivity, memberProfile } from './users.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { filterAsync } from '../asyncList.js';
 import { closureFingerprint, hostedImportClosure } from './importClosure.js';
@@ -49,10 +49,99 @@ export async function setRoles(ontologyId: string, userId: string, roles: Role[]
   const existing = await get<Membership & { id: string }>('memberships', id);
   const m = { id, ontologyId, userId, roles: [...new Set(roles)], addedAt: existing?.addedAt ?? clock.iso() };
   await put('memberships', m, ontologyId);
+  if (roles.includes('owner') !== !!existing?.roles.includes('owner')) await syncOwners(ontologyId);
   return m;
 }); }
-export async function removeMember(ontologyId: string, userId: string) {
+/** Whether an owner signs in with an account of their own (Google, GitHub or Solid) rather than a demo one. The demo itself never counts: it is there to be played. */
+export async function hasRealOwner(p: OntologyProject): Promise<boolean> {
+  if (p.demo) return false;
+  const owners = new Set([...p.ownerIds, ...(await members(p.id)).filter((m) => m.roles.includes('owner')).map((m) => m.userId)]);
+  for (const id of owners) if ((await getUser(id))?.providers?.some((x) => x.provider !== 'demo')) return true;
+  return false;
+}
+/**
+ * Anyone trying the demo can act as a simulated member, so a group run by a real person can't give one a role:
+ * whoever picked that persona could review and vote. Roles one already holds can still be taken away.
+ */
+export async function refuseSimulatedMember(p: OntologyProject, user: User, roles: Role[]) {
+  if (!user.simulated || !(await hasRealOwner(p))) return;
+  const held = await rolesFor(p.id, user.id);
+  if (roles.some((r) => !held.includes(r))) throw new HttpError(403, `${user.name} is a simulated member, which anyone trying the demo can act as. Invite people to this group instead.`);
+}
+/**
+ * Taking part (proposing a change, describing a use case) makes someone without a role a contributor. A simulated
+ * member can't take part in a real person's group, for the same reason they can't be given a role in it.
+ */
+export async function ensureContributor(p: OntologyProject, user: User): Promise<void> {
+  await refuseArchived(p.id);
+  if ((await rolesFor(p.id, user.id)).length) return;
+  await mayTakePart(p, user);
+  await setRoles(p.id, user.id, ['contributor']);
+}
+/** Agents, meetings and public forms propose things without going through the API's own check (services/archive.ts). */
+export async function refuseArchived(ontologyId: string) {
+  const p = await get<OntologyProject>('ontologies', ontologyId);
+  if (p?.archivedAt) throw new HttpError(409, `${p.title} is archived, so it takes nothing new. An owner can restore it under Governance.`);
+}
+export async function mayTakePart(p: OntologyProject, user: User): Promise<void> {
+  if (user.simulated && (await hasRealOwner(p))) throw new HttpError(403, `You are acting as ${user.name}, a simulated member, so you can’t take part in this group: real people run it. Sign in as yourself to contribute.`);
+}
+/** Takes someone out of a group, whoever they are: services/ownership.ts checks who may, and keeps the last owner. */
+export async function removeMember(ontologyId: string, userId: string) { return transaction(async () => {
   await remove('memberships', `${ontologyId}:${userId}`);
+  await syncOwners(ontologyId);
+}); }
+
+/**
+ * `ownerIds` lists exactly the members who hold the 'owner' role, which is what every permission check reads. They
+ * used to be written separately, so removing an owner left them named here. With no owner at all (which only data
+ * from before the last owner was protected can have) the names are left as they were.
+ */
+async function ownersOf(ontologyId: string, named: string[] = []): Promise<string[]> {
+  const holders = (await members(ontologyId)).filter((m) => m.roles.includes('owner')).map((m) => m.userId);
+  return holders.length ? [...named.filter((id) => holders.includes(id)), ...holders.filter((id) => !named.includes(id))] : named;
+}
+async function syncOwners(ontologyId: string) {
+  const p = await get<OntologyProject>('ontologies', ontologyId);
+  if (!p) return;
+  const ownerIds = await ownersOf(ontologyId, p.ownerIds);
+  if (!isDeepStrictEqual(ownerIds, p.ownerIds)) await put('ontologies', { ...p, ownerIds });
+  await retireSimulatedMembers(ontologyId);
+}
+
+/**
+ * Takes simulated members out of a group once a real person owns it. It could have been a demo account's until now,
+ * and whoever picks one of those personas next would go on reviewing, voting and merging in it. What they said stays
+ * on the record, as withdrawn. Returns how many left.
+ */
+export async function retireSimulatedMembers(ontologyId: string): Promise<number> { return transaction(async () => {
+  const p = await get<OntologyProject>('ontologies', ontologyId);
+  if (!p || p.demo) return 0;
+  const people = await Promise.all((await members(ontologyId)).map(async (m) => ({ m, user: await getUser(m.userId) })));
+  // Someone real must hold the role now. The names in `ownerIds` aren't enough here: in old data they can be out of
+  // step with the roles, and this would take away the only member who can run the group.
+  if (!people.some(({ m, user }) => m.roles.includes('owner') && user?.providers?.some((x) => x.provider !== 'demo'))) return 0;
+  const gone = people.flatMap(({ user }) => (user?.simulated ? [user] : []));
+  if (!gone.length) return 0;
+  for (const u of gone) await remove('memberships', `${ontologyId}:${u.id}`);
+  // An objection stands until whoever made it lifts it, and they no longer can: what they said on open changes is
+  // withdrawn. The governance tick then moves on any change that was waiting for them.
+  const at = nowFor(ontologyId).toISOString();
+  for (const cr of await list<ChangeRequest>('changeRequests', ontologyId)) {
+    if (['merged', 'released', 'rejected', 'withdrawn'].includes(cr.status)) continue;
+    for (const c of ['reviews', 'votes'] as const)
+      for (const x of await list<{ id: string; userId: string; withdrawnAt?: string }>(c, cr.id))
+        if (!x.withdrawnAt && gone.some((u) => u.id === x.userId)) await put(c, { ...x, withdrawnAt: at }, cr.id);
+  }
+  await syncOwners(ontologyId);
+  await logActivity({ ontologyId, type: 'member.left', message: `simulated members left, as a signed-in person now owns the group: ${gone.map((u) => u.name).join(', ')}`, link: `/o/${ontologyId}/governance#roles` });
+  return gone.length;
+}); }
+/** The same for every group this person owns (their demo account has just become a real one), or for every group. */
+export async function retireSimulatedMembersFor(user?: User): Promise<number> {
+  let gone = 0;
+  for (const p of await list<OntologyProject>('ontologies')) if (!user || p.ownerIds.includes(user.id)) gone += await retireSimulatedMembers(p.id);
+  return gone;
 }
 
 export async function requireRole(ontologyId: string, user: User | undefined, roles: Role[], action: string) {
@@ -73,6 +162,12 @@ export async function createProject(
     /** List the owner as dct:creator, which is public on the ontology's page. Only when they ask. */
     creditCreator?: boolean;
     seedTurtle?: string;
+    /** Start from this ontology file (Turtle or RDF/XML) instead of an empty one. */
+    turtle?: string;
+    /** Licence address for a `turtle` file that names none. */
+    license?: string;
+    /** Start it as a profile: its rules about other vocabularies' classes hold only for data that follows it. */
+    profile?: boolean;
     demo?: boolean;
     slug?: string;
   },
@@ -81,8 +176,21 @@ export async function createProject(
   const slug = input.slug ?? await uniqueSlug(slugify(input.title));
   const prefix = input.prefix.replace(/[^A-Za-z0-9_-]/g, '').toLowerCase() || 'ex';
   let graph: Graph;
-  if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
+  let importedVersion: string | undefined;
+  let importedVersionIRI: string | undefined;
+  let retracts = false;
+  if (input.turtle) {
+    try {
+      ({ graph, version: importedVersion, versionIRI: importedVersionIRI, retracts } = await importOntology(input.turtle, { title: input.title, description: input.description, prefix, namespace: input.namespace, license: input.license, profile: input.profile }));
+      if (input.creditCreator === true && !graph.metadata().creators.length) setMetadata(graph, { creators: [owner.name] });
+    } catch (err) {
+      if (err instanceof ImportOntologyError) throw new HttpError(400, err.message);
+      throw err;
+    }
+  } else if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
   else {
+    // Every page that lists ontologies writes this address, so one that can't be written would break them all.
+    if (input.namespace !== undefined && !(/^(https?:\/\/|urn:)[^/#?]/i.test(input.namespace) && isSafeNamespace(input.namespace))) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
     const iri = input.namespace ? input.namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
     graph = OntologyGraph.empty({
       iri,
@@ -93,21 +201,35 @@ export async function createProject(
       creators: input.creditCreator === true ? [owner.name] : [],
       license: 'https://creativecommons.org/licenses/by/4.0/',
     });
+    if (input.profile) setProfile(graph, true);
+  }
+  if (!input.seedTurtle) {
+    // Two ontologies on one server can't both answer for an address.
+    const clash = (await list<OntologyProject>('ontologies')).find((o) => o.ontologyIRI === graph.ontologyIRI || o.namespace === graph.namespace);
+    if (clash) throw new HttpError(409, `${clash.title} already uses this ontology’s address or namespace on Concord. Fork it, or propose changes to it, instead.`);
   }
   const now = clock.iso();
+  // A file's own title, description and prefix win over what was typed, which only fills gaps: the listing says the same as the file.
+  const own = input.turtle ? graph.metadata() : undefined;
+  const title = own?.title ?? input.title;
+  const description = own?.description ?? input.description;
   const project: OntologyProject = {
     id: newId('ont'),
     slug,
-    title: input.title,
-    description: input.description,
+    title,
+    description,
     namespace: graph.namespace,
-    prefix,
+    prefix: own?.preferredPrefix ?? prefix,
     ontologyIRI: graph.ontologyIRI,
-    stage: input.seedTurtle ? 'drafting' : 'discovery',
+    stage: input.seedTurtle || input.turtle ? 'drafting' : 'discovery',
     // Made under the approval rules: nothing it publishes predates them.
     publishedWithApproval: true,
     currentVersion: '0.0.0',
-    seedVersionIRI: input.seedTurtle ? graph.metadata().versionIRI : undefined,
+    // An imported file's version, where it says one: the first release follows on from it.
+    seedVersionIRI: input.seedTurtle ? graph.metadata().versionIRI : importedVersionIRI,
+    ...(importedVersion && { importedVersion }),
+    ...(importedVersion && retracts && { importedAsProfile: true }),
+    ...(input.turtle && { startedFromFile: true }),
     ownerIds: [owner.id],
     governance: template(input.governanceTemplate),
     createdAt: now,
@@ -115,7 +237,7 @@ export async function createProject(
     domain: input.domain,
     demo: input.demo,
   };
-  const readme = `# ${input.title}\n\n${input.description}\n\n- Ontology IRI: <${graph.ontologyIRI}>\n- Namespace: \`${prefix}:\` <${graph.namespace}>\n- Licence: CC BY 4.0\n\nManaged with Concord. The working draft is \`ontology.ttl\`; released versions are in \`releases/<version>/\` and tagged \`v<version>\`.\n`;
+  const readme = `# ${title}\n\n${description}\n\n- Ontology IRI: <${graph.ontologyIRI}>\n- Namespace: \`${project.prefix}:\` <${graph.namespace}>\n${graph.metadata().license === 'https://creativecommons.org/licenses/by/4.0/' ? '- Licence: CC BY 4.0\n' : ''}\nManaged with Concord. The working draft is \`ontology.ttl\`; released versions are in \`releases/<version>/\` and tagged \`v<version>\`.\n`;
   await ontologyStore.init(project, await graph.toTurtle(), readme);
   await put('ontologies', project);
   await setRoles(project.id, owner.id, ['owner', 'steward', 'editor', 'member']);
@@ -123,18 +245,25 @@ export async function createProject(
   return project;
 }
 
+export const DEMO_SLUG = 'volunteering';
 async function uniqueSlug(base: string) {
-  // "fed" is taken by federation releases (/def/fed/...).
-  const taken = new Set(['fed', ...(await list<OntologyProject>('ontologies')).map((o) => o.slug)]);
+  // "fed" is taken by federation releases (/def/fed/...). The demo's address is kept for it: while a reset is
+  // under way nothing has it, and an ontology that took it would stop the demo being seeded again.
+  const all = await list<OntologyProject>('ontologies');
+  const taken = new Set(['fed', DEMO_SLUG, ...all.map((o) => o.slug)]);
+  // The address made from it may be one that someone typed for another ontology.
+  const addresses = new Set(all.flatMap((o) => [o.ontologyIRI, o.namespace?.replace(/[#/]$/, '')]));
   let s = base;
-  for (let i = 2; taken.has(s); i++) s = `${base}-${i}`;
+  for (let i = 2; taken.has(s) || addresses.has(`https://w3id.org/odi/${s}`); i++) s = `${base}-${i}`;
   return s;
 }
 
-export async function updateProject(p: OntologyProject): Promise<OntologyProject> {
+export async function updateProject(p: OntologyProject): Promise<OntologyProject> { return transaction(async () => {
   p.updatedAt = clock.iso();
+  // The caller may have read it before ownership changed: who owns it is always read from the roles.
+  p.ownerIds = await ownersOf(p.id, p.ownerIds);
   return await put('ontologies', p);
-}
+}); }
 
 /**
  * The independent-oversight template was called "ODI stewarded" (with an ODI-worded description) until 0.55.0, and
@@ -150,11 +279,19 @@ export const RETIRED_TEMPLATE_WORDING = {
 export async function retireTemplateWording(): Promise<number> {
   const current = template('odi-stewarded');
   const oldGroupName = 'Working group (W3C style)';
-  const w3c = GOVERNANCE_TEMPLATES['w3c-process'];
+  // Those policies keep their 28-day Advisory Committee ballot (rules are never changed here), so they get the
+  // 0.57.0 wording that describes it, not the current template's (0.61.0 moved releases into the Working Group).
+  const w3cBallotWording = 'One of several ways to agree changes. This example uses W3C voting rules. Editors handle fixes. New terms pass if nobody objects. Breaking changes also need the Chair’s approval. The Chair can call a vote on objections. Minor and major releases go to a 28-day Advisory Committee vote.';
   const oldWording = "Follows the W3C Process. Editors make editorial fixes. New terms are accepted if nobody objects during a Call for Consensus. Breaking changes also need the Chair's sign-off. If someone objects, the Chair can call a vote. Versions with new or changed terms go to a 28-day Advisory Committee ballot before they are published.";
-  const reworded = (g: GovernancePolicy): Partial<Pick<GovernancePolicy, 'name' | 'description'>> | undefined => {
+  const w3c = GOVERNANCE_TEMPLATES['w3c-process'];
+  const reworded = (g: GovernancePolicy): Partial<Pick<GovernancePolicy, 'templateId' | 'name' | 'description'>> | undefined => {
+    // Saved before 0.61.0, a W3C policy keeps its Advisory Committee ballot, so it no longer is the template the
+    // Governance page would show as selected: it becomes a customised copy, with the wording that describes it.
+    if (g.templateId === 'w3c-process' && !isDeepStrictEqual(g.releases, w3c.releases)) {
+      return { templateId: 'custom', name: g.name === w3c.name ? `${w3c.name} (customised)` : g.name, description: g.description === oldWording ? w3cBallotWording : g.description };
+    }
     // The W3C template's description now says it is one example among several.
-    if ((g.templateId === 'w3c-process' || g.templateId === 'custom') && g.description === oldWording) return { description: w3c.description };
+    if ((g.templateId === 'w3c-process' || g.templateId === 'custom') && g.description === oldWording) return { description: w3cBallotWording };
     if ((g.templateId === 'working-group' || g.templateId === 'custom') && g.name.startsWith(oldGroupName)) {
       return { name: GOVERNANCE_TEMPLATES['working-group'].name + g.name.slice(oldGroupName.length), description: g.description };
     }
@@ -179,35 +316,8 @@ export async function retireTemplateWording(): Promise<number> {
   return changed;
 }
 
-/**
- * Hand ownership to another person, or open the vote or oversight approval the policy asks for. The check and every
- * update happen in one transaction, reading the project afresh: two transfers started at once by the same owner
- * could otherwise both pass the check and leave two owners in a single-owner project.
- */
-export async function transferOwnership(ontologyId: string, user: User, toUserId: string) { return transaction(async () => {
-  const p = await mustGet<OntologyProject>('ontologies', ontologyId);
-  await requireRole(p.id, user, ['owner'], 'transfer ownership');
-  const to = await getUser(toUserId);
-  if (!to) throw new HttpError(404, 'No such user');
-  const transfer = p.governance.ownership.transfer;
-  if (transfer === 'owner-decides' || user.isPlatformAdmin) {
-    const keepGroup = p.governance.ownership.model === 'group';
-    p.ownerIds = keepGroup ? [...new Set([...p.ownerIds, to.id])] : [to.id];
-    // A single owner: demote whoever holds ownership now, not just the caller. A platform admin can transfer
-    // without being an owner, and two such transfers at once would otherwise each leave their recipient an owner.
-    if (!keepGroup)
-      for (const m of await members(p.id))
-        if (m.userId !== to.id && m.roles.includes('owner')) await setRoles(p.id, m.userId, m.roles.filter((x) => x !== 'owner'));
-    await setRoles(p.id, to.id, [...await rolesFor(p.id, to.id), 'owner']);
-    await updateProject(p);
-    return { status: 'transferred' as const };
-  }
-  const id = newId('xfer');
-  await put('kv', { id, kind: 'ownership-transfer', ontologyId: p.id, from: user.id, to: to.id, needs: transfer, at: clock.iso() });
-  return { status: transfer === 'member-vote' ? ('vote-opened' as const) : ('awaiting-odi-approval' as const), voteId: id };
-}); }
-
 export async function setGovernance(p: OntologyProject, policy: GovernancePolicy, actor: User) { return transaction(async () => {
+  await refuseArchived(p.id);
   const labels: GovernancePolicy['roleLabels'] = {};
   for (const role of Object.keys(ROLE_INFO) as Role[]) {
     const value = policy.roleLabels?.[role];
@@ -223,6 +333,10 @@ export async function setGovernance(p: OntologyProject, policy: GovernancePolicy
   const wasOn = !!p.governance?.automation?.autoDraftChanges;
   if (policy.automation?.autoDraftChanges) policy.automation.autoDraftChangesSince = wasOn ? p.governance.automation.autoDraftChangesSince : clock.iso();
   else if (policy.automation) delete policy.automation.autoDraftChangesSince;
+  // Only the two switches, as booleans; both off is the same as none.
+  const checks = { failOnUnresolved: policy.importChecks?.failOnUnresolved === true, failOnImportedUnsatisfiable: policy.importChecks?.failOnImportedUnsatisfiable === true };
+  if (checks.failOnUnresolved || checks.failOnImportedUnsatisfiable) policy.importChecks = checks;
+  else delete policy.importChecks;
   p.governance = policy;
   await updateProject(p);
   await logActivity({ ontologyId: p.id, actorId: actor.id, type: 'governance.updated', message: `changed the governance policy to “${policy.name}”`, link: `/o/${p.id}/governance` });
@@ -276,8 +390,11 @@ export async function workingValidation(p: OntologyProject): Promise<ValidationR
   const cqs = await competencyTests(p.id);
   // Keyed by the questions' content, so a change in which questions run (or what they say) never reuses an old report.
   const digest = createHash('sha256').update(JSON.stringify(cqs)).digest('hex').slice(0, 16);
-  return { ...(await validateGraph(`${p.slug}@${revision}:${digest}`, graph, cqs, p.id)), revision };
+  // The process's import rules are applied after the cache, so a policy change counts at once.
+  return { ...applyImportRules(await validateGraph(`${p.slug}@${revision}:${digest}`, graph, cqs, p.id), p.governance?.importChecks), revision };
 }
+
+export const stageOf = (p: OntologyProject) => (p.archivedAt ? 'archived' : p.stage);
 
 /**
  * An ontology with its counts and health. `withGraph: false` leaves out
@@ -302,6 +419,7 @@ export async function summary(p: OntologyProject, { withHealth = true, withGraph
         reasonerChecked: v.reasoner.checked ?? (v.reasoner.available ? 'complete' : 'none'),
         reasonerConsistent: v.reasoner.consistent,
         unsatisfiable: v.reasoner.unsatisfiable.length,
+        ...(v.processFailures?.length ? { processFailures: v.processFailures } : {}),
         // Required checks that could not run. FAIR checks that need the network are left out of the score instead.
         incomplete: v.reasoner.available
           ? []
@@ -322,8 +440,11 @@ export async function summary(p: OntologyProject, { withHealth = true, withGraph
     if (u.withdrawnAt || u.visibility === 'private') return false;
     return (u.visibility === 'public' && u.status !== 'archived' && u.status !== 'draft') || group;
   });
+  const clockOffsetMs = ontologyOffset(p.id);
   return {
     ...p,
+    stage: stageOf(p),
+    ...(clockOffsetMs && { clockOffsetMs }),
     stats: {
       ...(view && {
         classes: view.classes.length,
@@ -351,6 +472,8 @@ export async function membersWithUsers(ontologyId: string, viewer?: User) {
     if (a.actorId && a.at > (active.get(a.actorId) ?? '')) active.set(a.actorId, a.at);
   }
   return (await Promise.all((await members(ontologyId))
-    .map(async (m) => ({ ...m, lastActiveAt: active.get(m.userId), user: (await getUser(m.userId))! }))))
-    .filter((m) => m.user);
+    .map(async (m) => {
+      const user = await getUser(m.userId);
+      return user ? [{ ...m, lastActiveAt: active.get(m.userId), user: memberProfile(user) }] : [];
+    }))).flat();
 }

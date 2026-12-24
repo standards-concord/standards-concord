@@ -3,11 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FORMAT_INFO, serialize, stampRelease, XSD } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
-import type { ActivityItem, ChangeRequest, Meeting, OntologyProject, Release, TranscriptLine, UseCase, User } from '@concord/shared';
-import { clock, DAY_MS, saveClock, syncClock } from '../clock.js';
+import type { ActivityItem, ChangeRequest, Federation, FederationMember, Meeting, OntologyProject, Release, TranscriptLine, UseCase, User } from '@concord/shared';
+import { canVoteOnRelease } from '@concord/shared';
+import { advanceOntologyClock, clock, DAY_MS, forgetOntologyClock, onOntologyClock } from '../clock.js';
 import { config } from '../config.js';
-import { clearAll, get, HttpError, list, put, remove, transaction, type Collection } from '../db.js';
-import { restoreSpending, snapshotSpending } from '../llm/budget.js';
+import { get, HttpError, list, put, remove, transaction, type Collection } from '../db.js';
 import { newId } from '../ids.js';
 import { PERSONA_ACTOR, UNTRUSTED_TEXT } from '../llm/prompts.js';
 import { requestText } from '../llm/context.js';
@@ -15,15 +15,15 @@ import { llm } from '../llm/provider.js';
 import { PersonaActionSchema } from '../llm/schemas.js';
 import { reportGap } from './agents.js';
 import { baselineRevision, createApp as createConnectedApp, finishFollowUps, reportAs, revisionOf, startRunAs } from './appChecks.js';
-import { addReview, addVote, createChangeRequest, getCR, governanceFor, hasRespondedThisRound, hasVotedOnTheseEdits, merge, submit, tick as crTick } from './changeRequests.js';
+import { addReview, addVote, createChangeRequest, getCR, governanceFor, hasRespondedThisRound, hasVotedOnTheseEdits, merge, submit, tick as crTick, validationUnderPolicy } from './changeRequests.js';
 import { canApprove, canVote } from './governance.js';
-import { snapshotKeptMedia } from './media.js';
-import { createProject, rolesFor, setRoles, updateProject } from './ontologies.js';
+import { DEMO_SLUG, createProject, getProject, hasRealOwner, rolesFor, setRoles, updateProject } from './ontologies.js';
 import { createFork, editFork } from './forks.js';
 import { ontologyStore } from './ontologyStore.js';
 import { releasePageFiles } from '../public/routes.js';
 import { PERSONAS, type PersonaSpec } from './personas.js';
 import { describeOp } from './proposals.js';
+import { ownershipTick } from './ownership.js';
 import { releaseGovernance, releaseTick, voteOnRelease } from './releases.js';
 import { autoDraftTick } from './autoDraft.js';
 import { sourceLinesFor } from './meetings.js';
@@ -35,7 +35,7 @@ import { withLease } from '../lease.js';
 
 const FIXTURE = path.join(config.repoRoot, 'packages/core/fixtures/volunteering.ttl');
 const VOL = 'https://w3id.org/odi/volunteering#';
-export const DEMO_SLUG = 'volunteering';
+export { DEMO_SLUG };
 
 async function ensurePersonas(): Promise<Map<string, User>> {
   const byKey = new Map<string, User>();
@@ -125,7 +125,8 @@ export const personaFor = (u: User | undefined) => PERSONAS.find((p) => p.name =
  * (a function stopped part way) is told apart from a finished one. No record: a demo seeded before this existed.
  */
 const SEED_STATE = 'demo-seed-state';
-type SeedState = { id: string; state: 'seeding' | 'done' };
+/** `replaces`: the ids of the demo ontologies cleared for this seed, which other people's federations may still name. */
+type SeedState = { id: string; state: 'seeding' | 'done'; replaces?: string[] };
 
 /** The demo ontology every alpha tester lands in: the volunteering standard, mid-flight. */
 export async function seedDemo(): Promise<OntologyProject | undefined> {
@@ -148,54 +149,97 @@ export async function seedDemo(): Promise<OntologyProject | undefined> {
       if (now && (await finished())) return now;
       // A seed cut short left part of a demo behind: it is cleared and the demo seeded again.
       if (now) await clearUnfinishedSeed(now);
-      await put<SeedState>('kv', { id: SEED_STATE, state: 'seeding' });
-      const seeded = await clock.withShift(-21 * DAY_MS, seedHistory);
-      await put<SeedState>('kv', { id: SEED_STATE, state: 'done' });
-      return seeded;
+      return await seedNow();
     },
     { renew: true, waitMs: 5 * 60_000 },
   );
 }
 
-/** Where a demo seed writes rows that belong to its ontology (named by parent, or by an `ontologyId` field). */
-const SEEDED: Collection[] = ['memberships', 'invites', 'useCases', 'interviews', 'meetings', 'changeRequests', 'reviews', 'votes', 'releases', 'requirementsDocs', 'activity', 'apps', 'appChecks', 'appFollowUps', 'forks', 'agentReports', 'federations', 'federationReleases'];
-
-/** Collections whose rows are kept under a seeded row's id (not the ontology's), by the parent's collection. */
-const CHILDREN: Partial<Record<Collection, Collection[]>> = { changeRequests: ['reviews', 'votes', 'appChecks'], releases: ['votes'], federations: ['federationReleases'] };
+/** Seeds the demo, recording that it is under way and then done. Call it holding the 'demo-seed' lease, with no demo there. */
+async function seedNow() {
+  const replaces = (await get<SeedState>('kv', SEED_STATE))?.replaces;
+  await put<SeedState>('kv', { id: SEED_STATE, state: 'seeding', ...(replaces && { replaces }) });
+  const seeded = await clock.withShift(-21 * DAY_MS, seedHistory);
+  if (seeded && replaces?.length) await repointFederations(new Set(replaces), seeded.id);
+  await put<SeedState>('kv', { id: SEED_STATE, state: 'done' });
+  return seeded;
+}
 
 /**
- * Clears what a seed cut short left behind, and only that: the unfinished demo ontology, the rows that belong to it
- * and its history. Accounts (the personas too, which the next seed reuses), feedback, private data and the server's
- * own records (the import marker, leases, start-up records, the clock) are kept. The rows go in one transaction, so a
- * writer meanwhile either comes before (and its row, if it is the demo's, goes too) or after (and finds no demo).
- * Only in demo mode, and only if the unfinished demo is the only ontology: otherwise nothing is cleared and the
- * start-up task fails, so it is tried again and an administrator can reset the demo.
+ * Federations people made with the demo in them follow it to the ontology that replaced it (their pages can't be read
+ * while they name one that is gone). A version the new demo doesn't have (it starts again at 1.0.0) becomes its
+ * first release, and a fork of the old one its working draft.
+ */
+async function repointFederations(old: Set<string>, id: string) {
+  const follow = (ms: FederationMember[]) =>
+    ms.map((m) => (old.has(m.ontologyId) ? { ...m, ontologyId: id, version: m.version === 'draft' || m.version.startsWith('fork:') ? 'draft' : '1.0.0' } : m));
+  await transaction(async () => {
+    for (const f of await list<Federation>('federations')) {
+      const next: Federation = {
+        ...f,
+        members: follow(f.members),
+        ...(f.proposals && { proposals: f.proposals.map((p) => ({ ...p, members: follow(p.members) })) }),
+        ...(f.upstream && { upstream: f.upstream.filter((u) => !old.has(u.ontologyId)) }),
+      };
+      if (JSON.stringify(next) !== JSON.stringify(f)) await put('federations', next);
+    }
+  });
+}
+
+/** Where the demo's rows are: those that belong to its ontology (named by parent, or by an `ontologyId` field). */
+const SEEDED: Collection[] = ['memberships', 'invites', 'useCases', 'interviews', 'meetings', 'changeRequests', 'reviews', 'votes', 'releases', 'requirementsDocs', 'activity', 'apps', 'appChecks', 'appFollowUps', 'forks', 'agentReports', 'publicReports'];
+
+/** Collections whose rows are kept under a seeded row's id (not the ontology's), by the parent's collection. */
+const CHILDREN: Partial<Record<Collection, Collection[]>> = { changeRequests: ['reviews', 'votes', 'appChecks'], releases: ['votes'] };
+
+/**
+ * Clears what a seed (or a reset) cut short left behind: only in demo mode, and only the demo. Other groups' ontologies
+ * may be there by then, and are left as they are. An ontology of someone else's at the demo's address is never cleared.
  */
 async function clearUnfinishedSeed(partial: OntologyProject) {
-  const others = (await list<OntologyProject>('ontologies')).filter((o) => o.id !== partial.id);
-  if (!config.demoMode || others.length) throw new Error('The demo seed was cut short part way, and other data has been added since, so it was not cleared. Reset the demo to seed it again.');
+  if (!config.demoMode || !partial.demo) throw new Error('The demo seed was cut short part way, but what is at its address is not the demo, so it was not cleared.');
   console.warn('[seed] the demo seed was cut short part way; clearing it and seeding again');
+  await clearDemo(partial);
+}
+
+/**
+ * Clears the demo ontology, and only that: the ontology, the rows that belong to it and its history. Accounts (the
+ * personas too, which the next seed reuses), sessions, other ontologies, feedback, private data and the server's
+ * own records (the import marker, leases, start-up records, spending, other ontologies' clocks) are kept. The rows go in one
+ * transaction, so a writer meanwhile either comes before (and its row, if it is the demo's, goes too) or after (and
+ * finds no demo).
+ */
+async function clearDemo(demo: OntologyProject) {
+  // Recorded first, so a clear cut short is finished (and federations follow) whoever seeds next.
+  const before = (await get<SeedState>('kv', SEED_STATE))?.replaces ?? [];
+  await put<SeedState>('kv', { id: SEED_STATE, state: 'seeding', replaces: [...new Set([...before, demo.id])] });
   // History first: if this stops in between, the unfinished demo is still there to be found, and cleared again.
-  await ontologyStore.forget(partial);
+  await ontologyStore.forget(demo);
   await transaction(async () => {
     const parents: string[] = [];
     for (const c of SEEDED) {
-      const owned = new Set([...(await list<{ id: string }>(c, partial.id)).map((d) => d.id), ...(await list<{ id: string; ontologyId?: string }>(c)).filter((d) => d.ontologyId === partial.id).map((d) => d.id)]);
+      const owned = new Set([...(await list<{ id: string }>(c, demo.id)).map((d) => d.id), ...(await list<{ id: string; ontologyId?: string }>(c)).filter((d) => d.ontologyId === demo.id).map((d) => d.id)]);
       for (const id of owned) {
         if (c === 'invites') {
           const invite = await get<{ hash: string }>('invites', id);
           if (invite) await remove('kv', `invite:${invite.hash}`);
         }
+        if (c === 'meetings') await remove('kv', `meeting-secret:${id}`);
         await remove(c, id);
       }
       if (c in CHILDREN) parents.push(...owned);
     }
-    // Rows kept under a change request, release or federation rather than the ontology (reviews, votes, app
-    // checks, federation releases) go with it, in the same transaction.
+    // Rows kept under a change request or release rather than the ontology (reviews, votes, app checks) go with
+    // it, in the same transaction.
     const childCollections = [...new Set(Object.values(CHILDREN).flat())];
     for (const parent of parents) for (const c of childCollections) for (const d of await list<{ id: string }>(c, parent)) await remove(c, d.id);
-    await remove('ontologies', partial.id);
+    // The server's notes about it (what is held from the public, a transfer under way, drafting and publishing jobs),
+    // which name it by id. Leases lapse by themselves.
+    for (const d of await list<{ id: string; ontologyId?: string }>('kv'))
+      if (d.id !== SEED_STATE && !d.id.startsWith('lease:') && (d.ontologyId === demo.id || d.id.includes(demo.id))) await remove('kv', d.id);
+    await remove('ontologies', demo.id);
   });
+  await forgetOntologyClock(demo.id);
 }
 
 async function seedHistory() {
@@ -271,7 +315,8 @@ async function seedHistory() {
   await submit(patch, mei);
   await addReview(await getCR(patch.id), tom, 'approve', 'Clearer, thanks. Annotation-only, so a patch.');
   clock.advance(2 * DAY_MS);
-  await crTick();
+  // Only the demo's: on this clock, three weeks back, another group's approved change would look unapproved.
+  await crTick(project.id);
   const patchNow = await getCR(patch.id);
   if (patchNow.status === 'approved') await merge(patchNow, priya);
   clock.advance(8 * DAY_MS);
@@ -535,6 +580,9 @@ function notYet(stillWanted: (c: ChangeRequest) => Promise<boolean>) {
 }
 
 async function personaReaction(p: PersonaSpec, cr: ChangeRequest, compact: (iri: string) => string) {
+  // Its checks as the ontology's process sees them now (its import rules may have changed since the check).
+  const policy = (await get<OntologyProject>('ontologies', cr.ontologyId))?.governance;
+  cr = { ...cr, validation: validationUnderPolicy(cr, policy) };
   const { value } = await llm.json({
     task: 'persona',
     system: `${PERSONA_ACTOR}\n\nYou are ${p.name} from ${p.organisation}. ${p.persona}\n\n${UNTRUSTED_TEXT}`,
@@ -556,7 +604,9 @@ async function personaReaction(p: PersonaSpec, cr: ChangeRequest, compact: (iri:
  * Advance the simulated working group by one "beat": a few personas react to
  * open change requests and vote on open releases. The tester's own user is never moved.
  */
-export async function step(ontologyId: string, testerId?: string, maxActions = 3): Promise<ActivityItem[]> {
+export const step = (ontologyId: string, testerId?: string, maxActions = 3): Promise<ActivityItem[]> => onOntologyClock(ontologyId, () => stepNow(ontologyId, testerId, maxActions));
+
+async function stepNow(ontologyId: string, testerId: string | undefined, maxActions: number): Promise<ActivityItem[]> {
   const since = clock.iso();
   const people = await ensurePersonas();
   const actors = [...people.values()].filter((u) => u.id !== testerId);
@@ -595,7 +645,7 @@ export async function step(ontologyId: string, testerId?: string, maxActions = 3
     for (const u of actors) {
       if (actions >= maxActions) break;
       if ((await list<{ userId: string }>('votes', r.id)).some((v) => v.userId === u.id)) continue;
-      if (!canVote((await releaseGovernance(r)).rule, await rolesFor(ontologyId, u.id))) continue;
+      if (!canVoteOnRelease((await getProject(ontologyId)).governance, r.level, (await releaseGovernance(r)).rule, await rolesFor(ontologyId, u.id))) continue;
       try {
         await voteOnRelease(r, u, personaFor(u)?.key === 'gareth' && r.level === 'major' ? 'no' : 'yes');
         actions++;
@@ -607,16 +657,25 @@ export async function step(ontologyId: string, testerId?: string, maxActions = 3
   return (await listActivity(ontologyId, 50)).filter((a) => a.at >= since);
 }
 
-/** Fast-forward the governance clock (review periods, voting windows) and run the lifecycle sweep. */
-export async function advanceClock(days: number) {
-  await syncClock();
-  clock.advance(days * DAY_MS);
-  await saveClock();
+/**
+ * Who may simulate an ontology: fast-forward its clock and have the simulated members act. The demo is anyone's to
+ * play with. A group of demo accounts is trying Concord out, so whoever runs it may. A group run by a real person is
+ * never simulated, by its owner either: its votes and release dates are a record others rely on.
+ */
+export async function maySimulate(p: OntologyProject, user: User | undefined): Promise<boolean> {
+  if (!config.demoMode || !user) return false;
+  if (p.demo) return true;
+  return !(await hasRealOwner(p)) && (await rolesFor(p.id, user.id)).some((r) => r === 'owner' || r === 'steward');
+}
+
+/** Fast-forward one ontology's clock (review periods, voting windows) and run the lifecycle sweep. */
+export async function advanceClock(days: number, ontologyId: string) {
+  await advanceOntologyClock(ontologyId, days * DAY_MS);
   return runTick();
 }
 
 export async function runTick() {
-  const changed = (await crTick()) + (await releaseTick());
+  const changed = (await crTick()) + (await releaseTick()) + (await ownershipTick());
   // Finish what any app result that failed part way still had to do (its note, autopilot).
   await finishFollowUps();
   // Drafting from new use cases comes last (one ontology per tick), so nothing above is ever held up by a model.
@@ -624,20 +683,20 @@ export async function runTick() {
 }
 
 /**
- * Wipe everything and re-seed. Demo mode only. The AI spending totals survive, or a reset would refill the budget,
- * and so does the list of the welcome page's videos kept in case GitHub can't be read (services/media.ts).
+ * Clears the demo ontology and seeds it again. Demo mode only. Everything else on the server stays: this used to
+ * empty the whole database, real groups' ontologies and everyone's accounts with it. Roles people had in the demo go
+ * with it (its votes start from the simulated members again).
  */
 export async function resetAll() {
-  // Only while this server holds the repositories, and keeping its hold (see ontologyStore). What the deployment
-  // has spent on Claude survives the reset.
-  await ontologyStore.wipe(async () => {
-    const spend = await snapshotSpending();
-    const restoreMedia = await snapshotKeptMedia();
-    await clearAll();
-    await restoreSpending(spend);
-    await restoreMedia();
-  });
-  clock.reset();
-  await saveClock();
-  return seedDemo();
+  return await withLease(
+    'demo-seed',
+    60_000,
+    async () => {
+      const there = (await list<OntologyProject>('ontologies')).find((o) => o.slug === DEMO_SLUG);
+      if (there && !there.demo) throw new HttpError(409, 'The ontology at the demo’s address is not the demo, so it was not reset.');
+      if (there) await clearDemo(there);
+      return await seedNow();
+    },
+    { renew: true, waitMs: 5 * 60_000 },
+  );
 }

@@ -17,7 +17,7 @@ const cases: ChangeOp[] = [
   { op: 'updateAnnotations', iri: old, set: annotations, expect: { label: old, source: [old] } },
   { op: 'updateConcept', iri: old, set: { label: old, notation: old }, expect: { label: old } },
   { op: 'moveConcept', iri: old, broader: old, expect: { broader: old } },
-  { op: 'setCodeList', property: old, scheme: old },
+  { op: 'setCodeList', property: old, scheme: old, onClass: old },
   { op: 'setSuperClasses', iri: old, superClasses: [old] },
   { op: 'setDomainRange', iri: old, domain: [old], range: [old] },
   { op: 'addRestriction', classIri: old, restriction: r },
@@ -29,6 +29,7 @@ const cases: ChangeOp[] = [
   { op: 'deprecateConcept', iri: old, reason: old, replacedBy: old },
   { op: 'removeTerm', iri: old }, { op: 'renameTerm', iri: old, newLocalName: 'Before' },
   { op: 'setMetadata', set: { versionIRI: old, priorVersion: old, backwardCompatibleWith: [old], incompatibleWith: [old], creators: [old], contributors: [old], publisher: old, license: old, preferredNamespace: old, title: old, description: old } },
+  { op: 'setProfile', profile: true },
   { op: 'addImport', iri: old },
 ];
 describe('rewriting drafted term references', () => {
@@ -66,6 +67,15 @@ describe('rewriting drafted term references', () => {
     expect(result[2]).toEqual(ops[2]);
     expect(dependentEdits(ops, 0, ns, { ex: ns })).toEqual([1]);
     expect(ops[0]).toMatchObject({ localName: 'Before' });
+  });
+  it('finds the codes placed under one taken from another vocabulary', () => {
+    const code = { label: 'code', definition: 'A code.', scheme: ns + 'Codes' };
+    const ops: ChangeOp[] = [
+      { op: 'reuseConcept', iri: 'x:Cancelled', ...code },
+      { op: 'addConcept', localName: 'rained-off', ...code, broader: 'https://other.example/Cancelled' },
+      { op: 'addConcept', localName: 'postponed', ...code },
+    ];
+    expect(dependentEdits(ops, 0, ns, { x: 'https://other.example/' })).toEqual([1]);
   });
   it('leaves the values of datatype-property facts alone, whether the property is drafted or already in the ontology', () => {
     // Fact values under a datatype property are literal text. Renaming a drafted term used to rewrite a
