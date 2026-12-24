@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { OntologyView, TermView } from '@concord/shared';
 import { Bug, ChevronDown, ChevronRight, Crosshair, LayoutTemplate, ListTree, Maximize, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, X } from 'lucide-react';
@@ -24,8 +24,15 @@ import { datatypeText } from '@concord/core/terms';
 import { formCovers } from '../../lib/datatypes';
 import { DatatypeForm, DefineTermPanel } from '../../components/DefineTerms';
 import { RemoveRuleForm, RuleForm, RuleNotesForm, canChange } from '../../components/ClassRules';
-import type { Restriction } from '@concord/core/types';
+import { FieldRuleList, type FieldRuling } from '../../components/FieldRules';
+import { pageChunk } from '../../lib/routeChunks';
+import { RouteBoundary } from '../../components/RouteBoundary';
+import type { ClassView, Restriction } from '@concord/core/types';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
+
+const fieldRuleForms = pageChunk('field-rule-forms', () => import('../../components/FieldRuleForms'));
+const FieldRuleForm = lazy(() => fieldRuleForms().then((m) => ({ default: m.FieldRuleForm })));
+const RemoveFieldRuleForm = lazy(() => fieldRuleForms().then((m) => ({ default: m.RemoveFieldRuleForm })));
 
 function TermLink({ iri, label, onSelect }: { iri: string; label: Labeler; onSelect: (iri: string) => void }) {
   // Datatypes (xsd:boolean and friends) aren't terms of this ontology, so there's nothing to open.
@@ -99,7 +106,7 @@ function TermDetailPanel({
   const [bugOpen, setBugOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [limiting, setLimiting] = useState(false);
-  const [ruling, setRuling] = useState<'add' | { rule: Restriction; to: 'change' | 'remove' | 'reword' }>();
+  const [ruling, setRuling] = useState<'add' | FieldRuling | { rule: Restriction; to: 'change' | 'remove' | 'reword' }>();
   const { session } = useSession();
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
   const editId = useId();
@@ -162,14 +169,20 @@ function TermDetailPanel({
     );
   if (ruling && current && t.kind === 'class') {
     const form = { cls: t, onCancel: () => { refocusRule.current = true; setRuling(undefined); }, onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
+    if (ruling !== 'add' && 'between' in ruling) {
+      const { between } = ruling;
+      return <Card className="p-5"><RouteBoundary>{between === 'add' ? <FieldRuleForm {...form} /> : between.to === 'change' ? <FieldRuleForm change={between.rule} {...form} /> : <RemoveFieldRuleForm rule={between.rule} {...form} />}</RouteBoundary></Card>;
+    }
     return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : ruling.to === 'change' ? <RuleForm change={ruling.rule} {...form} /> : ruling.to === 'reword' ? <RuleNotesForm rule={ruling.rule} {...form} /> : <RemoveRuleForm rule={ruling.rule} {...form} />}</Card>;
   }
   const isClass = t.kind === 'class' && model.classes.has(t.iri);
   const isProp = t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'annotationProperty';
   const slotCount = isClass ? model.allSlots(t.iri).reduce((n, g) => n + g.slots.length, 0) : 0;
+  const above = isClass ? model.ancestors(t.iri).map((x) => model.classes.get(x)).filter((k): k is ClassView => !!k?.fieldRules) : [];
+  const between = t.kind === 'class' ? (t.fieldRules?.length ?? 0) + above.reduce((n, k) => n + k.fieldRules!.length, 0) : 0;
   const rules =
     t.kind === 'class'
-      ? t.restrictions.length + t.equivalentClasses.length + t.disjointWith.length + (t.superClassExpressions?.length ?? 0) + (t.equivalentExpressions?.length ?? 0)
+      ? between + t.restrictions.length + t.equivalentClasses.length + t.disjointWith.length + (t.superClassExpressions?.length ?? 0) + (t.equivalentExpressions?.length ?? 0)
       : isProp
         ? t.superProperties.length + (t.inverseOf ? 1 : 0) + t.characteristics.length
         : t.kind === 'individual'
@@ -275,6 +288,7 @@ function TermDetailPanel({
         <Section title="Properties" count={slotCount} defaultOpen>
           <PropertyTable iri={t.iri} model={model} label={label} onSelect={onSelect} compact={compact} />
           {session?.user && <Button id={`${editId}-rule`} size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling('add')}>Add a rule</Button>}
+          {session?.user && <Button size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling({ between: 'add' })}>Add a rule between properties</Button>}
         </Section>
       )}
 
@@ -312,6 +326,11 @@ function TermDetailPanel({
                     </li>
                   ))}
                 </ul>
+              </Row>
+            )}
+            {t.kind === 'class' && between > 0 && (
+              <Row k="Rules between properties">
+                <FieldRuleList cls={t} above={above} onEdit={session?.user ? setRuling : undefined} />
               </Row>
             )}
             {t.kind === 'class' && !!t.superClassExpressions?.length && (

@@ -1,5 +1,6 @@
 import type { ChangeOp, ChangeRequest, OntologyView } from '@concord/shared';
-import type { Restriction, TermAnnotations } from '@concord/core/types';
+import { mapFieldRule } from '@concord/core/field-rules';
+import type { FieldRule, Restriction, TermAnnotations } from '@concord/core/types';
 import { expandIRI } from '@concord/core/names';
 import { isValidLocalName } from '@concord/core/term-rules';
 import { allTerms } from './ontology';
@@ -53,8 +54,9 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
       return rewritten === token ? token : `<${rewritten}>`;
     }) }),
   });
+  const fieldRule = (r: FieldRule) => mapFieldRule(r, iri, (property) => literal(expandIRI(property, prefixes)));
   switch (op.op) {
-    case 'addClass': return { ...annotations(op), ...(op.subClassOf && { subClassOf: list(op.subClassOf) }), ...(op.equivalentTo && { equivalentTo: list(op.equivalentTo) }), ...(op.disjointWith && { disjointWith: list(op.disjointWith) }), ...(op.restrictions && { restrictions: op.restrictions.map(restriction) }) };
+    case 'addClass': return { ...annotations(op), ...(op.subClassOf && { subClassOf: list(op.subClassOf) }), ...(op.equivalentTo && { equivalentTo: list(op.equivalentTo) }), ...(op.disjointWith && { disjointWith: list(op.disjointWith) }), ...(op.restrictions && { restrictions: op.restrictions.map(restriction) }), ...(op.fieldRules && { fieldRules: op.fieldRules.map(fieldRule) }) };
     case 'addObjectProperty': return { ...annotations(op), ...(op.domain && { domain: list(op.domain) }), ...(op.range && { range: list(op.range) }), ...(op.subPropertyOf && { subPropertyOf: list(op.subPropertyOf) }), ...(op.inverseOf && { inverseOf: iri(op.inverseOf) }), ...(op.codeList && { codeList: iri(op.codeList) }) };
     case 'addDatatypeProperty': return { ...annotations(op), ...(op.domain && { domain: list(op.domain) }), ...(op.range && { range: list(op.range) }), ...(op.subPropertyOf && { subPropertyOf: list(op.subPropertyOf) }) };
     case 'addDatatype': return { ...annotations(op), base: iri(op.base) };
@@ -73,6 +75,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'setSuperClasses': return { ...op, iri: iri(op.iri), superClasses: op.superClasses.map(iri) };
     case 'setDomainRange': return { ...op, iri: iri(op.iri), ...(op.domain && { domain: list(op.domain) }), ...(op.range && { range: list(op.range) }) };
     case 'addRestriction': case 'removeRestriction': case 'updateRestriction': return { ...op, classIri: iri(op.classIri), restriction: restriction(op.restriction) };
+    case 'addFieldRule': case 'removeFieldRule': case 'updateFieldRule': return { ...op, classIri: iri(op.classIri), rule: fieldRule(op.rule) };
     case 'addDisjointness': case 'removeDisjointness': return { ...op, classes: op.classes.map(iri) };
     case 'deprecateTerm': case 'deprecateConcept': return { ...op, iri: iri(op.iri), ...(op.replacedBy && { replacedBy: iri(op.replacedBy) }) };
     case 'setCharacteristics': case 'removeTerm': case 'renameTerm': case 'addImport': return { ...op, iri: iri(op.iri) };

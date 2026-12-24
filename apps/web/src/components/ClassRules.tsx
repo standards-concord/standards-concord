@@ -15,7 +15,7 @@ import { PROPOSED } from './DefineTerms';
 
 const COUNTS = [['', 'Any number'], ['min', 'At least'], ['exactly', 'Exactly'], ['max', 'At most']] as const;
 
-const STRENGTHS = [['must', 'Must: data that breaks it isn’t valid'], ['should', 'Should: advice, so data that breaks it gets a warning'], ['may', 'May: a suggestion, only noted']] as const;
+export const STRENGTHS = [['must', 'Must: data that breaks it isn’t valid'], ['should', 'Should: advice, so data that breaks it gets a warning'], ['may', 'May: a suggestion, only noted']] as const;
 const sameRule = (a: Restriction, b: Restriction) => a.property === b.property && a.kind === b.kind && a.cardinality === b.cardinality && a.filler === b.filler && sameCodes(a.oneOf, b.oneOf);
 const sameCodes = (a?: string[], b?: string[]) => (!a && !b) || (!!a && !!b && a.length === b.length && a.every((x) => b.includes(x)));
 /** The view's text for a set of codes is only for display: the codes themselves say what the rule is. */
@@ -39,17 +39,17 @@ const THING = 'http://www.w3.org/2002/07/owl#Thing';
 const MAX_MESSAGE = 500;
 const LANGUAGES = ['en', 'cy', 'gd', 'ga', 'ar', 'bn', 'zh', 'nl', 'fr', 'de', 'hi', 'it', 'pl', 'pt', 'pa', 'es', 'ur'];
 type Draft = { text: string; language: string };
-const blankMessage: Draft = { text: '', language: 'en' };
+export const blankMessage: Draft = { text: '', language: 'en' };
 /** A rule's messages, ready to edit. */
-const drafts = (messages: RuleMessage[]): Draft[] => messages.map((m) => ({ text: m.text, language: m.language ?? '' }));
+export const drafts = (messages: RuleMessage[]): Draft[] => messages.map((m) => ({ text: m.text, language: m.language ?? '' }));
 /** Messages as one text, to tell whether they differ. */
-const messagesKey = (messages: RuleMessage[] = []) => JSON.stringify(messages.map((m) => [m.language ?? '', m.text]).sort());
-const written = (drafts: Draft[]): RuleMessage[] => drafts.filter((d) => d.text.trim()).map((d) => ({ text: d.text.trim(), ...(d.language && { language: d.language }) }));
+export const messagesKey = (messages: RuleMessage[] = []) => JSON.stringify(messages.map((m) => [m.language ?? '', m.text]).sort());
+export const written = (drafts: Draft[]): RuleMessage[] => drafts.filter((d) => d.text.trim()).map((d) => ({ text: d.text.trim(), ...(d.language && { language: d.language }) }));
 /** The language two messages are both in, as a rule has one for each. */
-const twice = (messages: RuleMessage[]) => messages.map((m) => m.language ?? '').find((l, i, all) => all.indexOf(l) !== i);
+export const twice = (messages: RuleMessage[]) => messages.map((m) => m.language ?? '').find((l, i, all) => all.indexOf(l) !== i);
 
 /** The words a rule shows, one box for each language. */
-function MessageFields({ value, onChange }: { value: Draft[]; onChange: (v: Draft[]) => void }) {
+export function MessageFields({ value, onChange, example = 'Say where the visit was.' }: { value: Draft[]; onChange: (v: Draft[]) => void; example?: string }) {
   const [known] = useState(() => [...new Set([...LANGUAGES, ...value.map((d) => d.language)])].filter(Boolean));
   const set = (i: number, to: Partial<Draft>) => onChange(value.map((d, j) => (j === i ? { ...d, ...to } : d)));
   const clash = twice(written(value));
@@ -57,7 +57,7 @@ function MessageFields({ value, onChange }: { value: Draft[]; onChange: (v: Draf
   return (
     <fieldset className="space-y-3">
       <legend className="mb-1 text-sm font-medium">What to tell people whose data breaks it (optional)</legend>
-      <p className="text-xs text-muted">Shown when someone checks their data, such as “Say where the visit was.” Without it they see a general explanation.</p>
+      <p className="text-xs text-muted">Shown when someone checks their data, such as “{example}” Without it they see a general explanation.</p>
       {value.map((d, i) => (
         <div key={i} className="grid items-start gap-2 sm:grid-cols-[1fr_11rem]">
           <Field label={`Message${nth(i)}`}>

@@ -1,9 +1,16 @@
 import type { ChangeOp, OntologyView, TermView } from '@concord/shared';
-import type { Restriction, RuleMessage, ClassView, PropertyView } from '@concord/core/types';
+import { type FieldRuleWords, fieldRuleText, fieldRuleWords } from '@concord/core/field-rules';
+import type { FieldRule, Restriction, RuleMessage, ClassView, PropertyView } from '@concord/core/types';
 import { compactIri, datatypeName, localName } from './format';
 import { allTerms, datatypeText } from '@concord/core/terms';
 
-export type Labeler = (iri: string) => string;
+export type Labeler = ((iri: string) => string) & {
+  /** Whether a property holds dates or times, where the labeller knows its ontology. */
+  isTime?: FieldRuleWords['isTime'];
+};
+
+/** The words for a rule between properties. */
+export const ruleWords = (label: Labeler): FieldRuleWords => ({ label, isTime: label.isTime ?? (() => undefined) });
 
 /** Build an IRI -> label resolver from an OntologyView (falls back to CURIE/local name). */
 export function makeLabeler(view?: OntologyView, extra: Record<string, string> = {}): Labeler {
@@ -12,13 +19,14 @@ export function makeLabeler(view?: OntologyView, extra: Record<string, string> =
     for (const t of allTerms(view)) if (t.label) map.set(t.iri, t.label);
   }
   for (const [k, v] of Object.entries(extra)) map.set(k, v);
-  return (iri: string) => {
+  const name = (iri: string) => {
     if (!iri) return '';
     const l = map.get(iri) ?? datatypeName(iri);
     if (l) return l;
     const c = compactIri(iri, view?.prefixes);
     return c === iri ? localName(iri) : c;
   };
+  return Object.assign(name, view && { isTime: fieldRuleWords(view, name).isTime });
 }
 
 export { allTerms };
@@ -72,6 +80,7 @@ export function languageName(tag: string): string {
 /** Human-readable card content for each structured change operation. */
 export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 'add' | 'remove' | 'modify' | 'deprecate'; title: string; lines: string[] } {
   const list = (xs?: string[]) => (xs ?? []).map(label).join(', ');
+  const between = (r: FieldRule) => fieldRuleText(r, ruleWords(label));
   switch (op.op) {
     case 'addConceptScheme':
       return { verb: 'Create code list', tone: 'add', title: op.label, lines: [op.definition] };
@@ -96,6 +105,7 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       if (op.equivalentTo?.length) lines.push(`Equivalent to ${list(op.equivalentTo)}`);
       if (op.disjointWith?.length) lines.push(`Disjoint with ${list(op.disjointWith)}`);
       for (const r of op.restrictions ?? []) lines.push(`Restriction: ${restrictionText(r, label)}`, ...ruleNotes(r));
+      for (const r of op.fieldRules ?? []) lines.push(`Rule: ${between(r)}`, ...ruleNotes(r));
       return { verb: 'Add class', tone: 'add', title: op.label || op.localName, lines };
     }
     case 'addObjectProperty':
@@ -151,6 +161,12 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
         lines: [restrictionText(op.restriction, label), ...ruleNotes({ messages, nodeKind }), ...(messages && !messages.length ? ['No message of its own'] : []), ...(nodeKind === null ? ['Values no longer need a web address'] : [])],
       };
     }
+    case 'addFieldRule':
+      return { verb: 'Add rule to', tone: 'add', title: label(op.classIri), lines: [between(op.rule), ...ruleNotes(op.rule)] };
+    case 'removeFieldRule':
+      return { verb: 'Remove rule from', tone: 'remove', title: label(op.classIri), lines: [between(op.rule)] };
+    case 'updateFieldRule':
+      return { verb: 'Change a rule of', tone: 'modify', title: label(op.classIri), lines: [between(op.rule), ...(op.set?.messages?.length ? ruleNotes(op.set) : ['No message of its own'])] };
     case 'addDisjointness':
       return { verb: 'Declare disjoint', tone: 'add', title: list(op.classes), lines: ['Nothing can be an instance of more than one of these'] };
     case 'removeDisjointness':

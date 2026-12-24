@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import type { FieldRule, OntologyView } from '@concord/core/types';
+import { cannotCompare, isComplete, kindOf, propertyGroups, valueChoices, writtenProblem } from './fieldRuleChoices';
+import { describeOp, makeLabeler } from './ontology';
+import { ShapesIndex, describeFindings, displayPrefixes } from './shaclFindings';
+import { parseTurtle } from './turtleDoc';
+
+/** Rules between properties (docs/rules-between-fields.md) in the form, in change requests and in data checks. */
+
+const E = 'https://example.org/loans#';
+const X = 'http://www.w3.org/2001/XMLSchema#';
+const property = (name: string, range: string[], domain = [E + 'Loan'], more = {}) => ({ iri: E + name, label: name, kind: 'datatypeProperty', domain, range, superProperties: [], characteristics: [], ...more });
+const cls = (name: string, superClasses: string[] = []) => ({ iri: E + name, label: name, kind: 'class', superClasses, restrictions: [], equivalentClasses: [], disjointWith: [] });
+const view = {
+  prefixes: { v: E }, metadata: {}, annotationProperties: [], individuals: [{ iri: E + 'home', label: 'home', kind: 'individual', types: [], facts: {} }],
+  classes: [cls('Agreement'), cls('Loan', [E + 'Agreement']), cls('Shop')],
+  datatypeProperties: [property('start date', [X + 'date']), property('ends', [X + 'date']), property('age', [E + 'Age']), property('size', [E + 'Size']), property('open', [X + 'boolean']), property('name', [], [E + 'Agreement']), property('sign', [X + 'string'], [E + 'Shop']), property('old', [X + 'string'], undefined, { deprecated: true })],
+  objectProperties: [{ ...property('status', []), kind: 'objectProperty', codeList: E + 'Status' }, { ...property('about', []), kind: 'objectProperty' }],
+  datatypes: [{ iri: E + 'Age', kind: 'datatype', base: X + 'integer' }, { iri: E + 'Size', kind: 'datatype', base: X + 'string', values: ['S', 'M'] }],
+  conceptSchemes: [{ iri: E + 'Status', label: 'status', kind: 'conceptScheme' }],
+  concepts: [['closed', 'Status'], ['lapsed', 'Status'], ['red', 'Colour']].map(([n, list]) => ({ iri: E + n, label: n, kind: 'concept', inScheme: [E + list], broader: [], deprecated: n === 'lapsed' })),
+} as unknown as OntologyView;
+const label = makeLabeler(view);
+
+describe('what the form offers', () => {
+  it('puts the properties of the class and of broader ones first, and leaves out deprecated ones', () => {
+    const { own, other } = propertyGroups(view, E + 'Loan', label);
+    expect(own).toContain(E + 'name');
+    expect(own).not.toContain(E + 'old');
+    expect(other).toEqual([E + 'sign']);
+  });
+  it('knows what can be compared', () => {
+    expect(kindOf(view, E + 'age')).toEqual({ iri: E + 'age', link: false, datatype: X + 'integer' });
+    expect(cannotCompare(view, 'lessThan', E + 'start date', E + 'ends')).toBe(false);
+    expect(cannotCompare(view, 'lessThan', E + 'start date', E + 'age')).toBe(true);
+    expect(cannotCompare(view, 'equals', E + 'status', E + 'about')).toBe(false);
+  });
+  it('gives values to tick where the ontology lists them, and keeps those a rule has already', () => {
+    const values = (p: string, kept?: string[]) => valueChoices(view, E + p, label, kept)?.map((c) => c.value);
+    expect(values('status')).toEqual([E + 'closed']);
+    expect(values('status', [E + 'lapsed'])).toEqual([E + 'closed', E + 'lapsed']);
+    expect(values('about')).toEqual([E + 'closed', E + 'home', E + 'red']);
+    expect(values('size')).toEqual(['S', 'M']);
+    expect(values('open')).toEqual(['true', 'false']);
+    expect(values('ends')).toBeUndefined();
+    expect(writtenProblem('soon', X + 'date')).toMatch(/isn’t a date such as/);
+    expect(writtenProblem('4.5', X + 'integer')).toMatch(/whole number/);
+    expect(writtenProblem('2026-02-28', X + 'date')).toBeUndefined();
+  });
+  it('knows when a rule is filled in', () => {
+    expect(isComplete({ kind: 'compare', property: E + 'a', compare: 'lessThan', other: E + 'a' })).toBe(false);
+    expect(isComplete({ kind: 'group', count: 'atLeastOne', properties: [E + 'a'] })).toBe(false);
+    expect(isComplete({ kind: 'condition', when: { property: E + 'a', is: 'oneOf', values: [] }, then: { property: E + 'b', is: 'given' } })).toBe(false);
+    expect(isComplete({ kind: 'condition', when: { property: E + 'a', is: 'given' }, then: { property: E + 'b', is: 'given' } })).toBe(true);
+  });
+});
+
+it('says a rule in words in a change request, by the kind of values its properties have', () => {
+  const rule: FieldRule = { kind: 'compare', property: E + 'start date', compare: 'lessThan', other: E + 'ends', messages: [{ text: 'End later.', language: 'en' }] };
+  expect(describeOp({ op: 'addFieldRule', classIri: E + 'Loan', rule }, label)).toEqual({ verb: 'Add rule to', tone: 'add', title: 'Loan', lines: ['Start date must be before ends', 'Message: “End later.”'] });
+  expect(describeOp({ op: 'updateFieldRule', classIri: E + 'Loan', rule, set: { messages: [] } }, label).lines).toEqual(['Start date must be before ends', 'No message of its own']);
+  expect(describeOp({ op: 'addFieldRule', classIri: E + 'Loan', rule }, (iri) => iri.slice(E.length)).lines[0]).toBe('Start date must be before (or less than) ends');
+});
+
+it('explains a broken rule with its own message and what the rule says', () => {
+  const shapes = `@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix v: <${E}> .
+v:LoanShape a sh:NodeShape ; sh:property [ sh:path v:start ; sh:lessThan v:end ; sh:message "End later."@en ; sh:description "Start must be before end"@en ] .
+v:Reach a sh:NodeShape ; sh:or ( [ sh:path v:a ; sh:minCount 1 ] ) ; sh:message "At least one of a and b must be given"@en ; sh:description "At least one of a and b must be given"@en .`;
+  const text = `@prefix v: <${E}> .\nv:x v:start 5 ; v:end 4 .`;
+  const doc = parseTurtle(text);
+  const raw = (kind: string, message: string, more = {}) => ({ focusNode: `<${E}x>`, path: null, value: `<${E}x>`, severity: 'http://www.w3.org/ns/shacl#Violation', sourceConstraintComponent: `http://www.w3.org/ns/shacl#${kind}ConstraintComponent`, message, ...more });
+  const [reach, order] = describeFindings([raw('LessThan', 'End later.', { path: `<${E}start>`, value: '"5"^^<http://www.w3.org/2001/XMLSchema#integer>' }), raw('Or', 'At least one of a and b must be given')],
+    { doc, text, prefixes: displayPrefixes(doc), shapes: new ShapesIndex(shapes) });
+  expect(order).toMatchObject({ parts: ['Start must be before end'], message: 'End later.', at: { line: 2 } });
+  expect(reach).toMatchObject({ focus: 'v:x', parts: ['At least one of a and b must be given'], at: { line: 2 } });
+  expect(reach.message).toBeUndefined();
+});

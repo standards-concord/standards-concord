@@ -27,6 +27,9 @@ const cases: ChangeOp[] = [
   { op: 'addRestriction', classIri: old, restriction: r },
   { op: 'removeRestriction', classIri: old, restriction: r },
   { op: 'updateRestriction', classIri: old, restriction: r, set: { messages: [{ text: 'Say why', language: 'en' }], nodeKind: 'iri' } },
+  { op: 'addFieldRule', classIri: old, rule: { kind: 'compare', property: old, compare: 'lessThan', other: old } },
+  { op: 'removeFieldRule', classIri: old, rule: { kind: 'group', count: 'atLeastOne', properties: [old, old] } },
+  { op: 'updateFieldRule', classIri: old, rule: { kind: 'condition', when: { property: old, is: 'oneOf', values: [old] }, then: { property: old, is: 'given' } }, set: { messages: [{ text: 'Say why', language: 'en' }] } },
   { op: 'addDisjointness', classes: [old] },
   { op: 'removeDisjointness', classes: [old] },
   { op: 'setCharacteristics', iri: old, characteristics: ['transitive'] },
@@ -165,5 +168,15 @@ describe('rewriting drafted term references', () => {
     expect(draftedNameError(op, 'Before', ns, view, [op], 0)).toBeUndefined();
     expect(draftedNameError(op, 'Fresh2', ns, view, [op, { op: 'addConcept', localName: 'Fresh2', label: 'fresh', definition: 'Fresh.', scheme: 'list' }], 0)).toMatch(/already used/);
     expect(draftedNameError(op, 'Fresh2', ns, view, [op, { op: 'renameTerm', iri: 'existing', newLocalName: 'Fresh2' }], 0)).toMatch(/already used/);
+  });
+});
+
+describe('rules between properties in drafted edits', () => {
+  const rule = { kind: 'condition' as const, when: { property: ns + 'state', is: 'oneOf' as const, values: [old] }, then: { property: old, is: 'given' as const } };
+  it('rewrites the properties and codes of a rule, and leaves written values alone', () => {
+    const at = (literal?: (p: string) => boolean) => rewriteOpIris({ op: 'addFieldRule', classIri: ns + 'Loan', rule }, old, next, { ex: ns }, literal);
+    expect(at()).toMatchObject({ rule: { when: { values: [next] }, then: { property: next } } });
+    expect(at((p) => p === ns + 'state')).toMatchObject({ rule: { when: { values: [old] }, then: { property: next } } });
+    expect(rewriteOpIris({ op: 'addClass', localName: 'Loan', label: 'loan', definition: 'A loan.', fieldRules: [rule] }, old, next, { ex: ns })).toMatchObject({ fieldRules: [{ then: { property: next } }] });
   });
 });
