@@ -499,6 +499,7 @@ export class OntologyGraph {
       const list = found && hasType(s, found, T.ConceptScheme) ? found : undefined;
       if (f.termType === 'NamedNode' || list) r.filler = list ?? f.value;
       else r.fillerExpression = manchesterExpr(s, f, this.prefixes);
+      if (r.kind === 'only') r.oneOf = this.choiceOf(f);
     };
     if (one('someValuesFrom')) { r.kind = 'some'; setFiller(one('someValuesFrom')); }
     else if (one('allValuesFrom')) { r.kind = 'only'; setFiller(one('allValuesFrom')); }
@@ -555,6 +556,16 @@ export class OntologyGraph {
     if (!r) return undefined;
     const restriction = this.restrictionOf(r);
     return restriction?.kind === 'value' && restriction.property === P.inScheme && restriction.filler && !restriction.literal ? restriction.filler : undefined;
+  }
+
+  /** The members of an anonymous owl:oneOf class that only lists IRIs (a rule's chosen codes), sorted. */
+  choiceOf(node: Term): IRI[] | undefined {
+    if (node.termType !== 'BlankNode') return undefined;
+    const about = this.store.getQuads(node, null, null, null);
+    const heads = about.filter((q) => q.predicate.value === NS.owl + 'oneOf');
+    if (heads.length !== 1 || !about.every((q) => q === heads[0] || (q.predicate.value === RDF_TYPE && q.object.value === T.Class))) return undefined;
+    const members = readList(this.store, heads[0].object as Term);
+    return members?.length && members.every((m) => m.termType === 'NamedNode') ? [...new Set(members.map((m) => m.value))].sort() : undefined;
   }
 
   /** A datatype the ontology defines, with its one definition read as a list of values or as facets when it is that simple. */
@@ -646,7 +657,7 @@ export function declareAnnotationProperties(store: Store, preds: string[]): void
 /* ------------------------------------------------------------------------ */
 
 export function restrictionKey(r: Restriction): string {
-  return [r.property, r.kind, r.filler ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? '', ...(r.strength ? [r.strength] : [])].join(' ');
+  return [r.property, r.kind, r.filler ?? (r.oneOf && `{${[...r.oneOf].sort().join(' ')}}`) ?? r.fillerExpression ?? '', r.cardinality ?? '', r.literal ?? '', ...(r.strength ? [r.strength] : [])].join(' ');
 }
 
 function isEnOrPlain(t: Term): boolean {

@@ -25,7 +25,7 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
   };
   const mint = (local: string) => (namespace ? c(namespace + local) : `:${local}`);
   const restriction = (cls: string, r: Restriction, verb: 'create' | 'delete'): string => {
-    const filler = r.filler ? c(r.filler) : r.literal !== undefined ? JSON.stringify(r.literal) : '?';
+    const filler = r.filler ? c(r.filler) : r.oneOf ? `{${r.oneOf.map(c).join(', ')}}` : r.literal !== undefined ? JSON.stringify(r.literal) : '?';
     // KGCL edges between classes denote existential restrictions (X SubClassOf p some Y).
     if (r.kind === 'some' && !r.strength) return `${verb} edge ${cls} ${c(r.property)} ${filler}`;
     const card = r.cardinality !== undefined ? ` ${r.cardinality}` : '';
@@ -54,7 +54,14 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
         out.push(`# reuse ${op.kind} ${c(op.iri)} ${q(op.label)}`);
         break;
       case 'moveConcept':
-        out.push(`# move code ${c(op.iri)} ${op.broader ? `under ${c(op.broader)}` : 'to top level'}`);
+        out.push(`# move code ${c(op.iri)} ${op.broader ? `under ${c(op.broader)}` : 'to top level'}${op.scheme ? ` in ${c(op.scheme)}` : ''}`);
+        break;
+      case 'addConceptToScheme':
+        out.push(`create edge ${c(op.iri)} skos:inScheme ${c(op.scheme)}`);
+        if (op.broader) out.push(`create edge ${c(op.iri)} skos:broader ${c(op.broader)}`);
+        break;
+      case 'removeConceptFromScheme':
+        out.push(`delete edge ${c(op.iri)} skos:inScheme ${c(op.scheme)}`);
         break;
       case 'setCodeList':
         out.push(`# ${op.scheme ? `set code list ${c(op.scheme)} on` : 'clear code list on'} ${c(op.property)}${op.onClass ? ` for ${c(op.onClass)}` : ''}`);

@@ -149,8 +149,10 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       if (p.characteristics.includes('functional')) ps.maxCount = 1;
     }
     const lists = new Map<PropShape, string[]>();
+    const choices = new Map<PropShape, string[][]>();
     for (const r of k.restrictions)
-      if (r.kind === 'only' && r.filler && schemes.has(r.filler)) lists.set(get(r.property, r.strength), [...(lists.get(get(r.property, r.strength)) ?? []), r.filler]);
+      if (r.oneOf) choices.set(get(r.property, r.strength), [...(choices.get(get(r.property, r.strength)) ?? []), r.oneOf]);
+      else if (r.kind === 'only' && r.filler && schemes.has(r.filler)) lists.set(get(r.property, r.strength), [...(lists.get(get(r.property, r.strength)) ?? []), r.filler]);
       else applyRestriction(graph, get(r.property, r.strength), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
     for (const ps of byPath.values()) {
       const everywhere = ps.strength ? undefined : props.get(ps.path)?.codeList;
@@ -158,11 +160,13 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       // Another vocabulary's list whose codes aren't here can't say which values are allowed. An empty list of this ontology's own allows none.
       const codeLists = named.filter((list) => (isOwn(list) && schemes.has(list)) || v.concepts.some((c) => c.inScheme.includes(list)));
       for (const list of named) if (!codeLists.includes(list)) notes.push(`${compactIRI(k.iri, graph.prefixes)}, ${compactIRI(ps.path, graph.prefixes)}: the code list ${compactIRI(list, graph.prefixes)} has no codes in this ontology, so values are not checked against it.`);
-      if (codeLists.length) {
-        // The list names every allowed value. Data that uses a code doesn't also say what type the code is.
+      const chosen = choices.get(ps) ?? [];
+      if (codeLists.length || chosen.length) {
+        // The list (or the codes a rule lists) names every allowed value. Data that uses a code doesn't also say what type the code is.
         if (ps.fromRange) delete ps.cls;
         delete ps.fromRange;
-        ps.in = v.concepts.filter((c) => codeLists.every((list) => c.inScheme.includes(list))).map((c) => c.iri).sort();
+        const listed = codeLists.length ? v.concepts.filter((c) => codeLists.every((list) => c.inScheme.includes(list))).map((c) => c.iri) : chosen[0];
+        ps.in = listed.filter((code) => chosen.every((codes) => codes.includes(code))).sort();
         ps.codeType = { datatype: NS.xsd + 'anyURI' };
       }
       combineDatatypes(k.iri, ps, defs, notes);

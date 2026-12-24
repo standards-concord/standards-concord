@@ -55,6 +55,24 @@ describe('code list proposal service', () => {
     const sequential = await run({ ops: [{ ...move, broader: null }, { ...move, previous: { broader: null } }] });
     expect(sequential.ops[1]).toEqual({ ...move, expect: { broader: null } });
   });
+  it('puts a code in a second list, moves it there alone, and takes it out again', async () => {
+    const outdoor = { ...code, localName: 'outdoor', notation: 'OUT' };
+    const base = applyChangeOps(empty(), [scheme, { ...scheme, localName: 'Summer', label: 'summer' }, outdoor, { ...code, broader: ns + 'outdoor' }, { ...code, localName: 'warm', notation: 'WARM', scheme: ns + 'Summer' }]).graph;
+    mocks.working.mockResolvedValue(base);
+    const add = await run({ ops: [{ op: 'addConceptToScheme', iri: ns + 'garden', scheme: ns + 'Summer' }] });
+    expect(add).toMatchObject({ title: 'Add 1 code to “summer”', origin: { type: 'code-list-edit', scheme: ns + 'Summer' } });
+    const both = applyChangeOps(base, add.ops).graph;
+    mocks.working.mockResolvedValue(both);
+    // It has no parent in the second list, whatever its parent in the first.
+    const move = await run({ ops: [{ op: 'moveConcept', iri: ns + 'garden', scheme: ns + 'Summer', broader: ns + 'warm', previous: { broader: null } }] });
+    expect(move.ops[0]).toMatchObject({ scheme: ns + 'Summer', expect: { broader: null } });
+    const moved = applyChangeOps(both, move.ops).graph;
+    expect(moved.term(ns + 'garden')).toMatchObject({ broader: [ns + 'outdoor', ns + 'warm'] });
+    mocks.working.mockResolvedValue(moved);
+    const out = await run({ ops: [{ op: 'removeConceptFromScheme', iri: ns + 'garden', scheme: ns + 'Activities' }] });
+    expect(applyChangeOps(moved, out.ops).graph.term(ns + 'garden')).toMatchObject({ inScheme: [ns + 'Summer'], broader: [ns + 'warm'] });
+    await expect(run({ ops: [...out.ops, { op: 'removeConceptFromScheme', iri: ns + 'garden', scheme: ns + 'Summer' }] })).rejects.toMatchObject({ message: expect.stringMatching(/in no other code list/) });
+  });
   it('dry runs dependent operations and creates one editorial request, enrolling contributors', async () => {
     const g = empty();
     mocks.working.mockResolvedValue(g);

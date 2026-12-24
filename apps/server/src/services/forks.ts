@@ -373,6 +373,8 @@ export function termsOf(ops: ChangeOp[], namespace: string): { iri: string; kind
         break;
       case 'updateConcept':
       case 'moveConcept':
+      case 'addConceptToScheme':
+      case 'removeConceptFromScheme':
       case 'deprecateConcept':
         touch(op.iri, 'concept');
         break;

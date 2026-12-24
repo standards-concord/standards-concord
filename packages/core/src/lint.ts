@@ -9,7 +9,8 @@ import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLocalName, isWellKnown, localName } from './ns.js';
 import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
-import { RDF_FIRST, RDF_REST, objects, readList } from './rdf.js';
+import { unusableCodes } from './changes.js';
+import { RDF_FIRST, RDF_REST, nn, objects, readList } from './rdf.js';
 
 export const LINT_REFERENCES = {
   label: 'OBO principle 12 (naming conventions); ROBOT report missing_label; OOPS! P08 (missing annotations)',
@@ -133,10 +134,13 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     }
     for (const parent of t.broader) {
       const p = concepts.get(parent);
-      if (!p || (t.inScheme.length > 0 && (p.inScheme.length !== t.inScheme.length || !p.inScheme.every((i) => t.inScheme.includes(i))))) push('error', 'code-invalid-broader', `${c(t.iri)} has a broader value that is not a code in the same scheme: ${c(parent)}`, t.iri, LINT_REFERENCES.skosBroader);
+      if (!p || (t.inScheme.length > 0 && !p.inScheme.some((i) => t.inScheme.includes(i)))) push('error', 'code-invalid-broader', `${c(t.iri)} has a broader value that is not a code in the same scheme: ${c(parent)}`, t.iri, LINT_REFERENCES.skosBroader);
     }
   }
   for (const cycle of findCycles(new Map(v.concepts.map((t) => [t.iri, t.broader])))) push('error', 'code-broader-cycle', `broader cycle: ${[...cycle, cycle[0]].map(c).join(' → ')}`, cycle[0], LINT_REFERENCES.skosBroader);
+  for (const k of classes) for (const r of k.restrictions) for (const { code, by } of unusableCodes(graph, k.iri, r)) {
+    push('warning', 'rule-code-not-allowed', `a rule on ${c(k.iri)} allows ${c(code)} for ${c(r.property)}, but it isn't in ${by.list ? `the code list ${c(by.list)}, which those values have to come from` : `the codes that another rule on ${c(by.cls)} allows`}, so it can never be used`, k.iri, LINT_REFERENCES.skosScheme);
+  }
   for (const p of v.objectProperties) if (p.codeList && !schemes.has(p.codeList)) push('error', 'property-invalid-code-list', `${c(p.iri)} names a code list that is not a scheme: ${c(p.codeList)}`, p.iri, LINT_REFERENCES.skosScheme);
 
   /* --- naming ------------------------------------------------------------ */
@@ -235,6 +239,8 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       if (p === P.replacedBy || p === P.iaoReplacedBy || MAPPING_PROPERTIES.includes(p)) continue;
       if (deprecated.has(p)) note(p, subj);
       if (q.object.termType === 'NamedNode' && deprecated.has(q.object.value) && (AXIOM_PREDICATES.includes(p) || p === RDF_TYPE)) note(q.object.value, subj);
+      // The codes a rule lists keep their retired ones, as a code list does, so that data already written stays valid.
+      if (p === NS.owl + 'oneOf' && s.countQuads(null, nn(NS.owl + 'allValuesFrom'), q.subject, null)) continue;
       if (LIST_AXIOMS.includes(p)) for (const m of readList(s, q.object as Term) ?? []) if (deprecated.has(m.value)) note(m.value, subj);
     }
     for (const [dep, users] of usedIn) {

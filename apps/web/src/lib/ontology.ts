@@ -36,7 +36,7 @@ export const KIND_LABEL: Record<TermView['kind'], string> = {
 export function restrictionText(r: Restriction, label: Labeler): string {
   if (r.strength) return `${restrictionText({ ...r, strength: undefined }, label)} (advice: ${r.strength})`;
   const p = label(r.property);
-  const f = r.filler ? label(r.filler) : r.literal !== undefined ? JSON.stringify(r.literal) : 'Thing';
+  const f = r.filler ? label(r.filler) : r.oneOf ? `one of ${r.oneOf.map(label).join(', ')}` : r.literal !== undefined ? JSON.stringify(r.literal) : 'Thing';
   switch (r.kind) {
     case 'some':
     case 'only':
@@ -63,7 +63,11 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
     case 'reuseConcept':
       return { verb: 'Add code', tone: 'add', title: op.label, lines: [`In “${label(op.scheme)}”${op.broader ? `, under “${label(op.broader)}”` : ', at the top level'}`, `${op.iri}, defined by another vocabulary`, ...(op.notation ? [`Code: ${op.notation}`] : []), ...(op.definition ? [op.definition] : [])] };
     case 'moveConcept':
-      return { verb: 'Move code', tone: 'modify', title: label(op.iri), lines: [op.broader ? `Now under “${label(op.broader)}”` : 'Now at the top level'] };
+      return { verb: 'Move code', tone: 'modify', title: label(op.iri), lines: [`${op.broader ? `Now under “${label(op.broader)}”` : 'Now at the top level'}${op.scheme ? ` in “${label(op.scheme)}”` : ''}`] };
+    case 'addConceptToScheme':
+      return { verb: 'Add code', tone: 'add', title: label(op.iri), lines: [`Also in “${label(op.scheme)}”${op.broader ? `, under “${label(op.broader)}”` : ''}`] };
+    case 'removeConceptFromScheme':
+      return { verb: 'Take out code', tone: 'remove', title: label(op.iri), lines: [`No longer in “${label(op.scheme)}”; it stays in its other lists`] };
     case 'setCodeList':
       return op.scheme
         ? { verb: 'Use code list', tone: 'modify', title: label(op.scheme), lines: [`For the values of “${label(op.property)}”${op.onClass ? ` on “${label(op.onClass)}”` : ''}`] }

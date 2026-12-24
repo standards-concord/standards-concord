@@ -1022,7 +1022,7 @@ export type TermEditInput = {
 export type CodeListEditOp = Exclude<CodeListOp, { op: 'updateConcept' | 'moveConcept' }> | {
   op: 'updateConcept'; iri: string; set: ConceptAnnotations; previous?: ConceptAnnotations;
   definitionIntent?: 'same-meaning' | 'new-meaning';
-} | { op: 'moveConcept'; iri: string; broader: string | null; previous?: { broader: string | null } };
+} | { op: 'moveConcept'; iri: string; broader: string | null; scheme?: string; previous?: { broader: string | null } };
 export interface CodeListEditInput {
   ops: CodeListEditOp[];
   reason?: string;
