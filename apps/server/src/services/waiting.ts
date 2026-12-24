@@ -244,8 +244,14 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     if (upToDate) await releaseAsk(r, link);
   }
 
+  // With no record yet, the versions are read from the ontology's files: one that can't be read must not cost
+  // the person their whole list.
+  const unrecorded = (err: unknown) => {
+    if (project.publishedWithApproval) throw err;
+    return undefined;
+  };
   // Its public pages stay closed until someone who can publish approves what each held version says.
-  const hold = canPublish && !project.archivedAt ? await holdOf(project) : undefined;
+  const hold = canPublish && !project.archivedAt ? await holdOf(project).catch(unrecorded) : undefined;
   if (hold?.versions.length) {
     const [version] = hold.versions;
     const one = hold.versions.length === 1;
@@ -258,7 +264,7 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
       why: `${one ? 'It is' : 'They are'} not public until an owner or steward approves exactly what ${one ? 'it publishes' : 'each one publishes'}`,
       link: `/o/${project.id}/governance`,
       // Until the hold is written down, it has no date of its own.
-      since: project.publishedWithApproval ? hold.since : project.createdAt,
+      since: project.publishedWithApproval ? (hold.addedAt ?? hold.since) : project.createdAt,
     });
   }
 

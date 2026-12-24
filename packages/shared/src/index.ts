@@ -1077,6 +1077,8 @@ export interface PublicHold {
   /** 'draft' or a released version. */
   versions: string[];
   since: string;
+  /** When a release was last added to it, after it began. */
+  addedAt?: string;
   approved?: { version: string; by: string; at: string; fingerprint: string }[];
 }
 /** What a steward reviews before approving a held version. */
