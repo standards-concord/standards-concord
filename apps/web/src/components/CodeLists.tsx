@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ArrowUpDown, Plus, X } from 'lucide-react';
 import type { ConceptView, ConceptSchemeView, PropertyView } from '@concord/core/types';
@@ -203,6 +203,12 @@ export function CodeListContents({ scheme, onSelect, onProposed, refreshKey }: {
   const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [ordering, setOrdering] = useState(false);
+  const orderButton = useId();
+  const refocusOrder = useRef(false);
+  useEffect(() => {
+    if (!ordering && refocusOrder.current) document.getElementById(orderButton)?.focus();
+    refocusOrder.current = false;
+  }, [ordering, orderButton]);
   const [using, setUsing] = useState(false);
   const [use, setUse] = useState<Use>(noUse);
   const [filter, setFilter] = useState('');
@@ -266,9 +272,9 @@ export function CodeListContents({ scheme, onSelect, onProposed, refreshKey }: {
       {session?.user && !adding && !sharing && !ordering && <div className="mt-3 flex flex-wrap gap-1">
         <Button variant="ghost" size="sm" icon={Plus} onClick={() => setAdding(true)}>Propose codes</Button>
         {elsewhere && <Button variant="ghost" size="sm" icon={Plus} onClick={() => setSharing(true)}>Add codes from another list</Button>}
-        {codes.length > 1 && <Button variant="ghost" size="sm" icon={ArrowUpDown} onClick={() => setOrdering(true)}>Change the order</Button>}
+        {codes.length > 1 && <Button id={orderButton} variant="ghost" size="sm" icon={ArrowUpDown} onClick={() => setOrdering(true)}>Change the order</Button>}
       </div>}
-      {ordering && <div className="mt-4"><Suspense fallback={<p role="status" className="text-sm text-muted">Loading…</p>}><CodeOrder scheme={scheme} codes={codes} onCancel={() => setOrdering(false)} onProposed={(cr) => { setOrdering(false); onProposed(cr); }} /></Suspense></div>}
+      {ordering && <div className="mt-4"><Suspense fallback={<p role="status" className="text-sm text-muted">Loading…</p>}><CodeOrder scheme={scheme} codes={codes} onCancel={() => { refocusOrder.current = true; setOrdering(false); }} onProposed={(cr) => { setOrdering(false); onProposed(cr); }} /></Suspense></div>}
       {sharing && <div className="mt-4"><ShareCodesForm scheme={scheme} onCancel={() => setSharing(false)} onProposed={(cr) => { setSharing(false); onProposed(cr); }} /></div>}
       {adding && <div className="mt-4"><ProposeCodesForm scheme={scheme} onCancel={() => setAdding(false)} onProposed={(cr) => { setAdding(false); onProposed(cr); }} /></div>}
     </Disclosure>

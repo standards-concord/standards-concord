@@ -19,6 +19,7 @@ Concord keeps these as **rules between fields** of a class (`fieldRules` in the 
 A property with several values:
 
 - "Before" and "not after" compare every value with every value. "The same as" compares the two sets, so if one is given the other has to be. "Different from" means they share no value.
+- Both of these go by how a value is written, as SHACL does: `1` and `1.0` aren't the same. Two properties whose datatypes have no written value in common (a decimal and a double) can't be compared this way.
 - "When status is closed" holds as soon as one of its values is `closed`. "Must be X or Y" asks for a value, and that every value is one of them.
 
 Values in a condition are codes or other individuals for a property that links to things. For other properties they are text, numbers, dates or yes/no, read by the property's datatype: `5` and `5.0` are the same number. Text in a language ("closed"@en) isn't recognised, so give the property the datatype `xsd:string`, or better, a code list.

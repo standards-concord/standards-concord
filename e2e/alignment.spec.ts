@@ -131,10 +131,11 @@ test.describe('class page alignment and type names', () => {
     await page.goto(`/o/${demo.id}/browse?term=${encodeURIComponent(`${VOL}minimumAge`)}`);
     await settle(page);
     const range = page.getByText('Range', { exact: true }).locator('xpath=following-sibling::dd[1]');
-    await expect(range).toHaveText('Non-negative integer');
-    await expect(range.getByTitle('xsd:nonNegativeInteger')).toBeVisible();
-    // A datatype isn't a term of the ontology, so it isn't a link to a missing page.
-    await expect(range.getByRole('button')).toHaveCount(0);
+    await expect(range).toHaveText(/^Non-negative integer(Change)?$/);
+    await expect(range.getByTitle('xsd:nonNegativeInteger')).toHaveText('Non-negative integer');
+    // A datatype isn't a term of the ontology, so it isn't a link to a missing page. Members can change what values can be.
+    await expect(range.getByRole('button', { name: /integer/i })).toHaveCount(0);
+    await expect(range.getByRole('link')).toHaveCount(0);
   });
 
   test('"Subclass of" lines up with its value', async ({ page }) => {

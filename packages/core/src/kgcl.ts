@@ -41,7 +41,8 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       ...(set.nodeKind !== undefined ? [`# ${set.nodeKind ? 'ask' : 'stop asking'} for a web address for each value: ${rule}`] : []),
     ];
   };
-  const between = (r: FieldRule) => fieldRuleText(r, { label: c, isTime: () => undefined });
+  // A value may have several lines, and each line here is an edit of its own.
+  const between = (r: FieldRule) => fieldRuleText(r, { label: c, isTime: () => undefined }).replace(/\s+/g, ' ');
   const out: string[] = [];
   for (const op of ops) {
     switch (op.op) {

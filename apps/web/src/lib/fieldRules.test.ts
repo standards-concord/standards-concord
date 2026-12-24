@@ -92,3 +92,14 @@ v:Reach a sh:NodeShape ; sh:or ( [ sh:path v:a ; sh:minCount 1 ] ) ; sh:message 
   expect(reach).toMatchObject({ focus: 'v:x', parts: ['At least one of a and b must be given'], at: { line: 2 } });
   expect(reach.message).toBeUndefined();
 });
+
+describe('a rule that an agent wrote with prefixed names', () => {
+  // It used to read "Start must be before (or less than) end", as only whole addresses were looked up.
+  it('has the names and the words that the ontology gives its terms', () => {
+    const terms = { ...view, datatypeProperties: [{ ...property('start', [X + 'date']), label: 'start date' }, { ...property('end', [X + 'date']), label: 'end date' }] } as unknown as OntologyView;
+    const said = (rule: FieldRule, classIri = 'v:Loan') => describeOp({ op: 'addFieldRule', classIri, rule }, makeLabeler(terms)).lines[0];
+    expect(said({ kind: 'compare', property: 'v:start', compare: 'lessThan', other: 'v:end' })).toBe('Start date must be before end date');
+    expect(said({ kind: 'group', count: 'atLeastOne', properties: ['rdfs:label', 'v:start'] })).toBe('At least one of label and start date must be given');
+    expect(makeLabeler(terms)('xsd:string')).toBe('String');
+  });
+});

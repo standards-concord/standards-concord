@@ -10,7 +10,7 @@ import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, che
 import { COMPARISONS, GROUP_COUNTS, MAX_GROUP, MAX_TEST_VALUE, MAX_TEST_VALUES, comparisonProblem, fieldRuleCodes, fieldRuleKey, fieldRuleProperties, mapFieldRule, normaliseFieldRule, valueProblem } from './fieldRules.js';
 import { builtInOf, fieldRuleOf, holdsLiterals, replaceRuleNode, ruleSentence, valueDatatype, writeComparison, writeFieldRule } from './fieldRuleGraph.js';
 import { ANY_TEXT, HAS_FIELD_RULE, isEither, isTextKind, valueKinds } from './eitherRules.js';
-import { eitherFieldRules, isDataCheck, removeEitherFieldRule, setEitherFieldMessages, writeEitherFieldRule } from './eitherFieldRules.js';
+import { eitherFieldRules, isDataCheck, readEitherFieldRule, removeEitherFieldRule, setEitherFieldMessages, writeEitherFieldRule } from './eitherFieldRules.js';
 import { isXsdDateOrDateTime } from './changes.js';
 
 const SUBCLASS = NS.rdfs + 'subClassOf';
@@ -57,7 +57,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
       return { property: p, is: t.is };
     }
     if (!Array.isArray(t.values) || !t.values.length || t.values.some((v) => typeof v !== 'string' || !v.trim())) fail(`list at least one value for <${p}>, and no empty ones`);
-    if (t.values!.length > MAX_TEST_VALUES) fail(`a rule can list at most ${MAX_TEST_VALUES} values for a property`);
+    if (adding && t.values!.length > MAX_TEST_VALUES) fail(`a rule can list at most ${MAX_TEST_VALUES} values for a property`);
     if (!holdsLiterals(g.store, p) && !(t.datatype && !g.kindsOf(p).has('objectProperty'))) {
       const values = t.values!.map((v) => ex(v.trim()));
       if (adding) {
@@ -114,7 +114,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
       if (!Array.isArray(given.properties)) fail('properties must be a list');
       const properties = [...new Set(given.properties.map((p) => property(p)))];
       if (properties.length < 2) fail('name at least two different properties');
-      if (properties.length > MAX_GROUP) fail(`a rule can be about at most ${MAX_GROUP} properties`);
+      if (adding && properties.length > MAX_GROUP) fail(`a rule can be about at most ${MAX_GROUP} properties`);
       return { kind: 'group', count: given.count, properties, ...rest() };
     }
     if (given.kind !== 'condition') return fail(`unknown kind of rule "${String((given as { kind?: unknown }).kind)}": use compare, group or condition`);
@@ -139,10 +139,22 @@ export function placeFieldRule(g: OntologyGraph, cls: string, rule: FieldRule): 
 /** Where a class's rules that say the same as this one are, however strictly they are meant. */
 export function findFieldRules(g: OntologyGraph, cls: string, rule: FieldRule): { holder: string; node: Term; strength?: RuleStrength }[] {
   const want = fieldRuleKey(rule);
-  return [...g.ruleNodes(cls).filter(({ holder, node }) => {
-    const have = fieldRuleOf(g.store, holder, node);
-    return !!have && fieldRuleKey(have) === want;
-  }), ...eitherFieldRules(g.store, cls).filter((x) => fieldRuleKey(x.rule) === want).map(({ node, rule: r }) => ({ holder: cls, node, ...(r.strength && { strength: r.strength }) }))];
+  const known = g.fieldRuleKeys;
+  const said = (node: Term, read: () => FieldRule | undefined) => {
+    if (known?.has(node.value)) return known.get(node.value);
+    const rule = read();
+    const says = rule && { key: fieldRuleKey(rule), strength: rule.strength };
+    known?.set(node.value, says);
+    return says;
+  };
+  return [
+    ...g.ruleNodes(cls).filter(({ holder, node }) => said(node, () => fieldRuleOf(g.store, holder, node))?.key === want),
+    // Checks on data hold how strictly they are meant themselves.
+    ...objects(g.store, cls, HAS_FIELD_RULE).flatMap((node) => {
+      const says = node.termType === 'BlankNode' ? said(node, () => readEitherFieldRule(g.store, node)) : undefined;
+      return says?.key === want ? [{ holder: cls, node, ...(says.strength && { strength: says.strength }) }] : [];
+    }),
+  ];
 }
 
 const isCheckNode = (g: OntologyGraph, holder: string, node: Term) => g.store.countQuads(nn(holder), nn(HAS_FIELD_RULE), node as never, null) > 0;
