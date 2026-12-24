@@ -10,6 +10,7 @@ import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLoc
 import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 import { RDF_FIRST, RDF_REST, objects, readList } from './rdf.js';
+import { deriveShapes } from './shacl.js';
 import { ANNOTATED_TARGET } from './ruleNotes.js';
 
 export const LINT_REFERENCES = {
@@ -43,6 +44,7 @@ export const LINT_REFERENCES = {
   skosNotation: 'SKOS Reference §6 (Notations)',
   skosDefinition: 'SKOS Reference §7 (Documentation Properties)',
   profile: 'W3C Profiles Vocabulary (prof:Profile): a profile constrains the use of other vocabularies, it does not redefine them',
+  shapes: 'SHACL §2.1.5 (Declaring Messages for a Shape, sh:message): a shape has the messages people are shown',
   propertyKind: 'OWL 2 DL: an IRI cannot be both an object and a datatype property',
 } as const;
 
@@ -107,6 +109,12 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
         }
       }
     }
+  }
+
+  /* --- messages of rules ------------------------------------------------- */
+  // Only worth deriving the shapes for when a rule has a message.
+  if (classes.some((k) => k.restrictions.some((r) => r.messages))) for (const { classIri, rule } of deriveShapes(graph).unshown) {
+    push('info', 'rule-message-unused', `nobody will see the message on the rule "${c(rule.property)} ${[rule.kind, rule.cardinality, rule.filler && c(rule.filler)].filter((x) => x !== undefined).join(' ')}" of ${c(classIri)}: data is checked against a stricter rule about ${c(rule.property)}, or against nothing. Put the message on the stricter rule`, classIri, LINT_REFERENCES.shapes);
   }
 
   /* --- governed SKOS code lists ----------------------------------------- */
