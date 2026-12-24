@@ -109,3 +109,25 @@ test('signed out, the public page shows the same hierarchy and properties, and n
   await expect(term.getByRole('link', { name: 'Governance Procedures' })).toBeVisible();
   await context.close();
 });
+
+test('an rdf:Property with no range opens like any other property', async ({ page }) => {
+  // Review of #54, round 2: such a property was listed, but its page, its edits and its public report form all said
+  // it didn't exist, because nothing settled whether it was an object or a datatype property.
+  const u = letters();
+  const ns = `https://example.org/notes-${u}#`;
+  await signIn(page, { name: `Editor ${u}`, role: 'steward' });
+  const { id } = await json(await page.request.post('/api/ontologies', {
+    data: {
+      title: `Notes ${u}`, description: 'A property with no range.', prefix: `n${u}`,
+      turtle: `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix dct: <http://purl.org/dc/terms/> .
+<https://example.org/notes-${u}> a owl:Ontology ; dct:license <https://creativecommons.org/licenses/by/4.0/> .
+<${ns}Note> a owl:Class ; rdfs:label "Note"@en . <${ns}remark> a rdf:Property ; rdfs:label "remark"@en ; rdfs:comment "A remark on something"@en .`,
+    },
+  }));
+  expect((await page.request.get(`/api/ontologies/${id}/terms/${encodeURIComponent(`${ns}remark`)}`)).status()).toBe(200);
+  await page.goto(`/o/${id}/browse?term=${encodeURIComponent(`${ns}remark`)}`);
+  const details = page.getByRole('region', { name: 'remark' });
+  await expect(details).toBeVisible();
+  await expect(details.getByText('A remark on something')).toBeVisible();
+});
