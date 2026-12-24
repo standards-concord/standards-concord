@@ -778,7 +778,7 @@ function jsonSection(input: OntologyPageInput): string {
   const { pageUrl, code } = input;
   return `<section class="block" id="sec-json">
   <h2>Use with JSON</h2>
-  <p>The JSON-LD context gives plain JSON names their meaning, and the JSON Schema checks the same document in any language. Both use the names of the classes above.</p>
+  <p>The JSON-LD context gives plain JSON names their meaning, and the JSON Schema checks the same document in any language. Both use the names of the classes above. A document starts like this:</p>
   <pre class="code"><code>{
   &quot;@context&quot;: &quot;${esc(pageUrl)}.context.jsonld&quot;,
   &quot;@id&quot;: &quot;https://example.org/1&quot;,

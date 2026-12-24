@@ -113,7 +113,7 @@ class Writer {
       properties: { '@id': this.ref(names.address), '@type': { anyOf: [this.ref(names.type), { type: 'array', items: this.ref(names.type) }] } },
       propertyNames: this.ref(names.property),
       ...(model.classes.length && {
-        allOf: model.classes.map((c) => ({ if: { properties: { '@type': this.ref(`${c.name}/properties/@type`) }, required: ['@type'] }, then: this.ref(c.name) })),
+        allOf: model.classes.map((c) => ({ if: { type: 'object', properties: { '@type': this.ref(`${c.name}/properties/@type`) }, required: ['@type'] }, then: this.ref(c.name) })),
       }),
     };
     this.defs[names.address] = { title: 'Address', description: 'The address (IRI) of a record in full, or the "_:" label of a record in the same document that has none.', type: 'string', pattern: ADDRESS };
@@ -123,14 +123,14 @@ class Writer {
       title: 'Type',
       description: 'The name of a class in this schema, or the address in full of any other class.',
       type: 'string',
-      anyOf: [...(classNames.length ? [{ enum: classNames }] : []), { pattern: WEB_ADDRESS, ...(classNames.length && { not: { enum: model.classes.map((c) => c.iri) } }) }],
+      anyOf: [...(classNames.length ? [{ enum: classNames }] : []), { type: 'string', pattern: WEB_ADDRESS, ...(classNames.length && { not: { enum: model.classes.map((c) => c.iri) } }) }],
     };
     const propertyNames = [...new Set(model.classes.flatMap((c) => c.properties.map((p) => p.name)))].sort();
     const paths = [...new Set(model.classes.flatMap((c) => c.properties.map((p) => p.path)))].filter((p) => !renamed.has(p)).sort();
     this.defs[names.property] = {
       title: 'Property name',
       description: 'A name in the JSON-LD context, or the address in full of a property that has no name there. JSON-LD silently drops any other name, so a misspelt one is refused here.',
-      anyOf: [{ enum: ['@context', '@id', '@type', ...propertyNames] }, { pattern: WEB_ADDRESS, ...(paths.length && { not: { enum: paths } }) }],
+      anyOf: [{ enum: ['@context', '@id', '@type', ...propertyNames] }, { type: 'string', pattern: WEB_ADDRESS, ...(paths.length && { not: { enum: paths } }) }],
     };
 
     return {
@@ -141,9 +141,9 @@ class Writer {
       $comment: this.comment(url),
       type: 'object',
       properties: { '@context': { description: `The JSON-LD context that says what the names mean${url ? `: "${url}.context.jsonld", or what is in that file` : ', published beside this schema'}.` } },
-      if: { required: ['@graph'] },
+      if: { type: 'object', required: ['@graph'] },
       then: {
-        properties: { '@context': true, '@graph': { description: 'The records in this document.', type: 'array', items: this.ref(names.thing) } },
+        type: 'object', properties: { '@context': true, '@graph': { description: 'The records in this document.', type: 'array', items: this.ref(names.thing) } },
         additionalProperties: false,
       },
       else: this.ref(names.thing),
@@ -277,7 +277,7 @@ class Writer {
     const asked = [...new Set(musts.flatMap((x) => [x, ...(x.alsoTypes ?? [])].flatMap((t) => t.cls ?? [])))];
     const narrowest = asked.filter((a) => !asked.some((b) => b !== a && this.model.isKind(b, a) && !(this.model.isKind(a, b) && a < b)));
     const record = narrowest.length ? all(...narrowest.map((iri) => this.record(iri))) : this.ref(this.names.thing);
-    const inPlace = named ? all(record, { properties: { '@id': this.ref(this.names.webAddress) }, required: ['@id'] }) : record;
+    const inPlace = named ? all(record, { type: 'object', properties: { '@id': this.ref(this.names.webAddress) }, required: ['@id'] }) : record;
     return { anyOf: [this.ref(named ? this.names.webAddress : this.names.address), inPlace] };
   }
 
@@ -291,7 +291,7 @@ class Writer {
     const others = every.filter((x) => !this.model.byIri.has(x));
     const options = [
       ...mine.map(this.ref),
-      ...(others.length ? [all(this.ref(this.names.thing), { properties: { '@type': { anyOf: [{ enum: others }, { type: 'array', contains: { enum: others } }] } }, required: ['@type'] })] : []),
+      ...(others.length ? [all(this.ref(this.names.thing), { type: 'object', properties: { '@type': { anyOf: [{ enum: others }, { type: 'array', contains: { enum: others } }] } }, required: ['@type'] })] : []),
     ];
     let out = options[0];
     if (options.length > 1 || others.length) {

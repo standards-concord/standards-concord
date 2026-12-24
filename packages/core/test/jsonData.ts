@@ -24,7 +24,7 @@ export interface Checks {
 export async function checksOf(graph: OntologyGraph): Promise<Checks> {
   const schema = JSON.parse(await serialize(graph, 'jsonschema')) as Json;
   const context = (JSON.parse(await serialize(graph, 'context')) as { '@context': Json })['@context'];
-  const ajv = new Ajv2020({ strict: true, strictTypes: false, strictRequired: false, allErrors: true });
+  const ajv = new Ajv2020({ strict: true, strictRequired: false, allErrors: true });
   addFormats.default(ajv);
   const validate = ajv.compile(schema);
   const prepared = await prepareOntology(graph, await toShacl(graph));
