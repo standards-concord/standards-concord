@@ -23,7 +23,7 @@ import { DiagramProposals, type ProposalRenderState } from '../../components/ont
 import { datatypeText } from '@concord/core/terms';
 import { formCovers } from '../../lib/datatypes';
 import { DatatypeForm, DefineTermPanel } from '../../components/DefineTerms';
-import { RemoveRuleForm, RuleForm } from '../../components/ClassRules';
+import { RemoveRuleForm, RuleForm, canChange } from '../../components/ClassRules';
 import type { Restriction } from '@concord/core/types';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 
@@ -99,7 +99,7 @@ function TermDetailPanel({
   const [bugOpen, setBugOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [limiting, setLimiting] = useState(false);
-  const [ruling, setRuling] = useState<'add' | Restriction>();
+  const [ruling, setRuling] = useState<'add' | { change: Restriction } | { remove: Restriction }>();
   const { session } = useSession();
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
   const editId = useId();
@@ -162,7 +162,7 @@ function TermDetailPanel({
     );
   if (ruling && current && t.kind === 'class') {
     const form = { cls: t, onCancel: () => { refocusRule.current = true; setRuling(undefined); }, onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
-    return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : <RemoveRuleForm rule={ruling} {...form} />}</Card>;
+    return <Card className="p-5">{ruling !== 'add' && 'remove' in ruling ? <RemoveRuleForm rule={ruling.remove} {...form} /> : <RuleForm change={ruling === 'add' ? undefined : ruling.change} {...form} />}</Card>;
   }
   const isClass = t.kind === 'class' && model.classes.has(t.iri);
   const isProp = t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'annotationProperty';
@@ -293,8 +293,13 @@ function TermDetailPanel({
                           {restrictionText(r, label)}
                         </button>
                       )}
-                      {session?.user && !r.fillerExpression && (
-                        <button type="button" className="ml-2 align-middle text-muted hover:text-danger" aria-label={`Remove the rule ${restrictionText(r, label)}`} onClick={() => setRuling(r)}>
+                      {session?.user && r.oneOf && view.data && canChange(r, view.data) && (
+                        <button type="button" className="ml-2 align-middle text-muted hover:text-accent" aria-label={`Change the rule ${restrictionText(r, label)}`} onClick={() => setRuling({ change: r })}>
+                          <PenLine className="inline size-3.5" aria-hidden />
+                        </button>
+                      )}
+                      {session?.user && (!r.fillerExpression || r.oneOf) && (
+                        <button type="button" className="ml-2 align-middle text-muted hover:text-danger" aria-label={`Remove the rule ${restrictionText(r, label)}`} onClick={() => setRuling({ remove: r })}>
                           <X className="inline size-3.5" aria-hidden />
                         </button>
                       )}

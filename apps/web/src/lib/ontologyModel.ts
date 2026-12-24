@@ -1,7 +1,7 @@
 import type { OntologyView } from '@concord/shared';
 import type { ClassView, PropertyView, Restriction } from '@concord/core/types';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
-import { datatypeName } from './format';
+import { datatypeName, localName } from './format';
 
 /**
  * A derived, navigable model of an ontology for the visual views: the class hierarchy
@@ -168,6 +168,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     parents.set(c.iri, ps);
     for (const p of ps) push(children, p, c.iri);
   }
+  const codeLabels = new Map([...(view.concepts ?? []), ...view.individuals].map((c) => [c.iri, c.label]));
   const byLabel = (a: string, b: string) => (classes.get(a)?.label ?? a).localeCompare(classes.get(b)?.label ?? b);
   for (const v of children.values()) v.sort(byLabel);
   const roots = view.classes.filter((c) => !parents.get(c.iri)?.length).map((c) => c.iri).sort(byLabel);
@@ -403,7 +404,8 @@ export function buildModel(view: OntologyView): OntologyModel {
       if (r.kind === 'only') {
         closed = true;
         if (r.filler) range.push(r.filler);
-        if (r.fillerExpression) rangeExpressions.add(r.fillerExpression);
+        if (r.oneOf) rangeExpressions.add(`one of ${r.oneOf.map((i) => codeLabels.get(i) ?? localName(i)).join(', ')}`);
+        else if (r.fillerExpression) rangeExpressions.add(r.fillerExpression);
         continue;
       }
       if (isUnqualified(r) && (r.kind === 'min' || r.kind === 'max' || r.kind === 'exactly')) {

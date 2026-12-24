@@ -91,8 +91,9 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `code-missing-scheme` | error | A concept is in no scheme. | SKOS Reference §4 |
 | `code-invalid-scheme` | error | A concept's `skos:inScheme` value is not a concept scheme. | SKOS Reference §4 |
 | `code-duplicate-notation` | error | Two concepts in one scheme share a `skos:notation`. | SKOS Reference §6 (Notations) |
-| `code-invalid-broader` | error | A concept's `skos:broader` value is not a concept in the same scheme(s). | SKOS Reference §8 (Semantic Relations) |
+| `code-invalid-broader` | error | A concept's `skos:broader` value is not a concept that shares a scheme with it. | SKOS Reference §8 (Semantic Relations) |
 | `code-broader-cycle` | error | `skos:broader` forms a cycle. | SKOS Reference §8 |
+| `rule-code-not-allowed` | warning | A rule allows a code that the property's code list, or another rule about the property on the class or a broader one, leaves out, so it can never be used. | SKOS Reference §4 |
 | `property-invalid-code-list` | error | An object property is linked to a code list that is not a concept scheme. | SKOS Reference §4 |
 
 ### Ontology header
