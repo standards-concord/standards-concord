@@ -332,9 +332,10 @@ describe('mapping the use case data onto the page', () => {
         intro: 'Intro [UC-1](#uc-u1)',
         sections: [],
         requirements: [{ id: 'R1', text: 'Find shifts', useCaseIds: ['u1'], termIris: ['https://w3id.org/odi/volunteering#Session'], status: 'met' }],
+        coverage: { covered: 1 },
       },
       [
-        { id: 'u1', ref: 'UC-1', title: 'From a call', status: 'closed', coveredIn: '1.0.0', attribution: 'Aisha', origin: { kind: 'meeting', label: 'Working group call', href: '/o/x/meetings/y' } },
+        { id: 'u1', ref: 'UC-1', title: 'From a call', status: 'closed', covered: 'questions', coveredIn: '1.0.0', attribution: 'Aisha', origin: { kind: 'meeting', label: 'Working group call', href: '/o/x/meetings/y' } },
         { id: 'u2', ref: 'UC-2', title: 'Private one', status: 'accepted', anonymised: true, attribution: 'Should not show', origin: { kind: 'synthetic', label: 'Anonymised example' } },
       ],
     );
@@ -348,6 +349,11 @@ describe('mapping the use case data onto the page', () => {
     expect(html).not.toContain('/o/x/meetings/y');
     expect(html).toContain('Working group call');
     expect(html).toMatch(/Met by <a class="ref" href="#Session"/);
+    // A document from before it recorded what was checked doesn't claim that a requirement is met.
+    input.requirements = toPublishedRequirements({ version: '1.0.0', title: 'Story', intro: '', sections: [], requirements: [{ id: 'R1', text: 'Find shifts', useCaseIds: ['u1'], termIris: ['https://w3id.org/odi/volunteering#Session'], status: 'met' }] }, []);
+    const before = renderOntologyPage(input);
+    expect(before).toContain('Not checked');
+    expect(before).not.toMatch(/Met by/);
     expect(html).not.toMatch(/private use case/);
   });
 });

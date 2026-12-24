@@ -9,7 +9,7 @@
  * use cases) goes in a folder of its own, and nothing in the shared part says they wrote an anonymous one.
  */
 import type { ActivityItem, ChangeRequest, ChangeRequestDetail, Meeting, OntologyProject, Release, ReleaseDetail, Role, UseCase, User } from '@concord/shared';
-import { roleWord, tallyText, useCaseLabel, whyRejected } from '@concord/shared';
+import { meetingDate, roleWord, tallyText, useCaseLabel, whyRejected } from '@concord/shared';
 import { filterAsync, someAsync } from '../asyncList.js';
 import { clock } from '../clock.js';
 import { decisionOrder } from './governance.js';
@@ -102,6 +102,7 @@ async function recordFor(project: OntologyProject, viewer: User) {
   const meetingIds = new Set(meetings.map((m) => m.id));
   const shownActivity = activity.filter((a) => {
     const meeting = /\/meetings\/(mtg_[\w-]+)/.exec(a.link ?? '')?.[1];
+    if (a.type === 'meeting.deleted') return true;
     return a.type.startsWith('meeting.') || meeting ? !!meeting && meetingIds.has(meeting) : true;
   });
 
@@ -144,13 +145,13 @@ async function recordFor(project: OntologyProject, viewer: User) {
   const people = new Map<string, string>();
   for (const u of [...ids].sort()) people.set(u, (await getUser(u))?.name ?? 'A former member');
   record.people = Object.fromEntries(people);
-  return { record, people, own, changeRequests, releases, documents, forks, useCases };
+  return { record, people, own, changeRequests, releases, documents, forks, useCases, meetings };
 }
 
 /** A call as its audience sees it, without how its bot was run or how to join it. */
 function meetingToKeep(m: Meeting, sharedIds: Set<string>) {
   return {
-    id: m.id, title: m.title, source: m.source, status: m.status, createdAt: m.createdAt, createdBy: m.createdBy,
+    id: m.id, title: m.title, source: m.source, status: m.status, createdAt: m.createdAt, createdBy: m.createdBy, heldOn: m.heldOn ?? m.calendar?.start.slice(0, 10), linesRemoved: m.linesRemoved,
     transcript: m.transcript, analysis: m.analysis,
     prompts: m.facilitatorPrompts.map((p) => ({ at: p.at, text: p.text })),
     useCases: m.useCases?.filter((u) => sharedIds.has(u.id)),
@@ -162,7 +163,7 @@ const STATUS: Partial<Record<ChangeRequest['status'], string>> = { review: 'in r
 const DECISIONS: Record<string, string> = { approve: 'approved', 'request-changes': 'asked for changes', object: 'objected', comment: 'commented' };
 
 /** What was decided, by whom and why, to read rather than to load. */
-export function decisionsMarkdown(project: OntologyProject, r: { changeRequests: ChangeRequestDetail[]; releases: ReleaseDetail[]; people: Map<string, string> }, asOf: string): string {
+export function decisionsMarkdown(project: OntologyProject, r: { changeRequests: ChangeRequestDetail[]; releases: ReleaseDetail[]; people: Map<string, string>; meetings?: ReturnType<typeof meetingToKeep>[] }, asOf: string): string {
   const who = (id?: string) => (id ? (r.people.get(id) ?? 'someone') : 'someone');
   const names = (ids: string[]) => new Intl.ListFormat('en-GB').format(ids.map(who));
   const tally = (votes: { userId: string; choice: string; at: string; seq?: number; withdrawnAt?: string }[]) => {
@@ -191,11 +192,20 @@ export function decisionsMarkdown(project: OntologyProject, r: { changeRequests:
     for (const v of rel.votes) if (v.comment) out.push(`${who(v.userId)} ${v.veto ? 'vetoed it' : `voted ${v.choice}`}, ${day(v.at)}${v.veto && v.withdrawnAt ? ` (lifted ${day(v.withdrawnAt)})` : ''}:\n\n${quote(v.comment)}`);
   }
 
+  const decided = (r.meetings ?? []).filter((m) => m.analysis?.decisions.length);
+  if (decided.length) {
+    out.push('## Meetings', 'Decisions as Concord picked them out of each transcript or set of minutes.');
+    for (const m of decided) {
+      const when = meetingDate({ ...m, calendar: undefined });
+      out.push(`### ${inline(m.title)}`, `${when.uploaded ? 'Uploaded' : 'Held'} ${day(when.at)}.`, m.analysis!.decisions.map((d) => `- ${inline(d)}`).join('\n'));
+    }
+  }
+
   out.push('## Changes');
   if (!r.changeRequests.length) out.push('None yet.');
   for (const c of [...r.changeRequests].reverse()) {
     out.push(`### #${c.number} ${inline(c.title)}`);
-    const lines = [`- ${(STATUS[c.status] ?? c.status).replace(/^./, (x) => x.toUpperCase())} since ${day(c.statusSince)}`];
+    const lines = [`- ${(c.closedWith ? 'closed with an answer' : STATUS[c.status] ?? c.status).replace(/^./, (x) => x.toUpperCase())} since ${day(c.statusSince)}`];
     if (!c.withheld) {
       lines.push(`- Proposed by ${who(c.authorId)}, ${day(c.createdAt)}${c.classification ? `, as ${LEVELS[c.classification.level] ?? c.classification.level}` : ''}`);
       const approvers = c.approvedAs?.approvers?.map((a) => `${a.name ?? who(a.userId)}${a.autopilot ? ' (by autopilot)' : ''}`);
@@ -214,6 +224,7 @@ export function decisionsMarkdown(project: OntologyProject, r: { changeRequests:
       continue;
     }
     if (c.description.trim()) out.push(`Why:\n\n${quote(c.description)}`);
+    if (c.closedWith) out.push(`${who(c.closedWith.by)} answered, ${day(c.closedWith.at)}:\n\n${quote(c.closedWith.answer)}`);
     if (c.kgcl?.length) out.push(`What it changes:\n\n${c.kgcl.map((k) => `- \`${inline(k)}\``).join('\n')}`);
     const said = [
       ...c.reviews.map((x) => ({ at: x.at, text: `${who(x.userId)} ${DECISIONS[x.decision]}${x.autopilot ? ' (by autopilot)' : ''}${x.withdrawnAt ? ' (withdrawn since)' : ''}, ${day(x.at)}`, comment: x.comment })),

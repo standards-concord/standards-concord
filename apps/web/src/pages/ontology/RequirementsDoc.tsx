@@ -10,8 +10,8 @@ import { UseCaseStatusBadge } from '../../components/UseCaseSharing';
 import { Badge, Button, Card, ErrorCard, InlineError, Loading, ProgressBar } from '../../components/ui';
 import { useOntology } from './Layout';
 
-const REQ_TONE: Record<RequirementItem['status'], 'ok' | 'accent' | 'neutral'> = { met: 'ok', partial: 'accent', open: 'neutral' };
-const REQ_LABEL: Record<RequirementItem['status'], string> = { met: 'Met', partial: 'Partly met', open: 'Open' };
+const REQ_TONE: Record<RequirementItem['status'], 'ok' | 'accent' | 'neutral'> = { met: 'ok', partial: 'accent', unchecked: 'neutral', open: 'neutral' };
+const REQ_LABEL: Record<RequirementItem['status'], string> = { met: 'Met', partial: 'Partly met', unchecked: 'Not checked', open: 'Open' };
 
 /**
  * A release's "Use cases and requirements" document: the story first, then the
@@ -40,6 +40,8 @@ export function RequirementsDocPage() {
   const byId = new Map(d.useCases.map((u) => [u.id, u]));
   const prefixes = view.data?.prefixes ?? {};
   const hidden = d.unpublished?.group ?? 0;
+  const covered = d.coverage.covered ?? d.coverage.closed;
+  const unchecked = d.useCases.filter((u) => u.status === 'closed' && !u.covered).length;
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -70,12 +72,17 @@ export function RequirementsDocPage() {
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <div className="min-w-48 flex-1">
               <div className="mb-1 flex justify-between text-xs">
-                <span className="font-medium">Use cases covered by v{d.version}</span>
+                <span className="font-medium">{d.coverage.covered === undefined ? `Use cases with changes released by v${d.version}` : `Use cases covered by v${d.version}`}</span>
                 <span className="tabular-nums text-muted" data-testid="coverage">
-                  {d.coverage.closed} of {d.coverage.total}
+                  {covered} of {d.coverage.total}
                 </span>
               </div>
-              <ProgressBar value={d.coverage.total ? d.coverage.closed / d.coverage.total : 0} tone="ok" />
+              <ProgressBar value={d.coverage.total ? covered / d.coverage.total : 0} tone={d.coverage.covered === undefined ? 'accent' : 'ok'} />
+              <p className="mt-1 text-xs text-muted">
+                {d.coverage.covered === undefined
+                  ? 'Whether they answer the questions was not checked when this was written.'
+                  : `Covered means that every question a use case asks passes its test, or an editor confirmed it.${unchecked ? ` ${unchecked} more ${unchecked === 1 ? 'has its' : 'have their'} changes released, not checked.` : ''}`}
+              </p>
             </div>
             <Button size="sm" icon={Download} loading={md.pending} onClick={() => void md.run()}>
               Markdown
@@ -201,6 +208,7 @@ function PublicUseCaseCard({ u, ontologyId }: { u: PublicUseCase; ontologyId: st
           {u.title}
         </Link>
         <UseCaseStatusBadge status={u.status} version={u.coveredIn} />
+        {u.covered && <Badge tone="ok">{u.covered === 'editor' ? 'Covered: an editor confirmed it' : 'Covered: its questions pass'}</Badge>}
         {u.anonymised && (
           <Badge tone="outline" icon={VenetianMask}>
             Anonymised

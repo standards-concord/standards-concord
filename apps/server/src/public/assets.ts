@@ -198,7 +198,7 @@ dl.facts ul{margin:0;padding-left:1.1em}
 .uc-ref{font-family:var(--mono);font-size:.85em;font-weight:600;background:var(--accent-soft);padding:1px 6px;border-radius:5px;text-decoration:none}
 .req-met{background:var(--ok-soft);color:var(--ok)}
 .req-partial{background:var(--warn-soft);color:var(--warn)}
-.req-open{background:var(--bg-soft);color:var(--muted);border:1px solid var(--line)}
+.req-unchecked,.req-open{background:var(--bg-soft);color:var(--muted);border:1px solid var(--line)}
 .uc-filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .uc-filters button{font:inherit;font-size:.875rem;border:1px solid var(--line-strong);background:var(--bg);color:var(--fg);border-radius:999px;padding:4px 12px;cursor:pointer}
 .uc-filters button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}

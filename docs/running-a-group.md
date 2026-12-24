@@ -50,9 +50,11 @@ If the owner signs in with an account of their own, simulated members can't be g
 
 ## 3. Agree the first terms
 
-1. **Describe a use case** under **Requirements**. An interviewer asks what the data has to do and which questions it must answer. A use case you describe this way starts private to you, and you choose who sees it. Change requests are open to read, so they can only be drafted from public use cases. You can publish an anonymised version of a private one instead.
+1. **Describe a use case** under **Requirements**. An interviewer asks what the data has to do and which questions it must answer. A use case you describe this way starts private to you, and you choose who sees it. Change requests are open to read, so they can only be drafted from public use cases. You can publish an anonymised version of a private or group one instead. You can edit your answers and questions at any time, but a change already drafted from the use case doesn't change with it.
 2. **Draft changes** turns the use cases you pick into a change request. You can also choose **New change request** under **Changes** and describe a change in plain language, or use **Propose changes** on the diagram.
 3. Read the edits before you submit. AI may have drafted them, and the change says so when it did.
+
+You can also upload a call's transcript, or your own minutes, under **Requirements**, **Meetings**, and turn it into use cases. They quote what people said: members who are quoted are told, and can withdraw their words. If something confidential was uploaded, whoever uploaded it, or an owner, steward or editor, can remove the line or delete the meeting. Copies already downloaded, and published versions, can't be recalled.
 
 Every change is checked: that the edits apply, that the ontology is still consistent, that terms have definitions, and that the questions from the use cases still have answers.
 
@@ -100,7 +102,7 @@ Each ontology has a public page at `/def/<slug>`, open to anyone without signing
 **Download everything**, on **Source & export**, gives one zip with:
 
 - the working draft and every release as published, which any RDF or OWL tool can open;
-- `decisions.md`, a readable account of what was decided, by whom and why;
+- `decisions.md`, a readable account of what was decided, by whom and why, in changes, releases and meetings;
 - `record/`, the same as data: the policy, members, change requests with their reviews and votes, releases, use cases, requirement documents, invitations and activity.
 
 Anyone with a role in the ontology can download it. It holds only what that person can already see, so a contributor's copy leaves out group-only use cases. An owner's or steward's copy is the fullest, but nobody's includes another person's private use cases. It has no email addresses, sign-ins or invitation links. It does have people's names, so think before passing it on.

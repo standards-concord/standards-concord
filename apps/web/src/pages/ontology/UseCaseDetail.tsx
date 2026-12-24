@@ -2,15 +2,16 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { UseCaseDetail, UseCaseLink, UseCaseStatus } from '@concord/shared';
 import { USE_CASE_STATUS_INFO, useCaseLabel } from '@concord/shared';
-import { Archive, ArrowLeft, ExternalLink, FileText, GitPullRequest, Link2, Lock, MessageSquareText, Send, GitPullRequestDraft, Tag, Trash2, Undo2, Users, Workflow } from 'lucide-react';
+import { Archive, ArrowLeft, ExternalLink, FileText, GitPullRequest, Link2, Lock, MessageSquareText, Send, GitPullRequestDraft, Pencil, Quote, Tag, Trash2, Undo2, Users, Workflow } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { formatDate } from '../../lib/format';
 import { SourceBadge, StatusPill } from '../../components/badges';
 import { CompletenessMeter, UseCaseDocument } from '../../components/UseCaseDocument';
 import { ExpectedAnswer } from '../../components/ExpectedAnswer';
-import { AnonymisedVersion, UseCaseRefLink, UseCaseStatusBadge, VisibilityBadge, VisibilityPicker } from '../../components/UseCaseSharing';
-import { Badge, Button, Card, CardHeader, ErrorCard, InlineError, Input, Loading, Select } from '../../components/ui';
+import { AnonymisedVersion, RecheckNote, UseCaseRefLink, UseCaseStatusBadge, VisibilityBadge, VisibilityPicker, offersAnonymised } from '../../components/UseCaseSharing';
+import { UseCaseEdit } from '../../components/UseCaseEdit';
+import { Badge, Button, Card, CardHeader, Dialog, ErrorCard, InlineError, Input, Loading, Select } from '../../components/ui';
 import { useOntology } from './Layout';
 import { useStartInterview } from './UseCases';
 
@@ -27,6 +28,7 @@ export function UseCaseDetailPage() {
   const nav = useNavigate();
   const uc = useAsync(() => api.useCase(useCaseId), [useCaseId], { keep: `useCase|${useCaseId}` });
   const start = useStartInterview(id);
+  const [editing, setEditing] = useState(false);
   const archive = useAction(async () => uc.setData(await api.updateUseCase(useCaseId, { status: 'archived' })));
   const synth = useAction(async () => {
     const cr = await api.synthesise(id, [useCaseId]);
@@ -38,7 +40,6 @@ export function UseCaseDetailPage() {
   const u = uc.data;
   const author = u.anonymous ? undefined : userById(u.authorId);
   const set = (x: UseCaseDetail) => uc.setData(x);
-  const isPrivate = u.visibility === 'private';
   const canContinue = u.source === 'chat' && u.status === 'draft' && u.can.changeVisibility;
   // Change requests are public, so changes are drafted only from public use cases.
   const canDraft = u.visibility === 'public' && !u.withdrawnAt && u.can.edit && !['closed', 'archived', 'out-of-scope'].includes(u.status);
@@ -59,15 +60,41 @@ export function UseCaseDetailPage() {
               <VisibilityBadge visibility={u.visibility} anonymous={u.anonymous} />
               <SourceBadge source={u.source} />
             </div>
-            <h2 className="text-xl font-semibold">{u.sections.name || 'Untitled use case'}</h2>
+            <div className="flex items-start justify-between gap-3">
+              <h2 className="text-xl font-semibold">{u.sections.name || 'Untitled use case'}</h2>
+              {u.can.editText && !editing && (
+                <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditing(true)}>
+                  Edit
+                </Button>
+              )}
+            </div>
             <p className="mt-1 mb-6 text-xs text-muted">
               {u.anonymous ? 'Published anonymously' : (author?.name ?? 'Unknown author')} · started {formatDate(u.createdAt)} · updated {formatDate(u.updatedAt)}
             </p>
-            {isPrivate && u.can.changeVisibility && (
+            {!!u.quoting?.length && (
+              <p className="mb-6 flex items-start gap-2 text-sm text-muted" data-testid="quoting">
+                <Quote className="mt-0.5 size-4 shrink-0" /> It quotes {new Intl.ListFormat('en-GB').format(u.quoting)}, from a meeting.
+              </p>
+            )}
+            {u.recheck && u.visibility === 'private' && !u.withdrawnAt && (
+              <div className="mb-6">
+                <RecheckNote uc={u} />
+              </div>
+            )}
+            {offersAnonymised(u) && !editing && (
               <div className="mb-6">
                 <AnonymisedVersion uc={u} onChange={set} ontologyId={id} />
               </div>
             )}
+            {editing ? (
+              <UseCaseEdit
+                uc={u}
+                onDone={(saved) => {
+                  setEditing(false);
+                  if (saved) set(saved);
+                }}
+              />
+            ) : (
             <UseCaseDocument
               uc={u}
               collapsible
@@ -75,12 +102,14 @@ export function UseCaseDetailPage() {
               // Those who may set a question's expected answer (its author and editors) see it, set it and run the test here.
               questionExtra={u.can.edit && !u.withdrawnAt ? (q) => <ExpectedAnswer useCaseId={u.id} q={q} onSaved={set} /> : undefined}
             />
+            )}
           </Card>
           <TraceCard uc={u} onChange={set} />
         </div>
         <div className="space-y-4">
           <LifecycleCard uc={u} onChange={set} />
-          {u.can.changeVisibility && (
+          {u.can.withdrawWords && <WithdrawWordsCard uc={u} onDone={() => nav(`/o/${id}/use-cases`)} />}
+          {u.can.changeVisibility && !u.withdrawnAt && (
             <Card className="p-5">
               <VisibilityPicker uc={u} onChange={set} />
             </Card>
@@ -111,7 +140,13 @@ export function UseCaseDetailPage() {
             <InlineError error={synth.error || start.error || archive.error} />
           </Card>
           {u.can.withdraw && <WithdrawCard uc={u} onChange={set} />}
-          {u.withdrawnAt && <Card className="p-4 text-xs text-muted">You withdrew this use case on {formatDate(u.withdrawnAt)}. Only you can see it.</Card>}
+          {u.withdrawnAt && (
+            <Card className="p-4 text-xs text-muted">
+              {u.withdrawnFor
+                ? `${u.withdrawnFor.name} withdrew the words this use case quotes, on ${formatDate(u.withdrawnFor.at)}. Only you can see it, and it can’t be shared again. You can describe the need afresh in a new use case, without quoting them.`
+                : `You withdrew this use case on ${formatDate(u.withdrawnAt)}. Only you can see it.`}
+            </Card>
+          )}
           {(u.transcriptUrl || u.podUrl) && (
             <Card className="space-y-2 p-4 text-xs text-muted">
               <div className="flex items-center gap-1.5 font-medium text-fg">
@@ -173,6 +208,48 @@ function WithdrawCard({ uc, onChange }: { uc: UseCaseDetail; onChange: (u: UseCa
   );
 }
 
+/** Someone it quotes, who didn't write it up: they learn that it does, and can take their words back. */
+function WithdrawWordsCard({ uc, onDone }: { uc: UseCaseDetail; onDone: () => void }) {
+  const { userById } = useOntology();
+  const [asking, setAsking] = useState(false);
+  const author = userById(uc.authorId)?.name ?? 'its author';
+  const withdraw = useAction(async () => {
+    await api.withdrawWords(uc.id);
+    onDone();
+  });
+  return (
+    <Card className="space-y-3 p-5 text-sm">
+      <p>
+        <strong>This use case quotes you.</strong> {author} made it from what you said in a meeting. {uc.visibility === 'public' ? 'Anyone can read it.' : 'The working group can read it.'}
+      </p>
+      <Button size="sm" icon={Undo2} onClick={() => setAsking(true)}>
+        Withdraw your words
+      </Button>
+      <Dialog
+        open={asking}
+        onClose={() => setAsking(false)}
+        title="Withdraw your words?"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+            <Button variant="danger" loading={withdraw.pending} onClick={() => void withdraw.run()}>
+              Withdraw
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm">
+          <p>The whole use case is hidden from everyone but {author}, who can’t share it again. Changes drafted from it are hidden too. This can’t be undone.</p>
+          <p className="text-muted">What you said stays in the meeting’s transcript: ask whoever uploaded it, or an editor, to remove it there. A version of the ontology that is already published keeps what it says.</p>
+          <InlineError error={withdraw.error} />
+        </div>
+      </Dialog>
+    </Card>
+  );
+}
+
 /* ---------------------------------------------------------------- lifecycle */
 
 const STEPS: UseCaseStatus[] = ['draft', 'triage', 'accepted', 'in-progress', 'addressed', 'closed'];
@@ -206,14 +283,19 @@ function LifecycleCard({ uc, onChange }: { uc: UseCaseDetail; onChange: (u: UseC
         <div>
           <UseCaseStatusBadge status={uc.status} version={uc.resolution?.version} />
           <p className="mt-1.5 text-xs text-muted">{info.description}</p>
-          {uc.resolution?.note && (
+          {uc.status === 'closed' && (
+            <p className="mt-2 text-xs" data-testid="covered">
+              {!uc.resolution?.releaseId ? `${by ?? 'An editor'} confirmed that it is covered.` : 'Its changes are released. No one has confirmed that they cover it.'}
+            </p>
+          )}
+          {uc.resolution?.note && !(uc.status === 'closed' && uc.resolution.releaseId) && (
             <p className="mt-2 rounded-md bg-surface-2 p-2 text-xs">
               {uc.resolution.note}
               {by && <span className="text-muted"> · {by}</span>}
             </p>
           )}
         </div>
-        {uc.visibility === 'private' && uc.can.changeVisibility && (
+        {uc.visibility === 'private' && !uc.withdrawnAt && uc.can.changeVisibility && (
           <p className="text-xs text-muted">Private use cases are not triaged. Share it, make it public, or publish the anonymised version for the working group to consider it.</p>
         )}
         {uc.can.changeVisibility && uc.visibility !== 'private' && ['draft', 'deferred', 'archived'].includes(uc.status) && (
@@ -241,9 +323,9 @@ function LifecycleCard({ uc, onChange }: { uc: UseCaseDetail; onChange: (u: UseC
                   Out of scope
                 </Button>
               )}
-              {uc.status !== 'closed' && (
-                <Button size="sm" disabled={triage.pending} onClick={() => void triage.run('closed')} title="Already covered by the current version, no change needed">
-                  Already covered
+              {(uc.status !== 'closed' || uc.resolution?.releaseId) && (
+                <Button size="sm" disabled={triage.pending} onClick={() => void triage.run('closed')} title="The ontology already does what this use case needs">
+                  {uc.status === 'closed' ? 'Confirm it is covered' : 'Already covered'}
                 </Button>
               )}
               {['closed', 'deferred', 'out-of-scope'].includes(uc.status) && (

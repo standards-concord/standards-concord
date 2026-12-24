@@ -65,6 +65,7 @@ import type {
   SessionInfo,
   TermEditInput,
   TermView,
+  TranscriptEdit,
   TranscriptLine,
   AnonymisedDraft,
   PublicUseCase,
@@ -72,6 +73,7 @@ import type {
   UseCase,
   UseCaseDetail,
   UseCaseLink,
+  UseCaseRef,
   UseCaseSections,
   UseCaseStatus,
   UseCaseVisibility,
@@ -389,7 +391,7 @@ export const api = {
   // Use cases & interviews
   useCases: (id: string) => get<UseCase[]>(`/api/ontologies/${e(id)}/use-cases`),
   useCase: (id: string) => get<UseCaseDetail>(`/api/use-cases/${e(id)}`),
-  updateUseCase: (id: string, body: { sections?: UseCaseSections; competencyQuestions?: CompetencyQuestion[]; status?: UseCaseStatus }) =>
+  updateUseCase: (id: string, body: { sections?: UseCaseSections; competencyQuestions?: CompetencyQuestion[]; terms?: UseCase['terms']; status?: UseCaseStatus }) =>
     patch<UseCaseDetail>(`/api/use-cases/${e(id)}`, body),
   setExpectedAnswer: (id: string, questionId: string, expected: CqExpected | null) =>
     put<UseCaseDetail>(`/api/use-cases/${e(id)}/competency-questions/${e(questionId)}/expected`, { expected }),
@@ -398,6 +400,8 @@ export const api = {
   setUseCaseVisibility: (id: string, visibility: UseCaseVisibility) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/visibility`, { visibility }),
   submitUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/submit`),
   withdrawUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/withdraw`),
+  /** Someone it quotes takes their words back: only its author sees it afterwards. */
+  withdrawWords: (id: string) => post<{ ok: true }>(`/api/use-cases/${e(id)}/withdraw-words`),
   triageUseCase: (id: string, status: UseCaseStatus, note?: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/triage`, { status, note }),
   addUseCaseLink: (id: string, link: NewUseCaseLink) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/links`, link),
   removeUseCaseLink: (id: string, target: string) => del<UseCaseDetail>(`/api/use-cases/${e(id)}/links/${e(target)}`),
@@ -419,7 +423,7 @@ export const api = {
 
   // Meetings
   meetings: (id: string) => get<Meeting[]>(`/api/ontologies/${e(id)}/meetings`),
-  uploadMeeting: (id: string, title: string, transcript: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/upload`, { title, transcript }),
+  uploadMeeting: (id: string, title: string, transcript: string, heldOn?: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/upload`, { title, transcript, heldOn }),
   inviteBot: (id: string, title: string, meetingUrl: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/bot`, { title, meetingUrl, postPromptsToChat }),
   scheduleFromInvite: (id: string, ics: string, postPromptsToChat = false) => post<{ meetings: Meeting[]; cancelled: number; cancelRetrying: number }>(`/api/ontologies/${e(id)}/meetings/calendar`, { ics, postPromptsToChat }),
   simulateMeeting: (id: string, title: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/simulate`, { title, postPromptsToChat }),
@@ -429,6 +433,11 @@ export const api = {
   /** A live call's news since the page's `from` transcript lines: the meeting without its transcript, and the lines from `from` on. */
   meetingUpdates: (id: string, from: number) => get<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>(`/api/meetings/${e(id)}/updates?from=${from}`),
   updateMeeting: (id: string, changes: { postPromptsToChat?: boolean; skip?: boolean; approve?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
+  /** Put a finished meeting right. `keepUseCases` leaves the use cases made from the changed lines shared. */
+  editMeeting: (id: string, changes: { title?: string; heldOn?: string; lines?: TranscriptEdit[]; keepUseCases?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
+  /** The shared use cases that a change to these lines (or without any, deleting it) sends back to their authors. */
+  previewMeetingChange: (id: string, lines?: TranscriptEdit[]) => post<{ useCases: UseCaseRef[] }>(`/api/meetings/${e(id)}/change-preview`, { lines }),
+  deleteMeeting: (id: string, keepUseCases: boolean) => del<{ ok: true }>(`/api/meetings/${e(id)}?keepUseCases=${keepUseCases}`),
   postPrompt: (id: string, index: number) => post<Meeting>(`/api/meetings/${e(id)}/prompts/${index}/post`),
   endMeeting: (id: string) => post<Meeting>(`/api/meetings/${e(id)}/end`),
   dismissBooking: (id: string) => post<Meeting>(`/api/meetings/${e(id)}/bot/dismiss`),

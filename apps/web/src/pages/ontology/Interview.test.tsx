@@ -24,7 +24,7 @@ vi.mock('./Layout', () => ({
   useOntology: () => ({ id: 'ont_1', ontology: { id: 'ont_1', name: 'Volunteering' }, hasRole: (...r: string[]) => r.some((x) => roles.current.includes(x)) }),
 }));
 vi.mock('../../components/ChatView', () => ({ ChatView: () => null }));
-vi.mock('../../components/UseCaseSharing', () => ({ AnonymisedVersion: () => null, VisibilityPicker: () => null }));
+vi.mock('../../components/UseCaseSharing', () => ({ AnonymisedVersion: () => null, VisibilityPicker: () => null, offersAnonymised: () => true }));
 
 const { InterviewPage } = await import('./Interview');
 const render = () => renderToStaticMarkup(

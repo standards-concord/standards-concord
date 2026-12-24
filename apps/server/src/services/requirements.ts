@@ -1,7 +1,7 @@
-import { compactIRI, expandIRI, type OntologyGraph } from '@concord/core';
+import { compactIRI, expandIRI, runCompetencyQuestions, type OntologyGraph } from '@concord/core';
 import type { TermView } from '@concord/core/types';
 import type { OntologyProject, PublicUseCase, Release, RequirementItem, RequirementsDocument, UseCase, User } from '@concord/shared';
-import { useCaseLabel } from '@concord/shared';
+import { notChecked, useCaseLabel } from '@concord/shared';
 import { clock } from '../clock.js';
 import { filterAsync, someAsync } from '../asyncList.js';
 import { detached, get, HttpError, list, put, transaction } from '../db.js';
@@ -37,6 +37,28 @@ import { getUser, logActivity } from './users.js';
 export const isPublishable = async (u: UseCase) =>
   u.visibility === 'public' && !u.withdrawnAt && !['draft', 'archived'].includes(u.status) && (!!u.demoSeed || !(await getUser(u.authorId))?.simulated);
 
+/** The questions a use case is published with: a demo persona's as seeded, whatever testers have since typed. */
+const questionsOf = (u: UseCase) => u.demoSeed?.competencyQuestions ?? u.competencyQuestions;
+
+/**
+ * What is known about whether a version supports its public use cases, for the claim "covered": the terms it has, and
+ * the use cases whose every question has a test that passes on it. A released change shows neither.
+ */
+interface AtVersion {
+  terms: Set<string>;
+  passing: Set<string>;
+}
+async function checkedAt(ontologyId: string, graph: OntologyGraph): Promise<AtVersion> {
+  const passing = new Set<string>();
+  for (const u of await filterAsync(await allUseCases(ontologyId), isPublishable)) {
+    const qs = questionsOf(u);
+    if (!qs.length || qs.some((q) => !q.sparql)) continue;
+    const results = await runCompetencyQuestions(graph, qs.map((q) => ({ id: q.id, question: q.question, sparql: q.sparql!, exampleData: q.exampleData, expected: q.expected, source: u.id })));
+    if (results.every((r) => r.satisfied)) passing.add(u.id);
+  }
+  return { terms: termIris(graph), passing };
+}
+
 /** What a use case's status will be once a given set of change requests is released. */
 async function projectedStatus(u: UseCase, release?: { version: string; changeRequestIds: string[] }): Promise<{ status: PublicUseCase['status']; coveredIn?: string }> {
   const status = u.status as PublicUseCase['status'];
@@ -56,11 +78,11 @@ async function projectedStatus(u: UseCase, release?: { version: string; changeRe
  * and no identifying origin. Meetings are working group business, so a meeting
  * is described without its title or a link.
  */
-export async function toPublic(u: UseCase, release?: { version: string; changeRequestIds: string[] }): Promise<PublicUseCase> {
+export async function toPublic(u: UseCase, release?: { version: string; changeRequestIds: string[] }, at?: AtVersion): Promise<PublicUseCase> {
   if (!await isPublishable(u)) throw new Error(`Use case ${u.id} is not public`);
   // A demo persona's use case is published as seeded, whatever testers have since typed into it.
   const s = u.demoSeed?.sections ?? u.sections;
-  const questions = u.demoSeed?.competencyQuestions ?? u.competencyQuestions;
+  const questions = questionsOf(u);
   const { status, coveredIn } = await projectedStatus(u, release);
   const str = (x: unknown) => (typeof x === 'string' && x.trim() ? x : undefined);
   const base = {
@@ -74,6 +96,8 @@ export async function toPublic(u: UseCase, release?: { version: string; changeRe
     competencyQuestions: questions.map((q) => ({ question: String(q.question), ...(str(q.exampleAnswer) ? { exampleAnswer: q.exampleAnswer } : {}) })),
     status,
     ...(coveredIn ? { coveredIn } : {}),
+    // Closed by a release shipping its changes says nothing about whether it works: that takes a test, or an editor.
+    ...(status !== 'closed' ? {} : u.status === 'closed' && u.resolution?.by ? { covered: 'editor' as const } : at?.passing.has(u.id) ? { covered: 'questions' as const } : {}),
   };
   if (u.anonymous) return { ...base, sourceKind: 'synthetic', anonymised: true, origin: { kind: 'synthetic', label: 'Anonymised from a privately described use case' } };
   const day = u.createdAt.slice(0, 10);
@@ -116,7 +140,7 @@ async function served(d: RequirementsDocument, viewer?: User): Promise<Requireme
   // A requirement drawn from a withdrawn use case may quote it, so it goes, even if other use cases share it.
   const requirements = d.requirements
     .filter((r) => !r.useCaseIds.some((id) => gone.has(id)))
-    .map((r) => ({ id: r.id, text: r.text, useCaseIds: r.useCaseIds, termIris: r.termIris, ...(r.missingTerms?.length ? { missingTerms: r.missingTerms } : {}), status: r.status }));
+    .map((r) => ({ id: r.id, text: r.text, useCaseIds: r.useCaseIds, termIris: r.termIris, ...(r.missingTerms?.length ? { missingTerms: r.missingTerms } : {}), status: d.coverage.covered === undefined ? notChecked(r.status) : r.status }));
   const useCases = d.useCases.filter((u) => !gone.has(u.id));
   const out: RequirementsDocument = {
     id: d.id,
@@ -133,7 +157,7 @@ async function served(d: RequirementsDocument, viewer?: User): Promise<Requireme
     requirements,
     useCases,
     ...(d.unpublished && await isGroupMember(d.ontologyId, viewer) ? { unpublished: { group: d.unpublished.group } } : {}),
-    coverage: gone.size ? coverageOf(useCases) : d.coverage,
+    coverage: gone.size ? { ...coverageOf(useCases), ...(d.coverage.covered === undefined ? { covered: undefined } : {}) } : d.coverage,
   };
   if (gone.size)
     out.withdrawnNote = `${gone.size} use case${gone.size === 1 ? ' this document drew on was' : 's this document drew on were'} withdrawn by ${gone.size === 1 ? 'its author' : 'their authors'} after it was written, so the introduction and every part of the story citing ${gone.size === 1 ? 'it' : 'them'} are no longer shown. The copy in the released files on GitHub cannot be recalled.`;
@@ -145,6 +169,7 @@ const plainTitle = async (ontologyId: string, version: string) => `${(await getP
 const coverageOf = (useCases: PublicUseCase[]) => ({
   total: useCases.length,
   closed: useCases.filter((u) => u.status === 'closed').length,
+  covered: useCases.filter((u) => u.covered).length,
   addressed: useCases.filter((u) => u.status === 'addressed').length,
   open: useCases.filter((u) => !['closed', 'addressed', 'deferred', 'out-of-scope'].includes(u.status)).length,
 });
@@ -332,26 +357,26 @@ const termIris = (graph: OntologyGraph) => {
 /**
  * Recompute statuses (use cases, requirements, coverage) without rewriting the
  * story. A requirement is met at a version only when its use cases are covered
- * and every term that meets it is in that version's graph: a closed use case is
+ * (their questions pass, or an editor said so) and every term that meets it is in that version's graph: a closed use case is
  * history, not proof that a later version still supports it.
  * Callers check isStale first: a use case that is no longer public is never kept.
  */
-async function refreshStatuses(doc: RequirementsDocument, inGraph: Set<string>, release?: { version: string; changeRequestIds: string[] }) {
+async function refreshStatuses(doc: RequirementsDocument, at: AtVersion, release?: { version: string; changeRequestIds: string[] }) {
   const byId = new Map((await allUseCases(doc.ontologyId)).map((u) => [u.id, u]));
   const current: PublicUseCase[] = [];
   for (const pu of doc.useCases) {
     const u = byId.get(pu.id);
-    if (u && await isPublishable(u)) current.push(await toPublic(u, release));
+    if (u && await isPublishable(u)) current.push(await toPublic(u, release, at));
   }
   doc.useCases = current;
-  const status = new Map(doc.useCases.map((u) => [u.id, u.status]));
+  const byUse = new Map(doc.useCases.map((u) => [u.id, u]));
   doc.requirements = doc.requirements.map((r) => {
-    const st = r.useCaseIds.map((id) => status.get(id));
-    const termsThere = r.termIris.filter((iri) => inGraph.has(iri));
-    const covered = st.length > 0 && st.every((s) => s === 'closed');
+    const from = r.useCaseIds.map((id) => byUse.get(id));
+    const termsThere = r.termIris.filter((iri) => at.terms.has(iri));
+    const covered = from.length > 0 && from.every((u) => u?.covered);
     const met = covered && r.termIris.length > 0 && termsThere.length === r.termIris.length && !r.missingTerms?.length;
-    const partial = st.some((s) => s === 'closed' || s === 'addressed') || termsThere.length > 0;
-    return { ...r, status: met ? 'met' : partial ? 'partial' : 'open' };
+    const started = from.some((u) => u?.status === 'closed' || u?.status === 'addressed') || termsThere.length > 0;
+    return { ...r, status: met ? 'met' : from.some((u) => u?.covered) ? 'partial' : started ? 'unchecked' : 'open' };
   });
   doc.coverage = coverageOf(doc.useCases);
   return doc;
@@ -382,7 +407,8 @@ async function writeRequirements(project: OntologyProject, opts: { version: stri
   const graph = await ontologyStore.working(project);
   const terms = termIndex(graph);
   const releaseLike = opts.release ? { version: opts.version, changeRequestIds: opts.release.changeRequestIds } : undefined;
-  const pub = (await Promise.all(ucs.map(async (u) => await toPublic(u, releaseLike))));
+  const at = await checkedAt(project.id, graph);
+  const pub = (await Promise.all(ucs.map(async (u) => await toPublic(u, releaseLike, at))));
   const refToId = new Map(ucs.map((u) => [useCaseLabel(u), u.id]));
 
   const { value, simulated } = ucs.length
@@ -398,7 +424,7 @@ async function writeRequirements(project: OntologyProject, opts: { version: stri
             content: `Standard: ${project.title}${project.domain ? ` (domain: ${project.domain})` : ''}. ${project.description}\nVersion: ${opts.version}\n\nOntology terms:\n${ontologyDigest(graph, 200)}\n\nPublic use cases (cite as [UC-n]):\n\n${pub
               .map(
                 (u) =>
-                  `### ${u.ref}: ${u.title} (status at ${opts.version}: ${u.status})\nGoal: ${u.goal ?? '—'}\nActors: ${u.actors ?? '—'}\n${u.description ? `Description: ${u.description}\n` : ''}${u.scenarios.length ? `Scenarios:\n${u.scenarios.map((x) => `- ${x}`).join('\n')}\n` : ''}${u.competencyQuestions.length ? `Competency questions:\n${u.competencyQuestions.map((q) => `- ${q.question}${q.exampleAnswer ? ` (e.g. ${q.exampleAnswer})` : ''}`).join('\n')}` : ''}`,
+                  `### ${u.ref}: ${u.title} (status at ${opts.version}: ${u.status}${u.status !== 'closed' ? '' : u.covered ? ', covered' : ', its changes are released but nobody has checked that it is covered'})\nGoal: ${u.goal ?? '—'}\nActors: ${u.actors ?? '—'}\n${u.description ? `Description: ${u.description}\n` : ''}${u.scenarios.length ? `Scenarios:\n${u.scenarios.map((x) => `- ${x}`).join('\n')}\n` : ''}${u.competencyQuestions.length ? `Competency questions:\n${u.competencyQuestions.map((q) => `- ${q.question}${q.exampleAnswer ? ` (e.g. ${q.exampleAnswer})` : ''}`).join('\n')}` : ''}`,
               )
               .join('\n\n')}\n\nUse only these use cases.`,
           },
@@ -445,7 +471,7 @@ async function writeRequirements(project: OntologyProject, opts: { version: stri
     if (await isStale(doc)) return false;
     const latest = await findDocument(project.id, opts.version);
     if (latest?.status === 'published') throw new HttpError(409, `The document for ${opts.version} is published and can no longer change`);
-    await refreshStatuses(doc, termIris(graph), releaseLike);
+    await refreshStatuses(doc, at, releaseLike);
     await put('requirementsDocs', doc, project.id);
     return true;
   });
@@ -458,10 +484,10 @@ async function writeRequirements(project: OntologyProject, opts: { version: stri
 /** Before a release is committed: make sure its document exists, is current, and reflects what the release closes. */
 export async function prepareForRelease(project: OntologyProject, r: Release): Promise<RequirementsDocument | undefined> {
   try {
-    const inGraph = termIris(await ontologyStore.working(project));
+    const at = await checkedAt(project.id, await ontologyStore.working(project));
     // Read, checked and stored in one transaction. Consent is checked again here: a draft depending on
     // anything no longer public is written again from scratch (outside it: writing calls the model).
-    const kept = await keepCurrent(project.id, r, inGraph);
+    const kept = await keepCurrent(project.id, r, at);
     return kept ?? await generateRequirements(project, { version: r.version, release: r });
   } catch (err) {
     console.warn(`[requirements] could not prepare the document for ${r.version}: ${(err as Error).message}`);
@@ -473,14 +499,14 @@ export async function prepareForRelease(project: OntologyProject, r: Release): P
  * The stored document for a release brought up to date and saved, in one transaction, unless it must be
  * written again (missing, or drawing on a use case that is no longer public): then undefined.
  */
-async function keepCurrent(ontologyId: string, r: Release, inGraph: Set<string>, opts: { publish?: boolean; fallback?: RequirementsDocument } = {}) {
+async function keepCurrent(ontologyId: string, r: Release, at: AtVersion, opts: { publish?: boolean; fallback?: RequirementsDocument } = {}) {
   return transaction(async () => {
     const d = await findDocument(ontologyId, r.version) ?? opts.fallback;
     if (d?.status === 'published') return d;
     if (!d || await isStale(d)) return undefined;
     if (opts.publish) d.status = 'published';
     d.releaseId = r.id;
-    await refreshStatuses(d, inGraph, { version: r.version, changeRequestIds: r.changeRequestIds });
+    await refreshStatuses(d, at, { version: r.version, changeRequestIds: r.changeRequestIds });
     await put('requirementsDocs', d, ontologyId);
     return d;
   });
@@ -489,10 +515,10 @@ async function keepCurrent(ontologyId: string, r: Release, inGraph: Set<string>,
 /** After publishing: freeze the document. */
 export async function markPublished(doc: RequirementsDocument, r: Release) {
   const project = await getProject(doc.ontologyId);
-  const inGraph = termIris(await ontologyStore.working(project));
+  const at = await checkedAt(project.id, await ontologyStore.working(project));
   // Read again after the wait: a withdrawal meanwhile invalidates the stored draft, which is written again first.
   for (let attempt = 0; attempt < 3; attempt++) {
-    const done = await keepCurrent(project.id, r, inGraph, { publish: true, fallback: doc });
+    const done = await keepCurrent(project.id, r, at, { publish: true, fallback: doc });
     if (done) return done;
     await generateRequirements(project, { version: r.version, release: r });
   }
@@ -505,18 +531,21 @@ export function draftForRelease(r: Release) {
   void detached(async () => {
     try {
       const project = await getProject(r.ontologyId);
-      const inGraph = termIris(await ontologyStore.working(project));
-      if (!await keepCurrent(project.id, r, inGraph)) await generateRequirements(project, { version: r.version, release: r });
+      const at = await checkedAt(project.id, await ontologyStore.working(project));
+      if (!await keepCurrent(project.id, r, at)) await generateRequirements(project, { version: r.version, release: r });
     } catch (err) {
       console.warn(`[requirements] background draft for ${r.version} failed: ${(err as Error).message}`);
     }
   });
 }
 
+const COVERED_BECAUSE = { questions: 'its questions pass', editor: 'confirmed by an editor' };
+const REQUIREMENT_WORD: Record<RequirementItem['status'], string> = { met: 'met', partial: 'partly met', unchecked: 'not checked', open: 'open' };
+
 /** Markdown version, committed with each release as USE_CASES.md. */
 export function renderMarkdown(doc: RequirementsDocument): string {
   const anchor = (u: PublicUseCase) => `<a id="uc-${u.id}"></a>`;
-  const statusLine = (u: PublicUseCase) => (u.status === 'closed' ? `Covered${u.coveredIn ? ` in ${u.coveredIn}` : ''}` : u.status.replace('-', ' '));
+  const statusLine = (u: PublicUseCase) => (u.status !== 'closed' ? u.status.replace('-', ' ') : u.covered ? `Covered${u.coveredIn ? ` in ${u.coveredIn}` : ''}, ${COVERED_BECAUSE[u.covered]}` : `Changes released${u.coveredIn ? ` in ${u.coveredIn}` : ''}, not checked`);
   return [
     `# ${doc.title}`,
     '',
@@ -534,10 +563,10 @@ export function renderMarkdown(doc: RequirementsDocument): string {
           .map((id) => doc.useCases.find((u) => u.id === id))
           .filter(Boolean)
           .map((u) => `[${u!.ref}](#uc-${u!.id})`)
-          .join(', ')} | ${r.status} |`,
+          .join(', ')} | ${REQUIREMENT_WORD[r.status]} |`,
     ),
     '',
-    `## Use cases (${doc.coverage.closed} of ${doc.coverage.total} covered)`,
+    doc.coverage.covered === undefined ? `## Use cases (changes released for ${doc.coverage.closed} of ${doc.coverage.total})` : `## Use cases (${doc.coverage.covered} of ${doc.coverage.total} covered)`,
     '',
     ...doc.useCases.flatMap((u) => [
       `### ${anchor(u)}${u.ref}: ${u.title}`,
