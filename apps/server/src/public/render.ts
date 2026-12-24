@@ -1,5 +1,5 @@
-import { allTerms, compactIRI, datatypeText, localName, type WorkedExample } from '@concord/core';
-import type { ClassView, ConceptView, DatatypeView, IndividualView, OntologyView, PropertyView, Restriction, TermView } from '@concord/core/types';
+import { allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName, type WorkedExample } from '@concord/core';
+import type { ClassView, ConceptView, DatatypeView, FieldRule, IndividualView, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from '@concord/core/types';
 import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
 import type { PublicUseCaseView, PublishedRequirements, RequirementView } from './requirements.js';
@@ -87,6 +87,7 @@ const KIND_LABEL: Record<TermView['kind'], string> = {
   class: 'Class',
   objectProperty: 'Object property',
   datatypeProperty: 'Datatype property',
+  eitherProperty: 'Link or text property',
   annotationProperty: 'Annotation property',
   datatype: 'Datatype',
   individual: 'Individual', conceptScheme: 'Code list', concept: 'Code',
@@ -162,7 +163,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const id = pageIds(anchors.values());
   const ownSchemes = new Set((view.conceptSchemes ?? []).map((s) => s.iri));
   // A code that is also a class, property or individual already has its entry (and its anchor) there.
-  const entered = new Set([...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...view.annotationProperties, ...(view.datatypes ?? []), ...view.individuals].map((t) => t.iri));
+  const entered = new Set([...view.classes, ...view.objectProperties, ...view.datatypeProperties, ...(view.eitherProperties ?? []), ...view.annotationProperties, ...(view.datatypes ?? []), ...view.individuals].map((t) => t.iri));
   const outsideListCodes = (view.concepts ?? []).filter((c) => !c.inScheme.some((s) => ownSchemes.has(s)));
   const strayCodes = outsideListCodes.filter((c) => !entered.has(c.iri));
   // ...and that entry carries what the code would have said: its value, its list and its broader code.
@@ -171,6 +172,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     { id: id('sec-classes'), title: 'Classes', terms: view.classes },
     { id: id('sec-object-properties'), title: 'Object properties', terms: view.objectProperties },
     { id: id('sec-datatype-properties'), title: 'Datatype properties', terms: view.datatypeProperties },
+    { id: id('sec-either-properties'), title: 'Link or text properties', terms: view.eitherProperties ?? [] },
     { id: id('sec-annotation-properties'), title: 'Annotation properties', terms: view.annotationProperties },
     { id: id('sec-datatypes'), title: 'Datatypes', terms: view.datatypes ?? [] },
     { id: id('sec-individuals'), title: 'Individuals', terms: view.individuals },
@@ -192,10 +194,21 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   };
   const value = (v: string) => (isIri(v) ? ref(v) : `<span class="lit">“${esc(v)}”</span>`);
   const refs = (iris: string[]) => iris.map(ref).join('<span class="sep">, </span>');
+  const messagesHtml = (messages: RuleMessage[] = []) => messages.map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('');
   const restriction = (r: Restriction) => {
-    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">one of</span> ${refs(r.oneOf)}` : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
-    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${(r.messages ?? [])
-      .map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('')}`;
+    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">one of</span> ${refs(r.oneOf)}` : r.anyOf ? r.anyOf.map(ref).join(' <span class="kw">or</span> ') : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
+    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${messagesHtml(r.messages)}`;
+  };
+
+  /** A rule between properties as a sentence, with the names in it linked. */
+  const fieldRule = (r: FieldRule) => {
+    const named: string[] = [];
+    const words = fieldRuleWords(input.view, (iri) => `\uE000${named.push(iri) - 1}\uE001`);
+    const html = esc(fieldRuleText(r, words)).replace(/\uE000(\d+)\uE001/g, (_, n) => {
+      const link = named[n] ? ref(named[n]) : '';
+      return n === '0' && r.kind === 'compare' && index.has(named[0]) ? link.replace(/>(\p{Ll})/u, (x) => x.toUpperCase()) : link;
+    });
+    return `${html}${messagesHtml(r.messages)}`;
   };
 
   /* ------------------------ inverse relations ------------------------ */
@@ -207,7 +220,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const push = (m: Map<string, string[]>, k: string, v: string) => m.set(k, [...(m.get(k) ?? []), v]);
   for (const c of view.classes) for (const s of c.superClasses) push(subClasses, s, c.iri);
   for (const i of view.individuals) for (const t of i.types) push(instances, t, i.iri);
-  for (const p of [...view.objectProperties, ...view.datatypeProperties, ...view.annotationProperties]) {
+  for (const p of [...view.objectProperties, ...view.datatypeProperties, ...(view.eitherProperties ?? []), ...view.annotationProperties]) {
     for (const d of p.domain) push(domainOf, d, p.iri);
     for (const r of p.range) push(rangeOf, r, p.iri);
     for (const s of p.superProperties) push(subProperties, s, p.iri);
@@ -234,6 +247,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       row('Subclass of', list([...c.superClasses.map(ref), ...(c.superClassExpressions ?? []).map((e) => `<code>${esc(e)}</code>`)]) || '<span class="muted">owl:Thing (top level)</span>'),
       row('Equivalent to', list([...c.equivalentClasses.map(ref), ...(c.equivalentExpressions ?? []).map((e) => `<code>${esc(e)}</code>`)])),
       row('Restrictions', list(c.restrictions.map(restriction))),
+      row('Rules between properties', list((c.fieldRules ?? []).map(fieldRule))),
       row('Disjoint with', refs(c.disjointWith)),
       row('Superclass of', refs(byName(subClasses.get(c.iri)))),
       row('In domain of', refs(byName(domainOf.get(c.iri)))),
@@ -292,7 +306,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
 
   const anchoredCodes = new Set<string>();
   const codeList = (scheme: TermView): string => {
-    const codes = (view.concepts ?? []).filter((c) => c.inScheme.includes(scheme.iri));
+    const codes = inCodeOrder((view.concepts ?? []).filter((c) => c.inScheme.includes(scheme.iri)));
     const codeIris = new Set(codes.map((c) => c.iri));
     const rendered = new Set<string>();
     const branch = (code: typeof codes[number]): string => {
@@ -313,9 +327,9 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   // Classes of other vocabularies this ontology puts conditions on. Their own vocabulary documents them, so only
   // the conditions are given here: without them a reader couldn't tell what conforming data needs.
   const listed = new Set(view.classes.map((k) => k.iri));
-  const reused = input.view.classes.filter((k) => k.restrictions.length && !listed.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
+  const reused = input.view.classes.filter((k) => (k.restrictions.length || k.fieldRules) && !listed.has(k.iri)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' }));
   const reusedClasses = reused.length ? `<section id="${id('sec-reused-classes')}" class="term-group" aria-label="Reused classes"><h2 class="group-title">Reused classes <span class="count">${reused.length}</span></h2>${reused
-    .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. ${meta.profile ? 'In data that follows this profile' : "In this ontology's data"} it also has to meet the conditions below${k.restrictions.some((x) => x.strength) ? ', apart from those marked as advice' : ''}.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}</dl></article>`)
+    .map((k) => `<article class="term"><header class="term-head"><div class="term-title"><h3>${esc(nameOf(k))}</h3><span class="kind kind-class">Class</span></div></header><p class="iri">${ref(k.iri)}</p><p class="definition">Defined by another vocabulary. ${meta.profile ? 'In data that follows this profile' : "In this ontology's data"} it also has to meet the conditions below${[...k.restrictions, ...(k.fieldRules ?? [])].some((x) => x.strength) ? ', apart from those marked as advice' : ''}.</p><dl class="facts">${row('Restrictions', list(k.restrictions.map(restriction)))}${row('Rules between properties', list((k.fieldRules ?? []).map(fieldRule)))}</dl></article>`)
     .join('')}</section>` : '';
 
   /* ------------------------- class hierarchy ------------------------- */
@@ -387,7 +401,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     row('Creators', people(meta.creators)),
     row('Contributors', people(meta.contributors)),
     row('Publisher', meta.publisher ? people([meta.publisher]) : ''),
-    row('Licence', meta.license ? (safeHref(meta.license) ? `<a href="${esc(meta.license)}" rel="noreferrer">${esc(meta.license)}</a>` : esc(meta.license)) : ''),
+    row('Licence', meta.license ? (safeHref(meta.license) ? `<a href="${esc(meta.license)}" rel="noreferrer">${esc(meta.license)}</a>` : esc(meta.license)) : meta.licenseStatus ? esc(LICENSE_STATUS_TEXT[meta.licenseStatus]) : ''),
     row('Namespace', `<code>${esc(meta.preferredNamespace ?? project.namespace)}</code>, prefix <code>${esc(meta.preferredPrefix ?? project.prefix)}:</code>`),
     row('Imports', refs(meta.imports)),
   ].join('');
@@ -410,6 +424,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     { n: view.classes.length, label: 'classes', href: `#${id('sec-classes')}` },
     { n: view.objectProperties.length, label: 'object properties', href: `#${id('sec-object-properties')}` },
     { n: view.datatypeProperties.length, label: 'datatype properties', href: `#${id('sec-datatype-properties')}` },
+    ...(view.eitherProperties?.length ? [{ n: view.eitherProperties.length, label: 'link or text properties', href: `#${id('sec-either-properties')}` }] : []),
     ...(view.datatypes?.length ? [{ n: view.datatypes.length, label: 'datatypes', href: `#${id('sec-datatypes')}` }] : []),
     { n: view.individuals.length, label: 'individuals', href: `#${id('sec-individuals')}` },
   ];

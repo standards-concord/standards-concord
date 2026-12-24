@@ -59,6 +59,7 @@ function schemaOf(type, at, declaration) {
   if (t.isBoolean()) return { type: 'boolean' };
   if (t.isLiteral()) return { const: t.getLiteralValue() ?? t.getText() === 'true' };
   if (t.isUnion() && t.getUnionTypes().every((u) => u.isStringLiteral())) return { type: 'string', enum: t.getUnionTypes().map((u) => u.getLiteralValue()) };
+  if (t.isUnion()) return { anyOf: t.getUnionTypes().map((u) => schemaOf(u, at, declaration)) };
   if (t.isArray()) return { type: 'array', items: schemaOf(t.getArrayElementTypeOrThrow(), at, declaration) };
   const values = t.getStringIndexType();
   if (values) return { type: 'object', additionalProperties: schemaOf(values, at, declaration) };

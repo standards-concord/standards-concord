@@ -22,7 +22,7 @@ const localOf = (iri: string) => iri.replace(/^.*[#/]/, '');
 
 export function upstreamOps(source: OntologyGraph, terms: string[], target: OntologyGraph): UpstreamPlan {
   const v = source.view();
-  const byIri = new Map<string, TermView>([...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.datatypes ?? [])].map((t) => [t.iri, t]));
+  const byIri = new Map<string, TermView>([...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...(v.datatypes ?? [])].map((t) => [t.iri, t]));
   const ns = target.namespace;
   const warnings: string[] = [];
   const mapping: Record<string, string> = {};
@@ -78,7 +78,14 @@ export function upstreamOps(source: OntologyGraph, terms: string[], target: Onto
   }
   for (const p of chosen.filter((t) => 'domain' in byIri.get(t)!)) {
     const t = byIri.get(p) as PropertyView;
-    const common = { localName: localOf(p), ...annotations(t), domain: kept(t.domain, 'domain', p), range: kept(t.range, 'range', p) };
+    const common = { localName: localOf(p), ...annotations(t), domain: kept(t.domain, 'domain', p), range: t.kind === 'eitherProperty' ? [] : kept(t.range, 'range', p) };
+    if (t.kind === 'eitherProperty') {
+      // It still takes links and text where the kinds it names can't come along.
+      const text = (r: string) => r === NS.rdfs + 'Literal' || isBuiltinDatatype(r) || byIri.get(r)?.kind === 'datatype' || source.kindsOf(r).has('datatype');
+      const sides = [t.range.filter((r) => !text(r)), t.range.filter(text)].map((refs) => kept(refs, 'range', p));
+      ops.push({ op: 'addEitherProperty', ...common, range: [...(sides[0].length ? sides[0] : [NS.owl + 'Thing']), ...(sides[1].length ? sides[1] : [NS.rdfs + 'Literal'])] });
+      continue;
+    }
     ops.push(t.kind === 'objectProperty' ? { op: 'addObjectProperty', ...common } : { op: 'addDatatypeProperty', ...common });
   }
   return { ops, mapping, warnings };

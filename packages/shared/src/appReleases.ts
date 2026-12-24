@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.71.1',
+    version: '0.72.1',
     date: '2026-12-24',
     title: 'New ontologies get a Concord address',
     changes: [{
@@ -71,6 +71,54 @@ export const APP_RELEASES: AppRelease[] = [
       roles: [],
       to: '/privacy',
     }],
+  },
+  {
+    version: '0.72.0',
+    date: '2026-12-24',
+    title: 'Rules between properties, and links or text',
+    changes: [
+      {
+        id: 'field-rules',
+        type: 'feat',
+        title: 'Say how the properties of a record go together',
+        detail: 'A rule on a class can now be about several properties: one date comes before another, an email or a phone is needed, or a closed loan needs a closing date. Data checks and public pages say these rules in plain words, with your own message if you give one, and agents can propose them.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse',
+        ask: 'Could you say the rule you had in mind?',
+      },
+      {
+        id: 'link-or-text',
+        type: 'feat',
+        title: 'A property can take a link or text',
+        detail: 'A location can be a place on one class and an address in words on another. You can add such a property, or change one you have and change it back. A file that declares a property as both kinds now opens, with an explanation.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse?new=link-or-text',
+      },
+      {
+        id: 'code-order-and-datatypes',
+        type: 'feat',
+        title: 'Put a code list in order, and allow datatypes as values',
+        detail: 'Codes can have an order of their own, which pages and rules then follow. A rule can also list the datatypes that a link may point to. Two codes with the same label in one list now give a warning.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse',
+      },
+      {
+        id: 'licence-and-reuse',
+        type: 'feat',
+        title: 'Start without a licence, and stop reusing a term',
+        detail: 'You can start from a file that has no licence, and pages say so until you add one. A term you reuse can be let go once nothing uses it, and Dublin Core’s contributor can now be used in your own data.',
+        roles: ['steward', 'contributor'],
+        to: '/',
+      },
+      {
+        id: 'typo-and-large-forks',
+        type: 'fix',
+        title: 'Better help with misspelt names, and faster large forks',
+        detail: 'A misspelt class in your data is now met with the class you meant, not with a property. Forks of large ontologies open and update much faster.',
+        roles: ['contributor', 'agent'],
+        to: '{o}/validate',
+      },
+    ],
   },
   {
     version: '0.71.0',

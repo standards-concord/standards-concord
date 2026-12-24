@@ -13,7 +13,7 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
   const { id, ontology, view, label } = useOntology();
   const [why, setWhy] = useState('');
   const profile = !view.data?.metadata.profile;
-  const borrowed = (view.data?.classes ?? []).filter((c) => !c.iri.startsWith(ontology.namespace) && c.restrictions.some((r) => !r.strength)).map((c) => label(c.iri)).sort((a, b) => a.localeCompare(b));
+  const borrowed = (view.data?.classes ?? []).filter((c) => !c.iri.startsWith(ontology.namespace) && [...c.restrictions, ...(c.fieldRules ?? [])].some((r) => !r.strength)).map((c) => label(c.iri)).sort((a, b) => a.localeCompare(b));
   const title = profile ? 'Make this ontology a profile' : 'Stop this ontology being a profile';
   const create = useAction(async () => {
     const cr = await api.createChangeRequest(id, {
