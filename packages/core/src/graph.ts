@@ -151,6 +151,8 @@ export class OntologyGraph {
   readonly prefixes: Record<string, string>;
   /** The codes rules list, once read, by the rule's node. Set only while nothing can change those that are there. */
   choices?: Map<string, IRI[] | undefined>;
+  /** What the rules between properties say (`fieldRuleKey`) and how strictly, once read, by the rule's node. Set only while nothing can change those that are there. */
+  fieldRuleKeys?: Map<string, { key: string; strength?: RuleStrength } | undefined>;
 
   constructor(store: Store, prefixes: Record<string, string> = {}) {
     this.store = store;
