@@ -48,6 +48,10 @@ Any absolute IRI counts as a web address, `urn:` ones included, and nobody check
 
 An ontology that uses neither has the same files as before.
 
+## Rules between fields
+
+Rules about two or more properties of a record (start before end, an email or a phone, a closing date when the status is closed) are held in the same places and take the same strengths and messages. [Rules between fields](rules-between-fields.md) says how each is written.
+
 ## Limits
 
 Profile marking moves rules only. A named superclass, equivalent or disjoint class, domain, range or characteristic stated about a borrowed term is still a claim about everyone's data. Lint warns about each one (`profile-claim`). In SPARQL and the downloaded files, rule classes appear as the classes they are.
