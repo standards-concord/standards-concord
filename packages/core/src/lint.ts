@@ -17,6 +17,9 @@ import { ANNOTATED_TARGET } from './ruleNotes.js';
 /** Vocabularies with domainIncludes and rangeIncludes: DCMI's (dcam:) and schema.org's. */
 const INCLUDES_NAMESPACES = ['http://purl.org/dc/dcam/', NS.schema, 'http://schema.org/'];
 
+/** The kinds that make a SKOS concept a taxonomy term (as in DPV) rather than a code in a governed list. */
+const TAXONOMY_KINDS = 'class objectProperty datatypeProperty annotationProperty'.split(' ') as TermView['kind'][];
+
 export const LINT_REFERENCES = {
   label: 'OBO principle 12 (naming conventions); ROBOT report missing_label; OOPS! P08 (missing annotations)',
   multipleLabels: 'ROBOT report multiple_labels (ERROR)',
@@ -149,7 +152,8 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     }
     // A class or property that is also a concept is a term of a taxonomy (as in DPV), not a code in a governed list:
     // its broader terms may be in other lists, as SKOS allows.
-    const taxonomyTerm = graph.kindsOf(t.iri).size > 1;
+    const termKinds = graph.kindsOf(t.iri);
+    const taxonomyTerm = TAXONOMY_KINDS.some((k) => termKinds.has(k));
     for (const parent of t.broader) {
       const p = concepts.get(parent);
       if (!p || (!taxonomyTerm && t.inScheme.length > 0 && !p.inScheme.some((i) => t.inScheme.includes(i)))) push('error', 'code-invalid-broader', `${c(t.iri)} has a broader value that is not a code in the same scheme: ${c(parent)}`, t.iri, LINT_REFERENCES.skosBroader);
@@ -219,7 +223,9 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (p.range.length + (p.rangeExpressions?.length ?? 0) > 1) {
       push('warning', 'multiple-ranges', `${c(p.iri)} has several rdfs:range axioms; their intersection is the range`, p.iri, LINT_REFERENCES.multipleDomainRange);
     }
-    for (const r of p.range) {
+    // A property typed only rdf:Property whose hints disagree is listed as an object property as a guess: don't fault the guess.
+    const settled = graph.kindsOf(p.iri).has(p.kind);
+    for (const r of settled ? p.range : []) {
       const dt = isBuiltinDatatype(r) || objects(s, r, RDF_TYPE).some((t) => t.value === T.Datatype);
       if (p.kind === 'datatypeProperty' && !dt) {
         push('error', 'datatype-range-is-class', `datatype property ${c(p.iri)} has range ${c(r)}, which is not a datatype`, p.iri, LINT_REFERENCES.datatypeRange);

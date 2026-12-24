@@ -51,7 +51,7 @@ test('a vocabulary written in RDFS and SKOS keeps its hierarchy, its properties 
 
   // Every term has a skos:prefLabel, is placed by skos:broader and has dcam:domainIncludes: nothing for the checks to fault.
   // (They used to report each term as having no label, and the cross-list broader terms as errors.)
-  const health = page.getByRole('region', { name: 'Health of the working draft' }).or(page.locator('section').filter({ hasText: 'Health of the working draft' })).first();
+  const health = page.getByRole('region', { name: 'Health of the working draft' });
   await expect(health.getByText('Passed', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(/\d+ errors?/)).toHaveCount(0);
 
@@ -67,11 +67,18 @@ test('a vocabulary written in RDFS and SKOS keeps its hierarchy, its properties 
   await expect(page.getByRole('button', { name: /^Datatype properties \(1\)/ })).toBeVisible();
 
   await item(page, 'AI Governance').click();
-  const details = page.getByRole('heading', { name: 'AI Governance', level: 2 }).locator('xpath=ancestor::*[.//dl][1]');
+  const details = page.getByRole('region', { name: 'AI Governance' });
   await expect(details.getByRole('term').filter({ hasText: 'Broader (SKOS)' })).toBeVisible();
   await expect(details.getByText('None (placed by its broader terms)')).toBeVisible();
-  await details.getByRole('link', { name: 'Governance Procedures' }).or(details.getByRole('button', { name: 'Governance Procedures' })).first().click();
+  // The path down to it runs through its broader terms.
+  await expect(details.getByRole('navigation', { name: 'Hierarchy path' }).getByRole('button', { name: 'Organisational Measure', exact: true })).toBeVisible();
+  await details.getByRole('definition').getByRole('button', { name: 'Governance Procedures', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`term=${encodeURIComponent(`${ns}GovernanceProcedures`)}`));
+  // Its broader term lists it as narrower, not as a subclass: it inherits nothing from it.
+  const procedures = page.getByRole('region', { name: 'Governance Procedures' });
+  await expect(procedures.getByRole('term').filter({ hasText: 'Narrower (SKOS)' })).toBeVisible();
+  // Listed once, as narrower: not also under Subclasses.
+  await expect(procedures.getByRole('button', { name: 'AI Governance', exact: true })).toHaveCount(1);
 });
 
 test('signed out, the public page shows the same hierarchy and properties, and nobody signed out can start one', async ({ page, browser }) => {

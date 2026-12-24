@@ -44,7 +44,7 @@ export function ClassTree({ model, label, selected, onSelect, filter }: { model:
     for (const c of model.classes.values()) {
       if (`${c.label ?? ''} ${label(c.iri)} ${(c.altLabels ?? []).join(' ')}`.toLowerCase().includes(f)) {
         hit.add(c.iri);
-        for (const a of model.ancestors(c.iri)) hit.add(a);
+        for (const a of model.treeAncestors(c.iri)) hit.add(a);
       }
     }
     return hit;
@@ -87,7 +87,7 @@ export function ClassTree({ model, label, selected, onSelect, filter }: { model:
         return;
       }
       const key = parentKey ? `${parentKey}/${iri}` : iri;
-      const kids = seen.has(iri) ? [] : (model.children.get(iri) ?? []).filter((k) => !matches || matches.has(k));
+      const kids = seen.has(iri) ? [] : (model.treeChildren.get(iri) ?? []).filter((k) => !matches || matches.has(k));
       const expanded = kids.length > 0 && (!!matches || open.has(key));
       out.push({ key, iri, level, hasKids: kids.length > 0, expanded, count: kids.length, parentKey });
       if (expanded) for (const k of kids) visit(k, level + 1, key, new Set([...seen, iri]));
@@ -144,7 +144,7 @@ export function ClassTree({ model, label, selected, onSelect, filter }: { model:
     while (level.length && rowsSoFar < EXPAND_BUDGET) {
       const next: typeof level = [];
       for (const n of level) {
-        const kids = n.seen.has(n.iri) ? [] : (model.children.get(n.iri) ?? []);
+        const kids = n.seen.has(n.iri) ? [] : (model.treeChildren.get(n.iri) ?? []);
         if (!kids.length) continue;
         if (rowsSoFar + kids.length > EXPAND_BUDGET) break;
         keys.add(n.key);

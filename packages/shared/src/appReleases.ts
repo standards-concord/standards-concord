@@ -78,8 +78,8 @@ export const APP_RELEASES: AppRelease[] = [
       {
         id: 'report-form-token-wait',
         type: 'fix',
-        title: 'A quick first report on the public page is no longer refused as expired',
-        detail: 'On an ontology’s public page, a report sent from the “Report a problem” dialog before the form had finished loading was refused with “This form has expired”. It now waits for the form to be ready.',
+        title: 'A report sent before the form loads is no longer refused as expired',
+        detail: 'On an ontology’s public page, a report sent from the “Report a problem” dialog before the form had finished loading was refused with “This form has expired. Reload the page”, losing what was typed. It now waits for the form, then gets the usual “That was quick” reply for a report sent within a few seconds, so sending again goes through.',
         roles: ['contributor'],
       },
     ],

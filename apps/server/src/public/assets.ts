@@ -351,6 +351,8 @@ export const PAGE_SCRIPT = `
     var close=function(){dialog.close();};
     dialog.querySelectorAll('[data-close]').forEach(function(b){b.addEventListener('click',close);});
     dialog.addEventListener('click',function(e){if(e.target===dialog)close();});
+    // Closed while a report waits for its token: it isn't sent when the token lands.
+    dialog.addEventListener('close',function(){round++;sending=false;button.disabled=false;});
     var desc=form.elements.description;
     var fail=function(msg,field){
       alertBox.textContent=msg;alertBox.hidden=false;
@@ -387,6 +389,8 @@ export const PAGE_SCRIPT = `
       sending=true;button.disabled=true;var mine=round;
       (pending&&!form.elements.token.value?pending:Promise.resolve()).then(function(){
       if(mine!==round)return;
+      // No token came, and the reason is showing (the request was refused): don't send, and don't replace it with "expired".
+      if(!form.elements.token.value&&!alertBox.hidden)return;
       var data={};['term','version','token','website','title','description'].forEach(function(k){data[k]=form.elements[k]?form.elements[k].value:'';});
       return fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})
         .then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})

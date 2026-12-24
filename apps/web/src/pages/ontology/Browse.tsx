@@ -37,6 +37,12 @@ function TermLink({ iri, label, onSelect }: { iri: string; label: Labeler; onSel
   );
 }
 
+/** Classes the tree places under this one by skos:broader alone: they aren't subclasses, so don't inherit from it. */
+const narrower = (model: OntologyModel, iri: string) => {
+  const subs = new Set(model.children.get(iri) ?? []);
+  return (model.treeChildren.get(iri) ?? []).filter((k) => !subs.has(k));
+};
+
 function Row({ k, children }: { k: string; children: ReactNode }) {
   return (
     <div className="grid gap-1 py-2.5 sm:grid-cols-[160px_1fr] sm:items-baseline sm:gap-4">
@@ -103,6 +109,7 @@ function TermDetailPanel({
   const { session } = useSession();
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
   const editId = useId();
+  const titleId = useId();
   const refocusEdit = useRef(false);
   const refocusRule = useRef(false);
   useEffect(() => {
@@ -178,11 +185,12 @@ function TermDetailPanel({
   const usage = (t.usedBy?.length ?? 0) + (isClass ? model.incoming(t.iri).length : 0);
   const editorial = (t.altLabels?.length ? 1 : 0) + (t.source?.length ? 1 : 0) + (t.editorialNote ? 1 : 0);
   return (
-    <Card className={cx('p-5', compact && 'p-4')}>
+    // A region named for the term, so its details can be found (and read) as one.
+    <Card as="section" labelledBy={titleId} className={cx('p-5', compact && 'p-4')}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className={cx('text-lg font-semibold', t.deprecated && 'text-muted line-through')}>{t.label ?? label(t.iri)}</h2>
+            <h2 id={titleId} className={cx('text-lg font-semibold', t.deprecated && 'text-muted line-through')}>{t.label ?? label(t.iri)}</h2>
             <Badge tone="outline">{KIND_LABEL[t.kind]}</Badge>
             {t.deprecated && <Badge tone="warn">Deprecated</Badge>}
           </div>
@@ -244,6 +252,11 @@ function TermDetailPanel({
                 <SubclassList iri={t.iri} model={model} label={label} onSelect={onSelect} />
               </Row>
             )}
+            {narrower(model, t.iri).length ? (
+              <Row k="Narrower (SKOS)">
+                <IriList iris={narrower(model, t.iri)} label={label} onSelect={onSelect} />
+              </Row>
+            ) : null}
           </>
         )}
         {isProp && (

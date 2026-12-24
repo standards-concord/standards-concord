@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OntologyGraph, importOntology, lint, validate } from '../src/index.js';
+import { OntologyGraph, deriveShapes, importOntology, lint, validate } from '../src/index.js';
 
 // Vocabularies written in RDFS and SKOS, such as the W3C Data Privacy Vocabulary (DPV), make each term an rdfs:Class
 // (or rdf:Property) and a skos:Concept, name it with skos:prefLabel, place it with skos:broader, and say what a property
@@ -52,6 +52,43 @@ describe('vocabularies written in RDFS and SKOS (DPV)', () => {
     expect([...g.kindsOf('https://example.org/x#p')]).toEqual(['annotationProperty']);
   });
 
+  // Review of #54: the first version guessed "object property" for any rdf:Property its range didn't settle, and that
+  // guess reached the checks and the published shapes (a rule on ex:note demanded IRI values).
+  const PLAIN = `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix schema: <https://schema.org/> . @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix ex: <https://example.org/x#> . <https://example.org/x> a owl:Ontology .
+ex:A a owl:Class ; rdfs:label "A"@en ; rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:note ; owl:minCardinality 1 ] .
+ex:note a rdf:Property ; rdfs:label "note"@en .
+ex:dp a owl:DatatypeProperty ; rdfs:label "dp"@en ; rdfs:range xsd:string .
+ex:sub a rdf:Property ; rdfs:label "sub"@en ; rdfs:subPropertyOf ex:dp .
+ex:remark a rdf:Property ; rdfs:label "remark"@en ; rdfs:subPropertyOf rdfs:comment .
+ex:mixed a rdf:Property ; rdfs:label "mixed"@en ; rdfs:range xsd:string ; schema:rangeIncludes ex:A .
+ex:loop1 a rdf:Property ; rdfs:subPropertyOf ex:loop2 . ex:loop2 a rdf:Property ; rdfs:subPropertyOf ex:loop1 .`;
+  const x = (n: string) => `https://example.org/x#${n}`;
+
+  it('lists an rdf:Property nothing settles with the object properties, but gives it no kind for checks and shapes', async () => {
+    const g = await OntologyGraph.fromTurtle(PLAIN);
+    expect(g.view().objectProperties.map((p) => p.iri)).toContain(x('note'));
+    expect([...g.kindsOf(x('note'))]).toEqual([]);
+    const shape = deriveShapes(g).shapes.find((s) => s.targetClass === x('A'))!;
+    const note = shape.properties.find((p) => p.path === x('note'))!;
+    expect(note.minCount).toBe(1);
+    expect(note.resource).toBeFalsy();
+  });
+
+  it('takes an rdf:Property’s kind from its super-property, then its rdfs:range, then range includes', async () => {
+    const g = await OntologyGraph.fromTurtle(PLAIN);
+    const v = g.view();
+    expect(v.datatypeProperties.map((p) => p.iri)).toEqual([x('dp'), x('mixed'), x('sub')]);
+    expect(v.annotationProperties.map((p) => p.iri)).toEqual([x('remark')]);
+    expect([...g.kindsOf(x('sub'))]).toEqual(['datatypeProperty']);
+    // A cycle of super-properties settles nothing, and doesn't loop.
+    expect([...g.kindsOf(x('loop1'))]).toEqual([]);
+    const issues = lint(g);
+    expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
+    expect(issues.filter((i) => i.iri === x('remark')).map((i) => i.code)).not.toContain('missing-domain');
+  });
+
   it('gives a class its skos:broader terms, which place it in the hierarchy', async () => {
     const v = (await OntologyGraph.fromTurtle(DPV_LIKE)).view();
     const ai = v.classes.find((c) => c.iri === ex('AIGovernance'))!;
@@ -86,6 +123,16 @@ ex:a a skos:ConceptScheme ; skos:prefLabel "A"@en . ex:b a skos:ConceptScheme ; 
 ex:x a owl:NamedIndividual, skos:Concept ; skos:prefLabel "X"@en ; skos:inScheme ex:a .
 ex:y a owl:NamedIndividual, skos:Concept ; skos:prefLabel "Y"@en ; skos:inScheme ex:b ; skos:broader ex:x .`);
     expect(lint(g).filter((i) => i.code === 'code-invalid-broader').map((i) => i.iri)).toEqual(['https://example.org/codes#y']);
+  });
+
+  it('still asks it of a code that is also a code list or a datatype: only classes and properties are taxonomy terms', async () => {
+    const g = await OntologyGraph.fromTurtle(`@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix ex: <https://example.org/codes#> .
+ex:a a skos:ConceptScheme ; skos:prefLabel "A"@en . ex:b a skos:ConceptScheme ; skos:prefLabel "B"@en .
+ex:x a skos:Concept ; skos:prefLabel "X"@en ; skos:inScheme ex:a .
+ex:y a skos:Concept, skos:ConceptScheme ; skos:prefLabel "Y"@en ; skos:inScheme ex:b ; skos:broader ex:x .
+ex:z a skos:Concept, rdfs:Datatype ; skos:prefLabel "Z"@en ; skos:inScheme ex:b ; skos:broader ex:x .`);
+    expect(lint(g).filter((i) => i.code === 'code-invalid-broader').map((i) => i.iri).sort()).toEqual(['https://example.org/codes#y', 'https://example.org/codes#z']);
   });
 
   it('still reports a class or property with no label at all, naming both kinds of label', async () => {

@@ -444,7 +444,8 @@ test.describe('Public ontology page', () => {
     await dialog.getByLabel('What’s the problem?').fill(`Early report ${uniq()}`);
     await expect.poll(() => asked).toBe(1);
     await dialog.getByRole('button', { name: 'Send report' }).click();
-    await page.waitForTimeout(300);
+    // It waits: the button is busy and nothing has been sent.
+    await expect(dialog.getByRole('button', { name: 'Send report' })).toBeDisabled();
     expect(sentToken).toBeUndefined();
     release();
     // The token arrived young, so the server's only complaint is that it was quick; the token was sent.
