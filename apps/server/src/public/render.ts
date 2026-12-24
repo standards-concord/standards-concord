@@ -1,4 +1,4 @@
-import { allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName, type WorkedExample } from '@concord/core';
+import { addressPatternText, allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName, type WorkedExample } from '@concord/core';
 import type { ClassView, ConceptView, DatatypeView, FieldRule, IndividualView, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from '@concord/core/types';
 import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
@@ -195,8 +195,8 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const refs = (iris: string[]) => iris.map(ref).join('<span class="sep">, </span>');
   const messagesHtml = (messages: RuleMessage[] = []) => messages.map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('');
   const restriction = (r: Restriction) => {
-    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">one of</span> ${refs(r.oneOf)}` : r.anyOf ? r.anyOf.map(ref).join(' <span class="kw">or</span> ') : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
-    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${messagesHtml(r.messages)}`;
+    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">${r.kind === 'only' ? 'one of' : 'of these:'}</span> ${refs(r.oneOf)}` : r.anyOf ? r.anyOf.map(ref).join(' <span class="kw">or</span> ') : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
+    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.addressPattern ? ` <span class="muted">(each web address has to ${esc(addressPatternText(r.addressPattern))})</span>` : r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${messagesHtml(r.messages)}`;
   };
 
   /** A rule between properties as a sentence, with the names in it linked. */

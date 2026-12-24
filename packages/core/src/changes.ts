@@ -9,7 +9,7 @@ import type { Store, Term } from 'n3';
 import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { addressPatternProblem } from './addressPatterns.js';
-import { checkedValue, valueTerm } from './literalValues.js';
+import { checkedValue, retypeValues, valueTerm } from './literalValues.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, FieldRule, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
 import { LICENSE_STATUS_IRI, isLicenseStatus, licenseStatusOf } from './licence.js';
@@ -830,6 +830,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
         }
         removeAll(iri, P.range);
         for (const r of range) add(iri, P.range, nn(r));
+        if (kinds.has('datatypeProperty')) for (const cls of retypeValues(g, iri, warnings)) touched.add(cls);
       }
       touched.add(iri);
       break;

@@ -140,6 +140,7 @@ describe('one exact value', () => {
     const bad = (property: string, literal: string | undefined) => () => apply(loans(), add({ property: I(property), kind: 'value', literal }));
     expect(bad('demo', 'maybe')).toThrow(/can't be a value/);
     expect(bad('term', 'many')).toThrow(/can't be a value/);
+    expect(bad('started', '2026-02-30')).toThrow(/must be a date/);
     expect(bad('note', '')).toThrow(/empty/);
     expect(bad('note', 'x'.repeat(5000))).toThrow(/at most/);
     expect(bad('proof', 'yes')).toThrow(/links to things/);
@@ -150,6 +151,14 @@ describe('one exact value', () => {
     const old = await OntologyGraph.fromTurtle((await g.toTurtle()).replace('owl:hasValue true', 'owl:hasValue "true"'));
     expect(rules(old)).toEqual([{ property: I('demo'), kind: 'value', literal: 'true' }]);
     expect(rules(apply(old, remove({ property: I('demo'), kind: 'value', literal: 'true' })))).toEqual([]);
+  });
+
+  it('follows the range when that changes', async () => {
+    const g = apply(loans(), add({ property: I('note'), kind: 'value', literal: 'true' }));
+    const { graph, warnings } = applyChangeOps(g, [{ op: 'setDomainRange', iri: I('note'), range: ['xsd:boolean'] }]);
+    expect((await graph.toTurtle()).replace(/\s+/g, ' ')).toContain('owl:hasValue true ');
+    expect(warnings.join()).not.toMatch(/no longer/);
+    expect(applyChangeOps(g, [{ op: 'setDomainRange', iri: I('note'), range: ['xsd:date'] }]).warnings.join()).toMatch(/can no longer be met/);
   });
 
   it('leaves the class possible for the reasoner', async () => {

@@ -316,7 +316,7 @@ function outstanding(base: OntologyGraph, fork: OntologyGraph, edits: ChangeOp[]
 }
 
 /** The properties that mark rule classes and profiles, and that hold a rule's message and address setting: declared as needed, never edited by anyone. */
-const RULE_WORDS = new Set(['http://www.w3.org/ns/shacl#targetClass', 'http://www.w3.org/ns/shacl#severity', 'http://www.w3.org/ns/shacl#message', 'http://www.w3.org/ns/shacl#nodeKind', ...COMPARISONS.map((c) => `http://www.w3.org/ns/shacl#${c}`), 'http://www.w3.org/ns/shacl#order', 'http://purl.org/dc/terms/references', 'http://purl.org/dc/terms/type']);
+const RULE_WORDS = new Set(['http://www.w3.org/ns/shacl#targetClass', 'http://www.w3.org/ns/shacl#severity', 'http://www.w3.org/ns/shacl#message', 'http://www.w3.org/ns/shacl#nodeKind', 'http://www.w3.org/ns/shacl#pattern', ...COMPARISONS.map((c) => `http://www.w3.org/ns/shacl#${c}`), 'http://www.w3.org/ns/shacl#order', 'http://purl.org/dc/terms/references', 'http://purl.org/dc/terms/type']);
 
 /**
  * Terms whose content differs between two graphs, from a full triple
@@ -347,7 +347,7 @@ function changedTerms(a: OntologyGraph, b: OntologyGraph): string[] {
       return;
     }
     // What a rule's annotation says is its class's, not every term's that the rule mentions.
-    const source = / <http:\/\/(?:www\.w3\.org\/ns\/shacl#(?:message|nodeKind|lessThan|lessThanOrEquals|equals|disjoint)|purl\.org\/dc\/terms\/references)> /.test(line) ? /<http:\/\/www\.w3\.org\/2002\/07\/owl#annotatedSource> <([^>]+)>/.exec(line)?.[1] : undefined;
+    const source = / <http:\/\/(?:www\.w3\.org\/ns\/shacl#(?:message|nodeKind|pattern|lessThan|lessThanOrEquals|equals|disjoint)|purl\.org\/dc\/terms\/references)> /.test(line) ? /<http:\/\/www\.w3\.org\/2002\/07\/owl#annotatedSource> <([^>]+)>/.exec(line)?.[1] : undefined;
     if (source) {
       out.add((a.ruleClassOf(source) ?? b.ruleClassOf(source))?.target ?? source);
       return;
