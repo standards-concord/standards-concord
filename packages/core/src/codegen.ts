@@ -154,7 +154,7 @@ export const commentSafe = (s: string) => s.replace(/\*\//g, '*\u2215').replace(
  * The datatype a value of `dt` is written as. A datatype the ontology defines is never a literal's own datatype (#27):
  * the shapes check its values as the datatype from outside the ontology it comes down to, so they are written as that.
  */
-function writtenAs(dt: string, bases: Map<string, string[]>, seen = new Set<string>()): string {
+export function writtenAs(dt: string, bases: Map<string, string[]>, seen = new Set<string>()): string {
   const own = bases.get(dt);
   if (!own || seen.has(dt)) return dt;
   seen.add(dt);

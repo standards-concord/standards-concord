@@ -21,7 +21,10 @@ export type OutputFormat =
   | 'shacl'
   | 'shaclc'
   | 'typescript'
-  | 'javascript';
+  | 'javascript'
+  /** JSON Schema for data written as JSON-LD with `context`, the JSON-LD context for data. */
+  | 'jsonschema'
+  | 'context';
 
 export type PropertyCharacteristic =
   | 'functional'

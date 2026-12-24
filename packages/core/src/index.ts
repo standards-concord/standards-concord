@@ -62,6 +62,9 @@ export type { BuilderModel, PathStep, FilterOp, ValueType, BuiltQuery, BuilderCo
 export { toLinkML, fromLinkML } from './linkml.js';
 export { toManchester } from './manchester.js';
 export { toShacl } from './shacl.js';
+export { toJsonSchema } from './jsonSchema.js';
+export type { JsonSchemaOptions } from './jsonSchema.js';
+export { toDataContext } from './dataContext.js';
 
 // Validating instance data
 export { DATA_FORMATS, DATA_MEDIA_TYPES, DataError, MAX_DATA_CHARS, MAX_IRI_LENGTH, ShapesValidator, checkTerms, classHierarchy, dataFormatForFile, dataFormatForMediaType, parseData, sniffDataFormat } from './validation.js';
@@ -69,6 +72,7 @@ export { DATA_CHECK_LIMITS, DEFAULT_DATA_BASE, MAX_LISTED, checkData, prepareOnt
 export type { DataCheckOptions, DataCheckOutcome, PreparedOntology } from './dataCheck.js';
 export { DATASET_CLASSES, DATASET_METADATA, MAX_DATASETS, checkDatasetMetadata } from './datasetMetadata.js';
 export type { DatasetMetadata, DatasetMetadataItem, DatasetMetadataKey } from './datasetMetadata.js';
+export { namedContext, writeOutContext } from './dataFormats.js';
 export type { DataFormat, ParseDataOptions, Severity, ShaclReport, ShaclResult, TermIssue, ValidatedReport } from './validation.js';
 
 // Helpers
