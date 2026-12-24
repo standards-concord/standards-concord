@@ -3,13 +3,16 @@
  *
  * The file's own statements are kept as they are. What Concord needs and the file leaves out (a header,
  * title, description, version, preferred prefix and namespace) is filled in from what the person typed.
- * A licence is never assumed: a file without one is refused until the person says which it is.
+ * A licence is never assumed: a file without one is refused until the person says which it is, that there is none, or
+ * that they don't know, and the header then says that.
  */
 import { NS, RDF_TYPE, isSafeNamespace, isSafePrefix, isWellKnown, today } from './ns.js';
 import { langLit, nn, objects, subjects, typedLit } from './rdf.js';
 import { relinkAxiomNotes } from './ruleNotes.js';
 import { OntologyGraph, T, declareAnnotationProperties, looksLikeIRI } from './graph.js';
 import { setMetadata } from './changes.js';
+import { mergeDoubleKinds } from './propertyKind.js';
+import { isLicenseStatus, type LicenseStatus } from './licence.js';
 import { claimedClasses, setProfile } from './profile.js';
 
 export interface ImportOntologyOptions {
@@ -18,6 +21,8 @@ export interface ImportOntologyOptions {
   prefix: string;
   /** Licence address, for a file that names none. */
   license?: string;
+  /** For a file that names no licence, instead of `license`: it states none, or the person doesn't know. */
+  licenseStatus?: LicenseStatus;
   /** Namespace of the ontology's own terms. Worked out from the file when missing. */
   namespace?: string;
   /** Make it a profile: the file's rules about borrowed classes then hold only for data that follows it. */
@@ -32,6 +37,8 @@ export interface ImportedOntology {
   versionIRI?: string;
   /** Making it a profile took back claims the file makes about borrowed classes. */
   retracts: boolean;
+  /** What Concord had to change to keep the ontology valid, in full sentences. */
+  notes?: string[];
 }
 
 /** The file can't be started from; the message says why, for the person who gave it. */
@@ -98,15 +105,18 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   const g = new OntologyGraph(store, prefixes);
   const has = (p: string) => objects(store, iri, p).length > 0;
   const meta = g.metadata();
-  if (!meta.license && !opts.license) fail('The file doesn’t say what licence it is under. Add the licence’s address, such as https://creativecommons.org/licenses/by/4.0/.');
-  if (!meta.license && !looksLikeIRI(opts.license!)) fail(`The licence must be a full address, not “${opts.license!.slice(0, 60)}”.`);
+  if (opts.licenseStatus !== undefined && !isLicenseStatus(opts.licenseStatus)) fail('The licence can only be said to be “none” or “unknown”.');
+  // What the person says goes before a status in the file, which only says that the last people didn't know.
+  const status = meta.license || opts.license ? undefined : opts.licenseStatus ?? meta.licenseStatus;
+  if (!meta.license && !opts.license && !status) fail('The file doesn’t say what licence it is under. Add the licence’s address, such as https://creativecommons.org/licenses/by/4.0/, or say that it has none or that you don’t know.');
+  if (!meta.license && !status && !looksLikeIRI(opts.license!)) fail(`The licence must be a full address, not “${opts.license!.slice(0, 60)}”.`);
   const prefix = meta.preferredPrefix && isSafePrefix(meta.preferredPrefix) ? meta.preferredPrefix : opts.prefix;
   if (!isSafePrefix(prefix)) fail(`“${prefix.slice(0, 40)}” can’t be used as a prefix.`);
   const version = versionOf(meta.versionInfo, meta.versionIRI);
   setMetadata(g, {
     ...(meta.title ? {} : { title: opts.title }),
     ...(meta.description ? {} : { description: opts.description }),
-    ...(meta.license ? {} : { license: opts.license }),
+    ...(meta.license ? {} : status ? { licenseStatus: status } : { license: opts.license }),
     ...(meta.versionInfo ? {} : { versionInfo: version ?? '0.1.0' }),
     preferredPrefix: prefix,
     preferredNamespace: namespace,
@@ -117,16 +127,16 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   if (!has(NS.dcterms + 'created')) store.addQuad(o, nn(NS.dcterms + 'created'), typedLit(today(), NS.xsd + 'date') as never);
   if (!has(NS.dcterms + 'bibliographicCitation')) store.addQuad(o, nn(NS.dcterms + 'bibliographicCitation'), langLit(`${meta.title ?? opts.title}. ${iri}`) as never);
   declareAnnotationProperties(store, [
-    ...['title', 'description', 'license', 'created', 'bibliographicCitation'].map((p) => NS.dcterms + p), NS.vann + 'preferredNamespacePrefix', NS.vann + 'preferredNamespaceUri', NS.skos + 'definition',
+    ...['title', 'description', ...(status ? [] : ['license']), 'created', 'bibliographicCitation'].map((p) => NS.dcterms + p), NS.vann + 'preferredNamespacePrefix', NS.vann + 'preferredNamespaceUri', NS.skos + 'definition',
   ]);
   // The namespace goes by the ontology's prefix, whatever (or nothing) the file called it.
   for (const [p, ns] of Object.entries(g.prefixes)) if (p === '' && ns === namespace) delete g.prefixes[p];
   if (g.prefixes[prefix] !== undefined && g.prefixes[prefix] !== namespace) fail(`The file uses the prefix “${prefix}” for <${g.prefixes[prefix]}>. Choose another prefix for this ontology.`);
   g.prefixes[prefix] = namespace;
-  const graph = new OntologyGraph(g.store, g.prefixes);
+  const { graph, notes } = mergeDoubleKinds(new OntologyGraph(g.store, g.prefixes));
   // Also for a file that says it is a profile but states some of its rules as plain claims.
   const asProfile = opts.profile || graph.isProfile;
   const retracts = asProfile && claimedClasses(graph).length > 0;
   if (asProfile) setProfile(graph, true);
-  return { graph, version, versionIRI: meta.versionIRI, retracts };
+  return { graph, version, versionIRI: meta.versionIRI, retracts, ...(notes.length && { notes }) };
 }

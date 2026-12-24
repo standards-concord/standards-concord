@@ -1,0 +1,97 @@
+/** Rules between fields as SHACL (docs/rules-between-fields.md, "Everywhere else"). */
+import type { Store, Term } from 'n3';
+import type { ClassView, FieldRule, FieldTest, RuleMessage, RuleStrength } from './types.js';
+import type { OntologyGraph } from './graph.js';
+import { NS, RDF_TYPE, localName } from './ns.js';
+import { blankNode, literal, nn, typedLit, writeList } from './rdf.js';
+import { type Comparison, orderOf } from './fieldRules.js';
+import { graphRuleWords, testTerm } from './fieldRuleGraph.js';
+import { fieldRuleText } from './fieldRules.js';
+import { messageLiteral } from './ruleNotes.js';
+import { boundDatatype } from './valuespace.js';
+
+const SH = NS.sh;
+const SEVERITY: Record<RuleStrength, string> = { should: SH + 'Warning', may: SH + 'Info' };
+
+/** One rule between fields, ready for its shape. */
+export interface FieldShape {
+  rule: FieldRule;
+  /** The rule in words, for people whose data breaks it when it has no message of its own. */
+  text: string;
+  /** For how many of several, and conditions: a node shape of its own. A comparison is a property shape of its class's. */
+  iri?: string;
+}
+
+/** The rules between fields of one class, each with its words and the name of its shape. `taken` holds the names in use. */
+export function deriveFieldShapes(g: OntologyGraph, k: ClassView, classShape: string, taken: Set<string>): FieldShape[] {
+  const words = graphRuleWords(g);
+  const part = (iri: string) => localName(iri).replace(/[^A-Za-z0-9]+/g, '-');
+  return (k.fieldRules ?? []).map((rule) => {
+    const text = fieldRuleText(rule, words);
+    if (rule.kind === 'compare') return { rule, text };
+    const stem = [classShape, ...(rule.kind === 'group' ? [rule.count, ...rule.properties.map(part)] : ['when', part(rule.when.property), part(rule.then.property)])].join('-');
+    let iri = stem;
+    for (let n = 2; taken.has(iri); n++) iri = `${stem}-${n}`;
+    taken.add(iri);
+    return { rule, text, iri };
+  });
+}
+
+const messagesOf = ({ rule, text }: FieldShape): RuleMessage[] => rule.messages ?? [{ text, language: 'en' }];
+
+export function writeFieldShapes(out: Store, shape: string, targetClass: string, fields: FieldShape[]): void {
+  const add = (s: Term, p: string, o: Term) => out.addQuad(s as never, nn(p), o as never);
+  const int = (n: number) => typedLit(String(n), NS.xsd + 'integer');
+  const node = (...says: [string, Term][]) => {
+    const b = blankNode();
+    for (const [p, o] of says) add(b, SH + p, o);
+    return b;
+  };
+  const count = (property: string, p: 'minCount' | 'maxCount', n: number) => node(['path', nn(property)], [p, int(n)]);
+  const given = (p: string) => count(p, 'minCount', 1);
+  const notGiven = (p: string) => count(p, 'maxCount', 0);
+  /** What makes a value one of these. Numbers are the same however they are written, and yes and no have two spellings each. */
+  const isOneOf = (t: FieldTest): [string, Term][] => {
+    const numbers = orderOf(t.datatype) === 'number' && t.values!.every((v) => /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(v));
+    if (numbers) {
+      const same = t.values!.map((v): [string, Term][] => { const n = typedLit(v, boundDatatype(v)); return [['minInclusive', n], ['maxInclusive', n]]; });
+      return same.length === 1 ? same[0] : [['or', writeList(out, same.map((x) => node(...x)))]];
+    }
+    const yes = NS.xsd + 'boolean';
+    const spelt = t.datatype === yes ? t.values!.flatMap((v) => (v === 'true' ? ['true', '1'] : v === 'false' ? ['false', '0'] : [v])) : t.values!;
+    return [['in', writeList(out, spelt.map((v) => testTerm(t, v)))]];
+  };
+  const about = (b: Term, f: FieldShape) => {
+    if (f.rule.strength) add(b, SH + 'severity', nn(SEVERITY[f.rule.strength]));
+    for (const m of messagesOf(f)) add(b, SH + 'message', messageLiteral(m));
+    add(b, SH + 'description', literal(f.text, 'en'));
+  };
+  for (const f of fields) {
+    const { rule } = f;
+    if (rule.kind === 'compare') {
+      const b = node(['path', nn(rule.property)], [rule.compare satisfies Comparison, nn(rule.other)]);
+      add(nn(shape), SH + 'property', b);
+      about(b, f);
+      continue;
+    }
+    const own = nn(f.iri!);
+    add(own, RDF_TYPE, nn(SH + 'NodeShape'));
+    add(own, SH + 'targetClass', nn(targetClass));
+    about(own, f);
+    const either = (p: 'or' | 'xone', parts: Term[]) => add(own, SH + p, writeList(out, parts));
+    if (rule.kind === 'group') {
+      const ps = rule.properties;
+      if (rule.count !== 'atMostOne') either(rule.count === 'atLeastOne' ? 'or' : 'xone', ps.map(given));
+      else if (ps.length === 2) either('or', ps.map(notGiven));
+      else either('or', ps.map((p) => node(...ps.filter((x) => x !== p).map((x): [string, Term] => ['property', notGiven(x)]))));
+      continue;
+    }
+    const { when, then } = rule;
+    either('or', [
+      when.is === 'given' ? notGiven(when.property) : when.is === 'notGiven' ? given(when.property)
+        : node(['path', nn(when.property)], ['qualifiedValueShape', node(...isOneOf(when))], ['qualifiedMaxCount', int(0)]),
+      then.is === 'given' ? given(then.property) : then.is === 'notGiven' ? notGiven(then.property)
+        : node(['path', nn(then.property)], ['minCount', int(1)], ...isOneOf(then)),
+    ]);
+  }
+}

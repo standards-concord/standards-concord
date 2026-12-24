@@ -94,7 +94,7 @@ async function releaseContents(project: OntologyProject, changes: ChangeRequest[
  */
 const releasableAsImported = (project: OntologyProject) => (!!project.startedFromFile || !!project.importedVersion) && project.currentVersion === '0.0.0';
 const changesLevelOf = (project: OntologyProject, changes: ChangeRequest[]): ChangeLevel =>
-  maxLevel([...(releasableAsImported(project) ? [project.importedAsProfile ? 'major' as const : 'minor' as const] : []), ...changes.map((c) => c.classification?.level ?? 'minor')]);
+  maxLevel([...(releasableAsImported(project) ? [project.importedAsProfile || project.importNotes?.length ? 'major' as const : 'minor' as const] : []), ...changes.map((c) => c.classification?.level ?? 'minor')]);
 
 /** The version the next release counts on from: the last one here or, before any, the one an imported file said it was. */
 const countsFrom = (project: OntologyProject) => (project.currentVersion !== '0.0.0' ? project.currentVersion : project.importedVersion ?? project.currentVersion);

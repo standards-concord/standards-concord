@@ -24,7 +24,7 @@ import { canPublishRelease, releaseBallotPassed, voteOnlyIfOpposed } from '../..
 
 export function ReleaseDetailPage() {
   const { releaseId = '' } = useParams();
-  const { id, ontology, userById: memberById, hasRole, myRoles, reload } = useOntology();
+  const { id, ontology, view, userById: memberById, hasRole, myRoles, reload } = useOntology();
   const { session } = useSession();
   const state = useAsync(() => api.release(releaseId), [releaseId], { keep: `release|${releaseId}` });
   usePageTitle('item', state.data && `Release ${state.data.version}`);
@@ -173,6 +173,11 @@ export function ReleaseDetailPage() {
             <Card>
               <CardHeader icon={Scale} title="Release approval" />
               <div className="space-y-4 p-5">
+                {view.data && !view.data.metadata.license && (
+                  <p className="text-sm" data-testid="release-no-licence">
+                    {view.data.metadata.licenseStatus === 'unknown' ? 'Nobody has said which licence this ontology is under.' : 'This ontology has no licence.'} You can still publish it. Its public page will say so, and people will not know whether they may copy, change or build on it. <Link className="text-accent underline" to={`/o/${id}`}>Add a licence</Link> on the Overview page, under Ontology details.
+                  </p>
+                )}
                 <GovernancePanel
                   g={g}
                   roleLabels={ontology.governance.roleLabels}

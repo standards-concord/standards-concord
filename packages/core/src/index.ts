@@ -5,6 +5,8 @@ export * from './types.js';
 
 // Graph handling
 export { OntologyGraph, restrictionKey } from './graph.js';
+export * from './fieldRules.js';
+export { ruleSentence } from './fieldRuleGraph.js';
 export { allTerms, datatypeText, findTerm, searchTerms, termDetail, usedBy, type TermDetail, type UsedBy } from './termIndex.js';
 export type { EmptyOntologyOptions } from './graph.js';
 export { serialize, FORMAT_INFO } from './serialize.js';
@@ -28,7 +30,11 @@ export type { StampOptions } from './version.js';
 
 // Quality
 export { lint } from './lint.js';
+export { replayOps } from './replay.js';
+export { inCodeOrder, isOrdered, sameOrder } from './codeSort.js';
+export { isReused, usesOfReused, type ReuseUse } from './reuse.js';
 export type { LintOptions } from './lint.js';
+export { LICENSE_STATUS_IRI, LICENSE_STATUS_TEXT, isLicenseStatus } from './licence.js';
 export { fairCheck } from './fair.js';
 export { structuralReasoner, owlReasoner } from './reasoner.js';
 export type { OwlReasonerOptions } from './reasoner.js';

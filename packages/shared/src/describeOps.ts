@@ -1,8 +1,9 @@
 /**
  * Each edit of a change request in plain words, for the change request page and for release notes, so both say the same.
  */
-import type { ChangeOp, ClassificationReason, OntologyView, Restriction, RuleMessage, TermView } from '@concord/core/types';
+import { type FieldRuleWords, fieldRuleText, fieldRuleWords } from '@concord/core/field-rules';
 import { allTerms, datatypeText } from '@concord/core/terms';
+import type { ChangeOp, ClassificationReason, FieldRule, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from '@concord/core/types';
 
 export function localName(iri: string): string {
   const m = iri.match(/[#/:]([^#/:]+)$/);
@@ -82,7 +83,32 @@ export function datatypeName(iri: string): string | undefined {
   return local ? local[0].toUpperCase() + local.slice(1) : undefined;
 }
 
-export type Labeler = (iri: string) => string;
+/** What the values of a “Link or text” property can be (docs/either-properties.md). */
+export const ANY_LINK = 'http://www.w3.org/2002/07/owl#Thing';
+export const ANY_TEXT = 'http://www.w3.org/2000/01/rdf-schema#Literal';
+
+/** Properties that take links or text. The view leaves the list out when there are none. */
+export const eitherProperties = (view?: OntologyView): PropertyView[] => view?.eitherProperties ?? [];
+
+/** Whether a kind is text, a number or a date. The others are links. */
+export const isTextKind = (iri: string, view?: OntologyView) => iri === ANY_TEXT || !!datatypeName(iri) || !!view?.datatypes?.some((d) => d.iri === iri);
+
+export const kindWords = (iri: string, label: (iri: string) => string): string => (iri === ANY_LINK ? 'a link to anything' : iri === ANY_TEXT ? 'any text, number or date' : (datatypeName(iri) ?? label(iri)));
+
+/** “Place or String”: a value is of any one of these. */
+export const choiceWords = (kinds: string[], label: (iri: string) => string): string => {
+  // Links first, as people think of them, whatever order their addresses put them in.
+  const words = [...kinds].sort((a, b) => Number(isTextKind(a)) - Number(isTextKind(b))).map((k) => kindWords(k, label));
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}` : (words[0] ?? '');
+};
+
+export type Labeler = ((iri: string) => string) & {
+  /** Whether a property holds dates or times, where the labeller knows its ontology. */
+  isTime?: FieldRuleWords['isTime'];
+};
+
+/** The words for a rule between properties. */
+export const ruleWords = (label: Labeler): FieldRuleWords => ({ label, isTime: label.isTime ?? (() => undefined) });
 
 /** Build an IRI -> label resolver from an OntologyView (falls back to CURIE/local name). */
 export function makeLabeler(view?: OntologyView, extra: Record<string, string> = {}): Labeler {
@@ -91,13 +117,14 @@ export function makeLabeler(view?: OntologyView, extra: Record<string, string> =
     for (const t of allTerms(view)) if (t.label) map.set(t.iri, t.label);
   }
   for (const [k, v] of Object.entries(extra)) map.set(k, v);
-  return (iri: string) => {
+  const name = (iri: string) => {
     if (!iri) return '';
     const l = map.get(iri) ?? datatypeName(iri);
     if (l) return l;
     const c = compactIri(iri, view?.prefixes);
     return c === iri ? localName(iri) : c;
   };
+  return Object.assign(name, view && { isTime: fieldRuleWords(view, name).isTime });
 }
 
 export const KIND_LABEL: Record<TermView['kind'], string> = {
@@ -105,6 +132,7 @@ export const KIND_LABEL: Record<TermView['kind'], string> = {
   objectProperty: 'Object property',
   datatypeProperty: 'Datatype property',
   annotationProperty: 'Annotation property',
+  eitherProperty: 'Link or text',
   datatype: 'Datatype',
   individual: 'Individual', conceptScheme: 'Code list', concept: 'Code',
 };
@@ -113,7 +141,7 @@ export const KIND_LABEL: Record<TermView['kind'], string> = {
 export function restrictionText(r: Restriction, label: Labeler): string {
   if (r.strength) return `${restrictionText({ ...r, strength: undefined }, label)} (advice: ${r.strength})`;
   const p = label(r.property);
-  const f = r.filler ? label(r.filler) : r.oneOf ? `one of ${r.oneOf.map(label).join(', ')}` : r.literal !== undefined ? JSON.stringify(r.literal) : 'Thing';
+  const f = r.filler ? label(r.filler) : r.oneOf ? `one of ${r.oneOf.map(label).join(', ')}` : r.anyOf ? choiceWords(r.anyOf, label) : r.literal !== undefined ? JSON.stringify(r.literal) : 'Thing';
   switch (r.kind) {
     case 'some':
     case 'only':
@@ -130,9 +158,9 @@ export function restrictionText(r: Restriction, label: Labeler): string {
 }
 
 /** What a rule tells people, and what it asks of its values' names, one line each. */
-export function ruleNotes({ messages, nodeKind }: { messages?: RuleMessage[]; nodeKind?: 'iri' | null }): string[] {
+export function ruleNotes({ messages, nodeKind, anyOf }: { messages?: RuleMessage[]; nodeKind?: 'iri' | null; anyOf?: string[] }, either = !!anyOf): string[] {
   return [
-    ...(nodeKind ? ['Each value must have a web address'] : []),
+    ...(nodeKind ? [either ? 'Each link must have a web address' : 'Each value must have a web address'] : []),
     ...(messages ?? []).map((m) => `Message${m.language && m.language !== 'en' ? ` in ${languageName(m.language)}` : ''}: “${m.text}”`),
   ];
 }
@@ -153,6 +181,7 @@ const DETAIL_LABEL: Record<string, string> = {
 /** Human-readable card content for each structured change operation. */
 export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 'add' | 'remove' | 'modify' | 'deprecate'; title: string; lines: string[] } {
   const list = (xs?: string[]) => (xs ?? []).map(label).join(', ');
+  const between = (r: FieldRule) => fieldRuleText(r, ruleWords(label));
   switch (op.op) {
     case 'addConceptScheme':
       return { verb: 'Create code list', tone: 'add', title: op.label, lines: [op.definition] };
@@ -166,6 +195,10 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Add code', tone: 'add', title: label(op.iri), lines: [`Also in “${label(op.scheme)}”${op.broader ? `, under “${label(op.broader)}”` : ''}`] };
     case 'removeConceptFromScheme':
       return { verb: 'Take out code', tone: 'remove', title: label(op.iri), lines: [`No longer in “${label(op.scheme)}”; it stays in its other lists`] };
+    case 'setCodeOrder':
+      return op.order
+        ? { verb: 'Order codes', tone: 'modify', title: label(op.scheme), lines: [`Now in this order: ${op.order.slice(0, 20).map(label).join(', ')}${op.order.length > 20 ? ` and ${op.order.length - 20} more` : ''}`] }
+        : { verb: 'Stop ordering codes', tone: 'modify', title: label(op.scheme), lines: ['Its codes are no longer in an order its editors chose'] };
     case 'setCodeList':
       return op.scheme
         ? { verb: 'Use code list', tone: 'modify', title: label(op.scheme), lines: [`For the values of “${label(op.property)}”${op.onClass ? ` on “${label(op.onClass)}”` : ''}`] }
@@ -177,28 +210,37 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       if (op.equivalentTo?.length) lines.push(`Equivalent to ${list(op.equivalentTo)}`);
       if (op.disjointWith?.length) lines.push(`Disjoint with ${list(op.disjointWith)}`);
       for (const r of op.restrictions ?? []) lines.push(`Restriction: ${restrictionText(r, label)}`, ...ruleNotes(r));
+      for (const r of op.fieldRules ?? []) lines.push(`Rule: ${between(r)}`, ...ruleNotes(r));
       return { verb: 'Add class', tone: 'add', title: op.label || op.localName, lines };
     }
     case 'addObjectProperty':
-    case 'addDatatypeProperty': {
+    case 'addDatatypeProperty':
+    case 'addEitherProperty': {
       const lines: string[] = [];
       if (op.definition) lines.push(`“${op.definition}”`);
       if (op.domain?.length) lines.push(`Domain: ${list(op.domain)}`);
-      if (op.range?.length) lines.push(`Range: ${list(op.range)}`);
-      if (op.subPropertyOf?.length) lines.push(`Sub-property of ${list(op.subPropertyOf)}`);
+      if (op.range?.length) lines.push(op.op === 'addEitherProperty' ? `Its values: ${choiceWords(op.range, label)}` : `Range: ${list(op.range)}`);
+      if (op.op !== 'addEitherProperty' && op.subPropertyOf?.length) lines.push(`Sub-property of ${list(op.subPropertyOf)}`);
       if (op.op === 'addObjectProperty') {
         if (op.codeList) lines.push(`Code list: ${label(op.codeList)}`);
         if (op.inverseOf) lines.push(`Inverse of ${label(op.inverseOf)}`);
         if (op.characteristics?.length) lines.push(`Characteristics: ${op.characteristics.join(', ')}`);
-      } else if (op.functional) lines.push('Functional');
-      return { verb: op.op === 'addObjectProperty' ? 'Add object property' : 'Add datatype property', tone: 'add', title: op.label || op.localName, lines };
+      } else if (op.op === 'addDatatypeProperty' && op.functional) lines.push('Functional');
+      return { verb: op.op === 'addObjectProperty' ? 'Add object property' : op.op === 'addEitherProperty' ? 'Add property that takes links or text' : 'Add datatype property', tone: 'add', title: op.label || op.localName, lines };
     }
+    case 'setPropertyKind':
+      return {
+        verb: 'Change the kind of', tone: 'modify', title: label(op.iri),
+        lines: [{ eitherProperty: 'Its values can now be links or text', objectProperty: 'Its values are now always links', datatypeProperty: 'Its values are now always text, numbers or dates' }[op.kind], ...(op.range?.length ? [`Its values: ${choiceWords(op.range, label)}`] : [])],
+      };
     case 'addDatatype':
       return { verb: 'Add datatype', tone: 'add', title: op.label || op.localName, lines: [...(op.definition ? [`“${op.definition}”`] : []), `Allows: ${datatypeText(op, label)}`] };
     case 'setDatatype':
       return { verb: 'Change what is allowed by', tone: 'modify', title: label(op.iri), lines: [`Now allows: ${datatypeText(op, label)}`] };
     case 'reuseTerm':
-      return { verb: `Reuse ${KIND_LABEL[op.kind].toLowerCase()}`, tone: 'add', title: op.label, lines: [`${op.iri}, defined by another vocabulary`, ...(op.comment ? [op.comment] : [])] };
+      return { verb: `Reuse ${op.kind === 'eitherProperty' ? 'property that takes links or text' : KIND_LABEL[op.kind].toLowerCase()}`, tone: 'add', title: op.label, lines: [`${op.iri}, defined by another vocabulary`, ...('range' in op && op.range?.length ? [`Its values: ${choiceWords(op.range, label)}`] : []), ...(op.comment ? [op.comment] : [])] };
+    case 'stopReusingTerm':
+      return { verb: 'Stop reusing', tone: 'remove', title: label(op.iri), lines: ['Nothing here uses it. The vocabulary that defines it still has it.'] };
     case 'addIndividual': {
       const lines = [`Instance of ${list(op.types)}`];
       if (op.definition) lines.unshift(`“${op.definition}”`);
@@ -232,6 +274,12 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
         lines: [restrictionText(op.restriction, label), ...ruleNotes({ messages, nodeKind }), ...(messages && !messages.length ? ['No message of its own'] : []), ...(nodeKind === null ? ['Values no longer need a web address'] : [])],
       };
     }
+    case 'addFieldRule':
+      return { verb: 'Add rule to', tone: 'add', title: label(op.classIri), lines: [between(op.rule), ...ruleNotes(op.rule)] };
+    case 'removeFieldRule':
+      return { verb: 'Remove rule from', tone: 'remove', title: label(op.classIri), lines: [between(op.rule)] };
+    case 'updateFieldRule':
+      return { verb: 'Change a rule of', tone: 'modify', title: label(op.classIri), lines: [between(op.rule), ...(op.set?.messages?.length ? ruleNotes(op.set) : ['No message of its own'])] };
     case 'addDisjointness':
       return { verb: 'Declare disjoint', tone: 'add', title: list(op.classes), lines: ['Nothing can be an instance of more than one of these'] };
     case 'removeDisjointness':
@@ -251,7 +299,7 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
         verb: 'Change the ontology’s details',
         tone: 'modify',
         title: '',
-        lines: Object.entries(op.set).map(([k, v]) => `${DETAIL_LABEL[k] ?? k}: ${(Array.isArray(v) ? v.join(', ') : String(v ?? '')) || 'none'}`),
+        lines: Object.entries(op.set).map(([k, v]) => (k === 'licenseStatus' ? `Licence: ${v === 'none' ? 'none stated' : v ? 'not known' : '—'}` : `${DETAIL_LABEL[k] ?? k}: ${(Array.isArray(v) ? v.join(', ') : String(v ?? '')) || 'none'}`)),
       };
     case 'setProfile':
       return op.profile

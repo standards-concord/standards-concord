@@ -138,7 +138,7 @@ export function draftNotes({ project, changes, level, version, entailments, labe
           .join('\n')}\n`
       : '';
 
-  const header = prior === '0.0.0' && !changes.length ? `${version} is the first release here: the ontology as it was in the file it was started from${project.importedAsProfile ? ', made a profile' : ''}${project.importedVersion ? `, which said it was version ${project.importedVersion}` : ''}.`
+  const header = prior === '0.0.0' && !changes.length ? `${version} is the first release here: the ontology as it was in the file it was started from${project.importedAsProfile ? ', made a profile' : ''}${project.importNotes?.length ? ', with changes to keep it valid' : ''}${project.importedVersion ? `, which said it was version ${project.importedVersion}` : ''}.${project.importNotes?.length ? `\n\n${project.importNotes.map((n) => `- ${n}`).join('\n')}` : ''}`
     : prior === '0.0.0' ? `${version} is the first release.`
     : level === 'major'
       ? `**Breaking release.** Data made for ${prior} may not fit ${version}. The migration script, \`migration.rq\`, is published with this version: it moves data from replaced terms to their replacements and lists what has to be checked by hand.`

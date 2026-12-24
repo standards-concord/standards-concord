@@ -90,7 +90,7 @@ function buildServer(user: User, agentName: string) {
       const rows = await Promise.all(
         (await list<OntologyProject>('ontologies')).map(async (p) => {
           const v = (await ontologyStore.working(p)).view();
-          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: stageOf(p), classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length, url: link(`/o/${p.id}`) };
+          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: stageOf(p), classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length + (v.eitherProperties?.length ?? 0), url: link(`/o/${p.id}`) };
         }),
       );
       return json(rows);
@@ -109,7 +109,8 @@ function buildServer(user: User, agentName: string) {
         prefix: z.string().trim().min(1).max(20),
         namespace: z.string().url().optional().describe('Where its terms live, ending in # or /. Leave it out for an address Concord makes, or the one the file uses'),
         turtle: z.string().min(1).optional().describe('The ontology file to start from'),
-        license: z.string().url().optional().describe('Licence address, for a file that names none'),
+        license: z.string().url().optional().describe('Licence address, for a file that names none. Never guess it: ask the person'),
+        licenseStatus: z.enum(['none', 'unknown']).optional().describe('For a file that names no licence, instead of license: none if the person says it has none, unknown if they don’t know'),
         governance: z.enum(['solo-maintainer', 'steward-led']).default('steward-led').describe('solo-maintainer: the owner approves their own changes. steward-led: someone else has to'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },

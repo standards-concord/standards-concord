@@ -227,8 +227,8 @@ export interface CreateInput {
 export const MAX_EDITS = 1000;
 
 /**
- * The most edits a fork may hold. Lower than MAX_EDITS: a fork replays its edits one at a time to see which still make
- * a difference, so its cost grows much faster than a change request's.
+ * The most edits a fork may hold. Lower than MAX_EDITS: a fork replays its edits several times over to see which still
+ * make a difference (replayOps), and proposing one then checks the change request too.
  */
 export const MAX_FORK_EDITS = 500;
 
@@ -244,10 +244,12 @@ export function checkEditCount(ops: readonly unknown[] | undefined) {
 
 /** Refuses rules that list too many codes between them, wherever an edit holds them. */
 export function checkRuleCodes(ops: readonly unknown[] | undefined) {
-  type Rule = { oneOf?: unknown } | null | undefined;
+  type Rule = { oneOf?: unknown; when?: { values?: unknown }; then?: { values?: unknown } } | null | undefined;
+  const count = (x: unknown) => (Array.isArray(x) ? x.length : 0);
+  const list = (x: unknown) => (Array.isArray(x) ? (x as Rule[]) : []);
   const codes = (ops ?? []).reduce((n: number, op) => {
-    const { restriction, restrictions } = (op ?? {}) as { restriction?: Rule; restrictions?: unknown };
-    return [restriction, ...(Array.isArray(restrictions) ? restrictions as Rule[] : [])].reduce((m, r) => m + (Array.isArray(r?.oneOf) ? r.oneOf.length : 0), n);
+    const { restriction, restrictions, rule, fieldRules } = (op ?? {}) as { restriction?: Rule; restrictions?: unknown; rule?: Rule; fieldRules?: unknown };
+    return [restriction, rule, ...list(restrictions), ...list(fieldRules)].reduce((m, r) => m + count(r?.oneOf) + count(r?.when?.values) + count(r?.then?.values), n);
   }, 0);
   if (codes > MAX_RULE_CODES)
     throw new HttpError(413, `The rules in a change request can list at most ${MAX_RULE_CODES.toLocaleString('en-GB')} codes between them, and these list ${codes.toLocaleString('en-GB')}. Give the codes a list of their own, or split it into smaller change requests.`);

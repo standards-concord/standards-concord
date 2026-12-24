@@ -360,6 +360,8 @@ export interface OntologyProject {
   importedVersion?: string;
   /** It became a profile on the way in, so rules that version claimed of everyone now hold only for data that follows it: a major change. */
   importedAsProfile?: boolean;
+  /** What had to change in the file it was started from to keep the ontology valid, in full sentences: a major change. */
+  importNotes?: string[];
   /** Started from an ontology file, so its first release needs no merged change. */
   startedFromFile?: boolean;
   ownerIds: string[];

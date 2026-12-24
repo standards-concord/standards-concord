@@ -10,8 +10,10 @@
  */
 import type { Literal, Quad, Store, Term } from 'n3';
 import type { Restriction, RuleMessage } from './types.js';
+import { COMPARISONS } from './fieldRules.js';
 import { NS, RDF_TYPE } from './ns.js';
 import { blankNode, canonical, cloneStore, literal, nn, removeBlankSubtree } from './rdf.js';
+import { RULE_DATATYPE, datatypesOf } from './datatypeChoices.js';
 
 const AXIOM = NS.owl + 'Axiom';
 export const ANNOTATED_SOURCE = NS.owl + 'annotatedSource';
@@ -21,12 +23,16 @@ const SUBCLASS = NS.rdfs + 'subClassOf';
 export const RULE_MESSAGE = NS.sh + 'message';
 export const RULE_NODE_KIND = NS.sh + 'nodeKind';
 const IRI_KIND = NS.sh + 'IRI';
+/** What a comparison between two properties is written with (docs/rules-between-fields.md). */
+export const RULE_COMPARISONS = COMPARISONS.map((c) => NS.sh + c);
+/** Every annotation property that Concord writes on a rule. */
+export const RULE_NOTE_PROPERTIES = [RULE_MESSAGE, RULE_NODE_KIND, ...RULE_COMPARISONS];
 const FRAME = new Set([RDF_TYPE, ANNOTATED_SOURCE, ANNOTATED_PROPERTY, ANNOTATED_TARGET]);
 
 export const MAX_MESSAGE = 500;
 export const MAX_MESSAGES = 20;
 
-type RuleNotes = Pick<Restriction, 'messages' | 'nodeKind'>;
+type RuleNotes = Pick<Restriction, 'messages' | 'nodeKind'> & { /** Datatypes to list as the values the rule allows. What is there stays when left out. */ datatypes?: string[] };
 
 /** The language tag in the case SHACL and Turtle readers compare it in. */
 const tag = (language: string | undefined) => language?.trim().toLowerCase() || undefined;
@@ -108,9 +114,9 @@ function removeAxiomNote(store: Store, a: Term): void {
 export function writeRuleNotes(store: Store, holder: string, node: Term, notes: RuleNotes): void {
   const [first] = axiomNotes(store, holder, node);
   for (const a of axiomNotes(store, holder, node)) {
-    for (const p of [RULE_MESSAGE, RULE_NODE_KIND]) store.removeQuads(store.getQuads(a as never, nn(p), null, null));
+    for (const p of [RULE_MESSAGE, RULE_NODE_KIND, ...(notes.datatypes ? [RULE_DATATYPE] : [])]) store.removeQuads(store.getQuads(a as never, nn(p), null, null));
   }
-  if (notes.messages?.length || notes.nodeKind) {
+  if (notes.messages?.length || notes.nodeKind || notes.datatypes?.length) {
     const a = first ?? blankNode();
     const add = (p: string, o: Term) => store.addQuad(a as never, nn(p), o as never);
     add(RDF_TYPE, nn(AXIOM));
@@ -119,6 +125,7 @@ export function writeRuleNotes(store: Store, holder: string, node: Term, notes: 
     add(ANNOTATED_TARGET, node);
     for (const m of notes.messages ?? []) add(RULE_MESSAGE, messageLiteral(m));
     if (notes.nodeKind) add(RULE_NODE_KIND, nn(IRI_KIND));
+    for (const d of notes.datatypes ?? []) add(RULE_DATATYPE, nn(d));
   }
   for (const a of axiomNotes(store, holder, node)) if (store.getQuads(a as never, null, null, null).every((q) => FRAME.has(q.predicate.value))) removeAxiomNote(store, a);
 }
@@ -168,8 +175,10 @@ export function watchAxiomNotes(store: Store): () => void {
   };
 }
 
-/** Whether anonymous node `a` is the annotation of a rule with a message or address setting. */
-const saysOfRule = (store: Store, a: Term) => store.countQuads(a as never, nn(RULE_MESSAGE), null, null) > 0 || store.countQuads(a as never, nn(RULE_NODE_KIND), null, null) > 0;
+/** Whether anonymous node `a` is the annotation of a rule with a message, an address setting, a comparison or datatypes it allows. */
+const saysOfRule = (store: Store, a: Term) =>
+  RULE_NOTE_PROPERTIES.some((p) => store.countQuads(a as never, nn(p), null, null) > 0) ||
+  (store.countQuads(a as never, nn(RULE_DATATYPE), null, null) > 0 && datatypesOf(store, each(store, a, ANNOTATED_TARGET)).length > 0);
 export function isRuleNote(store: Store, a: Term): boolean {
   return a.termType === 'BlankNode' && store.countQuads(a as never, nn(ANNOTATED_TARGET), null, null) > 0 && each(store, a, ANNOTATED_PROPERTY)?.value === SUBCLASS && saysOfRule(store, a);
 }

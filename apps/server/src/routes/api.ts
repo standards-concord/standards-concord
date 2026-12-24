@@ -7,7 +7,8 @@ import { clientIp } from '../oauth.js';
 import { DbRateStore } from '../rateLimitStore.js';
 import * as invites from '../services/invites.js';
 import * as ownership from '../services/ownership.js';
-import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, usedBy, validate } from '@concord/core';
+import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, isReused, usedBy, usesOfReused, validate } from '@concord/core';
+import type { LicenseStatus } from '@concord/core/licence';
 import type { OutputFormat } from '@concord/core/types';
 import type { ChangeRequestKind, DemoAccountInfo, GovernancePolicy, Meeting, Membership, OntologyClock, OntologyProject, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
 import { PUBLIC_NOTICE_VERSION, ROLE_INFO, shownStatus } from '@concord/shared';
@@ -344,7 +345,7 @@ export function apiRouter(): Router {
     // A file that got lost on the way must not quietly make an empty ontology.
     if (b.turtle !== undefined && !optStr(b.turtle)) throw new HttpError(400, 'turtle must be the ontology file’s text');
     const p = await createProject(
-      { title: str(b.title, 'title', 200), description: str(b.description, 'description', Infinity), prefix: str(b.prefix, 'prefix', 20), namespace: optStr(b.namespace), domain: optStr(b.domain), governanceTemplate: b.governanceTemplate, creditCreator: b.creditCreator === true, profile: b.profile === true, turtle: optStr(b.turtle), license: optStr(b.license) },
+      { title: str(b.title, 'title', 200), description: str(b.description, 'description', Infinity), prefix: str(b.prefix, 'prefix', 20), namespace: optStr(b.namespace), domain: optStr(b.domain), governanceTemplate: b.governanceTemplate, creditCreator: b.creditCreator === true, profile: b.profile === true, turtle: optStr(b.turtle), license: optStr(b.license), licenseStatus: optStr(b.licenseStatus) as LicenseStatus | undefined },
       user,
     );
     // Without its health: validating a new ontology (the OWL reasoner's first run) can take a while, and nothing
@@ -433,7 +434,7 @@ export function apiRouter(): Router {
     const iri = expandIRI(String(req.params.iri), g.prefixes);
     const t = g.term(iri);
     if (!t) throw new HttpError(404, `No term ${req.params.iri}`);
-    res.json({ ...t, usedBy: usedBy(allTerms(g.view()), iri, (i) => compactIRI(i, g.prefixes)) });
+    res.json({ ...t, usedBy: usedBy(allTerms(g.view()), iri, (i) => compactIRI(i, g.prefixes)), ...(isReused(g, iri) && { reuseUses: usesOfReused(g, iri) }) });
   });
 
   r.get('/ontologies/:id/search', async (req, res) => {
