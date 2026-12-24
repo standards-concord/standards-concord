@@ -423,7 +423,7 @@ export function buildModel(view: OntologyView): OntologyModel {
         else if (r.fillerExpression) rangeExpressions.add(r.fillerExpression);
         continue;
       }
-      if (isUnqualified(r) && (r.kind === 'min' || r.kind === 'max' || r.kind === 'exactly')) {
+      if (isUnqualified(r) && !(either && r.filler) && (r.kind === 'min' || r.kind === 'max' || r.kind === 'exactly')) {
         if (r.kind !== 'max') min = Math.max(min, n);
         if (r.kind !== 'min') max = minOf(max, n);
         continue;

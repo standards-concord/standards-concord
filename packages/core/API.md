@@ -112,6 +112,13 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   `restriction: { property, kind: 'only', oneOf: [code, …] }` allows only those codes. It is stored as
   `owl:allValuesFrom [ a owl:Class ; owl:oneOf ( … ) ]`; `sh:in` holds the codes that every such rule,
   every list on the class and the property's own list allow. To change the codes, remove the rule and add the new one.
+  `restriction: { property, kind: 'only', anyOf: [kind, …] }`, for a property that takes links or text, allows
+  any one of several kinds: classes, datatypes, code lists, `owl:Thing` (a link to anything) or `rdfs:Literal`.
+- `addEitherProperty { localName, label, definition, domain?, range }`: a property that takes links or text
+  (docs/either-properties.md). `range` names at least one of each. `PropertyView.kind` is `eitherProperty`, and
+  `OntologyView.eitherProperties` lists them; it is left out when there are none.
+- `setPropertyKind { iri, kind, range? }`: turns an `objectProperty` or `datatypeProperty` into an
+  `eitherProperty`, or back. Rules move with it. `setDomainRange` changes the kinds of one that takes both.
 - `setProfile { profile: boolean }`: marks the ontology as a profile or not.
 - `setCodeList { property, scheme: IRI | null, onClass? }`: object properties only;
   replaces the entire range. Null removes it. With `onClass` the property itself is

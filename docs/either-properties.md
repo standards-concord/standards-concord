@@ -42,7 +42,7 @@ What OWL says about a property as a whole isn't there for this kind: characteris
 
 For versions, changing the kind is major in both directions: code that expected one kind of value may meet the other, and what the logic concluded from the property is gone. Allowing more kinds of value, on the property or in a rule, is minor. Allowing fewer is major.
 
-A file that declares one property as both an object and a datatype property is outside OWL 2 DL. Importing it makes the property Link or text, and a note says so.
+A file that declares one property as both an object and a datatype property is outside OWL 2 DL. Importing it makes the property Link or text, and New ontology shows a note that says so before the ontology opens. The note is also in the first release's notes.
 
 ## In each format
 

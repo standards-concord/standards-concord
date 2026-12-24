@@ -15,6 +15,7 @@ export const kindWords = (iri: string, label: (iri: string) => string): string =
 
 /** “Place or String”: a value is of any one of these. */
 export const choiceWords = (kinds: string[], label: (iri: string) => string): string => {
-  const words = kinds.map((k) => kindWords(k, label));
+  // Links first, as people think of them, whatever order their addresses put them in.
+  const words = [...kinds].sort((a, b) => Number(isTextKind(a)) - Number(isTextKind(b))).map((k) => kindWords(k, label));
   return words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}` : (words[0] ?? '');
 };
