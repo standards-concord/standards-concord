@@ -352,7 +352,6 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     }
     if (text && r.oneOf) fail(`<${r.property}> holds text, so its values can't be codes`);
     if (text && (r.filler ? r.kind === 'value' || !isDatatype(g, r.filler) : r.kind === 'value' && r.literal === undefined)) fail(`<${r.property}> holds text, so its values need a datatype`);
-    if (r.kind === 'value' && r.literal !== undefined && g.kindsOf(r.property).has('objectProperty')) fail(`<${r.property}> links to things, so the value a rule asks for has to be a thing (filler), not text`);
     if (r.kind === 'value' && r.literal !== undefined && !text) checkRuleValue(g, r);
     listOnly(r);
     const datatypes = datatypesIn(g, r);

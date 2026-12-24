@@ -101,6 +101,7 @@ describe('a rule that asks for a value', () => {
     expect(() => apply(withProperty([xsd('boolean')]), asks('yes'))).toThrow('must be "true" or "false"');
     expect(() => apply(withProperty([xsd('date')]), asks('24 December'))).toThrow('date such as');
     expect(() => apply(g, asks('4', { language: 'en' }))).toThrow('language');
+    expect(() => apply(g, asks('4', { property: X('worksFor') }))).toThrow('links to things');
     expect(apply(g, asks('04')).classView(X('Item')).restrictions[0]).toMatchObject({ literal: '4', datatype: xsd('integer') });
   });
 
