@@ -5,7 +5,7 @@ import type { TermAnnotations } from '@concord/core/types';
 import { api } from '../api';
 import { useAsync } from '../lib/hooks';
 import { movedFields, writtenAgainst } from '../lib/staleEdit';
-import { describeOp, type Labeler } from '../lib/ontology';
+import { allTerms, describeOp, type Labeler } from '../lib/ontology';
 import { dependentEdits, draftedNameError, isAddedOp, renameDraftedTerm } from '../lib/changeRequestEdits';
 import { AnnotationFields, annotationValuesFrom, cleanAnnotationField, ListEditor } from './TermEditShared';
 import { Disclosure } from './Disclosure';
@@ -56,7 +56,9 @@ function OpForm({ cr, index, namespace, view, independent, label, pending, error
   const op = cr.ops[index];
   const original: TermAnnotations = op.op === 'updateAnnotations' || op.op === 'updateConcept' ? op.set : isAddedOp(op) ? op : {};
   // Read afresh, as the page may have been open since before the other change was merged.
-  const existing = op.op === 'updateAnnotations' || op.op === 'updateConcept' ? expandIRI(op.iri, view.prefixes) : undefined;
+  const target = op.op === 'updateAnnotations' || op.op === 'updateConcept' ? expandIRI(op.iri, view.prefixes) : undefined;
+  // An edit to a term that this request adds or renames has nothing in the draft to compare with.
+  const existing = target && allTerms(view).some((t) => t.iri === target) ? target : undefined;
   const latest = useAsync(async () => (existing && 'expect' in op && op.expect ? await api.term(cr.ontologyId, existing).catch(() => undefined) : undefined), [cr.ontologyId, existing]);
   const now = (latest.data ?? {}) as Record<string, string | string[] | undefined>;
   // An earlier edit of this request may set the text this one expects, which the draft doesn't have yet.
