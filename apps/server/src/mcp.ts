@@ -18,7 +18,7 @@ import { createProject, findProject, refuseArchived, stageOf } from './services/
 import { draftRelease, listReleases, publishRelease, releasePlan } from './services/releases.js';
 import { ontologyStore } from './services/ontologyStore.js';
 import { crForViewer, getUseCaseFor, listUseCases, setExpectedAnswer, withConsentLock } from './services/useCases.js';
-import { authenticateMcp, publicOrigin, refuseUnknownOrigin, resourceMetadataUrlFor } from './oauth.js';
+import { authenticateMcp, publicOrigin, refuseUnknownOrigin, signInChallenge } from './oauth.js';
 import { EXACT_CHANGE_INSTRUCTIONS, registerEditTools, revisable } from './mcpEdits.js';
 import { FORK_INSTRUCTIONS, registerForkTools } from './mcpForks.js';
 
@@ -90,7 +90,7 @@ function buildServer(user: User, agentName: string) {
       const rows = await Promise.all(
         (await list<OntologyProject>('ontologies')).map(async (p) => {
           const v = (await ontologyStore.working(p)).view();
-          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: stageOf(p), classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length, url: link(`/o/${p.id}`) };
+          return { slug: p.slug, title: p.title, prefix: p.prefix, namespace: p.namespace, version: p.currentVersion, stage: stageOf(p), classes: v.classes.length, properties: v.objectProperties.length + v.datatypeProperties.length + (v.eitherProperties?.length ?? 0), url: link(`/o/${p.id}`) };
         }),
       );
       return json(rows);
@@ -109,7 +109,8 @@ function buildServer(user: User, agentName: string) {
         prefix: z.string().trim().min(1).max(20),
         namespace: z.string().url().optional().describe('Where its terms live, ending in # or /. Leave it out for an address Concord makes, or the one the file uses'),
         turtle: z.string().min(1).optional().describe('The ontology file to start from'),
-        license: z.string().url().optional().describe('Licence address, for a file that names none'),
+        license: z.string().url().optional().describe('Licence address, for a file that names none. Never guess it: ask the person'),
+        licenseStatus: z.enum(['none', 'unknown']).optional().describe('For a file that names no licence, instead of license: none if the person says it has none, unknown if they don’t know'),
         governance: z.enum(['solo-maintainer', 'steward-led']).default('steward-led').describe('solo-maintainer: the owner approves their own changes. steward-led: someone else has to'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -393,15 +394,7 @@ export async function mcpHandler(req: Request, res: Response) {
   const origin = publicOrigin(req);
   if (!origin) return refuseUnknownOrigin(res);
   const who = await authenticateMcp(req);
-  if (who.error) {
-    // Per the MCP authorization spec: point the client at our Protected Resource Metadata so it can start the OAuth flow.
-    const challenge = `Bearer resource_metadata="${resourceMetadataUrlFor(origin)}"${who.error === 'invalid' ? ', error="invalid_token", error_description="The access token is invalid or expired"' : ''}`;
-    res
-      .status(401)
-      .set('WWW-Authenticate', challenge)
-      .json({ jsonrpc: '2.0', error: { code: -32001, message: `Sign in to connect: your MCP client should open a browser window. Setup help: ${origin}/connect` }, id: null });
-    return;
-  }
+  if (who.error) return void signInChallenge(res, origin, who.error);
   if (req.method !== 'POST') {
     res.status(405).set('Allow', 'POST').json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
     return;

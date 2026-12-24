@@ -1,12 +1,12 @@
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { OntologyView, TermView } from '@concord/shared';
-import { Bug, ChevronDown, ChevronRight, Crosshair, LayoutTemplate, ListTree, Maximize, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, X } from 'lucide-react';
+import { Bug, ChevronDown, ChevronRight, Crosshair, LayoutTemplate, ListTree, Maximize, MessageSquareText, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, Unlink, X } from 'lucide-react';
 import { CodeEditForm, CodeListContents, NewCodeListPanel } from '../../components/CodeLists';
 import { useSession } from '../../lib/session';
 import { api, type TermDetail } from '../../api';
 import { useAsync } from '../../lib/hooks';
-import { KIND_LABEL, allTerms, restrictionText, ruleNotes, type Labeler } from '../../lib/ontology';
+import { KIND_LABEL, allTerms, isProperty, restrictionText, ruleNotes, type Labeler } from '../../lib/ontology';
 import { searchTerms, termDetail } from '@concord/core/terms';
 import { compactIri, datatypeName, plural } from '../../lib/format';
 import { buildModel, OWL_THING, type OntologyModel } from '../../lib/ontologyModel';
@@ -22,10 +22,20 @@ import { useOntology } from './Layout';
 import { DiagramProposals, type ProposalRenderState } from '../../components/ontology-viz/DiagramProposals';
 import { datatypeText } from '@concord/core/terms';
 import { formCovers } from '../../lib/datatypes';
+import { PropertyKindForm } from '../../components/PropertyKind';
+import { ANY_LINK, ANY_TEXT, eitherProperties, kindWords } from '../../lib/valueKinds';
 import { DatatypeForm, DefineTermPanel } from '../../components/DefineTerms';
 import { RemoveRuleForm, RuleForm, RuleNotesForm, canChange } from '../../components/ClassRules';
-import type { Restriction } from '@concord/core/types';
+import { StopReusingForm } from '../../components/StopReusing';
+import { FieldRuleList, type FieldRuling } from '../../components/FieldRules';
+import { pageChunk } from '../../lib/routeChunks';
+import { RouteBoundary } from '../../components/RouteBoundary';
+import type { ClassView, Restriction } from '@concord/core/types';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
+
+const fieldRuleForms = pageChunk('field-rule-forms', () => import('../../components/FieldRuleForms'));
+const FieldRuleForm = lazy(() => fieldRuleForms().then((m) => ({ default: m.FieldRuleForm })));
+const RemoveFieldRuleForm = lazy(() => fieldRuleForms().then((m) => ({ default: m.RemoveFieldRuleForm })));
 
 function TermLink({ iri, label, onSelect }: { iri: string; label: Labeler; onSelect: (iri: string) => void }) {
   // Datatypes (xsd:boolean and friends) aren't terms of this ontology, so there's nothing to open.
@@ -60,6 +70,20 @@ function IriList({ iris, label, onSelect, empty = '—' }: { iris: string[]; lab
   );
 }
 
+/** The kinds a value can be any one of. */
+function KindList({ iris, label, onSelect }: { iris: string[]; label: Labeler; onSelect: (i: string) => void }) {
+  return (
+    <span className="inline-flex flex-wrap gap-x-1.5">
+      {iris.map((i, n) => (
+        <span key={i}>
+          {n > 0 && <span className="text-muted">or </span>}
+          {i === ANY_LINK || i === ANY_TEXT ? kindWords(i, label) : <TermLink iri={i} label={label} onSelect={onSelect} />}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function Section({ title, count, children, defaultOpen = false }: { title: string; count?: number; children: ReactNode; defaultOpen?: boolean }) {
   return (
     <details open={defaultOpen} className="group mt-4 border-t border-line pt-3">
@@ -88,7 +112,7 @@ function TermDetailPanel({
   compact?: boolean;
   onClose?: () => void;
 }) {
-  const { id, label, view } = useOntology();
+  const { id, label, view, ontology } = useOntology();
   // The page already holds the whole ontology (its view), so a term's details, and what uses it,
   // come straight from there: following a link shows the term at once, with no request.
   const local = useMemo(() => (view.data ? termDetail(view.data, iri) : undefined), [view.data, iri]);
@@ -99,7 +123,8 @@ function TermDetailPanel({
   const [bugOpen, setBugOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [limiting, setLimiting] = useState(false);
-  const [ruling, setRuling] = useState<'add' | { rule: Restriction; to: 'change' | 'remove' | 'reword' }>();
+  const [stopping, setStopping] = useState(false);
+  const [ruling, setRuling] = useState<'add' | FieldRuling | { rule: Restriction; to: 'change' | 'remove' | 'reword' }>();
   const { session } = useSession();
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
   const editId = useId();
@@ -108,13 +133,14 @@ function TermDetailPanel({
   useEffect(() => {
     setEditing(false);
     setLimiting(false);
+    setStopping(false);
     setRuling(undefined);
     setProposed(undefined);
   }, [id, iri]);
   useEffect(() => {
-    if (!editing && refocusEdit.current) document.getElementById(editId)?.focus();
+    if (!editing && !stopping && refocusEdit.current) document.getElementById(editId)?.focus();
     refocusEdit.current = false;
-  }, [editing, editId]);
+  }, [editing, stopping, editId]);
   useEffect(() => {
     if (!ruling && refocusRule.current) document.getElementById(`${editId}-rule`)?.focus();
     refocusRule.current = false;
@@ -160,16 +186,35 @@ function TermDetailPanel({
         <DatatypeForm key={`${id}|${t.iri}`} term={t} onCancel={() => setLimiting(false)} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
       </Card>
     );
+  const reused = ['class', 'objectProperty', 'datatypeProperty', 'eitherProperty'].includes(t.kind) && !!ontology.namespace && !t.iri.startsWith(ontology.namespace);
+  if (stopping && current && reused)
+    return (
+      <Card className="p-5">
+        <StopReusingForm key={`${id}|${t.iri}`} term={t} onSelect={onSelect} onCancel={() => { refocusEdit.current = true; setStopping(false); }} onProposed={(cr) => { setStopping(false); setProposed(cr); }} />
+      </Card>
+    );
   if (ruling && current && t.kind === 'class') {
     const form = { cls: t, onCancel: () => { refocusRule.current = true; setRuling(undefined); }, onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
+    if (ruling !== 'add' && 'between' in ruling) {
+      const { between } = ruling;
+      return <Card className="p-5"><RouteBoundary>{between === 'add' ? <FieldRuleForm {...form} /> : between.to === 'change' ? <FieldRuleForm change={between.rule} {...form} /> : <RemoveFieldRuleForm rule={between.rule} {...form} />}</RouteBoundary></Card>;
+    }
     return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : ruling.to === 'change' ? <RuleForm change={ruling.rule} {...form} /> : ruling.to === 'reword' ? <RuleNotesForm rule={ruling.rule} {...form} /> : <RemoveRuleForm rule={ruling.rule} {...form} />}</Card>;
   }
+  if (limiting && current && isProperty(t))
+    return (
+      <Card className="p-5">
+        <PropertyKindForm key={`${id}|${t.iri}`} term={t} onCancel={() => setLimiting(false)} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
+      </Card>
+    );
   const isClass = t.kind === 'class' && model.classes.has(t.iri);
-  const isProp = t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'annotationProperty';
+  const isProp = t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'eitherProperty' || t.kind === 'annotationProperty';
   const slotCount = isClass ? model.allSlots(t.iri).reduce((n, g) => n + g.slots.length, 0) : 0;
+  const above = isClass ? model.ancestors(t.iri).map((x) => model.classes.get(x)).filter((k): k is ClassView => !!k?.fieldRules) : [];
+  const between = t.kind === 'class' ? (t.fieldRules?.length ?? 0) + above.reduce((n, k) => n + k.fieldRules!.length, 0) : 0;
   const rules =
     t.kind === 'class'
-      ? t.restrictions.length + t.equivalentClasses.length + t.disjointWith.length + (t.superClassExpressions?.length ?? 0) + (t.equivalentExpressions?.length ?? 0)
+      ? between + t.restrictions.length + t.equivalentClasses.length + t.disjointWith.length + (t.superClassExpressions?.length ?? 0) + (t.equivalentExpressions?.length ?? 0)
       : isProp
         ? t.superProperties.length + (t.inverseOf ? 1 : 0) + t.characteristics.length
         : t.kind === 'individual'
@@ -202,6 +247,11 @@ function TermDetailPanel({
           <Button id={editId} size="sm" variant="ghost" icon={PenLine} disabled={!current} onClick={() => setEditing(true)}>
             Edit
           </Button>
+          {reused && session?.user && (
+            <Button size="sm" variant="ghost" icon={Unlink} disabled={!current} onClick={() => setStopping(true)}>
+              Stop reusing
+            </Button>
+          )}
           <Button size="sm" variant="ghost" icon={Bug} onClick={() => setBugOpen(true)}>
             {compact ? 'Report a problem' : 'Report a problem with this term'}
           </Button>
@@ -246,8 +296,9 @@ function TermDetailPanel({
             <Row k="Domain">
               <IriList iris={t.domain} label={label} onSelect={onSelect} empty="Any (unconstrained)" />
             </Row>
-            <Row k="Range">
-              {t.codeList ? <>Codes from <TermLink iri={t.codeList} label={label} onSelect={onSelect} /></> : <IriList iris={t.range} label={label} onSelect={onSelect} empty="Any (unconstrained)" />}
+            <Row k={t.kind === 'eitherProperty' ? 'A value is' : 'Range'}>
+              {t.kind === 'eitherProperty' ? <KindList iris={t.range} label={label} onSelect={onSelect} /> : t.codeList ? <>Codes from <TermLink iri={t.codeList} label={label} onSelect={onSelect} /></> : <IriList iris={t.range} label={label} onSelect={onSelect} empty="Any (unconstrained)" />}
+              {session?.user && current && t.kind !== 'annotationProperty' && <Button size="sm" variant="ghost" icon={PenLine} className="ml-2" aria-label="Change what its values can be" onClick={() => setLimiting(true)}>Change</Button>}
             </Row>
           </>
         )}
@@ -275,6 +326,7 @@ function TermDetailPanel({
         <Section title="Properties" count={slotCount} defaultOpen>
           <PropertyTable iri={t.iri} model={model} label={label} onSelect={onSelect} compact={compact} />
           {session?.user && <Button id={`${editId}-rule`} size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling('add')}>Add a rule</Button>}
+          {session?.user && <Button size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling({ between: 'add' })}>Add a rule between properties</Button>}
         </Section>
       )}
 
@@ -308,10 +360,15 @@ function TermDetailPanel({
                           </button>
                         </span>
                       )}
-                      {ruleNotes(r).map((line) => <p key={line} dir="auto" className="font-sans text-xs break-words whitespace-pre-line text-muted">{line}</p>)}
+                      {ruleNotes(r, model.properties.get(r.property)?.kind === 'eitherProperty').map((line) => <p key={line} dir="auto" className="font-sans text-xs break-words whitespace-pre-line text-muted">{line}</p>)}
                     </li>
                   ))}
                 </ul>
+              </Row>
+            )}
+            {t.kind === 'class' && between > 0 && (
+              <Row k="Rules between properties">
+                <FieldRuleList cls={t} above={above} onEdit={session?.user ? setRuling : undefined} />
               </Row>
             )}
             {t.kind === 'class' && !!t.superClassExpressions?.length && (
@@ -620,7 +677,7 @@ export function BrowseTab() {
   const { session } = useSession();
   const [params, setParams] = useSearchParams();
   const selected = params.get('term') ?? undefined;
-  const adding = (['code-list', 'datatype', 'reuse'] as const).find((x) => x === params.get('new'));
+  const adding = (['code-list', 'datatype', 'link-or-text', 'reuse'] as const).find((x) => x === params.get('new'));
   const raw = params.get('view');
   // The Graph view was removed (the Diagram shows the same model, with each class's data): old links open the Diagram.
   const mode: Mode = raw === 'graph' || raw === 'diagram' ? 'diagram' : 'tree';
@@ -712,12 +769,12 @@ export function BrowseTab() {
   if (view.error && !view.data) return <ErrorCard error={view.error} onRetry={view.reload} />;
   if (!view.data || !model) return <Loading label="Loading ontology…" />;
   const v = view.data;
-  const properties = [...v.objectProperties, ...v.datatypeProperties];
+  const properties = [...v.objectProperties, ...v.datatypeProperties, ...eitherProperties(v)];
   const uses = (iri: string) => properties.filter((p) => p.domain.includes(iri) || p.range.includes(iri)).length;
   const roots = v.classes.filter((c) => [...c.superClasses, ...(c.superClassConjuncts ?? []).flatMap((x) => x.classes)].every((iri) => iri === OWL_THING))
     .sort((a, b) => uses(b.iri) - uses(a.iri) || label(a.iri).localeCompare(label(b.iri)));
   // Nothing in any list on the left: individuals count as terms too.
-  const empty = !v.classes.length && !v.objectProperties.length && !v.datatypeProperties.length && !v.individuals.length && !v.conceptSchemes?.length && !v.datatypes?.length;
+  const empty = !v.classes.length && !properties.length && !v.individuals.length && !v.conceptSchemes?.length && !v.datatypes?.length;
   const codeCounts = new Map((v.conceptSchemes ?? []).map((s) => [s.iri, (v.concepts ?? []).filter((c) => c.inScheme.includes(s.iri)).length]));
   // In the canvas views the navigation folds away so the drawing gets the room.
   const showNav = navOpen ?? !canvas;
@@ -750,6 +807,7 @@ export function BrowseTab() {
           <ClassTree model={model} label={label} selected={selected} onSelect={select} />
           <PropList title="Object properties" items={v.objectProperties} selected={selected} onSelect={select} label={label} />
           <PropList title="Datatype properties" items={v.datatypeProperties} selected={selected} onSelect={select} label={label} />
+          <PropList title="Link or text" items={eitherProperties(v)} selected={selected} onSelect={select} label={label} />
           <PropList title="Datatypes" items={v.datatypes ?? []} selected={selected} onSelect={select} label={label} />
           <PropList title="Individuals" items={v.individuals} selected={selected} onSelect={select} label={label} />
           <PropList title="Code lists" items={v.conceptSchemes ?? []} selected={selected} onSelect={select} label={label} counts={codeCounts} />
@@ -757,7 +815,7 @@ export function BrowseTab() {
       )}
       {session?.user && (
         <div className="mt-3 flex flex-wrap gap-1">
-          {([['code-list', 'New code list'], ['datatype', 'New datatype'], ['reuse', 'Reuse a term']] as const).map(([what, text]) => (
+          {([['code-list', 'New code list'], ['datatype', 'New datatype'], ['link-or-text', 'New link or text property'], ['reuse', 'Reuse a term']] as const).map(([what, text]) => (
             <Button key={what} size="sm" variant="ghost" icon={Plus} onClick={() => update((p) => { p.delete('term'); p.delete('view'); p.set('new', what); })}>{text}</Button>
           ))}
         </div>

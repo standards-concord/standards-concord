@@ -5,6 +5,7 @@ import type { Literal, Term } from 'n3';
 import { NS, RDF_TYPE } from './ns.js';
 import { manchesterExpr, nn, objects, readList, renderLiteral, renderName, subjects } from './rdf.js';
 import { ANNOTATION_PREDICATES, MAPPING_PROPERTIES, P, T } from './graph.js';
+import { RULE_DATATYPE, datatypesOf } from './datatypeChoices.js';
 import { RULE_MESSAGE, RULE_NODE_KIND, messageLiteral, readRuleNotes } from './ruleNotes.js';
 import type { OntologyGraph } from './graph.js';
 
@@ -40,7 +41,7 @@ export function toManchester(graph: OntologyGraph): string {
   /** A rule's message and address setting, as annotations of its SubClassOf axiom. */
   const said = (cls: string, rule: Term) => {
     const { messages = [], nodeKind } = readRuleNotes(s, cls, rule);
-    const notes = [...messages.map((x) => `${name(RULE_MESSAGE)} ${renderLiteral(messageLiteral(x), prefixes)}`), ...(nodeKind ? [`${name(RULE_NODE_KIND)} ${name(NS.sh + 'IRI')}`] : [])];
+    const notes = [...messages.map((x) => `${name(RULE_MESSAGE)} ${renderLiteral(messageLiteral(x), prefixes)}`), ...(nodeKind ? [`${name(RULE_NODE_KIND)} ${name(NS.sh + 'IRI')}`] : []), ...datatypesOf(s, rule).map((d) => `${name(RULE_DATATYPE)} ${name(d)}`)];
     return notes.length ? `Annotations: ${notes.join(', ')} ` : '';
   };
   const section = (label: string, items: string[], indent = '    ') =>
@@ -67,6 +68,8 @@ export function toManchester(graph: OntologyGraph): string {
 
 
   for (const p of v.annotationProperties) frames.push([`AnnotationProperty: ${name(p.iri)}`, ...section('Annotations', annotationsOf(p.iri))].join('\n'));
+  // Takes links or text (docs/either-properties.md): the rules about it are left out, as the syntax has no place for them.
+  for (const p of v.eitherProperties ?? []) frames.push([`AnnotationProperty: ${name(p.iri)}`, ...section('Annotations', annotationsOf(p.iri)), ...section('Domain', p.domain.map(name))].join('\n'));
   const datatypes = subjects(s, RDF_TYPE, T.Datatype).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort();
   for (const d of datatypes) {
     const eq = objects(s, d, P.equivalentClass).map(expr);

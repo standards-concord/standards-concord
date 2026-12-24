@@ -134,6 +134,9 @@ it('an agent’s proposal can allow some codes of a list', async () => {
   const terms = [{ action: 'update', kind: 'class', existing: 'schema:Place', restrictions: [{ property: `${g.namespace}placeKind`, kind: 'only', oneOf: [`${g.namespace}park`] }] }] as unknown as ProposedTerm[];
   const { ops } = proposalToOps(g, terms);
   expect(ops).toMatchObject([{ op: 'addRestriction', restriction: { kind: 'only', oneOf: [`${g.namespace}park`] } }]);
+  // Datatypes are named the same way.
+  const typed = proposalToOps(g, [{ ...terms[0], restrictions: [{ property: `${g.namespace}placeKind`, kind: 'only', oneOf: ['xsd:date'] }] }] as unknown as ProposedTerm[]);
+  expect(typed.ops).toMatchObject([{ op: 'addRestriction', restriction: { oneOf: ['http://www.w3.org/2001/XMLSchema#date'] } }]);
   expect(describeOp(ops[0], (x) => x.replace(g.namespace, ''))).toMatch(/placeKind only one of park$/);
   expect(await toShacl(applyChangeOps(g, ops).graph)).toMatch(/sh:in \(\s*\S*park\s*\)/);
 });

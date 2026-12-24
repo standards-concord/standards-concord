@@ -21,18 +21,22 @@ const cases: ChangeOp[] = [
   { op: 'addConceptToScheme', iri: old, scheme: old, broader: old },
   { op: 'removeConceptFromScheme', iri: old, scheme: old },
   { op: 'addRestriction', classIri: old, restriction: { property: old, kind: 'only', oneOf: [old, ns + 'BeforeOther'] } },
+  { op: 'setCodeOrder', scheme: old, order: [old], expect: [old] },
   { op: 'setCodeList', property: old, scheme: old, onClass: old },
   { op: 'setSuperClasses', iri: old, superClasses: [old] },
   { op: 'setDomainRange', iri: old, domain: [old], range: [old] },
   { op: 'addRestriction', classIri: old, restriction: r },
   { op: 'removeRestriction', classIri: old, restriction: r },
   { op: 'updateRestriction', classIri: old, restriction: r, set: { messages: [{ text: 'Say why', language: 'en' }], nodeKind: 'iri' } },
+  { op: 'addFieldRule', classIri: old, rule: { kind: 'compare', property: old, compare: 'lessThan', other: old } },
+  { op: 'removeFieldRule', classIri: old, rule: { kind: 'group', count: 'atLeastOne', properties: [old, old] } },
+  { op: 'updateFieldRule', classIri: old, rule: { kind: 'condition', when: { property: old, is: 'oneOf', values: [old] }, then: { property: old, is: 'given' } }, set: { messages: [{ text: 'Say why', language: 'en' }] } },
   { op: 'addDisjointness', classes: [old] },
   { op: 'removeDisjointness', classes: [old] },
   { op: 'setCharacteristics', iri: old, characteristics: ['transitive'] },
   { op: 'deprecateTerm', iri: old, reason: old, replacedBy: old },
   { op: 'deprecateConcept', iri: old, reason: old, replacedBy: old },
-  { op: 'removeTerm', iri: old }, { op: 'renameTerm', iri: old, newLocalName: 'Before' },
+  { op: 'removeTerm', iri: old }, { op: 'stopReusingTerm', iri: old }, { op: 'renameTerm', iri: old, newLocalName: 'Before' },
   { op: 'setMetadata', set: { versionIRI: old, priorVersion: old, backwardCompatibleWith: [old], incompatibleWith: [old], creators: [old], contributors: [old], publisher: old, license: old, preferredNamespace: old, title: old, description: old } },
   { op: 'setProfile', profile: true },
   { op: 'addImport', iri: old },
@@ -52,7 +56,7 @@ describe('rewriting drafted term references', () => {
       if (key in rewritten) expect((rewritten as unknown as Record<string, unknown>)[key]).toEqual([next]);
     for (const key of ['scheme', 'broader', 'inverseOf', 'codeList', 'replacedBy', 'property'] as const)
       if (key in rewritten) expect((rewritten as unknown as Record<string, unknown>)[key]).toBe(next);
-    if ('expect' in op && op.op !== 'moveConcept') expect('expect' in rewritten && rewritten.expect).toEqual(op.expect);
+    if ('expect' in op && op.op !== 'moveConcept' && op.op !== 'setCodeOrder') expect('expect' in rewritten && rewritten.expect).toEqual(op.expect);
     const a = 'set' in rewritten ? rewritten.set : rewritten;
     if ('source' in a) expect(a.source).toEqual([next, ...('source' in op && op.source?.length === 1 ? [] : ['written source'])]);
     if ('mappings' in a) expect(a.mappings).toEqual({ [next]: [next] });
@@ -62,6 +66,7 @@ describe('rewriting drafted term references', () => {
     if (restriction?.oneOf) expect(restriction).toEqual({ property: next, kind: 'only', oneOf: [next, ns + 'BeforeOther'] });
     else if (restriction) expect(restriction).toEqual({ ...r, property: next, filler: next, fillerExpression: `(<${next}> or <${next}>) and ex:BeforeOther and "${old}"` });
     if ('facts' in rewritten) expect(rewritten.facts).toEqual({ [next]: [next, 'a literal'] });
+    if (rewritten.op === 'setCodeOrder') expect(rewritten).toMatchObject({ order: [next], expect: [next] });
     if (rewritten.op === 'moveConcept') expect(rewritten.expect).toEqual({ broader: next });
     if (rewritten.op === 'setMetadata') expect(rewritten.set).toEqual({ ...(op.op === 'setMetadata' ? op.set : {}), versionIRI: next, priorVersion: next, backwardCompatibleWith: [next], incompatibleWith: [next], creators: [next], contributors: [next], publisher: next, license: next, preferredNamespace: next });
   });
@@ -165,5 +170,15 @@ describe('rewriting drafted term references', () => {
     expect(draftedNameError(op, 'Before', ns, view, [op], 0)).toBeUndefined();
     expect(draftedNameError(op, 'Fresh2', ns, view, [op, { op: 'addConcept', localName: 'Fresh2', label: 'fresh', definition: 'Fresh.', scheme: 'list' }], 0)).toMatch(/already used/);
     expect(draftedNameError(op, 'Fresh2', ns, view, [op, { op: 'renameTerm', iri: 'existing', newLocalName: 'Fresh2' }], 0)).toMatch(/already used/);
+  });
+});
+
+describe('rules between properties in drafted edits', () => {
+  const rule = { kind: 'condition' as const, when: { property: ns + 'state', is: 'oneOf' as const, values: [old] }, then: { property: old, is: 'given' as const } };
+  it('rewrites the properties and codes of a rule, and leaves written values alone', () => {
+    const at = (literal?: (p: string) => boolean) => rewriteOpIris({ op: 'addFieldRule', classIri: ns + 'Loan', rule }, old, next, { ex: ns }, literal);
+    expect(at()).toMatchObject({ rule: { when: { values: [next] }, then: { property: next } } });
+    expect(at((p) => p === ns + 'state')).toMatchObject({ rule: { when: { values: [old] }, then: { property: next } } });
+    expect(rewriteOpIris({ op: 'addClass', localName: 'Loan', label: 'loan', definition: 'A loan.', fieldRules: [rule] }, old, next, { ex: ns })).toMatchObject({ fieldRules: [{ then: { property: next } }] });
   });
 });

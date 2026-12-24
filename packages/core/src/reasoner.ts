@@ -20,6 +20,8 @@ import { cloneStore, literal, nn, objects, readList, removeAxiom, typedLit } fro
 import type { Literal, Quad, Store, Term } from 'n3';
 import { writeNTriples } from './turtle.js';
 import { assumeProfile } from './profile.js';
+import { withoutEitherRules } from './eitherRules.js';
+import { contributorIsData } from './credits.js';
 import { withoutRuleNotes } from './ruleNotes.js';
 import { storeRevision } from './storeRevision.js';
 
@@ -72,7 +74,7 @@ function analyseTBox(graph: OntologyGraph): TBoxAnalysis {
   const existentials: { cls: string; prop: string; filler?: string }[] = [];
   for (const k of v.classes) {
     for (const r of k.restrictions) {
-      if (r.strength) continue; // advice makes no claim
+      if (r.strength || graph.kindsOf(r.property).has('eitherProperty')) continue; // advice and checks on data make no claim
       const forces = r.kind === 'some' || r.kind === 'value' || ((r.kind === 'min' || r.kind === 'exactly') && (r.cardinality ?? 0) >= 1);
       if (!forces) continue;
       existentials.push({ cls: k.iri, prop: r.property, filler: r.kind === 'value' ? undefined : r.filler });
@@ -280,9 +282,12 @@ const EASY_NUMBER = 10;
 
 /** Runs sparq on its own copy of the ontology, leaving out what it can't reason about. Everything it then reports holds of the whole ontology; it may miss something. */
 async function checkCopy(given: OntologyGraph, checkOwlDl: CheckOwlDl, budget: OwlReasonerOptions['budget'], withImports = true) {
-  const graph = assumeProfile(new OntologyGraph(withoutRuleNotes(given.store), given.prefixes));
+  const graph = assumeProfile(new OntologyGraph(withoutEitherRules(withoutRuleNotes(given.store)), given.prefixes));
+  const either = new Set(given.view().eitherProperties?.map((p) => p.iri));
+  const checks = either.size ? [...new Set(given.view().classes.flatMap((k) => k.restrictions.filter((r) => either.has(r.property) && !r.strength).map((r) => r.property)))] : [];
   const run = async (maxNumber: number) => {
     const copy = reasonerCopy(graph, maxNumber);
+    copy.annotationRules = [...copy.annotationRules, ...checks].sort();
     if (!withImports) for (const q of copy.store.getQuads(null, NS.owl + 'imports', null, null)) copy.store.removeQuad(q);
     return { copy, r: await checkOwlDl(writeNTriples(copy.store), undefined, { format: 'ntriples', ...(budget ? { budget } : {}) }) };
   };
@@ -606,13 +611,19 @@ function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
   const store = cloneStore(graph.store);
   const replaced = new Set<string>();
   const view = graph.view();
-  const annotationProps = new Set(view.annotationProperties.map((p) => p.iri));
+  const annotationProps = new Set([...view.annotationProperties, ...(view.eitherProperties ?? [])].map((p) => p.iri));
   // A property declared as a data or object property is logical even in a vocabulary namespace.
   const logicalProps = new Set([...view.datatypeProperties, ...view.objectProperties].map((p) => p.iri));
   const isAnnotation = (p: string) => !logicalProps.has(p) && (annotationProps.has(p) || p.startsWith(NS.dcterms) || p.startsWith(NS.skos) || p.startsWith(NS.rdfs));
+  const credits = contributorIsData(graph);
   for (const q of store.getQuads(null, null, null, null)) {
     const o = q.object as Term;
     const p = q.predicate.value;
+    if (credits && p === P.contributor && (q.subject.value === graph.ontologyIRI || graph.ruleClassOf(q.subject.value) || [...graph.kindsOf(q.subject.value)].some((k) => k !== 'individual'))) {
+      // In a file from elsewhere: who worked on the ontology or a term, not data (credits.ts).
+      store.removeQuad(q);
+      continue;
+    }
     if (RECORD_DATES.has(p) && q.subject.termType === 'NamedNode' && (o as any).datatype?.value === NS.xsd + 'date') {
       // Concord's record of when the term was made, not data: read as data, it would break the ontology's own rule for
       // dates that data carries (its individuals may hold a date where records must hold a date and time).

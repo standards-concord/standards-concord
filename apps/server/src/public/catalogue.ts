@@ -51,7 +51,7 @@ export async function catalogueEntries(base: string): Promise<CatalogueEntry[]> 
       ...entry,
       version,
       publishedAt: version === 'draft' ? undefined : (await publishedRelease(project.id, version))?.publishedAt ?? view.metadata.issued,
-      counts: { classes: view.classes.length, properties: view.objectProperties.length + view.datatypeProperties.length + view.annotationProperties.length },
+      counts: { classes: view.classes.length, properties: view.objectProperties.length + view.datatypeProperties.length + (view.eitherProperties?.length ?? 0) + view.annotationProperties.length },
     };
   }));
 }

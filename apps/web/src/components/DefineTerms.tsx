@@ -11,6 +11,8 @@ import { useOntology } from '../pages/ontology/Layout';
 import { Card, Field, InlineError, Input, Select, Textarea } from './ui';
 import { LocalName, Reason, SaveButtons, localError, useFormLifetime } from './CodeLists';
 import { ProposedEditNotice } from './TermEdit';
+import { FIRST_KINDS, KindPicker, useKindsProblem } from './ValueKinds';
+import { LinkOrTextForm } from './PropertyKind';
 
 export const PROPOSED = 'Your edit is proposed as a change request; the published ontology and the working draft stay as they are until it is approved and merged.';
 
@@ -116,24 +118,27 @@ export function DatatypeForm({ term, onCancel, onProposed }: { term?: DatatypeVi
   );
 }
 
-const REUSE_KINDS = [['class', 'Class'], ['objectProperty', 'Property that links to another thing'], ['datatypeProperty', 'Property that holds text, a number or a date']] as const;
+const REUSE_KINDS = [['class', 'Class'], ['objectProperty', 'Property that links to another thing'], ['datatypeProperty', 'Property that holds text, a number or a date'], ['eitherProperty', 'Property that takes a link or text']] as const;
 
 /** Declares a term that another vocabulary defines, so this ontology can say how it uses it. */
 function ReuseTermForm({ onCancel, onProposed }: { onCancel: () => void; onProposed: (c: ChangeRequestDetail) => void }) {
   const { id, view } = useOntology();
   const [iri, setIri] = useState('');
   const [kind, setKind] = useState<(typeof REUSE_KINDS)[number][0]>('class');
+  const [kinds, setKinds] = useState(FIRST_KINDS);
+  const problem = useKindsProblem(kinds, true);
+  const either = kind === 'eitherProperty';
   const [customLabel, setCustomLabel] = useState<string>();
   const [comment, setComment] = useState('');
   const [reason, setReason] = useState('');
   const { ref, alive } = useFormLifetime();
   const label = customLabel ?? localName(iri.trim()).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
-  const valid = /^(https?:\/\/\S+|urn:\S+|[A-Za-z][\w-]*:[^\s/]\S*)$/.test(iri.trim()) && !!label.trim();
+  const valid = /^(https?:\/\/\S+|urn:\S+|[A-Za-z][\w-]*:[^\s/]\S*)$/.test(iri.trim()) && !!label.trim() && !(either && problem);
   const save = useAction(async (submit: boolean) => {
     const title = `Reuse “${label.trim()}”`;
     const cr = await api.createChangeRequest(id, {
       title, description: reason.trim() || `Use ${iri.trim()} from another vocabulary instead of defining our own.`, kind: 'feature', submit,
-      ops: [{ op: 'reuseTerm', iri: iri.trim(), kind, label: label.trim(), comment: comment.trim() || undefined }],
+      ops: [{ op: 'reuseTerm', iri: iri.trim(), kind, label: label.trim(), comment: comment.trim() || undefined, ...(either && { range: kinds }) }],
     });
     if (alive.current) onProposed(cr);
   });
@@ -150,6 +155,8 @@ function ReuseTermForm({ onCancel, onProposed }: { onCancel: () => void; onPropo
           {REUSE_KINDS.map(([k, text]) => <option key={k} value={k}>{text}</option>)}
         </Select>
       </Field>
+      {either && <KindPicker legend="In this ontology a value can be" value={kinds} onChange={setKinds} />}
+      {either && problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
       <Field label="Label"><Input required value={label} onChange={(e) => setCustomLabel(e.target.value)} /></Field>
       <Field label="How it is used here (optional)"><Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
       <Reason value={reason} onChange={setReason} />
@@ -159,10 +166,10 @@ function ReuseTermForm({ onCancel, onProposed }: { onCancel: () => void; onPropo
   );
 }
 
-export function DefineTermPanel({ what, onCancel }: { what: 'datatype' | 'reuse'; onCancel: () => void }) {
+export function DefineTermPanel({ what, onCancel }: { what: 'datatype' | 'reuse' | 'link-or-text'; onCancel: () => void }) {
   const { session } = useSession();
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
-  if (!session?.user) return <Card className="p-5"><p>Sign in to propose {what === 'datatype' ? 'a datatype' : 'reusing a term'}.</p></Card>;
-  const Form = what === 'datatype' ? DatatypeForm : ReuseTermForm;
+  if (!session?.user) return <Card className="p-5"><p>Sign in to propose {what === 'datatype' ? 'a datatype' : what === 'reuse' ? 'reusing a term' : 'a property'}.</p></Card>;
+  const Form = what === 'datatype' ? DatatypeForm : what === 'reuse' ? ReuseTermForm : LinkOrTextForm;
   return <Card className="p-5">{proposed ? <ProposedEditNotice cr={proposed} onDismiss={onCancel} /> : <Form onCancel={onCancel} onProposed={setProposed} />}</Card>;
 }

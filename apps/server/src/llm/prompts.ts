@@ -12,6 +12,7 @@ export const MODELLING_PRINCIPLES = `Modelling principles for this platform (str
 - Object properties have a domain and range that are classes; datatype properties have an XSD datatype range (xsd:string, xsd:integer, xsd:decimal, xsd:boolean, xsd:date, xsd:dateTime, xsd:anyURI, xsd:duration).
 - Use existential restrictions ("some") for things every member must have, cardinality only when the use case clearly requires it, and disjointness only between classes that genuinely cannot share members. Universal ("only") restrictions and disjointness on existing classes are breaking changes — avoid them unless asked.
 - A restriction is a must: data that breaks it is invalid. When people say "should", "ideally", "recommended" or "where possible", give the restriction strength "should" (data gets a warning and stays valid) or "may" for a mere suggestion.
+- A rule about two or more properties of the same record goes in the class's fieldRules, never in a definition or comment alone: a start date before an end date, an email address or a phone number, a closing date when the status is closed.
 - Never remove or rename released terms; deprecate them with a replacement instead.
 - The ontology must remain logically consistent with no unsatisfiable classes.
 - Keep FAIR in mind: definitions should be understandable without the conversation, and record where a term came from.`;

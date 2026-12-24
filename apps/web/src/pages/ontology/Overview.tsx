@@ -16,6 +16,7 @@ import { Disclosure } from '../../components/Disclosure';
 import { ValidationDetails } from '../../components/Validation';
 import { ImportsSection } from '../../components/Imports';
 import { EditOntologyDetailsDialog } from '../../components/OntologyDetails';
+import { LicenceDialog, LicenceText } from '../../components/LicenceSetting';
 import { ProfileDialog } from '../../components/ProfileSetting';
 import { PROFILE_HINT } from '../../lib/profile';
 import { Avatar, Button, ErrorCard, Loading } from '../../components/ui';
@@ -40,6 +41,7 @@ export function OverviewTab() {
   const [hiddenSteps, setHiddenSteps] = useLocalStorage(`concord:first-steps:${me ?? 'guest'}:${o.id}`, false);
   const [editingDetails, setEditingDetails] = useState(false);
   const [settingProfile, setSettingProfile] = useState(false);
+  const [settingLicence, setSettingLicence] = useState(false);
   const firstSteps = !!me && !o.archivedAt && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
   const validation = useAsync(() => api.validation(id, 'working'), [id], { keep: `validation|${id}|working` });
   const changes = useAsync(() => api.changeRequests(id), [id], { keep: `changeRequests|${id}|` });
@@ -151,6 +153,12 @@ export function OverviewTab() {
                   {view.data.metadata.profile ? 'Yes. ' : 'No. '}
                   <span className="text-muted">{view.data.metadata.profile ? 'Its rules about other vocabularies’ classes hold only for data that follows it.' : PROFILE_HINT}</span>
                   {me && <Button variant="ghost" size="sm" className="ml-1" onClick={() => setSettingProfile(true)}>{view.data.metadata.profile ? 'Stop being a profile' : 'Make it a profile'}</Button>}
+                </Row>
+              )}
+              {view.data && (
+                <Row term="Licence">
+                  <LicenceText metadata={view.data.metadata} />
+                  {me && <Button variant="ghost" size="sm" className="ml-1" onClick={() => setSettingLicence(true)}>{view.data.metadata.license ? 'Change the licence' : 'Add a licence'}</Button>}
                 </Row>
               )}
               <Row term="Created">{formatDate(o.createdAt)}</Row>
@@ -301,6 +309,7 @@ export function OverviewTab() {
         </section>
       </div>
 
+      {settingLicence && <LicenceDialog onClose={() => setSettingLicence(false)} />}
       {settingProfile && <ProfileDialog onClose={() => setSettingProfile(false)} />}
       {editingDetails && <EditOntologyDetailsDialog key={o.id} ontology={o} onClose={() => setEditingDetails(false)} onSaved={async (details) => {
         forgetKept(`ontology|${details.id}`);
