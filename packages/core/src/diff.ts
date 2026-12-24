@@ -17,7 +17,7 @@ import { RULE_DATATYPE } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, RULE_NOTE_PROPERTIES, isRuleNote, messageText } from './ruleNotes.js';
 import { EITHER_VOCABULARY } from './eitherRules.js';
 import type { OntologyGraph } from './graph.js';
-import { type FieldRuleWords, fieldRuleText } from './fieldRules.js';
+import { type FieldRuleWords, fieldRuleText, orderCodes } from './fieldRules.js';
 import { graphRuleWords } from './fieldRuleGraph.js';
 
 /** Stable string for a restriction, using full IRIs (also used by classification). */
@@ -59,13 +59,15 @@ function fieldValues(t: TermView, words: FieldRuleWords): Partial<Record<FieldNa
   };
   if (t.kind === 'class') {
     const c = t as ClassView;
+    // The order of a code list isn't part of what a rule says.
+    const between = (c.fieldRules ?? []).map((r) => orderCodes(r, (codes) => [...codes].sort()));
     Object.assign(base, {
       superClasses: c.superClasses,
       equivalentClasses: c.equivalentClasses,
       disjointWith: c.disjointWith,
       restrictions: c.restrictions.map(restrictionString),
-      fieldRules: (c.fieldRules ?? []).map((r) => fieldRuleText(r, words)),
-      ruleMessages: [...c.restrictions.map((r) => ({ of: restrictionString(r), r })), ...(c.fieldRules ?? []).map((r) => ({ of: fieldRuleText(r, words), r }))]
+      fieldRules: between.map((r) => fieldRuleText(r, words)),
+      ruleMessages: [...c.restrictions.map((r) => ({ of: restrictionString(r), r })), ...between.map((r) => ({ of: fieldRuleText(r, words), r }))]
         .flatMap(({ of, r }) => (r.messages ?? []).map((m) => `${of}: ${messageText(m)}`)),
       // Asked of the property's values, whichever of the class's rules says it.
       ruleAddresses: c.restrictions.filter((r) => r.nodeKind).map((r) => `<${r.property}>${r.strength ? ` (${r.strength})` : ''}`),

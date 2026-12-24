@@ -633,6 +633,8 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   }
   const licenseStatus = annotationOf(doc, 'owl_license_status');
   if (isLicenseStatus(licenseStatus)) setMetadata(out, { licenseStatus });
+  // A schema without a licence hasn't been given one by whoever imports it.
+  else if (!doc.license) setMetadata(out, { licenseStatus: 'none' });
   if (annotationOf(doc, 'owl_profile') === 'true') setProfile(out, true);
   return out;
 }

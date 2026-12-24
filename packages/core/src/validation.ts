@@ -872,13 +872,16 @@ export function checkTerms(graph: OntologyGraph, data: Quad[], prefixes: Record<
   const { known, terms, term: termOf } = termIndexOf(graph);
   const issues: TermIssue[] = [];
   const c = (iri: string) => compactIRI(iri, { ...graph.prefixes, ...prefixes });
-  const check = (iri: string, what: string) => {
+  const isKind = { class: (t: TermView) => t.kind === 'class', property: (t: TermView) => t.kind.endsWith('Property') };
+  const check = (iri: string, what: 'class' | 'property') => {
     if (known.has(iri) || WELL_KNOWN.some((ns) => iri.startsWith(ns))) return;
     if (graph.namespace && iri.startsWith(graph.namespace)) {
       const local = iri.slice(graph.namespace.length);
-      const found = searchTerms(terms(), local, 10).filter((x) => x.iri.startsWith(graph.namespace)).slice(0, 3);
+      // Only a class can stand where a class is, and only a property where a property is.
+      const fitting = [...terms()].filter(isKind[what]);
+      const found = searchTerms(fitting, local, 10).filter((x) => x.iri.startsWith(graph.namespace)).slice(0, 3);
       // A typo that isn't a prefix or subsequence of a name ("titel" for "title"): the closest names by spelling.
-      const t = found.length ? found : closestNames(local, terms(), graph.namespace);
+      const t = found.length ? found : closestNames(local, fitting, graph.namespace);
       issues.push({ severity: 'error', term: iri, message: `${c(iri)} is used as a ${what} but is not defined in the ontology.${t.length ? ` Did you mean ${t.map((x) => c(x.iri)).join(' or ')}?` : ''}` });
     }
   };

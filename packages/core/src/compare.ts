@@ -17,16 +17,17 @@
  * Exact entailment comparison (conservative extension) is undecidable for OWL 2 DL, so this is the
  * practical approximation the design chose.
  */
-import { fieldRuleText } from './fieldRules.js';
+import { fieldRuleText, orderCodes } from './fieldRules.js';
 import type { Term } from 'n3';
 import { CODE_ORDER, type OntologyGraph } from './graph.js';
 import { NS } from './ns.js';
 import { canonical } from './rdf.js';
-import { HAS_RULE, eitherRules } from './eitherRules.js';
+import { HAS_FIELD_RULE, HAS_RULE, eitherRules } from './eitherRules.js';
+import { eitherFieldRules } from './eitherFieldRules.js';
 import { heldRules, restrictionString } from './diff.js';
 import { isRuleNote, messageText } from './ruleNotes.js';
 import { sha256Hex } from './canon.js';
-import type { ClassView, ReasonerResult } from './types.js';
+import type { ClassView, FieldRule, ReasonerResult } from './types.js';
 
 export type TermRelation = 'same' | 'equivalent' | 'tightened' | 'loosened' | 'conflict' | 'only-a' | 'only-b';
 export const AGREEING: TermRelation[] = ['same', 'equivalent', 'tightened'];
@@ -97,6 +98,8 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
     const all: string[] = [];
     const logical = new Set<string>();
     const either = t.kind === 'class' ? eitherRules(store, t.iri) : [];
+    const between = t.kind === 'class' ? eitherFieldRules(store, t.iri) : [];
+    const checks = new Set([...either, ...between].map((x) => x.node.value));
     for (const q of store.getQuads(t.iri, null, null, null)) {
       if (q.predicate.value === CODE_ORDER && t.kind === 'concept') continue;
       const line = `<${q.predicate.value}> ${canonical(store, q.object as Term)}`;
@@ -105,10 +108,12 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
       // Named superclasses are compared through the entailed set below, so a restated hierarchy isn't a difference.
       if (q.predicate.value === SUBCLASS && q.object.termType === 'NamedNode') continue;
       // A rule about a property that takes links or text is read below, without its message.
-      if (q.predicate.value === HAS_RULE && either.some((x) => x.node.value === q.object.value)) continue;
+      if ((q.predicate.value === HAS_RULE || q.predicate.value === HAS_FIELD_RULE) && checks.has(q.object.value)) continue;
       logical.add(line);
     }
     for (const { rule } of either) if (!rule.strength) logical.add(`<${HAS_RULE}> ${restrictionString(rule)}`);
+    const sentence = (r: FieldRule) => fieldRuleText(r, { label: (iri) => `<${iri}>`, isTime: () => undefined });
+    for (const { rule } of between) if (!rule.strength) logical.add(sentence(rule));
     if (t.kind === 'conceptScheme' && t.codeOrder) all.push(`order ${t.codeOrder.join(' ')}`);
     // A profile's rules say the same about data as claims do. Advice says nothing that has to hold.
     for (const r of heldRules(g, t.iri)) {
@@ -125,7 +130,7 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
     }
     // What a comparison compares is kept in an annotation, but is asked of the data too. Other rules between fields are in the triples.
     if (t.kind === 'class') for (const r of (t as ClassView).fieldRules ?? []) {
-      const line = fieldRuleText(r, { label: (iri) => `<${iri}>`, isTime: () => undefined });
+      const line = sentence(orderCodes(r, (codes) => [...codes].sort()));
       for (const m of r.messages ?? []) all.push(`${line}: ${messageText(m)}`);
       if (r.kind !== 'compare') continue;
       all.push(line);

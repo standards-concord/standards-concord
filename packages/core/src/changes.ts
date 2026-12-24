@@ -20,7 +20,7 @@ import { isReused, usesOfReused, usesText } from './reuse.js';
 import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
 import { RULE_DATATYPE, choicesOfDatatype, datatypesOf, isDatatypeValue, isKnownDatatype } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, RULE_NODE_KIND, RULE_NOTE_PROPERTIES, checkedMessages, messageText, isRuleNote, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
-import { checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule } from './fieldRuleEdits.js';
+import { checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, fieldRuleMessages, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule, removeFieldRule, setFieldRuleMessages } from './fieldRuleEdits.js';
 import { fieldRuleOf } from './fieldRuleGraph.js';
 import {
   ANY_LINK, ANY_TEXT, EITHER_VOCABULARY, allowBeside, codesAllowed, declareEitherVocabulary, disallow, eitherRules, eitherRulesNaming, isEither, isTextKind, removeEitherRule,
@@ -116,7 +116,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       const after = aboutRecorded(g);
       const allowed = (k: string) => {
         const [s, p, o] = k.split(' ');
-        return DECLARATIONS.has(k) || ((p === ON_PROPERTY || RULE_COMPARISONS.includes(p)) && data(o)) || wasData(s) || (op.op === 'reuseTerm' && data(s) && s === expandIRI(op.iri, g.prefixes));
+        return DECLARATIONS.has(k) || ((p === ON_PROPERTY || p === NS.sh + 'path' || RULE_COMPARISONS.includes(p)) && data(o)) || wasData(s) || (op.op === 'reuseTerm' && data(s) && s === expandIRI(op.iri, g.prefixes));
       };
       for (const k of after) if (!before.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
       for (const k of before) if (!after.has(k) && !allowed(k)) notRecorded(k.split(' ').find((t) => ENGINE_RECORDED.has(t))!);
@@ -356,6 +356,8 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (datatypes.length < r.oneOf!.length) fail('a rule can list codes or datatypes, not both: give each a rule of its own');
       const slip = datatypes.find((d) => !isKnownDatatype(s, d));
       if (slip) fail(`<${slip}> is not a datatype that exists`);
+      // On a property that takes links or text, they are plain values of a check on data.
+      if (isEither(s, r.property)) return r;
       const kinds = g.kindsOf(RULE_DATATYPE);
       if (kinds.has('objectProperty') || kinds.has('datatypeProperty')) fail(`Concord keeps the datatypes a rule lists with <${RULE_DATATYPE}>, which this ontology uses as a property of its data`);
       return r;
@@ -887,13 +889,12 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const found = findFieldRules(g, iri, checkedFieldRule(g, { ...op.rule, messages: undefined }, ex)).find((x) => x.strength === op.rule.strength);
       if (!found) return void fail('there is no such rule on the class');
       if (op.op === 'removeFieldRule') {
-        s.removeQuad(nn(found.holder), nn(P.subClassOf), found.node as any, defaultGraph());
-        removeBlankSubtree(s, found.node);
+        removeFieldRule(g, found.holder, found.node);
       } else {
         if (op.set?.messages === undefined) return void fail('set needs messages');
-        const now = readRuleNotes(s, found.holder, found.node).messages ?? [];
+        const now = fieldRuleMessages(g, found.holder, found.node);
         if (op.expect?.messages && !sameMessages(op.expect.messages, now)) fail(`the rule's message has changed since this edit was proposed`);
-        setNotes(found.holder, found.node, { messages: checkedMessages(op.set.messages) });
+        setFieldRuleMessages(g, found.holder, found.node, checkedMessages(op.set.messages));
       }
       touched.add(iri);
       break;

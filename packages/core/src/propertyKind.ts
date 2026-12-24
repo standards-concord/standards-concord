@@ -7,6 +7,7 @@ import type { IRI, Restriction } from './types.js';
 import { NS, RDF_TYPE } from './ns.js';
 import { cloneStore, nn, objects, readList, removeBlankSubtree, subjects } from './rdf.js';
 import { ANY_LINK, ANY_TEXT, HAS_RULE, RANGE_INCLUDES, declareEitherVocabulary, eitherRuleProperty, isTextKind, readEitherRule, removeEitherRule, valueKinds, widestKinds, writeEitherRule } from './eitherRules.js';
+import { liftFieldRules, putBackFieldRules } from './fieldRuleEdits.js';
 import { readRuleNotes } from './ruleNotes.js';
 import { CHARACTERISTIC_TYPES, P, T, OntologyGraph } from './graph.js';
 
@@ -45,6 +46,7 @@ export function domainClasses(g: OntologyGraph, iri: IRI): IRI[] {
 /** Makes a link or text property take both. */
 export function toEither({ g, iri, range, warnings, fail, addRule }: Omit<KindChange, 'to'>): void {
   const s = g.store;
+  const between = liftFieldRules(g, iri);
   const kinds = g.kindsOf(iri);
   const views = (['objectProperty', 'datatypeProperty'] as const).filter((k) => kinds.has(k)).map((k) => g.propertyView(iri, k));
   const list = views.find((v) => v.codeList)?.codeList;
@@ -97,6 +99,8 @@ export function toEither({ g, iri, range, warnings, fail, addRule }: Omit<KindCh
   s.addQuad(nn(iri), nn(RDF_TYPE), nn(T.AnnotationProperty));
   setValueKinds(g, iri, range);
 
+  putBackFieldRules(g, iri, between, fail);
+
   // A rule that counted every value counts every value still.
   const counted = (filler: IRI | undefined) => filler === ANY_LINK || filler === ANY_TEXT || (old.length === 1 && old[0] === filler);
   for (const { cls, rule } of rules) {
@@ -115,6 +119,7 @@ export function toEither({ g, iri, range, warnings, fail, addRule }: Omit<KindCh
 /** Makes a property that takes links or text take only one of them. */
 export function fromEither({ g, iri, to, range, warnings, fail, addRule }: KindChange): void {
   const s = g.store;
+  const between = liftFieldRules(g, iri);
   const text = to === 'datatypeProperty';
   const fits = (kind: IRI) => isTextKind(s, kind) === text;
   const other = text ? 'links' : 'text';
@@ -156,6 +161,7 @@ export function fromEither({ g, iri, to, range, warnings, fail, addRule }: KindC
   s.addQuad(nn(iri), nn(RDF_TYPE), nn(TYPE[to]));
   for (const k of kinds) if (k !== open) s.addQuad(nn(iri), nn(P.range), nn(k));
   for (const { cls, rule } of next) addRule(cls, rule);
+  putBackFieldRules(g, iri, between, fail);
 }
 
 export function setValueKinds(g: OntologyGraph, iri: IRI, kinds: IRI[]): void {

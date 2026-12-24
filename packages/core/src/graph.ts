@@ -17,7 +17,8 @@ import {
 import { licenseStatusOf } from './licence.js';
 import { ANNOTATED_SOURCE, readRuleNotes } from './ruleNotes.js';
 import { fieldRuleOf } from './fieldRuleGraph.js';
-import { heldRuleKey } from './fieldRules.js';
+import { eitherFieldRules } from './eitherFieldRules.js';
+import { heldRuleKey, orderCodes } from './fieldRules.js';
 import { eitherRules, isEither, valueKinds } from './eitherRules.js';
 import { datatypesOf } from './datatypeChoices.js';
 import { inCodeOrder, isOrdered } from './codeSort.js';
@@ -446,6 +447,8 @@ export class OntologyGraph {
     const superExprs: string[] = [];
     const conjuncts: NonNullable<ClassView['superClassConjuncts']> = [];
     const fieldRules: FieldRule[] = [];
+    /** The codes a rule names, in the order their list has. */
+    const ordered = (codes: string[]) => inCodeOrder(codes.map((code) => ({ iri: code, order: this.placeOf(code) }))).map((c) => c.iri);
     for (const { node, holder, strength } of this.ruleNodes(iri)) {
       const between = fieldRuleOf(s, holder, node);
       if (between) {
@@ -454,8 +457,7 @@ export class OntologyGraph {
         continue;
       }
       const r = this.restrictionOf(node);
-      // The codes it allows, in the order their list has.
-      if (r?.oneOf) r.oneOf = inCodeOrder(r.oneOf.map((code) => ({ iri: code, order: this.placeOf(code) }))).map((c) => c.iri);
+      if (r?.oneOf) r.oneOf = ordered(r.oneOf);
       if (r) restrictions.push({ ...r, ...(strength && { strength }), ...readRuleNotes(s, holder, node) });
       else if (!strength) {
         const expression = manchesterExpr(s, node, this.prefixes);
@@ -464,7 +466,8 @@ export class OntologyGraph {
         if (parts) conjuncts.push({ expression, ...parts });
       }
     }
-    for (const { rule } of eitherRules(s, iri)) restrictions.push(rule);
+    for (const { rule } of eitherRules(s, iri)) restrictions.push({ ...rule, ...(rule.oneOf && { oneOf: ordered(rule.oneOf) }) });
+    for (const { rule } of eitherFieldRules(s, iri)) fieldRules.push(rule);
     const eq = [...objects(s, iri, P.equivalentClass), ...subjects(s, P.equivalentClass, iri)];
     const disjoint = new Set<string>([
       ...objects(s, iri, P.disjointWith), ...subjects(s, P.disjointWith, iri),
@@ -482,7 +485,7 @@ export class OntologyGraph {
       equivalentClasses: [...new Set(eq.filter((t) => t.termType === 'NamedNode' && t.value !== iri).map((t) => t.value))].sort(),
       disjointWith: [...disjoint].sort(),
       restrictions: restrictions.sort((a, b) => restrictionKey(a).localeCompare(restrictionKey(b))),
-      fieldRules: nonEmpty(fieldRules.sort((a, b) => heldRuleKey(a).localeCompare(heldRuleKey(b)))),
+      fieldRules: nonEmpty(fieldRules.sort((a, b) => heldRuleKey(a).localeCompare(heldRuleKey(b))).map((r) => orderCodes(r, ordered))),
       superClassExpressions: superExprs.length ? superExprs.sort() : undefined,
       superClassConjuncts: conjuncts.length ? conjuncts.sort((a, b) => a.expression.localeCompare(b.expression)) : undefined,
       equivalentExpressions: nonEmpty(eq.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),

@@ -1,14 +1,16 @@
 /** What change operations do with rules between fields (docs/rules-between-fields.md): check them, find them, and keep them right when a term they name goes. */
 import type { Term } from 'n3';
-import type { FieldRule, FieldTest, RuleStrength } from './types.js';
+import type { FieldRule, FieldTest, RuleMessage, RuleStrength } from './types.js';
 import { type OntologyGraph, declareAnnotationProperties } from './graph.js';
 import { ruleHolder } from './profile.js';
 import { NS, isBuiltinDatatype } from './ns.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { defaultGraph, nn, objects, removeBlankSubtree, subjects } from './rdf.js';
-import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, checkedMessages, writeRuleNotes } from './ruleNotes.js';
-import { COMPARISONS, GROUP_COUNTS, MAX_GROUP, MAX_TEST_VALUE, MAX_TEST_VALUES, comparisonProblem, fieldRuleCodes, fieldRuleKey, mapFieldRule, normaliseFieldRule, valueProblem } from './fieldRules.js';
-import { fieldRuleOf, holdsLiterals, replaceRuleNode, valueDatatype, writeComparison, writeFieldRule } from './fieldRuleGraph.js';
+import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, checkedMessages, readRuleNotes, writeRuleNotes } from './ruleNotes.js';
+import { COMPARISONS, GROUP_COUNTS, MAX_GROUP, MAX_TEST_VALUE, MAX_TEST_VALUES, comparisonProblem, fieldRuleCodes, fieldRuleKey, fieldRuleProperties, mapFieldRule, normaliseFieldRule, valueProblem } from './fieldRules.js';
+import { builtInOf, fieldRuleOf, holdsLiterals, replaceRuleNode, ruleSentence, valueDatatype, writeComparison, writeFieldRule } from './fieldRuleGraph.js';
+import { ANY_TEXT, HAS_FIELD_RULE, isEither, isTextKind, valueKinds } from './eitherRules.js';
+import { eitherFieldRules, isDataCheck, removeEitherFieldRule, setEitherFieldMessages, writeEitherFieldRule } from './eitherFieldRules.js';
 import { isXsdDateOrDateTime } from './changes.js';
 
 const SUBCLASS = NS.rdfs + 'subClassOf';
@@ -18,6 +20,8 @@ const TESTS = ['given', 'notGiven', 'oneOf'];
 /** Why no data can be checked against a comparison, if that is so. */
 export function fieldRuleProblem(g: OntologyGraph, rule: FieldRule): string | undefined {
   if (rule.kind !== 'compare') return undefined;
+  const either = [rule.property, rule.other].find((p) => isEither(g.store, p));
+  if (either) return rule.compare === 'equals' || rule.compare === 'disjoint' ? undefined : `<${either}> can hold a link or text, which can't be before or after another value`;
   const about = (iri: string) => ({ iri, link: !holdsLiterals(g.store, iri), datatype: TEXT_ANNOTATIONS.has(iri) ? NS.xsd + 'string' : valueDatatype(g, iri) });
   return comparisonProblem(rule.compare, about(rule.property), about(rule.other));
 }
@@ -42,7 +46,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
     if (adding && !TEXT_ANNOTATIONS.has(iri)) {
       adding.known(iri);
       const kinds = g.kindsOf(iri);
-      if (!kinds.has('objectProperty') && !kinds.has('datatypeProperty')) fail(`<${iri}> is not an object or datatype property of this ontology, so a rule between properties can't name it: reuse it first`);
+      if (!kinds.has('objectProperty') && !kinds.has('datatypeProperty') && !kinds.has('eitherProperty')) fail(`<${iri}> is not an object or datatype property, or one that takes links or text, of this ontology, so a rule between properties can't name it: reuse it first`);
     }
     return iri;
   };
@@ -61,7 +65,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
       if (adding) {
         for (const v of values) {
           const kinds = g.kindsOf(v);
-          if (!kinds.has('concept') && !kinds.has('individual')) fail(`<${v}> is not a code in this ontology, so a rule can't name it: add it to a code list first`);
+          if (!kinds.has('concept') && !kinds.has('individual')) fail(`<${v}> is not a code in this ontology, so a rule can't name it: add it to a code list first${isEither(g.store, p) ? ', or give a datatype such as xsd:string if it is text' : ''}`);
         }
         const stray = strayCodes(g, { property: p, is: 'oneOf', values });
         for (const v of stray?.codes ?? []) adding.warnings.push(`<${v}> isn't in <${stray!.list}>, the code list of <${p}>, so no valid data has it`);
@@ -69,11 +73,16 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
       return { property: p, is: 'oneOf', values };
     }
     if (adding && TEXT_ANNOTATIONS.has(p)) fail(`<${p}> holds text in any language, so a rule can't be about its value: only about whether it is given`);
+    const either = isEither(g.store, p);
     const known = valueDatatype(g, p);
     const asked = t.datatype === undefined ? undefined : ex(text(t.datatype, 'datatype'));
     if (asked && !isBuiltinDatatype(asked)) fail(`<${asked}> is not a built-in datatype such as xsd:string or xsd:integer`);
     const datatype = known ?? asked ?? NS.xsd + 'string';
     if (adding && !known && !asked) adding.warnings.push(`<${p}> has no datatype here, so the rule compares its values as plain text`);
+    if (adding && either) {
+      const holds = valueKinds(g.store, p).filter((k) => isTextKind(g.store, k));
+      if (!holds.some((k) => k === ANY_TEXT || builtInOf(g, k) === datatype)) fail(`<${p}> can't hold a value of the datatype <${datatype}>: use one it can hold (${holds.map((k) => `<${k}>`).join(', ')})`);
+    }
     // Text is taken as it is, spaces and all; any other value can't have them.
     const values = datatype === NS.xsd + 'string' ? t.values! : t.values!.map((v) => v.trim());
     if (adding) for (const v of values) {
@@ -120,6 +129,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
 
 /** Writes a checked rule, with its messages, on the class or the rule class it belongs on. */
 export function placeFieldRule(g: OntologyGraph, cls: string, rule: FieldRule): void {
+  if (isDataCheck(g.store, rule)) return void writeEitherFieldRule(g.store, cls, rule);
   const holder = ruleHolder(g, cls, rule.strength);
   const node = writeFieldRule(g.store, rule);
   g.store.addQuad(nn(holder), nn(SUBCLASS), node as never);
@@ -131,10 +141,62 @@ export function placeFieldRule(g: OntologyGraph, cls: string, rule: FieldRule): 
 /** Where a class's rules that say the same as this one are, however strictly they are meant. */
 export function findFieldRules(g: OntologyGraph, cls: string, rule: FieldRule): { holder: string; node: Term; strength?: RuleStrength }[] {
   const want = fieldRuleKey(rule);
-  return g.ruleNodes(cls).filter(({ holder, node }) => {
+  return [...g.ruleNodes(cls).filter(({ holder, node }) => {
     const have = fieldRuleOf(g.store, holder, node);
     return !!have && fieldRuleKey(have) === want;
-  });
+  }), ...eitherFieldRules(g.store, cls).filter((x) => fieldRuleKey(x.rule) === want).map(({ node, rule: r }) => ({ holder: cls, node, ...(r.strength && { strength: r.strength }) }))];
+}
+
+const isCheckNode = (g: OntologyGraph, holder: string, node: Term) => g.store.countQuads(nn(holder), nn(HAS_FIELD_RULE), node as never, null) > 0;
+
+/** Takes a rule off its class. */
+export function removeFieldRule(g: OntologyGraph, holder: string, node: Term): void {
+  if (isCheckNode(g, holder, node)) return removeEitherFieldRule(g.store, holder, node);
+  g.store.removeQuad(nn(holder), nn(SUBCLASS), node as never, defaultGraph());
+  removeBlankSubtree(g.store, node);
+}
+
+export function fieldRuleMessages(g: OntologyGraph, holder: string, node: Term): RuleMessage[] {
+  return (isCheckNode(g, holder, node) ? eitherFieldRules(g.store, holder).find((x) => x.node.equals(node))?.rule.messages : readRuleNotes(g.store, holder, node).messages) ?? [];
+}
+
+export function setFieldRuleMessages(g: OntologyGraph, holder: string, node: Term, messages: RuleMessage[]): void {
+  if (isCheckNode(g, holder, node)) return setEitherFieldMessages(g.store, node, messages);
+  writeRuleNotes(g.store, holder, node, { messages });
+  if (messages.length) declareAnnotationProperties(g.store, [RULE_MESSAGE]);
+}
+
+/** Takes off every rule between fields that names a property, to be put where they belong once the property has changed its kind. */
+export function liftFieldRules(g: OntologyGraph, property: string): { cls: string; rule: FieldRule }[] {
+  const out: { cls: string; rule: FieldRule }[] = [];
+  const lift = (cls: string, holder: string, node: Term, rule: FieldRule) => {
+    if (!fieldRuleProperties(rule).includes(property)) return;
+    out.push({ cls, rule });
+    removeFieldRule(g, holder, node);
+  };
+  for (const q of g.store.getQuads(null, nn(SUBCLASS), null, null)) {
+    const rule = q.subject.termType === 'NamedNode' && fieldRuleOf(g.store, q.subject.value, q.object as Term);
+    if (!rule) continue;
+    const [holder, node] = [q.subject.value, q.object as Term];
+    const held = g.ruleClassOf(holder);
+    const { messages } = readRuleNotes(g.store, holder, node);
+    lift(held?.target ?? holder, holder, node, { ...rule, ...(held?.strength && { strength: held.strength }), ...(messages && { messages }) });
+  }
+  for (const { cls, node, rule } of eitherFieldRules(g.store)) lift(cls, cls, node, rule);
+  return out;
+}
+
+/** Puts them back. Refused where the property can no longer have what a rule asks of it. */
+export function putBackFieldRules(g: OntologyGraph, property: string, lifted: { cls: string; rule: FieldRule }[], refuse: (message: string) => never): void {
+  for (const { cls, rule } of lifted) {
+    let checked = rule;
+    try {
+      checked = checkedFieldRule(g, rule, (i) => i, { known: () => undefined, warnings: [] });
+    } catch (err) {
+      refuse(`a rule on <${cls}> (“${ruleSentence(g, rule)}”) can't be about what <${property}> would then hold, as ${(err as Error).message}. Change or remove that rule first`);
+    }
+    placeFieldRule(g, cls, checked);
+  }
 }
 
 /** The superclass axiom that an anonymous node is part of. */
@@ -144,16 +206,18 @@ function axiomOf(g: OntologyGraph, inside: Term): { holder: string; node: Term }
     seen.add(node.value);
     const up = g.store.getQuads(null, null, node as never, null).find((q) => q.predicate.value !== ANNOTATED_TARGET);
     if (!up) return undefined;
-    if (up.subject.termType === 'NamedNode') return up.predicate.value === SUBCLASS ? { holder: up.subject.value, node } : undefined;
+    if (up.subject.termType === 'NamedNode') return [SUBCLASS, HAS_FIELD_RULE].includes(up.predicate.value) ? { holder: up.subject.value, node } : undefined;
     node = up.subject as Term;
   }
   return undefined;
 }
 
 /** Whether an anonymous node is part of a rule between fields. */
+const ruleAt = (g: OntologyGraph, at: { holder: string; node: Term }) =>
+  fieldRuleOf(g.store, at.holder, at.node) ?? eitherFieldRules(g.store, at.holder).find((x) => x.node.equals(at.node))?.rule;
 export function inFieldRule(g: OntologyGraph, node: Term): boolean {
   const at = axiomOf(g, node);
-  return !!at && !!fieldRuleOf(g.store, at.holder, at.node);
+  return !!at && !!ruleAt(g, at);
 }
 
 type Held = { holder: string; node: Term; rule: FieldRule };
@@ -162,7 +226,7 @@ export function fieldRulesWithCode(g: OntologyGraph, code: string): Held[] {
   const found = new Map<string, Held>();
   for (const q of g.store.getQuads(null, null, nn(code), null)) {
     const at = q.subject.termType === 'BlankNode' ? axiomOf(g, q.subject as Term) : undefined;
-    const rule = at && fieldRuleOf(g.store, at.holder, at.node);
+    const rule = at && ruleAt(g, at);
     if (rule && fieldRuleCodes(rule).includes(code)) found.set(at.node.value, { ...at, rule });
   }
   return [...found.values()];
@@ -171,7 +235,13 @@ export function fieldRulesWithCode(g: OntologyGraph, code: string): Held[] {
 function rewrite(g: OntologyGraph, { holder, node, rule }: Held, values: (values: string[]) => string[]): void {
   const test = (t: FieldTest): FieldTest => (t.values && !t.datatype ? { ...t, values: values(t.values) } : t);
   if (rule.kind !== 'condition') return;
-  replaceRuleNode(g.store, holder, node, writeFieldRule(g.store, normaliseFieldRule({ ...rule, when: test(rule.when), then: test(rule.then) })));
+  const next = normaliseFieldRule({ ...rule, when: test(rule.when), then: test(rule.then) });
+  if (isCheckNode(g, holder, node)) {
+    removeEitherFieldRule(g.store, holder, node);
+    writeEitherFieldRule(g.store, holder, next);
+    return;
+  }
+  replaceRuleNode(g.store, holder, node, writeFieldRule(g.store, next));
   g.store.removeQuad(nn(holder), nn(SUBCLASS), node as never, defaultGraph());
   removeBlankSubtree(g.store, node);
 }

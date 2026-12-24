@@ -24,15 +24,21 @@ export const holdsLiterals = (store: Store, property: string): boolean =>
 /** The built-in datatype a property's values have, by its range. One the ontology defines counts as the one it is based on. */
 export function valueDatatype(g: OntologyGraph, property: string): string | undefined {
   for (const range of objects(g.store, property, NS.rdfs + 'range')) {
-    let dt: string | undefined = range.termType === 'NamedNode' ? range.value : undefined;
-    for (const seen = new Set<string>(); dt && !isBuiltinDatatype(dt) && !seen.has(dt); ) {
-      seen.add(dt);
-      const t = g.term(dt);
-      dt = t?.kind === 'datatype' ? t.base : undefined;
-    }
-    if (dt && isBuiltinDatatype(dt) && dt !== LITERAL) return dt;
+    const dt = range.termType === 'NamedNode' ? builtInOf(g, range.value) : undefined;
+    if (dt && dt !== LITERAL) return dt;
   }
   return undefined;
+}
+
+/** The built-in datatype that one comes down to. */
+export function builtInOf(g: OntologyGraph, datatype: string): string | undefined {
+  let dt: string | undefined = datatype;
+  for (const seen = new Set<string>(); dt && !isBuiltinDatatype(dt) && !seen.has(dt); ) {
+    seen.add(dt);
+    const t = g.term(dt);
+    dt = t?.kind === 'datatype' ? t.base : undefined;
+  }
+  return dt && isBuiltinDatatype(dt) ? dt : undefined;
 }
 
 /** The words for a graph's rules between fields: by default each term's label, or its name in words. */
@@ -54,7 +60,7 @@ const members = (s: Store, node: Term, p: string): Term[] | undefined => {
 };
 const isAny = (t: Term | undefined) => t?.termType === 'NamedNode' && (t.value === THING || t.value === LITERAL);
 
-type Fact = FieldTest | { property: string; is: 'noneOf'; values: string[]; datatype?: string };
+export type Fact = FieldTest | { property: string; is: 'noneOf'; values: string[]; datatype?: string };
 
 /** The property and values of `p value v`, `p some {v w}` or, with `every`, `p only {v w}`. */
 function valuesOf(s: Store, node: Term, every = false): FieldTest | undefined {
@@ -103,9 +109,7 @@ function factOf(s: Store, node: Term): Fact | undefined {
 }
 
 /** The properties that a part says all are, or all are not, given. */
-function countOf(s: Store, node: Term): { given: string[]; not: string[] } | undefined {
-  const parts = members(s, node, 'intersectionOf') ?? [node];
-  const facts = parts.map((p) => factOf(s, p));
+function countOf(facts: (Fact | undefined)[]): { given: string[]; not: string[] } | undefined {
   if (facts.some((f) => f?.is !== 'given' && f?.is !== 'notGiven')) return undefined;
   const of = (is: string) => facts.filter((f) => f!.is === is).map((f) => f!.property);
   return { given: of('given'), not: of('notGiven') };
@@ -115,8 +119,17 @@ const distinct = (xs: string[]) => new Set(xs).size === xs.length;
 
 function expressionRule(s: Store, node: Term): FieldRule | undefined {
   const parts = members(s, node, 'unionOf');
-  if (!parts || parts.length < 2) return undefined;
-  const facts = parts.map((p) => factOf(s, p));
+  if (!parts) return undefined;
+  return ruleOfParts(parts.map((p) => {
+    const whole = factOf(s, p);
+    return whole ? [whole] : (members(s, p, 'intersectionOf') ?? [p]).map((x) => factOf(s, x));
+  }));
+}
+
+/** The rule that holds when every fact of one of these parts does, if there is one. */
+export function ruleOfParts(parts: (Fact | undefined)[][]): FieldRule | undefined {
+  if (parts.length < 2) return undefined;
+  const facts = parts.map((p) => (p.length === 1 ? p[0] : undefined));
   if (facts.every((f) => f?.is === 'given')) {
     const properties = facts.map((f) => f!.property);
     return distinct(properties) ? { kind: 'group', count: 'atLeastOne', properties } : undefined;
@@ -132,7 +145,7 @@ function expressionRule(s: Store, node: Term): FieldRule | undefined {
       if (a.is === 'given' && b.is === 'oneOf') return { kind: 'condition', when: { property, is: 'notGiven' }, then: b };
     }
   }
-  const counts = parts.map((p) => countOf(s, p));
+  const counts = parts.map(countOf);
   if (counts.some((c) => !c)) return undefined;
   const all = [...new Set(counts.flatMap((c) => [...c!.given, ...c!.not]))].sort();
   if (parts.length !== all.length) return undefined;

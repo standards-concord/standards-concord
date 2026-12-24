@@ -116,6 +116,13 @@ export const fieldRuleProperties = (rule: FieldRule): IRI[] => (rule.kind === 'c
 /** The codes a rule names. */
 export const fieldRuleCodes = (rule: FieldRule): IRI[] => (rule.kind === 'condition' ? [rule.when, rule.then].flatMap((t) => (t.datatype ? [] : t.values ?? [])) : []);
 
+/** The rule with the codes of its conditions in the order `ordered` gives them. */
+export function orderCodes(rule: FieldRule, ordered: (codes: IRI[]) => IRI[]): FieldRule {
+  if (rule.kind !== 'condition') return rule;
+  const test = (t: FieldTest): FieldTest => (t.values && !t.datatype ? { ...t, values: ordered(t.values) } : t);
+  return { ...rule, when: test(rule.when), then: test(rule.then) };
+}
+
 /** The rule with every address in it rewritten. `literal` says which properties hold plain values, which are never rewritten. */
 export function mapFieldRule(rule: FieldRule, iri: (i: string) => string, literal: (property: string) => boolean = () => false): FieldRule {
   const test = (t: FieldTest): FieldTest => ({

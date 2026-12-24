@@ -8,6 +8,7 @@ import type { Store, Term } from 'n3';
 import type { IRI, Restriction, RuleStrength } from './types.js';
 import { NS, RDF_TYPE, isBuiltinDatatype } from './ns.js';
 import { blankNode, cloneStore, hasType, literal, nn, objects, removeBlankSubtree, subjects, typedLit } from './rdf.js';
+import { COMPARISONS } from './fieldRules.js';
 import { messageLiteral, messagesOf } from './ruleNotes.js';
 
 const SH = NS.sh;
@@ -15,14 +16,16 @@ export const RANGE_INCLUDES = 'http://purl.org/dc/dcam/rangeIncludes';
 export const ANY_LINK = NS.owl + 'Thing';
 export const ANY_TEXT = NS.rdfs + 'Literal';
 export const HAS_RULE = SH + 'property';
+/** For rules between fields (eitherFieldRules.ts). */
+export const HAS_FIELD_RULE = SH + 'node';
 const IN_SCHEME = NS.skos + 'inScheme';
 const ANNOTATION = NS.owl + 'AnnotationProperty';
-const SEVERITY: Record<RuleStrength, string> = { should: SH + 'Warning', may: SH + 'Info' };
+export const SEVERITY: Record<RuleStrength, string> = { should: SH + 'Warning', may: SH + 'Info' };
 
 /** Everything this file writes, which OWL 2 DL wants declared as annotation properties. */
 export const EITHER_VOCABULARY = [
-  RANGE_INCLUDES, HAS_RULE,
-  ...['path', 'not', 'class', 'datatype', 'nodeKind', 'hasValue', 'minCount', 'maxCount', 'qualifiedValueShape', 'qualifiedMinCount', 'qualifiedMaxCount', 'severity', 'message'].map((p) => SH + p),
+  RANGE_INCLUDES, HAS_RULE, HAS_FIELD_RULE,
+  ...['path', 'not', 'class', 'datatype', 'nodeKind', 'hasValue', 'minCount', 'maxCount', 'qualifiedValueShape', 'qualifiedMinCount', 'qualifiedMaxCount', 'severity', 'message', ...COMPARISONS].map((p) => SH + p),
 ];
 
 /** Whether values of this kind are text, numbers or dates, rather than links. */
@@ -217,10 +220,13 @@ export function disallow(store: Store, set: Term, member: Term): void {
 
 /** The graph without these rules, for the logic check, which has no use for them. */
 export function withoutEitherRules(store: Store): Store {
-  const rules = store.getQuads(null, nn(HAS_RULE), null, null).filter((q) => q.object.termType === 'BlankNode' && q.subject.termType === 'NamedNode');
+  const rules = [HAS_RULE, HAS_FIELD_RULE].flatMap((p) => store.getQuads(null, nn(p), null, null)).filter((q) => q.object.termType === 'BlankNode' && q.subject.termType === 'NamedNode');
   if (!rules.length) return store;
   const out = cloneStore(store);
-  for (const q of rules) removeEitherRule(out, q.subject.value, q.object as Term);
+  for (const q of rules) {
+    out.removeQuad(q);
+    removeBlankSubtree(out, q.object as Term);
+  }
   return out;
 }
 
