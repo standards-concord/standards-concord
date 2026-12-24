@@ -8,8 +8,8 @@
 #   SOURCE_URL=… TARGET_URL=… bash scripts/database-move.sh copy
 #       the copy, only into an empty target and only while SITE (if set) is read-only, ending with "Verified:".
 #
-# DATABASE_CA_CERT (a PEM) is the authority the target's certificate must come from, when it isn't a public one
-# (Supabase). Prints counts, collection names, certificate names and the tool's summary lines, never a URL or a
+# DATABASE_CA_CERT (a PEM) is an authority to trust besides the public ones, for a provider that signs its own
+# certificates (Supabase); it applies to both databases. Prints counts, collection names, certificate names and the tool's summary lines, never a URL or a
 # document: the workflow's log is public.
 set +x
 set -euo pipefail
@@ -22,17 +22,17 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Collection counts, by psql (libpq: TLS without checking the certificate, enough for counting). "none" when the
-# database has no documents table yet.
+# Collection counts through the app's own driver (so DATABASE_CA_CERT and the provider's URL parameters apply). Any
+# failure stops the script: an unreadable database must never pass for an empty one.
 counts() {
-  local url=$1
-  if [ "$(psql "$url" -XAtqc "SELECT to_regclass('public.docs') IS NOT NULL")" != t ]; then echo none; return; fi
-  psql "$url" -XAtqF ' ' -c "SELECT collection, count(*) FROM docs GROUP BY 1 ORDER BY 1"
+  local out
+  out=$(cd "$root/apps/server" && DATABASE_URL=$1 CONCORD_DATABASE_VAR= node --import tsx src/migrate/cli.ts counts 2>"$work/counts.err") || {
+    echo "Couldn't read that database: $(grep -o 'Failed: .*' "$work/counts.err" | head -1 | cut -c1-120)" >&2
+    exit 1
+  }
+  printf '%s\n' "$out"
 }
-total() {
-  if [ "$(psql "$1" -XAtqc "SELECT to_regclass('public.docs') IS NOT NULL")" != t ]; then echo 0; return; fi
-  psql "$1" -XAtqc "SELECT count(*) FROM docs"
-}
+total() { counts "$1" | awk '$1 == "total" { print $2 }'; }
 hostport() { node -e 'const u = new URL(process.argv[1]); console.log(`${u.hostname}:${u.port || 5432}`)' "$1"; }
 
 # Whether the site refuses changes as CONCORD_READ_ONLY makes it: a POST answered 503 with the read-only message.
@@ -43,10 +43,6 @@ read_only() {
   if grep -q 'read-only' <<<"$body"; then echo yes; else echo no; fi
 }
 
-echo "== Source"
-counts "$SOURCE_URL"
-echo "== Target ($(hostport "$TARGET_URL" | sed 's/^[^.]*\./…./'))"
-counts "$TARGET_URL"
 echo "== Target's certificate chain"
 openssl s_client -starttls postgres -connect "$(hostport "$TARGET_URL")" -showcerts </dev/null 2>/dev/null \
   | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/' >"$work/chain.pem" || true
@@ -61,18 +57,33 @@ if [ -n "${DATABASE_CA_CERT:-}" ]; then
   echo "  DATABASE_CA_CERT: $(openssl x509 -in "$work/ca.pem" -noout -subject -fingerprint -sha256 | tr '\n' ' ')"
 fi
 echo "== Site read-only: $(read_only)"
+# Counts last: if the target's certificate isn't trusted, the chain above says which authority to add.
+echo "== Source"
+counts "$SOURCE_URL"
+echo "== Target"
+counts "$TARGET_URL"
 
 [ "$step" = copy ] || exit 0
 
 [ "$(read_only)" != no ] || { echo "The site still accepts changes: set CONCORD_READ_ONLY=true and redeploy first, or changes made during the copy are lost."; exit 1; }
-[ "$(total "$TARGET_URL")" = 0 ] || { echo "The target already has documents: copy only into an empty database."; exit 1; }
+n=$(total "$TARGET_URL")
+[ "$n" = 0 ] || { echo "The target has ${n:-unknown} documents: copy only into an empty database."; exit 1; }
 
 cd "$root/apps/server"
+# Only the tool's summary lines reach the log: its error messages and notes can name documents, people's ids and
+# file paths. Everything it printed is kept in $work, which is deleted at the end.
+summary() { grep -E '^(Exported|Copied|Imported|Verified:)' "$1" | sed -E 's# to /[^ ,]*# to the runner#g' || true; }
 echo "== Export from the source"
 start=$(date +%s)
-DATABASE_URL=$SOURCE_URL DATABASE_CA_CERT= CONCORD_DATABASE_VAR= node --import tsx src/migrate/cli.ts export --to "$work/export" 2>&1 | grep -v -e Warning -e trace-warnings
+if ! DATABASE_URL=$SOURCE_URL CONCORD_DATABASE_VAR= node --import tsx src/migrate/cli.ts export --to "$work/export" >"$work/export.log" 2>&1; then
+  summary "$work/export.log"; echo "The export failed (details withheld from this public log)."; exit 1
+fi
+summary "$work/export.log"
 echo "== Copy into the target, and verify"
-DATABASE_URL=$TARGET_URL CONCORD_DATABASE_VAR= node --import tsx src/migrate/cli.ts copy --from "$work/export" 2>&1 | grep -v -e Warning -e trace-warnings | tee "$work/copy.log"
-grep -q '^Verified:' "$work/copy.log" || { echo "The copy did not verify."; exit 1; }
+DATABASE_URL=$TARGET_URL CONCORD_DATABASE_VAR= node --import tsx src/migrate/cli.ts copy --from "$work/export" >"$work/copy.log" 2>&1 || true
+summary "$work/copy.log"
+notes=$(grep -c '^  note:' "$work/copy.log" || true)
+[ "$notes" = 0 ] || echo "($notes notes withheld from this public log)"
+grep -q '^Verified:' "$work/copy.log" || { echo "The copy did not verify (details withheld from this public log). The target now holds a partial copy: empty it before trying again."; exit 1; }
 echo "== Took $(( $(date +%s) - start )) s. Target now:"
 counts "$TARGET_URL"

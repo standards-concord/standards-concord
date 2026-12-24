@@ -14,13 +14,34 @@ import { databaseUrl } from '../databaseUrl.js';
  *                                                                            -> DATABASE_URL, verified
  *   node --import tsx src/migrate/cli.ts verify --from /data [--pods /pods]   verify again, without copying
  *   node --import tsx src/migrate/cli.ts export --to /restore  DATABASE_URL -> SQLite and repositories in /restore
+ *   node --import tsx src/migrate/cli.ts counts                 how many documents each collection has (no values)
  *
  * `copy` can run again: it replaces every document and adds only git objects that are new.
  */
 
 const [command, flag, dir, podsFlag, podsDir, ...rest] = process.argv.slice(2);
+if (command === 'counts') {
+  if (flag !== undefined || !databaseUrl()) {
+    console.error(flag !== undefined ? 'usage: cli.ts counts' : 'Set DATABASE_URL to the Postgres database to count.');
+    process.exit(2);
+  }
+  // Collection names and numbers only: database-move.sh prints them to a public log.
+  try {
+    const rows = await (await openDb()).rows();
+    const by = new Map<string, number>();
+    for (const r of rows) by.set(r.collection, (by.get(r.collection) ?? 0) + 1);
+    for (const [c, n] of [...by].sort(([a], [b]) => a.localeCompare(b))) console.log(`${c} ${n}`);
+    console.log(`total ${rows.length}`);
+  } catch (err) {
+    console.error(`Failed: ${(err as Error).message}`);
+    process.exitCode = 1;
+  } finally {
+    await closeDb();
+  }
+  process.exit();
+}
 const usage = () => {
-  console.error('usage: cli.ts copy --from <data dir> [--pods <Solid server data dir>] | verify --from <data dir> [--pods <Solid server data dir>] | export --to <empty dir>');
+  console.error('usage: cli.ts copy --from <data dir> [--pods <Solid server data dir>] | verify --from <data dir> [--pods <Solid server data dir>] | export --to <empty dir> | counts');
   process.exit(2);
 };
 if (!dir || !['copy', 'verify', 'export'].includes(command) || flag !== (command === 'export' ? '--to' : '--from')) usage();

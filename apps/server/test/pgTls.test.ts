@@ -23,9 +23,10 @@ describe('pgConnectionConfig', () => {
     expect(pgConnectionConfig(url, '  ')).toEqual({ connectionString: url });
   });
 
-  it('trusts the given CA, verifying chain and host, and drops the URL’s own SSL settings', () => {
+  it('trusts the given CA as well as the public ones, verifying chain and host, and drops the URL’s own SSL settings', () => {
     const c = pgConnectionConfig('postgres://u:p@pooler.example.org:6543/postgres?sslmode=require&uselibpqcompat=true&sslrootcert=/x&supa=base-pooler.x', PEM);
-    expect(c.ssl).toEqual({ ca: PEM, rejectUnauthorized: true });
+    // Added to the public authorities, not instead of them: Neon (public) and Supabase (its own) both connect.
+    expect(c.ssl).toEqual({ ca: [...tls.rootCertificates, PEM], rejectUnauthorized: true });
     const u = new URL(c.connectionString);
     expect([...u.searchParams.keys()]).toEqual(['supa']);
     expect(u.host).toBe('pooler.example.org:6543');
@@ -33,11 +34,16 @@ describe('pgConnectionConfig', () => {
   });
 
   it('accepts a PEM pasted on one line with \\n escapes', () => {
-    expect(pgConnectionConfig('postgres://h/db', PEM.replaceAll('\n', '\\n')).ssl?.ca).toBe(PEM);
+    expect(pgConnectionConfig('postgres://h/db?sslmode=require', PEM.replaceAll('\n', '\\n')).ssl?.ca.at(-1)).toBe(PEM);
+  });
+
+  it('leaves a URL that asks for no TLS alone, so a local database still connects', () => {
+    for (const url of ['postgres://localhost/db', 'postgres://localhost/db?sslmode=disable']) expect(pgConnectionConfig(url, PEM)).toEqual({ connectionString: url });
+    expect(pgConnectionConfig('postgres://h/db?ssl=true', PEM).ssl?.ca.at(-1)).toBe(PEM);
   });
 
   it('refuses something that is not a PEM certificate rather than connecting unverified', () => {
-    expect(() => pgConnectionConfig('postgres://h/db', 'not a certificate')).toThrow(/DATABASE_CA_CERT/);
+    expect(() => pgConnectionConfig('postgres://h/db?sslmode=require', 'not a certificate')).toThrow(/DATABASE_CA_CERT/);
   });
 });
 

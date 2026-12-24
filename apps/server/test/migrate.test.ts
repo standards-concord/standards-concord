@@ -8,7 +8,7 @@ import { OntologyGraph } from '@concord/core';
 import type { OntologyProject } from '@concord/shared';
 import { config } from '../src/config.js';
 import { closeDb, get, openDb, put, rawStore, readOnlyStore, ReadOnlyError, remove } from '../src/db.js';
-import { copyDatabase, exportHistories, exportPrivateFiles, IMPORT_MARKER, importHistories, importPrivateFiles, importVerified, verifyImport } from '../src/migrate/index.js';
+import { copyDatabase, exportHistories, exportPrivateFiles, FROM_DATABASE, IMPORT_MARKER, importHistories, importPrivateFiles, importVerified, verifyImport } from '../src/migrate/index.js';
 import { mirrorToPod } from '../src/services/alpha.js';
 import { setRef } from '../src/services/gitdb.js';
 import { solid } from '../src/services/solid.js';
@@ -183,6 +183,28 @@ describe('moving a database to the database-backed ontology store', () => {
       await importPrivateFiles(config.dataDir);
     }
     await expect(verifyImport(source, config.dataDir)).resolves.toMatchObject({ id: IMPORT_MARKER });
+  });
+
+  // Moving from one Postgres database to another (docs/database-move.md): production still records the VM's pods,
+  // whose files the 21 November cutover already put among the private files. The copy refused without --pods, so a
+  // database's own export could not be copied into another database.
+  it('copies a database’s own export without --pods, though its records name the VM’s pods', async () => {
+    const user = `mig-moved-${Date.now()}`;
+    await put('kv', { id: `pod:${user}`, podUrl: `https://pods.example.org/${user}/` });
+    const exported = fs.mkdtempSync(path.join(tmpdir(), 'concord-export-'));
+    const vmCopy = fs.mkdtempSync(path.join(tmpdir(), 'concord-vm-'));
+    try {
+      await exportPrivateFiles(exported);
+      expect(fs.existsSync(path.join(exported, FROM_DATABASE))).toBe(true);
+      await expect(importPrivateFiles(exported)).resolves.toMatchObject({ files: expect.any(Number) });
+      // A VM's data directory has no such mark, and is still refused.
+      await expect(importPrivateFiles(vmCopy)).rejects.toThrow(/--pods/);
+    } finally {
+      await remove('kv', `pod:${user}`);
+      fs.rmSync(exported, { recursive: true, force: true });
+      fs.rmSync(vmCopy, { recursive: true, force: true });
+      await importPrivateFiles(config.dataDir);
+    }
   });
 
   it('refuses an import with a missing object, naming it and what needs it', async () => {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import tls from 'node:tls';
 import { FifoLock } from './lock.js';
 import { asBusy, begin, type PgDriver, type Queryable } from './postgres.js';
 import { BUSY_TIMEOUT_MS, StoreBusyError, TransactionAbortedError } from './types.js';
@@ -9,21 +10,26 @@ const URL_TLS_PARAMS = ['ssl', 'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 's
 /**
  * How to reach the database. Neon's certificates are from a public authority, so the URL alone does. Some
  * providers sign theirs with their own authority (Supabase's pooler does): pg would refuse those, since it checks
- * against Node's built-in authorities only. `ca` (DATABASE_CA_CERT, a PEM) names the authority to trust instead,
- * still checking the chain and the host name, and the URL's own TLS settings are dropped so they can't replace it.
+ * against Node's built-in authorities only. `ca` (DATABASE_CA_CERT, a PEM) adds that authority to the public ones,
+ * still checking the chain and the host name, so it can be set before, during and after a move between the two
+ * kinds. The URL's own TLS settings are dropped so they can't replace it.
  */
 export function pgConnectionConfig(
   connectionString: string,
   ca: string | undefined = process.env.DATABASE_CA_CERT,
-): { connectionString: string; ssl?: { ca: string; rejectUnauthorized: true } } {
+): { connectionString: string; ssl?: { ca: string[]; rejectUnauthorized: true } } {
   const pem = ca?.trim().replaceAll('\\n', '\n');
   if (!pem) return { connectionString };
   if (!/^-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----$/.test(pem)) {
     throw new Error('DATABASE_CA_CERT must be a PEM certificate (-----BEGIN CERTIFICATE----- …)');
   }
   const url = new URL(connectionString);
+  // Only where the URL asks for TLS (as Neon's and Supabase's do): a local database without TLS stays as it is.
+  const mode = url.searchParams.get('sslmode');
+  const ssl = url.searchParams.get('ssl');
+  if (!(mode ? mode !== 'disable' : ssl === 'true' || ssl === '1')) return { connectionString };
   for (const p of URL_TLS_PARAMS) url.searchParams.delete(p);
-  return { connectionString: url.toString(), ssl: { ca: pem, rejectUnauthorized: true } };
+  return { connectionString: url.toString(), ssl: { ca: [...tls.rootCertificates, pem], rejectUnauthorized: true } };
 }
 
 /**

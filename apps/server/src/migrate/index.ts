@@ -110,13 +110,14 @@ async function* podFilesIn(podsDir: string): AsyncGenerator<PrivateSourceFile> {
 /**
  * Every private file to import: the data directory's, and with `podsDir` what the pods held, which wins over a
  * file kept for the same path on disk (the server read the pod first). Refuses when the database names pods this
- * server made and `podsDir` isn't given: their data would be left behind.
+ * server made and `podsDir` isn't given, unless the directory is an export of a database (FROM_DATABASE): their data
+ * would be left behind.
  */
 async function privateSources(dataDir: string, podsDir: string | undefined): Promise<Map<string, PrivateSourceFile>> {
   const all = new Map<string, PrivateSourceFile>();
   for (const f of privateFilesIn(dataDir)) all.set(privateRowId(f.userId, f.relPath), f);
   if (podsDir) for await (const f of podFilesIn(podsDir)) all.set(privateRowId(f.userId, f.relPath), f);
-  else {
+  else if (!fs.existsSync(path.join(dataDir, FROM_DATABASE))) {
     const pods = (await (await rawStore()).rows()).filter((r) => r.collection === 'kv' && r.id.startsWith('pod:')).length;
     if (pods) throw new Error(`${pods} account(s) have pods on the VM's Solid server: give its data directory (--pods) so what Concord kept there comes too`);
   }
@@ -145,7 +146,15 @@ export async function importPrivateFiles(dataDir: string, podsDir?: string): Pro
 }
 
 /** Writes the `privateFiles` rows back as files under `dataDir/private/`, readable by the server only. */
+/**
+ * Written into a directory `exportPrivateFiles` filled: what Concord kept in pods is already among its private files
+ * (the 21 November cutover put it there), so copying this export into another database needs no pods directory,
+ * though the records still name the VM's pods.
+ */
+export const FROM_DATABASE = 'exported-from-database';
+
 export async function exportPrivateFiles(dataDir: string): Promise<{ files: number }> {
+  fs.writeFileSync(path.join(dataDir, FROM_DATABASE), `${new Date().toISOString()}\n`, { mode: 0o600 });
   const rows = (await (await rawStore()).rows()).filter((r) => r.collection === 'privateFiles');
   for (const r of rows) {
     const rel = r.id.slice((r.parent ?? '').length + 1);
