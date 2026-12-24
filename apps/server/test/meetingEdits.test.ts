@@ -202,6 +202,14 @@ describe('renaming and deleting', () => {
     expect((await as(undefined, 'get', `/activity?ontologyId=${project.id}`)).text).not.toContain('deleted a meeting');
   });
 
+  it('leaves older changes made straight from it readable while its use cases are kept', async () => {
+    const m = await upload();
+    const { cr } = await madeFrom(m);
+    await put('changeRequests', { ...(await get<object>('changeRequests', cr.id))!, id: cr.id, origin: { type: 'meeting', meetingId: m.id } }, project.id);
+    await as(uploader, 'delete', `/meetings/${m.id}?keepUseCases=true`);
+    expect((await as(speaker, 'get', `/change-requests/${cr.id}`)).body.title).toBe('Quayside berth fees');
+  });
+
   it('still knows who a use case quotes when it is kept', async () => {
     const m = await upload();
     const { u } = await madeFrom(m);
@@ -229,6 +237,28 @@ describe('the people a use case quotes', () => {
     expect((await as(uploader, 'get', `/use-cases/${id}`)).body.withdrawnFor.name).toBe('Sam Speaker');
     expect((await as(uploader, 'post', `/use-cases/${id}/visibility`, { visibility: 'public' })).status).toBe(409);
     expect((await as(uploader, 'post', `/use-cases/${id}/anonymise`)).status).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe('withdrawing words', () => {
+  it('takes the anonymised version down too', async () => {
+    const { u } = await madeFrom(await upload());
+    const copy = await createUseCase(project, uploader, { source: 'form', status: 'accepted', visibility: 'public', anonymous: true, sections: { name: 'Berth fees', goal: 'Someone pays 4,200' } });
+    await put('useCases', { ...(await get<UseCase>('useCases', u.id))!, anonymisation: { status: 'published', publishedId: copy.id } }, project.id);
+    expect((await as(undefined, 'get', `/use-cases/${copy.id}`)).status).toBe(200);
+    expect((await as(speaker, 'post', `/use-cases/${u.id}/withdraw-words`)).status).toBeLessThan(300);
+    expect((await as(undefined, 'get', `/use-cases/${copy.id}`)).status).toBe(404);
+  });
+
+  it('is not for a stranger who takes the name of someone quoted: anyone becomes a contributor by proposing a change', async () => {
+    const { u } = await madeFrom(await upload());
+    await put('useCases', { ...(await get<UseCase>('useCases', u.id))!, quotes: [{ name: 'Priya Shah' }] }, project.id);
+    const namesake = await person('Priya Shah');
+    await setRoles(project.id, namesake.id, ['contributor']);
+    expect((await as(namesake, 'post', `/use-cases/${u.id}/withdraw-words`)).status).toBe(403);
+    // Once the group gives them a role, they are taken to be who they say.
+    await setRoles(project.id, namesake.id, ['member']);
+    expect((await as(namesake, 'post', `/use-cases/${u.id}/withdraw-words`)).status).toBeLessThan(300);
   });
 });
 

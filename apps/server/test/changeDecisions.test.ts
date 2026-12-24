@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import type { ChangeOp, ChangeRequest, GovernancePolicy, OntologyProject, Role, User } from '@concord/shared';
-import { put } from '../src/db.js';
+import { get, put } from '../src/db.js';
 import { addReview, addVote, approvePublication, closeWithAnswer, createChangeRequest, detail, getCR, merge, proposeAgain, publicationPreview, submit, tick, withdraw } from '../src/services/changeRequests.js';
 import { createProject, setRoles, updateProject } from '../src/services/ontologies.js';
 import { createUser } from '../src/services/users.js';
@@ -149,4 +149,48 @@ it('keeps a change held for publication approved, whatever is said about it, unt
   await expect(submit(await latest(cr), who.Cat)).rejects.toMatchObject({ status: 409 });
   await approvePublication(await latest(cr), owner, (await publicationPreview(await latest(cr))).fingerprint);
   expect((await latest(cr)).status).toBe('merged');
+});
+
+it('reopens the vote on a held change that no longer passes it, under the rules it opened with', async () => {
+  const vote = { voterRoles: ['member'] as Role[], quorum: 0.5, threshold: 0.6, durationDays: 7 };
+  const { project, owner, who } = await setUp({ minApprovals: 0, vote }, { Ann: ['member'], Bob: ['member'], Cy: ['member'] });
+  const cr = await propose(project, owner, [term('Shift')]);
+  await put('changeRequests', { ...(await latest(cr)), origin: { type: 'synthesis', useCaseIds: [] } }, project.id);
+  await addVote(await latest(cr), who.Ann, 'yes');
+  await addVote(await latest(cr), who.Cy, 'no');
+  await addVote(await latest(cr), owner, 'abstain');
+  await addVote(await latest(cr), who.Bob, 'yes');
+  expect((await latest(cr)).status).toBe('approved');
+  expect(await merge(await latest(cr), owner)).toMatchObject({ heldForPublication: true });
+  // It used to go back to review, forget its vote and be approved by a looser policy saved since, with no vote at all.
+  const p = (await get<OntologyProject>('ontologies', project.id))!;
+  p.governance.changes.minor.vote = undefined;
+  await put('ontologies', p);
+  await setRoles(project.id, who.Bob.id, ['contributor']);
+  await addReview(await latest(cr), who.Ann, 'comment', 'Bob no longer votes.');
+  const now = await latest(cr);
+  expect(['voting', 'rejected']).toContain(now.status);
+  expect(now.voteRules?.changes.minor.vote).toEqual(vote);
+  expect(now.timeline.some((e) => /vote reopened/.test(e.message))).toBe(true);
+});
+
+it('lets an editor close a report with an answer only before the group is deciding on its edits', async () => {
+  const vote = { voterRoles: ['member'] as Role[], quorum: 0.5, threshold: 0.5, durationDays: 7 };
+  const { project, owner, who } = await setUp({ minApprovals: 0, vote }, { Ed: ['editor'], Ann: ['member'], Bob: ['member'] });
+  const cr = await propose(project, who.Ann, [term('Shift')]);
+  await put('changeRequests', { ...(await latest(cr)), kind: 'bug' }, project.id);
+  expect((await latest(cr)).status).toBe('voting');
+  await expect(closeWithAnswer(await latest(cr), who.Ed, 'No.')).rejects.toMatchObject({ status: 403 });
+  expect(await closeWithAnswer(await latest(cr), owner, 'Already there.')).toMatchObject({ status: 'withdrawn', approval: {} });
+});
+
+it('asks for a veto’s reason by the rules the vote opened with, whatever the policy says since', async () => {
+  const vote = { voterRoles: ['member'] as Role[], quorum: 0.5, threshold: 0.5, durationDays: 7 };
+  const { project, owner, who } = await setUp({ minApprovals: 0, vote, vetoRoles: ['steward'] }, { Vera: ['steward'], Ann: ['member'], Bob: ['member'] });
+  const cr = await propose(project, owner, [term('Shift')]);
+  const p = (await get<OntologyProject>('ontologies', project.id))!;
+  p.governance.changes.minor.vetoRoles = [];
+  await put('ontologies', p);
+  await expect(addReview(await latest(cr), who.Vera, 'object')).rejects.toMatchObject({ status: 400 });
+  expect((await latest(cr)).status).toBe('voting');
 });

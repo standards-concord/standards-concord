@@ -157,3 +157,15 @@ it('says what a new policy changes, from what to what, and stops before it is a 
   expect(policyChange(a, structuredClone(a))).toBe('changed the governance policy “Steward-led”');
   expect(policyChange(a, template('w3c-process'))).toMatch(/and \d+ more differences$/);
 });
+
+it('keeps oversight out of the hands of whoever runs the group', async () => {
+  const g = await group({}, { Stu: ['steward'], Ola: ['member'] });
+  const set = (by: Person, who: Person, roles: Role[]) => by.agent.put(`/api/ontologies/${g.id}/members/${who.id}`).send({ roles }).then((r) => r.status);
+  expect(await set(g.owner, g.owner, ['owner', 'odi'])).toBe(403);
+  expect(await set(g.owner, g.people.Ola, ['odi'])).toBe(200);
+  // A steward can't take it away, by their roles or by removing them. An owner can, or a group could be stuck without them.
+  expect(await set(g.people.Stu, g.people.Ola, ['member'])).toBe(403);
+  await g.people.Stu.agent.delete(`/api/ontologies/${g.id}/members/${g.people.Ola.id}`).expect(403);
+  expect(await set(g.owner, g.people.Ola, ['member'])).toBe(200);
+  expect(await set(g.owner, g.owner, ['owner', 'odi'])).toBe(403);
+});

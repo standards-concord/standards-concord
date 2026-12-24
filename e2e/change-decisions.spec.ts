@@ -224,6 +224,27 @@ test('the keyboard stays where it was after approving, and after asking for chan
   await expect(decision(page)).toBeFocused();
 });
 
+// Going back to re-read the edits lost a long reason, and one already sent was offered again for the next decision.
+test('a reason being written survives a second look at the edits, and isn’t offered again once sent', async ({ page }) => {
+  const { id, who } = await group(page, { Olive: ['owner'], Rob: ['reviewer'] }, { minApprovals: 2 });
+  const cr = await propose(page, id);
+  await as(page, who.Rob);
+  await open(page, id, cr);
+  await actions(page).getByLabel('Comment', { exact: true }).fill('A note.');
+  const why = page.getByRole('dialog').getByLabel('Why?');
+  await actions(page).getByRole('button', { name: 'Request changes' }).click();
+  await expect(why).toHaveValue('A note.');
+  await why.fill('Say who works the shift, and what happens when nobody turns up.');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await actions(page).getByRole('button', { name: 'Request changes' }).click();
+  await expect(why).toHaveValue(/what happens when nobody turns up/);
+  await page.getByRole('dialog').getByRole('button', { name: 'Request changes' }).click();
+  await expect(status(page)).toContainText('Needs work');
+  await actions(page).getByRole('button', { name: 'Object' }).click();
+  await expect(why).not.toHaveValue(/what happens when nobody turns up/);
+});
+
 // A request with no edits could be approved and merged, changing nothing; a report could only be withdrawn.
 test('a request with no edits can’t be approved, and is closed with an answer', async ({ page }) => {
   const { id, who } = await group(page, { Olive: ['owner'], Cat: ['contributor'], Rob: ['reviewer'] }, {});

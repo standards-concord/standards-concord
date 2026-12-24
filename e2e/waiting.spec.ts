@@ -395,3 +395,17 @@ test('the list, the count and the feed settings fit a phone', async ({ page }) =
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), path).toBeLessThanOrEqual(0);
   }
 });
+
+// Switching saves something (the sign-in) and changes account at once, which used to leave the new person's list hidden for good.
+test('someone who switches to another demo person from the guided tour sees that person’s list', async ({ page }) => {
+  await signInAsPersona(page, 'Tom Okafor');
+  await page.goto('/alpha');
+  await page.getByRole('button', { name: 'Let’s start' }).click();
+  const role = page.getByRole('region', { name: 'Oversight' });
+  if ((await role.getByRole('button').first().getAttribute('aria-expanded')) === 'false') await role.getByRole('button').first().click();
+  await role.getByRole('button', { name: /^Priya Shah/ }).click();
+  await expect(page.getByText('Viewing as Priya Shah')).toBeVisible();
+  await page.getByRole('link', { name: 'Concord: home' }).click();
+  await expect(page.getByTestId('waiting').or(page.getByText('Checking what is waiting for you…')).first()).toBeVisible();
+  await expect(page.getByText('Checking what is waiting for you…')).toHaveCount(0);
+});
