@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyChangeOps, NS, OntologyGraph, serialize, toWrapperClasses, XSD, type ChangeOp } from '../src/index.js';
+import { applyChangeOps, namedContext, NS, OntologyGraph, serialize, toWrapperClasses, writeOutContext, XSD, type ChangeOp } from '../src/index.js';
 import { compare } from '../src/valuespace.js';
 import { decimalBound, ecmaPattern, LEXICAL } from '../src/jsonPatterns.js';
 import { baseOntology, fixtureText, loadFixture, X } from './helpers.js';
@@ -270,5 +270,17 @@ describe('the TypeScript, the context and the schema of an ontology with awkward
     expect(c.json({ '@type': 'Thing', constructor_: ['x'], value_: ['y'] })).toEqual([]);
     expect(c.json({ '@type': 'Person', at: [{ '@type': 'Organisation' }] })).toEqual([]);
     expect(c.json({ '@type': 'Person', at: [{ '@type': 'Place' }] })).not.toEqual([]);
+  });
+});
+
+describe('a document that names its context by address', () => {
+  it('has it written in place, once, wherever the first one is', () => {
+    const own = 'https://example.org/def/test/1.0.0.context.jsonld';
+    const doc = { '@context': own, '@type': 'Note', text: `about ${own} and $& too` };
+    expect(namedContext(JSON.stringify(doc))).toBe(own);
+    const written = writeOutContext(JSON.stringify(doc, null, 2), '{"@context":{"cost":"https://example.org/$1"}}');
+    expect(JSON.parse(written)).toEqual({ ...doc, '@context': { cost: 'https://example.org/$1' } });
+    expect(namedContext(written)).toBeUndefined();
+    expect(namedContext('{"@context":{"a":"https://example.org/a"}}')).toBeUndefined();
   });
 });

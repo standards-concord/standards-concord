@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { DATA_CHECK_LIMITS, DataError, DEFAULT_DATA_BASE, type DataFormat, type OntologyGraph, type ShaclResult, type TermIssue, type DatasetMetadata } from '@concord/core';
+import { DATA_CHECK_LIMITS, DataError, DEFAULT_DATA_BASE, namedContext, toDataContext, writeOutContext, type DataFormat, type OntologyGraph, type ShaclResult, type TermIssue, type DatasetMetadata } from '@concord/core';
 import type { OntologyProject } from '@concord/shared';
 import { ontologyStore } from './ontologyStore.js';
+import { versionUrl } from '../public/w3id.js';
 import { runValidation } from './validationPool.js';
 
 /**
@@ -74,10 +75,14 @@ export async function validateDataAgainst(project: OntologyProject, version: str
   }
   const graph = await ontologyStore.at(project, version === 'draft' ? 'working' : version);
   const source = await ontologySource(graph);
+  // Contexts are never fetched, but this version's own is known, at the address asked or the site's own.
+  const named = opts.format === 'jsonld' ? namedContext(text) : undefined;
+  const own = named && [opts.shapesUrl?.replace(/\.shacl\.ttl$/, ''), versionUrl(project, version)].some((base) => named === `${base}.context.jsonld`);
+  const data = own ? writeOutContext(text, toDataContext(graph)) : text;
   const outcome = await runValidation({
     hash: source.hash,
     ontology: source.text,
-    text,
+    text: data,
     format: opts.format,
     baseIRI: opts.baseIRI ?? DEFAULT_DATA_BASE,
     maxTriples: VALIDATION_LIMITS.triples,

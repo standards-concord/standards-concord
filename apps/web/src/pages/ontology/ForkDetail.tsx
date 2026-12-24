@@ -20,6 +20,8 @@ const FORMAT_LABELS: Record<string, string> = {
   manchester: 'Manchester',
   linkml: 'LinkML',
   shacl: 'SHACL shapes',
+  jsonschema: 'JSON Schema',
+  context: 'JSON-LD context',
 };
 
 /** Turtle and JSON-LD up front; the other formats behind "More formats". */
