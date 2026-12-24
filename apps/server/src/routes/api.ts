@@ -149,7 +149,7 @@ const demoOnly = () => {
 const project = async (req: Request) => await mustFindProject(String(req.params.id));
 
 /** Change request detail plus the use cases it addresses that the viewer may see. */
-const crOut = async (c: import('@concord/shared').ChangeRequest, req: Request) => ({ ...await useCases.crForViewer(await crs.detail(c), req.user), useCases: await useCasesForCR(c, req.user) });
+const crOut = async (c: import('@concord/shared').ChangeRequest, req: Request) => ({ ...await useCases.crForViewer(await crs.detail(c, req.user), req.user), useCases: await useCasesForCR(c, req.user) });
 /** Release detail plus the use cases it closes and its requirements document. */
 const relOut = async (req: Request, r: import('@concord/shared').Release) => {
   const detail = await releases.releaseDetail(r, req.user);
@@ -539,7 +539,8 @@ export function apiRouter(): Router {
     await requireRole(p.id, user, ['owner'], 'change the governance policy');
     const policy = req.body?.policy as GovernancePolicy;
     if (!policy?.changes?.major || !policy.releases?.major) throw new HttpError(400, 'policy is incomplete');
-    const updated = await setGovernance(p, policy, user);
+    // Holding the changes' lock: open votes are given the rules they opened with before the policy moves.
+    await crs.withOntologyLocks(p.id, async () => setGovernance(await mustFindProject(p.id), policy, user));
     // Turning autopilot off (or changing who approves and votes) changes what autopilot may say.
     await reconcileAutopilot(p.id);
     // The policy is saved whatever becomes of the open release: the next tick tries again.
@@ -856,7 +857,7 @@ export function apiRouter(): Router {
   /* ---------------------------- change requests ---------------------- */
   r.get('/ontologies/:id/change-requests', async (req, res) => {
     const status = optStr(req.query.status);
-    res.json((await Promise.all((await crs.listCRs((await project(req)).id)).filter((c) => !status || c.status === status).map(async (c) => await useCases.crForViewer(c, req.user)))));
+    res.json((await Promise.all((await crs.listCRs((await project(req)).id)).filter((c) => !status || c.status === status).map(async (c) => ({ ...(await useCases.crForViewer(c, req.user)), approval: undefined })))));
   });
 
   // A request drafted from use cases is published only as an editor approved it: what it would publish, then the approval of exactly that.

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
-import { aiUseSummary, canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type ReleaseDetail } from '@concord/shared';
+import { aiUseSummary, canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type MemberProfile, type ReleaseDetail } from '@concord/shared';
 import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, ShieldAlert, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api, ApiError, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
@@ -22,7 +22,7 @@ import { canPublishRelease, releaseBallotPassed, voteOnlyIfOpposed } from '../..
 
 export function ReleaseDetailPage() {
   const { releaseId = '' } = useParams();
-  const { id, ontology, userById, hasRole, myRoles, reload } = useOntology();
+  const { id, ontology, userById: memberById, hasRole, myRoles, reload } = useOntology();
   const { session } = useSession();
   const state = useAsync(() => api.release(releaseId), [releaseId], { keep: `release|${releaseId}` });
   const act = useAction(async (fn: () => Promise<ReleaseDetail>) => {
@@ -38,6 +38,8 @@ export function ReleaseDetailPage() {
   if (!state.data) return <Loading />;
   const r = state.data;
   const g = r.governance;
+  // Someone who has left the group is no longer in the member list, but keeps their name here.
+  const userById = (uid?: string) => memberById(uid) ?? (uid ? r.people?.[uid] : undefined);
   const voterRoles = g.rule.vote?.voterRoles ?? [];
   // The same check the server uses to accept and count a vote.
   const canVote = canVoteOnRelease(ontology.governance, r.level, g.rule, myRoles);
@@ -166,7 +168,7 @@ export function ReleaseDetailPage() {
                 <GovernancePanel
                   g={g}
                   roleLabels={ontology.governance.roleLabels}
-                  userById={userById}
+                  userById={memberById}
                   subject="release"
                   actions={
                     <div className="space-y-3">
@@ -275,7 +277,7 @@ function VetoNote({ veto, name, children }: { veto: NonNullable<ReleaseDetail['v
  * evaluation recorded at the decision, so later policy or membership changes don't rewrite it. Older
  * releases without that record say plainly that they're checked against today's rules.
  */
-function ApprovalHistory({ r, userById }: { r: ReleaseDetail; userById: ReturnType<typeof useOntology>['userById'] }) {
+function ApprovalHistory({ r, userById }: { r: ReleaseDetail; userById: (id?: string) => Pick<MemberProfile, 'name'> | undefined }) {
   if (r.approvalSource === 'bootstrap')
     return (
       <CollapsibleCard icon={Scale} title="How this was approved" summary="The first release, published when the ontology was set up" keepMounted>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { aiDrafter, canCastVote, changeGaps, policyRoleLabel, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
+import { aiDrafter, canCastVote, changeGaps, policyForChange, policyRoleLabel, sameChangeRules, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
 import { ArrowLeft, Check, CircleSlash, ClipboardList, GitMerge, Lightbulb, MessageSquare, Send, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X, Minus, History, Scale, PenLine, ScanSearch, FileDiff, Sparkles } from 'lucide-react';
 import { api, ApiError, type ReviewDecision, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
@@ -28,7 +28,7 @@ import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { MergePolicyNotice } from './MergePolicyNotice';
 import { needsOdiApproval, odiApproved } from '../../lib/asks';
-import { changeOutcome } from '../../lib/changeOutcome';
+import { ChangeDecision } from '../../components/ChangeDecision';
 
 /**
  * A request drafted from use cases (which may be private) is published only
@@ -163,7 +163,7 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
   const wroteEdits = isAuthor || !!cr.revisedBy?.includes(uid ?? '');
   const approverOk = cr.governance.rule.approverRoles.some((r) => myRoles.includes(r));
   // Under final say the vote can open before oversight approves, but cannot pass without it.
-  const odiNeeded = needsOdiApproval(ontology.governance, cr);
+  const odiNeeded = needsOdiApproval(policyForChange(ontology.governance, cr), cr);
   // Reviews from an earlier round (before a resubmission or new edits) don't count, as on the server.
   const odiDone = odiNeeded && odiApproved(cr.reviews.filter((r) => !r.stale), ontology.members ?? [], '');
 
@@ -436,8 +436,14 @@ export function ChangeRequestPage() {
   const namespace = view.data ? termNamespace(view.data.metadata, view.data.prefixes) : ontology.namespace;
   const startEdit = (edit: RequestEdit) => { saveEdit.clearError(); setEditing(edit); };
   const author = cr.author ?? userById(cr.authorId);
-  const nameOf = (uid: string) => userById(uid)?.name ?? (uid === cr.authorId ? author?.name : undefined) ?? 'Someone';
-  const avatarOf = (uid: string) => userById(uid)?.avatarUrl ?? (uid === cr.authorId ? author?.avatarUrl : undefined);
+  // Someone who has left the group is no longer in the member list, but keeps their name here.
+  const personOf = (uid?: string) => (uid ? userById(uid) ?? cr.people?.[uid] ?? (uid === cr.authorId ? author : undefined) : undefined);
+  const nameOf = (uid: string) => personOf(uid)?.name ?? 'Someone';
+  const avatarOf = (uid: string) => personOf(uid)?.avatarUrl;
+  const closed = ['merged', 'released', 'rejected', 'withdrawn'].includes(cr.status);
+  // On a decided change the record says what counted then, so who has left since makes no difference.
+  const hasLeft = (uid: string) => !closed && !!cr.people?.[uid];
+  const policy = policyForChange(ontology.governance, cr);
 
   return (
     <div>
@@ -664,6 +670,7 @@ export function ChangeRequestPage() {
                                 <Badge tone={DECISION[item.r.decision].tone}>{DECISION[item.r.decision].label}</Badge>
                               )}
                               <AutopilotBadge say={item.r} revision={cr.revision} />
+                              {item.r.decision !== 'comment' && !item.r.stale && !item.r.withdrawnAt && hasLeft(item.r.userId) && <LeftBadge objection={item.r.decision === 'object'} />}
                               <RoleChips roles={item.r.roles} />
                               <span className="text-xs text-subtle">{relativeTime(item.at, now())}</span>
                             </div>
@@ -683,6 +690,7 @@ export function ChangeRequestPage() {
                               <Badge tone={item.v.choice === 'yes' ? 'ok' : item.v.choice === 'no' ? 'danger' : 'neutral'}>{item.v.choice}</Badge>
                             )}
                             <AutopilotBadge say={item.v} revision={cr.revision} />
+                            {!item.v.stale && !item.v.withdrawnAt && hasLeft(item.v.userId) && <LeftBadge />}
                             <span className="text-xs text-subtle">{relativeTime(item.at, now())}</span>
                             {item.v.comment && <p className="w-full text-muted">{item.v.comment}</p>}
                           </div>
@@ -705,10 +713,17 @@ export function ChangeRequestPage() {
         <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
           {cr.origin.type === 'synthesis' && !['merged', 'released', 'rejected', 'withdrawn'].includes(cr.status) && <PublicationApproval cr={cr} onUpdate={state.setData} />}
           <Card>
-            <CardHeader icon={Scale} title="Decision" subtitle={`${ontology.governance.name} · ${plural(cr.reviews.filter((r) => r.decision !== 'comment').length, 'review')}`} />
+            <CardHeader icon={Scale} title="Decision" subtitle={`${(closed && cr.approvalSource === 'recorded' && cr.governance.policyName) || policy.name} · ${plural(cr.reviews.filter((r) => r.decision !== 'comment').length, 'review')}`} />
             <div className="space-y-4 p-5">
-              <GovernancePanel g={cr.governance} roleLabels={ontology.governance.roleLabels} userById={userById} outcome={changeOutcome(cr, (uid) => userById(uid)?.name)} notice={<ChangeGaps cr={cr} />} actions={<ActionBar cr={cr} onUpdate={state.setData} />} />
-              <PolicyGlance policy={ontology.governance} ontologyId={id} />
+              {closed ? (
+                <ChangeDecision cr={cr} roleLabels={ontology.governance.roleLabels} userById={personOf} />
+              ) : (
+                <GovernancePanel g={cr.governance} roleLabels={ontology.governance.roleLabels} userById={userById} notice={<ChangeGaps cr={cr} />} actions={<ActionBar cr={cr} onUpdate={state.setData} />} />
+              )}
+              {!closed && cr.voteRules && !sameChangeRules(cr.voteRules, ontology.governance) && (
+                <p className="text-xs text-muted">The group’s policy has changed since this vote opened. This change keeps the rules it opened with.</p>
+              )}
+              <PolicyGlance policy={closed ? ontology.governance : policy} ontologyId={id} />
             </div>
           </Card>
         </div>
@@ -717,11 +732,20 @@ export function ChangeRequestPage() {
   );
 }
 
+/** On a review or vote by someone no longer in the group, while the change is open: what became of it. */
+function LeftBadge({ objection }: { objection?: boolean }) {
+  return objection ? (
+    <Badge tone="neutral" title="They have left the group. Where a change passes if nobody objects, their objection still sends it to a vote.">has left</Badge>
+  ) : (
+    <Badge tone="neutral" title="They have left the group.">has left, no longer counts</Badge>
+  );
+}
+
 /** When nobody here can give what this change still needs, says so, instead of leaving it to wait with no explanation. */
 function ChangeGaps({ cr }: { cr: ChangeRequestDetail }) {
   const { id, ontology, hasRole } = useOntology();
   const canFix = hasRole('owner', 'steward');
-  const gaps = changeGaps(ontology.governance, ontology.members, { evaluation: cr.governance, status: cr.status, writerIds: [cr.authorId, ...(cr.revisedBy ?? [])] });
+  const gaps = changeGaps(policyForChange(ontology.governance, cr), ontology.members, { evaluation: cr.governance, status: cr.status, writerIds: [cr.authorId, ...(cr.revisedBy ?? [])] });
   return (
     <PolicyGaps title="This change can’t be approved as things are" gaps={gaps} policy={ontology.governance} canFix={canFix}>
       <Link className="text-accent hover:underline" to={`/o/${id}/governance#roles`}>

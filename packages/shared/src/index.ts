@@ -2,6 +2,7 @@
  * Platform domain types and the HTTP API contract shared by server and web.
  * Ontology-level types come from @concord/core.
  */
+import type { VoteRules } from './decisions.js';
 import type {
   ChangeClassification,
   ChangeLevel,
@@ -1234,8 +1235,14 @@ export interface GovernanceEvaluation {
      * closes at once with that result, before its closing date and without waiting for everyone.
      */
     settled?: 'pass' | 'fail';
+    /** Whose votes are in the tally. Absent on older records. */
+    voters?: string[];
   };
   vetoedBy: string[];
+  /** Whether oversight has approved it, where the policy says it must. Absent where it needn't, and on older records. */
+  oversight?: 'approved' | 'missing';
+  /** The policy it was decided under. Absent on older records. */
+  policyName?: string;
   validationOk: boolean;
   /** What would be the next status if evaluated now. */
   outcome: ChangeRequestStatus;
@@ -1409,6 +1416,10 @@ export interface ChangeRequest {
   statusSince: string;
   /** Which stage approved it, so the approval can be re-checked before merging. */
   approvedFrom?: 'review' | 'voting';
+  /** The rules its vote opened with: a policy changed meanwhile doesn't move the goalposts. Set while it is, or was last, decided by a vote. */
+  voteRules?: VoteRules;
+  /** The evaluation as it stood when the change was merged, rejected or withdrawn. Absent on changes decided before Concord kept it. */
+  approval?: GovernanceEvaluation;
   /** When the request entered review (review period is measured from here). */
   reviewStartedAt?: string;
   /** When the proposed edits last changed; reviews before this no longer count. */
@@ -1554,6 +1565,9 @@ export interface ForkSyncResult {
   message: string;
 }
 
+/** Someone named in a record who no longer has a role here. */
+export type FormerMember = Pick<User, 'name' | 'avatarUrl' | 'simulated'>;
+
 export interface ChangeRequestDetail extends ChangeRequest {
   /** Why a release vote is holding an approved request, evaluated when read. */
   mergeHold?: string;
@@ -1562,6 +1576,10 @@ export interface ChangeRequestDetail extends ChangeRequest {
   reviews: Review[];
   votes: Vote[];
   governance: GovernanceEvaluation;
+  /** Where `governance` comes from (see ReleaseApprovalSource). A change is never `bootstrap`. Absent on copies a device kept from before this. */
+  approvalSource?: ReleaseApprovalSource;
+  /** Names for people in its history who have left the group since. Only for signed-in viewers, as the member list is. */
+  people?: Record<string, FormerMember>;
   author?: Pick<User, 'id' | 'name' | 'avatarUrl' | 'simulated'>;
   /** The latest result from each connected app that has tested this change. */
   appChecks?: AppCheckResult[];
@@ -1640,6 +1658,8 @@ export interface ReleaseDetail extends ReleaseListItem {
   veto?: { userId: string; reason: string; at: string; liftedAt?: string; ended?: 'lifted' | 'moved-on' | 'role' };
   governance: GovernanceEvaluation;
   approvalSource: ReleaseApprovalSource;
+  /** As ChangeRequestDetail.people. */
+  people?: Record<string, FormerMember>;
   changeRequests: Pick<ChangeRequest, 'id' | 'number' | 'title' | 'classification'>[];
 }
 
@@ -2301,3 +2321,4 @@ export interface QueryChatResponse {
 }
 export * from './workflowYaml.js';
 export * from './policyGaps.js';
+export * from './decisions.js';

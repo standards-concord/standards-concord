@@ -15,7 +15,7 @@ import type { OntologyGraph } from '@concord/core';
 import type { ChangeLevel, ClassificationReason, OutputFormat } from '@concord/core/types';
 import { hierarchyInWorker } from '../reasoner/pool.js';
 import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleasePlan, ReleaseDetail, ReleaseListItem, User, Vote } from '@concord/shared';
-import { canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleWord, releaseVote } from '@concord/shared';
+import { canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleWord, rejectionText, releaseVote } from '@concord/shared';
 import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, inTransaction, list, mustGet, put, transaction } from '../db.js';
@@ -23,7 +23,7 @@ import { releasePageFiles, releaseRequirements, REQUIREMENTS_SNAPSHOT, snapshotF
 import { liveExamples } from '../public/examples.js';
 import { anyHeld, historyApproved, holdReleaseIfDraftHeld } from '../public/holds.js';
 import { newId } from '../ids.js';
-import { markReleased, withOntologyLocks } from './changeRequests.js';
+import { formerMembers, markReleased, withOntologyLocks } from './changeRequests.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
 import { effectiveRule, evaluate, voteOnlyIfOpposed } from './governance.js';
 import { getProject, members, refuseArchived, requireRole, rolesFor, updateProject } from './ontologies.js';
@@ -293,10 +293,12 @@ export async function releaseListItem(stored: Release, viewer?: User): Promise<R
 
 export async function releaseDetail(stored: Release, viewer?: User): Promise<ReleaseDetail> {
   const r = await releasePreview(stored);
+  const votes = await list<Vote>('votes', r.id);
   const crs = (await Promise.all(r.changeRequestIds.map(async (id) => await crForViewer(await mustGet<ChangeRequest>('changeRequests', id), viewer))));
   return {
     ...await releaseForViewer(r, viewer),
-    votes: await list<Vote>('votes', r.id),
+    votes,
+    people: await formerMembers(r.ontologyId, [r.createdBy, ...votes.map((v) => v.userId)], viewer),
     veto: await vetoOn(r),
     ...(await releaseApproval(r)),
     changeRequests: crs.map((c) => ({ id: c.id, number: c.number, title: c.title, classification: c.classification })),
@@ -563,7 +565,7 @@ async function decideNow(stale: Release): Promise<Release> {
     now.status = 'rejected';
     now.statusSince = clock.iso();
     await save(now);
-    await logActivity({ ontologyId: now.ontologyId, type: 'release.rejected', message: `release ${now.version} was not approved`, link: `/o/${now.ontologyId}/releases/${now.id}` });
+    await logActivity({ ontologyId: now.ontologyId, type: 'release.rejected', message: `release ${now.version} was not approved. ${rejectionText(g)}`.trim(), link: `/o/${now.ontologyId}/releases/${now.id}` });
     return { release: now };
   });
   const { release, autoPublish } = await decide();

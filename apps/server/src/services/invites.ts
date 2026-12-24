@@ -106,9 +106,10 @@ export async function acceptInvite(secret: string, actor: User) {
       doc.uses++;
       doc.usedBy.push({ userId: actor.id, at: clock.iso() });
       await put('invites', doc, doc.ontologyId);
-      await logActivity({ ontologyId: doc.ontologyId, actorId: actor.id, type: 'member.joined',
-        message: `joined as ${doc.roles.map(roleWord).join(', ')}, invited by ${await creatorName(doc)}`, link: `/o/${doc.ontologyId}/governance#roles` });
     }
+    // Also when they come back by a link they used before: their roles changed.
+    await logActivity({ ontologyId: doc.ontologyId, actorId: actor.id, type: 'member.joined',
+      message: `joined as ${doc.roles.map(roleWord).join(', ')}, invited by ${await creatorName(doc)}`, link: `/o/${doc.ontologyId}/governance#roles` });
     return { ontologyId: doc.ontologyId };
   }));
   // Reconciliation may run checks and take their locks, so it follows the membership transaction. A retry

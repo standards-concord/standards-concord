@@ -368,7 +368,10 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     ...input.votes.filter((v) => kind === 'release' && v.veto && !v.withdrawnAt && rolesOf(members, v.userId).some((role) => r.vetoRoles.includes(role))).map((v) => v.userId),
   ];
   const objections = latest.filter((rev) => rev.decision === 'object' && !vetoedBy.includes(rev.userId));
-  const changesRequested = latest.filter((rev) => rev.decision === 'request-changes');
+  // Someone who has left can't look at a revision, so what they asked for stops counting, as their approval and vote
+  // do. Their objection still counts as opposition: it can only send a change to a vote, which ends, and otherwise
+  // removing whoever objected would let the change pass as if nobody had.
+  const changesRequested = latest.filter((rev) => rev.decision === 'request-changes' && rolesOf(members, rev.userId).length > 0);
   // A standing vote against is opposition too (it outlasts new edits, see votesOnEdits), so lazy consensus
   // mustn't read it as silence: like an objection, it sends the change to a vote.
   const lastVote = new Map<string, Vote>();
@@ -418,6 +421,7 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
       yes,
       no,
       abstain,
+      voters: vs.map((v) => v.userId),
       quorumMet,
       thresholdMet: yes + no > 0 && yes / (yes + no) >= r.vote.threshold - 1e-9,
       settled: settledBallot({
@@ -523,6 +527,8 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
     reviewPeriodOver,
     vote: voteState,
     vetoedBy,
+    ...(odiFinalSay && { oversight: odiApproved ? ('approved' as const) : ('missing' as const) }),
+    policyName: policy.name,
     validationOk,
     outcome,
     unmet,

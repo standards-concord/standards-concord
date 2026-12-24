@@ -9,7 +9,7 @@
  * use cases) goes in a folder of its own, and nothing in the shared part says they wrote an anonymous one.
  */
 import type { ActivityItem, ChangeRequest, ChangeRequestDetail, Meeting, OntologyProject, Release, ReleaseDetail, Role, UseCase, User } from '@concord/shared';
-import { roleWord, useCaseLabel } from '@concord/shared';
+import { roleWord, tallyText, useCaseLabel, whyRejected } from '@concord/shared';
 import { filterAsync, someAsync } from '../asyncList.js';
 import { clock } from '../clock.js';
 import { decisionOrder } from './governance.js';
@@ -170,6 +170,12 @@ export function decisionsMarkdown(project: OntologyProject, r: { changeRequests:
     const n = (c: string) => [...latest.values()].filter((x) => x === c).length;
     return latest.size ? `${n('yes')} for, ${n('no')} against, ${n('abstain')} abstained` : undefined;
   };
+  /** Why something was rejected, from the record kept then. What today's rules would say is no reason for an older decision. */
+  const whyNot = (x: Pick<ReleaseDetail, 'governance'> & { approvalSource?: ReleaseDetail['approvalSource']; timeline?: ChangeRequest['timeline'] }) => {
+    if (x.approvalSource === 'recorded') return `- Why: ${x.governance.vetoedBy.length ? `vetoed by ${names(x.governance.vetoedBy)}, for the reason below.` : whyRejected(x.governance).join(' ') || 'the vote did not pass.'}`;
+    if (x.timeline?.some((e) => e.type === 'status' && e.message.startsWith('rejected') && e.message.includes('vetoed'))) return '- Why: vetoed, for the reason below.';
+    return '- Why: not recorded. It was decided before Concord kept the reason.';
+  };
   const out = [`# ${project.title}: what was decided`, `As of ${day(asOf)}, under the policy “${project.governance.name}”.`];
 
   out.push('## Releases');
@@ -179,6 +185,7 @@ export function decisionsMarkdown(project: OntologyProject, r: { changeRequests:
     const votes = tally(rel.votes.filter((v) => !v.veto));
     const lines = [`- ${rel.status === 'published' ? `Published ${day(rel.publishedAt)}` : rel.status === 'rejected' ? `Rejected ${day(rel.statusSince)}` : rel.status === 'voting' ? 'Being voted on' : 'Draft'}, ${rel.level === 'major' ? 'a breaking release' : `a ${rel.level} release`}`];
     if (votes) lines.push(`- Votes: ${votes}`);
+    if (rel.status === 'rejected') lines.push(whyNot(rel));
     if (rel.changeRequests.length) lines.push(`- Changes: ${rel.changeRequests.map((c) => `#${c.number}`).join(', ')}`);
     out.push(lines.join('\n'));
     for (const v of rel.votes) if (v.comment) out.push(`${who(v.userId)} ${v.veto ? 'vetoed it' : `voted ${v.choice}`}, ${day(v.at)}${v.veto && v.withdrawnAt ? ` (lifted ${day(v.withdrawnAt)})` : ''}:\n\n${quote(v.comment)}`);
@@ -194,8 +201,10 @@ export function decisionsMarkdown(project: OntologyProject, r: { changeRequests:
       const approvers = c.approvedAs?.approvers?.map((a) => `${a.name ?? who(a.userId)}${a.autopilot ? ' (by autopilot)' : ''}`);
       if (approvers?.length) lines.push(`- Approved by ${new Intl.ListFormat('en-GB').format(approvers)}`);
       else if (c.governance?.approvedBy.length) lines.push(`- Approved by ${names(c.governance.approvedBy)}`);
-      const votes = tally(c.votes);
+      // The tally kept with the decision says which votes counted; the votes themselves are below.
+      const votes = c.approvalSource === 'recorded' ? tallyText(c.governance) : tally(c.votes);
       if (votes) lines.push(`- Votes: ${votes}`);
+      if (c.status === 'rejected') lines.push(whyNot(c));
       const release = r.releases.find((x) => x.id === c.releaseId);
       if (release) lines.push(`- Released in ${release.version}`);
     }

@@ -1,5 +1,5 @@
-import type { ChangeRequestDetail } from '@concord/shared';
-import { formatDate, plural, roleLabel } from './format';
+import { rejectionText, tallyText, type ChangeRequestDetail } from '@concord/shared';
+import { formatDate, roleLabel } from './format';
 
 /** Read a closed request's decision from its history, using recorded sign-offs when available. */
 export function changeOutcome(cr: ChangeRequestDetail, name: (id?: string) => string | undefined): string | undefined {
@@ -23,16 +23,24 @@ export function changeOutcome(cr: ChangeRequestDetail, name: (id?: string) => st
     if (veto) {
       const role = veto.roles?.find((r) => cr.governance.rule.vetoRoles.includes(r));
       const label = role ? roleLabel(role).toLowerCase() : undefined;
-      return `Rejected by ${who(veto.userId)} (${label ? `${label} ` : ''}veto) on ${date}.`;
+      const reason = veto.comment?.trim().replace(/\s+/g, ' ');
+      return `Rejected by ${who(veto.userId)} (${label ? `${label} ` : ''}veto) on ${date}${reason ? `: “${reason.length > 300 ? `${reason.slice(0, 299).trimEnd()}…` : reason}”` : '.'}`;
     }
     return `Rejected on ${date} after a veto.`;
   }
-  const vote = cr.governance.vote;
-  const tally = vote ? `${vote.yes} in favour, ${vote.no} against${vote.abstain ? `, ${plural(vote.abstain, 'abstention')}` : ''}` : '';
-  if (!merged) return vote ? `Rejected by vote on ${date}: ${tally}.` : `Rejected on ${date}.`;
-  if (cr.approvedAs?.voted && vote) return `Merged on ${date} after a vote: ${tally}.`;
+  const tally = tallyText(cr.governance);
+  // Only the record kept at the decision says why; an older one has the tally alone, worked out from today's rules.
+  if (!merged) return tally ? `Rejected by vote on ${date}: ${rejectionText(cr.governance)}` : `Rejected on ${date}.`;
+  if (cr.approvedAs?.voted && tally) return `Merged on ${date} after a vote: ${tally}.`;
   // Older server records fall back to live evaluation; older device copies may have neither field.
   const signoffs = cr.approvedAs?.approvers?.map((a) => a.name ?? who(a.userId)) ?? (cr.governance.approvedBy ?? []).map(who);
   const signedBy = new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(signoffs);
   return `Merged on ${date}${signoffs.length ? ` after sign-off from ${signedBy}` : ''}.`;
+}
+
+/** Whether that sentence rests on today's policy and members, because the change was decided before Concord kept a record. */
+export function outcomeIsRecomputed(cr: ChangeRequestDetail): boolean {
+  if (cr.approvalSource !== 'current-policy' || cr.status === 'withdrawn') return false;
+  if (cr.status === 'rejected') return !!cr.governance.vote && !cr.timeline.some((e) => e.type === 'status' && e.message.startsWith('rejected') && e.message.includes('vetoed'));
+  return cr.approvedAs?.voted ? !!cr.governance.vote : !cr.approvedAs?.approvers;
 }

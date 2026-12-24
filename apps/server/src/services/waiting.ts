@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, oversightMustApprove, type Release, releaseVote, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
+import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, oversightMustApprove, policyForChange, type Release, releaseVote, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
 import { addDays, clock, DAY_MS, onOntologyClock, ontologyOffset } from '../clock.js';
 import { get, list, listWhere, put, transaction } from '../db.js';
 import { holdOf } from '../public/holds.js';
@@ -48,6 +48,7 @@ const levelOf = (cr: Pick<ChangeRequest, 'classification'>) => cr.classification
  */
 export function askOf(cr: ChangeRequest, policy: GovernancePolicy, ctx: AskContext): Ask | undefined {
   const { roles, me, isAdmin = false } = ctx;
+  policy = policyForChange(policy, cr);
   const rule: ApprovalRule = effectiveRule(policy, levelOf(cr), 'change');
   const has = (allowed: Role[]) => allowed.some((r) => roles.includes(r));
   const canEdit = isAdmin || has(['editor', 'steward', 'owner']);
@@ -172,7 +173,7 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
   const changes = project.archivedAt ? [] : (own ?? (await listCRs(project.id)));
   const releases = member && !project.archivedAt ? await listReleases(project.id) : [];
   const mergesHeld = project.governance.automation.holdMergesDuringReleaseVote !== false && releases.some((r) => r.status === 'voting');
-  // Only read when the policy needs oversight's approval: whoever holds the role today.
+  // Only read when a change needs oversight's approval: whoever holds the role today.
   let members: Membership[] | undefined;
 
   for (const cr of changes) {
@@ -186,11 +187,11 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
       const says = (cr.status === 'review' ? reviews.filter((r) => r.decision !== 'comment') : votes).filter((x) => x.userId === user.id && !x.withdrawnAt);
       const current = says.some((x) => sayIsCurrent(cr, x));
       spokeBefore = says.length > 0;
-      members ??= project.governance.odiPrivilege === 'final-say' ? await list<Membership>('memberships', project.id) : [];
-      const odi = new Set(members.filter((m) => m.roles.includes('odi')).map((m) => m.userId));
+      if (policyForChange(project.governance, cr).odiPrivilege === 'final-say') members ??= await list<Membership>('memberships', project.id);
+      const odi = new Set((members ?? []).filter((m) => m.roles.includes('odi')).map((m) => m.userId));
       action = askOf(cr, project.governance, { ...base, reviewed: current, voted: current, odiApproved: counted.some((r) => r.decision === 'approve' && !r.withdrawnAt && odi.has(r.userId)) });
     }
-    const rule = effectiveRule(project.governance, levelOf(cr), 'change');
+    const rule = effectiveRule(policyForChange(project.governance, cr), levelOf(cr), 'change');
     let deadline: string | undefined;
     if (cr.status === 'voting' && rule.vote) {
       deadline = addDays(cr.statusSince, rule.vote.durationDays);

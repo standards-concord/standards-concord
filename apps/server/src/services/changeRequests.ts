@@ -35,8 +35,10 @@ import type {
   UseCase,
   User,
   Vote,
+  FormerMember,
+  GovernanceEvaluation,
 } from '@concord/shared';
-import { canCastVote, policyRoleWord, releaseVoteHoldMessage } from '@concord/shared';
+import { canCastVote, policyForChange, policyRoleWord, rejectionText, releaseVoteHoldMessage, voteRulesOf } from '@concord/shared';
 import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, putFenced, transaction } from '../db.js';
 import { newId } from '../ids.js';
@@ -170,6 +172,9 @@ async function setStatus(cr: ChangeRequest, status: ChangeRequestStatus, message
   cr.status = status;
   cr.statusSince = clock.iso();
   if (status === 'review') cr.reviewStartedAt = cr.statusSince;
+  // A vote is decided by the rules it opened with, until the change goes back to review (a reopened vote keeps them).
+  if (status === 'review') cr.voteRules = cr.approval = undefined;
+  if (status === 'voting') cr.voteRules ??= voteRulesOf((await getProject(cr.ontologyId)).governance);
   // Held for an editor to approve what it publishes only while it waits for that.
   if (status !== 'needs-work') cr.heldForPublication = undefined;
   cr.timeline.push(ev('status', message, actorId));
@@ -717,7 +722,7 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
   const counted = await effectiveSay(cr, reviews, (own) => reviewsInRound(own, round, (r) => reviewRound(cr, r)).counted, revision, spoke);
   const currentVotes = await effectiveSay(cr, votes, (own) => votesOnEdits(own, editsVersionOf(cr), (v) => voteVersion(cr, v)).counted, revision, spoke);
   return evaluate({
-    policy: project.governance,
+    policy: policyForChange(project.governance, cr),
     level: cr.classification?.level ?? 'minor',
     kind: 'change',
     status: opts.status ?? cr.status,
@@ -740,6 +745,27 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
       ? 'A definition was reworded, so someone other than the author must confirm it still means the same thing.'
       : undefined,
   });
+}
+
+/** The evaluation that decided a change, to keep with it: a policy or members that change later don't rewrite it. */
+const recorded = (g: GovernanceEvaluation): GovernanceEvaluation => ({ ...g, ...(g.vote && { vote: { ...g.vote, open: false } }) });
+
+/** A decided change shows the evaluation recorded then; one still open is evaluated live, as is one from before there was a record. */
+async function decisionOn(cr: ChangeRequest): Promise<Pick<ChangeRequestDetail, 'governance' | 'approvalSource'>> {
+  if (!DECIDED.includes(cr.status)) return { governance: await governanceFor(cr), approvalSource: 'live' };
+  return cr.approval ? { governance: cr.approval, approvalSource: 'recorded' } : { governance: await governanceFor(cr), approvalSource: 'current-policy' };
+}
+
+/** Names for whoever a record mentions who has no role here now: the member list, which names everyone else, has lost them. */
+export async function formerMembers(ontologyId: string, ids: (string | undefined)[], viewer?: User): Promise<Record<string, FormerMember> | undefined> {
+  if (!viewer) return undefined;
+  const here = new Set((await members(ontologyId)).map((m) => m.userId));
+  const out: Record<string, FormerMember> = {};
+  for (const id of new Set(ids)) {
+    const u = id && !here.has(id) ? await getUser(id) : undefined;
+    if (u) out[u.id] = { name: u.name, avatarUrl: u.avatarUrl, simulated: u.simulated };
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**
@@ -766,15 +792,18 @@ async function revokeApproval(cr: ChangeRequest, reason?: string) {
   await logActivity({ ontologyId: cr.ontologyId, type: `cr.${back}`, message: `#${cr.number} ${cr.title} → ${back} again (the approval no longer holds)`, link: `/o/${cr.ontologyId}/changes/${cr.id}` });
 }
 
-export async function detail(cr: ChangeRequest): Promise<ChangeRequestDetail> {
+export async function detail(cr: ChangeRequest, viewer?: User): Promise<ChangeRequestDetail> {
   const { round, reviews, stale, votes, staleVotes } = await roundState(cr);
   return {
     ...cr,
+    // Shown as `governance` once it counts.
+    approval: undefined,
     round,
     editsVersion: editsVersionOf(cr),
     reviews: reviews.map((r) => ({ ...r, round: reviewRound(cr, r), stale: stale.has(r.id) })),
     votes: votes.map((v) => ({ ...v, editsVersion: voteVersion(cr, v), stale: staleVotes.has(v.id) })),
-    governance: await governanceFor(cr),
+    ...(await decisionOn(cr)),
+    people: await formerMembers(cr.ontologyId, [...reviews, ...votes].map((x) => x.userId).concat(cr.timeline.flatMap((e) => e.actorId ?? [])), viewer),
     mergeHold: cr.status === 'approved' ? await mergeHold(cr.ontologyId) : undefined,
     author: publicUser(await getUser(cr.authorId)),
     appChecks: await checksFor(cr),
@@ -1001,6 +1030,12 @@ export function advance(cr: ChangeRequest, by?: User): Promise<ChangeRequest> {
   return locked(cr, (c) => advanceNow(c, by));
 }
 
+/** Says why, as the page does. The veto's own reason is the objection just before it. */
+function rejectedMessage(g: GovernanceEvaluation): string {
+  if (g.vetoedBy.length) return 'rejected (vetoed)';
+  return `rejected: ${rejectionText(g).replace(/\.$/, '') || 'the vote did not pass'}`;
+}
+
 async function advanceNow(cr: ChangeRequest, by?: User): Promise<ChangeRequest> {
   const startStatus = cr.status;
   // A request whose use case is no longer public stops where it is: it can't be approved into the ontology.
@@ -1042,11 +1077,13 @@ async function advanceNow(cr: ChangeRequest, by?: User): Promise<ChangeRequest> 
     const messages: Partial<Record<ChangeRequestStatus, string>> = {
       voting: `vote opened (${g.next})`,
       approved: `approved — ${g.next}`,
-      rejected: g.vetoedBy.length ? 'rejected (vetoed)' : 'rejected — the vote did not pass',
+      rejected: rejectedMessage(g),
       'needs-work': `needs work — ${g.unmet[0] ?? ''}`,
       review: 'returned to review',
     };
     const voted = cr.status === 'voting';
+    // An approval by vote is settled here, though it may merge later: its tally is the one to keep.
+    cr.approval = g.outcome === 'rejected' || (voted && g.outcome === 'approved') ? recorded(g) : undefined;
     await setStatus(cr, g.outcome, messages[g.outcome] ?? g.outcome);
     cr.approvedAs = g.outcome === 'approved' ? { level: cr.classification?.level ?? 'minor', confirmation: needsConfirmation(cr), voted } : undefined;
     await logActivity({ ontologyId: cr.ontologyId, type: `cr.${g.outcome}`, message: `#${cr.number} ${cr.title} → ${g.outcome}`, link: `/o/${cr.ontologyId}/changes/${cr.id}` });
@@ -1255,6 +1292,7 @@ async function mergeNow(cr: ChangeRequest, actor: User | undefined): Promise<Cha
   const blocked = await mergeBlocker(cr);
   if (blocked) {
     cr.approvedAs = undefined;
+    cr.approval = blocked.status === 'rejected' ? recorded(await governanceFor(cr)) : undefined;
     await setStatus(cr, blocked.status, blocked.message);
     await save(cr);
     return blocked.status === 'review' ? advanceNow(cr) : cr;
@@ -1310,6 +1348,8 @@ async function mergeNow(cr: ChangeRequest, actor: User | undefined): Promise<Cha
         ...(latest.approvedAs ?? { level: latest.classification?.level ?? 'minor', confirmation: needsConfirmation(latest) }),
         approvers: await Promise.all(governance.approvedBy.map(async (userId) => ({ userId, name: (await getUser(userId))?.name, ...(say.autopilot.has(userId) ? { autopilot: true as const } : {}) }))),
       };
+      // A vote's tally was kept when it closed. Otherwise: the sign-offs that let it merge.
+      if (!latest.approval) latest.approval = recorded(await governanceFor(latest, latest.approvedFrom ? { status: latest.approvedFrom, voteClosed: latest.approvedFrom === 'voting' } : {}));
       latest.aiDisclosure = disclosureAtMerge(latest, say.people.size);
       latest.kgcl = p.kgcl;
       latest.privacyFindings = undefined;
@@ -1447,6 +1487,7 @@ export function withdraw(cr: ChangeRequest, actor: User) {
     if (c.authorId !== actor.id) await requireRole(c.ontologyId, actor, ['steward', 'owner'], 'withdraw someone else’s request');
     await mayTakePart(await getProject(c.ontologyId), actor);
     if (['merged', 'released'].includes(c.status)) throw new HttpError(409, 'Already merged');
+    c.approval ??= recorded(await governanceFor(c));
     await setStatus(c, 'withdrawn', 'withdrew this request', actor.id);
     return await save(c);
   });

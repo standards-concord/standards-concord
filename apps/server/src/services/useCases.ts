@@ -523,6 +523,8 @@ export async function visibleActivity(items: ActivityItem[], viewer?: User): Pro
   // A loop, not flatMap(): each check reads the store.
   const out: ActivityItem[] = [];
   for (const a of items) {
+    // Who joined, left or changed roles is for whoever can see the member list: anyone signed in.
+    if (a.type.startsWith('member.') && !viewer) continue;
     const uc = a.link?.match(/\/use-cases\/([^/?#]+)/)?.[1];
     if (uc) {
       const u = await get<UseCase>('useCases', uc);
@@ -801,7 +803,8 @@ export async function crForViewer<T extends ChangeRequest>(cr: T, viewer?: User)
     const d = cr as unknown as Partial<ChangeRequestDetail>;
     return { ...shown, ...('reviews' in d ? {
       reviews: [], votes: [],
-      governance: d.governance ? { ...d.governance, approvedBy: [], vetoedBy: [] } : undefined,
+      governance: d.governance ? { ...d.governance, approvedBy: [], vetoedBy: [], ...(d.governance.vote && { vote: { ...d.governance.vote, voters: undefined } }) } : undefined,
+      approvalSource: d.approvalSource,
       author: d.author,
     } : {}) } as unknown as T;
   }

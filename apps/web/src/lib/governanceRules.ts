@@ -1,4 +1,4 @@
-import type { ApprovalRule, ChangeLevel, ReleaseListItem, Role } from '@concord/shared';
+import type { ApprovalRule, ChangeLevel, Membership, ReleaseListItem, Role } from '@concord/shared';
 
 /** A passed ballot stays in the voting state until someone publishes the release. */
 export const releaseBallotPassed = (r: Pick<ReleaseListItem, 'status' | 'governance'>) =>
@@ -7,6 +7,11 @@ export const releaseBallotPassed = (r: Pick<ReleaseListItem, 'status' | 'governa
 /** The release page and Overview use the same permission to offer publication. */
 export function canPublishRelease(roles: readonly Role[], isAdmin = false): boolean {
   return isAdmin || roles.some((r) => r === 'steward' || r === 'owner');
+}
+
+/** Who may give the oversight role in the member list: whoever has it or, while nobody does, an owner. The server checks the same. */
+export function mayGrantOversight(members: readonly Pick<Membership, 'roles'>[], roles: readonly Role[], isAdmin = false): boolean {
+  return isAdmin || roles.includes(members.some((m) => m.roles.includes('odi')) ? 'odi' : 'owner');
 }
 
 /**
