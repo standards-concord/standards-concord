@@ -38,13 +38,17 @@ export interface EitherContext {
   note: (list: string) => void;
 }
 
+/** Asks for a value to be among those given, and says which of `hasValues` it is. */
+export function askFor(ps: PropShape, value: Term): number {
+  const values = (ps.hasValues ??= []);
+  const at = values.findIndex((v) => v.equals(value));
+  return at >= 0 ? at : values.push(value) - 1;
+}
+
 /** Adds the check that a rule's value is there. */
-export function addValue(ps: PropShape, r: Restriction, written: string | undefined): { check: 'hasValue' | 'qualified'; index?: number } {
+export function addValue(ps: PropShape, r: Restriction, written: string | undefined): { check: 'hasValues' | 'qualified'; index: number } {
   const value = valueInData(r, written);
-  if ('term' in value) {
-    ps.hasValue = value.term;
-    return { check: 'hasValue' };
-  }
+  if ('term' in value) return { check: 'hasValues', index: askFor(ps, value.term) };
   ps.qualified.push({ shape: { number: value.number }, min: 1 });
   return { check: 'qualified', index: ps.qualified.length - 1 };
 }
@@ -120,10 +124,9 @@ export function addEitherChecks(ps: PropShape, rules: Restriction[], range: stri
     if (least(r) && ps.minCount === least(r)) said('minCount', r);
     if (most(r) !== undefined && ps.maxCount === most(r)) said('maxCount', r);
   }
-  const values = rules.filter((r) => r.kind === 'value');
-  for (const r of values) {
+  for (const r of rules) if (r.kind === 'value') {
     const { check, index } = addValue(ps, r, undefined);
-    if (check === 'qualified' || r === values[values.length - 1]) said(check, r, index);
+    said(check, r, index);
   }
   if (ps.nodeKind) for (const r of rules) if (r.nodeKind) said('nodeKind', r);
   return rules.filter((r) => r.messages?.length && !shown.has(r));

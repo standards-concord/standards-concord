@@ -19,7 +19,7 @@ import { compactIRI, humanize, localName, NS } from './ns.js';
 import { codeModel, identifierFrom } from './codemodel.js';
 import { contextTerms } from './dataContext.js';
 import { type DataClass, type DataModel, type DataProperty, dataModel } from './dataModel.js';
-import type { Literal } from 'n3';
+import type { Literal, Term } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { addressPatternText } from './addressPatterns.js';
 import { ADDRESS, decimalBound, ecmaPattern, LEXICAL, WEB_ADDRESS } from './jsonPatterns.js';
@@ -189,7 +189,7 @@ class Writer {
         '@id': this.ref(this.names.address),
         ...Object.fromEntries(c.properties.map((p) => [p.name, this.propertySchema(c, p)])),
       },
-      required: ['@type', ...c.properties.filter((p) => p.min > 0 || p.checks.some((x) => !x.strength && (x.hasValue || x.qualified.some((q) => (q.min ?? 0) > 0)))).map((p) => p.name)],
+      required: ['@type', ...c.properties.filter((p) => p.min > 0 || p.checks.some((x) => !x.strength && (x.hasValues || x.qualified.some((q) => (q.min ?? 0) > 0)))).map((p) => p.name)],
       propertyNames: this.ref(this.names.property),
       ...this.recordRules(c),
     };
@@ -289,7 +289,7 @@ class Writer {
     const looks = [...new Set(musts.flatMap((x) => x.addressPatterns ?? []))].map((x) => this.addressLooks(p, x));
     const value = looks.length ? all(this.valueSchema(p, musts), ...looks) : this.valueSchema(p, musts);
     const counted = musts.flatMap((x) => [
-      ...(x.hasValue ? [{ is: this.oneValue(p, x), min: 1, max: undefined as number | undefined }] : []),
+      ...(x.hasValues ?? []).map((v) => ({ is: this.oneValue(p, v), min: 1, max: undefined as number | undefined })),
       ...x.qualified.flatMap((q): { is: Schema; min: number; max: number | undefined }[] => {
         if (q.shape.number) return [{ is: this.literalIs(p, q.shape.number.value, q.shape.number.datatype.value) ?? this.missed(p, `the value ${q.shape.number.value}`), min: 1, max: undefined }];
         // An address doesn't say what it is the address of, so it can be one of the least asked for and is never one too many.
@@ -482,8 +482,7 @@ class Writer {
     return PLAIN.has(shape.datatype) ? { anyOf: [base, typed] } : typed;
   }
 
-  private oneValue(p: DataProperty, x: PropShape): Schema {
-    const v = x.hasValue!;
+  private oneValue(p: DataProperty, v: Term): Schema {
     if (v.termType === 'Literal') {
       const { language, datatype } = v as Literal;
       if (p.kind === 'link' || p.kind === 'code') return NOTHING;

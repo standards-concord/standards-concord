@@ -27,7 +27,8 @@ export const ADDRESS = '^(_:\\S+|[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>"{}|\\\\^`]*)$';
 /**
  * A pattern from the shapes as a JavaScript one, or undefined when JavaScript has no way to say the same. Written by
  * XML Schema's rules (see xsdToXPathPattern), it can have `\-` outside a character class, which JavaScript refuses, `\w`
- * for letters of every alphabet, which JavaScript keeps to English ones, and `\i` or `\c`, which it hasn't got.
+ * and `\d` for letters and digits of every script, which JavaScript keeps to a-z and 0-9, and `\i` or `\c`, which it
+ * hasn't got. A `.` is anything but a line feed, where JavaScript leaves out three more characters.
  */
 export function ecmaPattern(p: string): string | undefined {
   let out = '';
@@ -38,12 +39,14 @@ export function ecmaPattern(p: string): string | undefined {
       const e = p[++i] ?? '';
       if (/[iIcCW]/.test(e)) return undefined;
       if (e === 'w') out += inClass ? '\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}' : '[\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}]';
+      else if (e === 'd') out += '\\p{Nd}';
+      else if (e === 'D') out += '\\P{Nd}';
       else out += e === '-' && !inClass ? '-' : c + e;
       continue;
     }
     if (c === '[') inClass = true;
     else if (c === ']') inClass = false;
-    out += c;
+    out += c === '.' && !inClass ? '[^\\n]' : c;
   }
   try {
     new RegExp(out, 'u');
@@ -88,7 +91,7 @@ function sized(v: string, more: boolean, inclusive: boolean): string {
     // One that stops here has less than what follows, which never ends in a zero.
     if (!more) alternatives.push(i ? `${same}\\.${fraction.slice(0, i)}` : `${whole ? same : '0+'}\\.?`);
   });
-  if (more) alternatives.push(`${same}\\.${fraction}[0-9]*[1-9][0-9]*`);
+  if (more) alternatives.push(`${same}\\.${fraction}0*[1-9][0-9]*`);
   if (inclusive) alternatives.push(fraction ? `${same}\\.${fraction}0*` : whole ? `${same}(\\.0*)?` : ZERO);
   return alternatives.join('|');
 }

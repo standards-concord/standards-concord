@@ -243,6 +243,13 @@ describe('patterns', () => {
     }
   });
 
+  it('take no longer than the value is long', () => {
+    // A value just above the bound with a long tail used to take time that grew with the square of its length.
+    const start = performance.now();
+    expect(new RegExp(decimalBound('0.0005', 'min', false)!, 'u').test(`0.0005${'1'.repeat(40_000)}x`)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it('know how XML Schema writes dates, times and durations', () => {
     const is = (k: string, v: string) => new RegExp(LEXICAL[k], 'u').test(v);
     for (const v of ['P1Y', 'P1Y2M3DT4H5M6.7S', 'PT1.5S', '-P3D', 'P2M', 'P1DT2H']) expect(is('duration', v), v).toBe(true);
@@ -253,12 +260,27 @@ describe('patterns', () => {
   it('are JavaScript’s, or left out', () => {
     expect(ecmaPattern('^(AB\\-[0-9]\\-[a\\-z])$')).toBe('^(AB-[0-9]-[a\\-z])$');
     expect(new RegExp(ecmaPattern('^(\\w+)$')!, 'u').test('café')).toBe(true);
+    // Digits of every script, and a dot for any character of a line, as in the shapes. JavaScript's own read fewer, so the schema refused good data.
+    for (const [pattern, value] of [['^(\\d+)$', '\u0663\u0664'], ['^(.)$', '\u2028'], ['^([\\d.]+)$', '1.\u0663']]) expect(new RegExp(ecmaPattern(pattern)!, 'u').test(value), pattern).toBe(true);
+    for (const [pattern, value] of [['^([^\\d])$', '\u0663'], ['^(\\D)$', '\u0663'], ['^(.)$', '\n'], ['^([.])$', 'a']]) expect(new RegExp(ecmaPattern(pattern)!, 'u').test(value), pattern).toBe(false);
     expect(ecmaPattern('^(\\i\\c*)$')).toBeUndefined();
     expect(ecmaPattern('^([a-z-[aeiou]])$')).toBeUndefined();
   });
 });
 
 describe('the TypeScript, the context and the schema of an ontology with awkward names', () => {
+  it('has names of its own for properties called what every JavaScript object has', async () => {
+    // With "hasOwnProperty" in the context no JSON-LD reader could read the data, and without a value it was still taken as given.
+    const names = ['hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', 'toString', 'valueOf'];
+    const g = apply(baseOntology(), ...names.map((localName): ChangeOp => ({ op: 'addDatatypeProperty', localName, label: localName, definition: 'A thing.', domain: [X('Place')], range: [XSD.integer], functional: true })));
+    const c = await checksOf(g);
+    expect(Object.keys(c.context).filter((k) => k in {})).toEqual([]);
+    for (const [doc, ok] of [[{ '@type': 'Place' }, true], [{ '@type': 'Place', hasOwnProperty_: 1, valueOf_: 2 }, true], [{ '@type': 'Place', hasOwnProperty_: 'x' }, false]] as [Json, boolean][]) {
+      expect(c.json(doc).length === 0, JSON.stringify(doc)).toBe(ok);
+      expect((await c.shacl(doc)).length === 0, JSON.stringify(doc)).toBe(ok);
+    }
+  });
+
   it('compile, whatever the ontology calls its classes and properties', async () => {
     const g = apply(
       baseOntology(),

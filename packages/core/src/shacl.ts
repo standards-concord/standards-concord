@@ -16,7 +16,7 @@ import { isDatatype } from './changes.js';
 import { SEVERITY_IRI, type OntologyGraph } from './graph.js';
 import { writeTurtle } from './turtle.js';
 import { codeModel, derivesFrom, type PropertyInfo } from './codemodel.js';
-import { addEitherChecks, addValue, anyKind, writeChoice, type ValueChoice, type ValueKind } from './eitherShapes.js';
+import { addEitherChecks, addValue, anyKind, askFor, writeChoice, type ValueChoice, type ValueKind } from './eitherShapes.js';
 import { boundDatatype, datatypeDefinitions, family, intersect, uncheckable, WHOLE_NUMBER_PATTERN } from './valuespace.js';
 import { derivedTypes, writtenAs } from './xsdTypes.js';
 import { type FieldShape, deriveFieldShapes, writeFieldShapes } from './fieldRuleShapes.js';
@@ -27,7 +27,7 @@ export { identifierFrom } from './codemodel.js';
 const SH = NS.sh;
 
 /** The checks of a property shape that can come from one rule or another. */
-type Check = 'in' | 'cls' | 'datatype' | 'values' | 'alsoTypes' | 'minCount' | 'maxCount' | 'hasValue' | 'nodeKind' | 'addressPatterns' | 'qualified';
+type Check = 'in' | 'cls' | 'datatype' | 'values' | 'alsoTypes' | 'minCount' | 'maxCount' | 'hasValues' | 'nodeKind' | 'addressPatterns' | 'qualified';
 
 export interface PropShape {
   path: string;
@@ -39,7 +39,8 @@ export interface PropShape {
   datatype?: string;
   minCount?: number;
   maxCount?: number;
-  hasValue?: Term;
+  /** Values that each have to be among those given, one for each rule that asks for one. */
+  hasValues?: Term[];
   /** An object property with no class to check: its values still have to be things, not text or numbers. */
   resource?: boolean;
   /** The value type is only the property's global range (from its domain), not a restriction on this class. */
@@ -80,7 +81,7 @@ export interface PropShape {
   codeTypes?: ValueKind[];
   /**
    * Checks set by rules with a message of their own, one entry for each such rule. `index` is the place in `qualified`,
-   * `alsoTypes` or `addressPatterns`; `codes` are those that the rule itself allows, which `in` may narrow. A check that isn't here shows the validator's own words.
+   * `alsoTypes`, `addressPatterns` or `hasValues`; `codes` are those that the rule itself allows, which `in` may narrow. A check that isn't here shows the validator's own words.
    */
   said?: { check: Check; index?: number; codes?: string[]; messages: RuleMessage[] }[];
 }
@@ -249,12 +250,12 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       const valued = new Map(rules.filter((r) => r.literal !== undefined).map((r) => [r, addValue(ps, r, written && writtenAs(written, bases))]));
       for (const r of rules) if (r.messages?.length) {
         const value = valued.get(r);
-        const said = value ? (value.check === 'qualified' || rules.filter((x) => valued.get(x)?.check === 'hasValue').at(-1) === r ? [value] : []) : checksOf(graph, ps, r, props.get(ps.path)?.range ?? [], types, had !== ps.maxCount, codesOf(r));
+        const said = value ? [value] : checksOf(graph, ps, r, props.get(ps.path)?.range ?? [], types, had !== ps.maxCount, codesOf(r));
         if (said.length) (ps.said ??= []).push(...said.map((s) => ({ ...s, messages: r.messages! })));
         else unshown.push({ classIri: k.iri, rule: r });
       }
       // A count of codes says nothing of the other values.
-      const checked = ps.cls || ps.in || ps.hasValue || ps.qualified.some((q) => !q.shape.codes);
+      const checked = ps.cls || ps.in || ps.hasValues || ps.qualified.some((q) => !q.shape.codes);
       // Asked of the graph, as the view leaves out SKOS's own properties (skos:broader).
       if (!checked && graph.kindsOf(ps.path).has('objectProperty') && !ps.nodeKind) ps.resource = true;
     }
@@ -386,7 +387,7 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
       }
       if (ps.minCount !== undefined) add(b, SH + 'minCount', int(ps.minCount));
       if (ps.maxCount !== undefined) add(b, SH + 'maxCount', int(ps.maxCount));
-      if (ps.hasValue) add(b, SH + 'hasValue', ps.hasValue);
+      ps.hasValues?.forEach((value, i) => add(i === 0 ? b : propertyShape(), SH + 'hasValue', value));
       for (const q of ps.qualified) {
         // Each qualified constraint needs its own property shape in SHACL.
         // A validator says of a number only that something is missing, so without words of its own the rule says which.
@@ -921,7 +922,7 @@ function applyRestriction(graph: OntologyGraph, ps: PropShape, r: Restriction, r
       break;
     case 'value':
       // One that is text, a number or a date waits until the datatype is known.
-      if (r.literal === undefined) ps.hasValue = nn(r.filler!);
+      if (r.literal === undefined) askFor(ps, nn(r.filler!));
       break;
     case 'min':
       if (sameAsRange) ps.minCount = Math.max(ps.minCount ?? 0, n);
@@ -970,7 +971,7 @@ function checksOf(graph: OntologyGraph, ps: PropShape, r: Restriction, range: st
       else if (emptied) out.push({ check: 'maxCount' });
     }
   } else if (r.kind === 'value') {
-    if (ps.hasValue && canonical(graph.store, ps.hasValue) === canonical(graph.store, nn(r.filler!))) out.push({ check: 'hasValue' });
+    out.push({ check: 'hasValues', index: askFor(ps, nn(r.filler!)) });
   } else if (!r.oneOf && countsAll(range, r.filler)) {
     if (least && n > 0 && ps.minCount === n) out.push({ check: 'minCount' });
     if (most && !emptied && ps.maxCount === n) out.push({ check: 'maxCount' });
@@ -993,7 +994,7 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
   if (!ps.said && !spoken?.length) return [{ ...ps, first: true }];
   const base: PropShape = { ...ps, qualified: [...ps.qualified], ...(ps.alsoTypes && { alsoTypes: [...ps.alsoTypes] }) };
   const parts = new Map<string, PropShape & { messages: RuleMessage[] }>();
-  const taken = { qualified: new Set<number>(), alsoTypes: new Set<number>(), addressPatterns: new Set<number>() };
+  const taken = { qualified: new Set<number>(), alsoTypes: new Set<number>(), addressPatterns: new Set<number>(), hasValues: new Set<number>() };
   spoken?.forEach(({ of, messages }, i) => parts.set(`choice ${i}`, { path: ps.path, ...(ps.strength && { strength: ps.strength }), qualified: [], messages: messages!, anyOf: [{ of }] }));
   if (spoken?.length) base.anyOf = ps.anyOf!.filter((c) => !c.messages);
   for (const { check, index, codes, messages } of ps.said ?? []) {
@@ -1010,6 +1011,9 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
     } else if (check === 'addressPatterns') {
       part.addressPatterns = [...new Set([...(part.addressPatterns ?? []), ps.addressPatterns![index!]])];
       taken.addressPatterns.add(index!);
+    } else if (check === 'hasValues') {
+      part.hasValues = [...new Set([...(part.hasValues ?? []), ps.hasValues![index!]])];
+      taken.hasValues.add(index!);
     } else if (check === 'in' && codes) {
       // The rule's own codes: a value that only another rule refuses isn't what this message is about.
       part.in = codes;
@@ -1026,6 +1030,9 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
   const patterns = (ps.addressPatterns ?? []).filter((_, i) => !taken.addressPatterns.has(i));
   if (patterns.length) base.addressPatterns = patterns;
   else delete base.addressPatterns;
+  const values = (ps.hasValues ?? []).filter((_, i) => !taken.hasValues.has(i));
+  if (values.length) base.hasValues = values;
+  else delete base.hasValues;
   if (also.length) base.alsoTypes = also;
   else delete base.alsoTypes;
   // The next type takes the main one's place, which a shape needs something in.
@@ -1033,7 +1040,7 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
     Object.assign(base, base.alsoTypes[0]);
     base.alsoTypes = base.alsoTypes.length > 1 ? base.alsoTypes.slice(1) : undefined;
   }
-  const checks: Check[] = ['in', 'cls', 'datatype', 'values', 'minCount', 'maxCount', 'hasValue', 'nodeKind', 'addressPatterns'];
+  const checks: Check[] = ['in', 'cls', 'datatype', 'values', 'minCount', 'maxCount', 'hasValues', 'nodeKind', 'addressPatterns'];
   const left = base.resource || base.qualified.length || base.anyOf?.length || checks.some((x) => base[x] !== undefined);
   return [...(left ? [base] : []), ...parts.values()].map((p, i) => ({ ...p, first: i === 0 }));
 }

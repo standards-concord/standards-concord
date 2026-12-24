@@ -139,6 +139,26 @@ describe('one exact value', () => {
     expect(r.profile ?? []).toEqual([]);
   }, 60000);
 
+  it('of several rules on one property are all asked for, each with its own message', async () => {
+    // Only the last rule's value used to be in the shapes, so data without the others passed.
+    const value = (literal: string, more: Partial<Restriction> = {}) => add({ property: I('note'), kind: 'value', literal, ...more });
+    const g = apply(loans(), value('a'), value('b', { messages: [{ text: 'Say b.' }] }), value('c'),
+      add({ property: I('type'), kind: 'value', filler: I('buy') }), add({ property: I('type'), kind: 'value', filler: I('home') }),
+      add({ property: I('source'), kind: 'value', literal: 'web' }), add({ property: I('source'), kind: 'value', filler: I('buy') }));
+    const rest = 'l:source "web", l:buy ; l:type l:buy, l:home';
+    expect(await verdict(g, `l:note "a", "b", "c" ; ${rest}`)).toBe(true);
+    for (const two of ['"a", "b"', '"a", "c"', '"b", "c"']) expect(await verdict(g, `l:note ${two} ; ${rest}`), two).toBe(false);
+    for (const one of ['l:source "web" ; l:type l:buy, l:home', 'l:source l:buy ; l:type l:buy, l:home', 'l:source "web", l:buy ; l:type l:buy', 'l:source "web", l:buy ; l:type l:home']) expect(await verdict(g, `l:note "a", "b", "c" ; ${one}`), one).toBe(false);
+    const found = await checkData(await prepareOntology(g, await toShacl(g)), `@prefix l: <${ns}> . <https://d.example/1> a l:Loan ; l:note "a", "c" ; ${rest} .`, 'turtle', { baseIRI: 'https://d.example/', maxTriples: 100 });
+    expect(found.results.map((r) => r.message)).toEqual(['Say b.']);
+    const c = await checksOf(g);
+    const doc = (note: string[]): Json => ({ '@id': 'https://d.example/1', '@type': 'Loan', note, type_: [I('buy'), I('home')], source: ['web', { '@id': I('buy') }] });
+    expect(c.json(doc(['a', 'b', 'c']))).toEqual([]);
+    for (const note of [['a', 'b'], ['a', 'c'], ['b', 'c']]) expect(c.json(doc(note)), note.join()).not.toEqual([]);
+    await roundTrips(g);
+    expect(change(apply(loans(), value('a')), value('b')).level).toBe('major');
+  }, 60000);
+
   it('is not text on a property that links to things', () => {
     expect(() => apply(loans(), add({ property: I('proof'), kind: 'value', literal: 'yes' }))).toThrow(/links to things/);
   });
