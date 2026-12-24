@@ -133,6 +133,9 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       const codes = v.concepts.filter((code) => code.inScheme.includes(t.iri));
       const unplaced = codes.filter((code) => code.order === undefined);
       if (unplaced.length && unplaced.length < codes.length && codes.every((code) => code.inScheme.length === 1)) push('info', 'code-order-incomplete', `some codes of ${c(t.iri)} have a place in its order (sh:order), but ${unplaced.slice(0, 5).map((code) => c(code.iri)).join(', ')}${unplaced.length > 5 ? ` and ${unplaced.length - 5} more` : ''} ${unplaced.length === 1 ? 'has' : 'have'} none, so the order isn't used`, t.iri, LINT_REFERENCES.shOrder);
+      const named = new Map<string, string[]>();
+      for (const code of codes) if (!code.deprecated && code.label) named.set(code.label.trim().toLowerCase(), [...(named.get(code.label.trim().toLowerCase()) ?? []), code.iri]);
+      for (const [label, iris] of named) if (iris.length > 1) push('warning', 'code-duplicate-label', `label "${label}" is used by ${iris.map(c).join(', ')} in ${c(t.iri)}, so people can't tell them apart`, iris[0], LINT_REFERENCES.skosLabel);
       if (!codes.length) push('warning', 'code-list-empty', `${c(t.iri)} has no codes`, t.iri, LINT_REFERENCES.skosScheme);
       continue;
     }

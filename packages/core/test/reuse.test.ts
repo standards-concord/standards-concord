@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyChangeOps, canonicalTriples, classifyChange, diffOntologies, OntologyGraph, owlReasoner, usesOfReused } from '../src/index.js';
+import { applyChangeOps, canonicalTriples, classifyChange, diffOntologies, lint, OntologyGraph, owlReasoner, usesOfReused } from '../src/index.js';
 import type { ChangeOp } from '../src/index.js';
 import { X, baseOntology } from './helpers.js';
 
@@ -64,5 +64,27 @@ describe('stopping the reuse of a term', () => {
     expect(() => apply(g, stop('dcterms:created'))).toThrow(/not a class or property that this ontology reuses/);
     const coded = apply(g, { op: 'addConceptScheme', localName: 'States', label: 'states', definition: 'States.' }, { op: 'reuseConcept', iri: 'schema:EventCancelled', label: 'cancelled', scheme: X('States') });
     expect(() => apply(coded, stop('schema:EventCancelled'))).toThrow(/a code in a list/);
+  });
+});
+
+describe('labels used twice', () => {
+  const collisions = (g: OntologyGraph) => lint(g).filter((i) => i.code === 'label-collision' || i.code === 'code-duplicate-label').map((i) => [i.code, i.severity]);
+  it('is an error when a borrowed term has the label of one here, whichever came first', () => {
+    const place: ChangeOp = { op: 'addClass', localName: 'Site', label: 'place', definition: 'Somewhere people go.' };
+    const borrowed: ChangeOp = { op: 'reuseTerm', iri: `${S}Place`, kind: 'class', label: 'Place' };
+    for (const ops of [[place, borrowed], [borrowed, place]]) {
+      const { graph, warnings } = applyChangeOps(baseOntology(), ops);
+      expect(collisions(graph)).toEqual([['label-collision', 'error']]);
+      expect(warnings.join()).toMatch(/is already used by/);
+    }
+  });
+
+  it('is a warning for two codes in one list, and nothing for codes in different lists', () => {
+    const list = (localName: string): ChangeOp => ({ op: 'addConceptScheme', localName, label: `list ${localName}`, definition: 'Some codes.' });
+    const code = (localName: string, scheme: string): ChangeOp => ({ op: 'addConcept', scheme: X(scheme), localName, label: 'Other', definition: 'None of these.' });
+    expect(collisions(apply(baseOntology(), list('One'), list('Two'), code('other-1', 'One'), code('other-2', 'Two')))).toEqual([]);
+    const twice = apply(baseOntology(), list('One'), code('other-1', 'One'), code('other-2', 'One'));
+    expect(collisions(twice)).toEqual([['code-duplicate-label', 'warning']]);
+    expect(collisions(apply(twice, { op: 'deprecateConcept', iri: X('other-1'), reason: 'Said twice.', replacedBy: X('other-2') }))).toEqual([]);
   });
 });
