@@ -174,7 +174,7 @@ Each flow is tested as someone allowed to do it and, where the UI hides or refus
 | Auto-merge off → approved → manual merge | ✅ | governance-flow |
 | Withdraw | ✅ | change-requests |
 | Bug report (from Changes and from a term) | ✅ | change-requests, browse-basics |
-| Report a problem from the public page (anonymously, or by signing in as a member), held for editors to open as a bug report or dismiss | ✅ | public-page; server side (tokens, limits, claims, versions) in `apps/server/test/report.test.ts` |
+| Report a problem from the public page (anonymously, or by signing in as a member), held for editors to open as a bug report or dismiss | ✅ | public-page (including a report sent before its form token arrives); server side (tokens, limits, claims, versions) in `apps/server/test/report.test.ts` |
 | Changes from agents (`propose_change`, `report_gap`) | ✅ | agents |
 | Exact edits from an agent (`get_change_operations`, `propose_exact_change`, `revise_change`): a wrong operation is named and nothing saved, a dry run, a draft added to in a second call, a stale revision refused after the owner rewords it; the review page shows the edits as sent and who drafted them; its developer's approval doesn't count, the owner's merges it; another person's draft can't be revised, even by the owner's agent | ✅ | agents-exact-change; every operation's schema, newcomers, archived ontologies, revoked tokens, the budget, races and a change at the edit limit in `apps/server/test/exactChanges.test.ts` |
 | An agent starts an ontology from a file (`create_ontology`), and can't claim an address already in use | ✅ | agents |

@@ -357,12 +357,17 @@ export const PAGE_SCRIPT = `
       if(field==='description'){desc.setAttribute('aria-invalid','true');desc.setAttribute('aria-describedby',alertBox.id);desc.focus();}
     };
     var clearError=function(){alertBox.hidden=true;desc.removeAttribute('aria-invalid');desc.removeAttribute('aria-describedby');};
+    // The token request still in flight, if any: a report sent before it answers waits for it rather than
+    // going without a token (which the server can only refuse as an expired form).
+    var pending=null;
     var fresh=function(){
       var mine=round;
       form.elements.token.value='';
       var q='?term='+encodeURIComponent(form.elements.term.value)+'&version='+encodeURIComponent(form.elements.version.value);
-      return fetch(form.action+'/token'+q,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
-        .then(function(res){if(mine!==round)return;if(res.ok&&res.j.token)form.elements.token.value=res.j.token;else if(res.j.error)fail(res.j.error);}).catch(function(){});
+      var p=pending=fetch(form.action+'/token'+q,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
+        .then(function(res){if(mine!==round)return;if(res.ok&&res.j.token)form.elements.token.value=res.j.token;else if(res.j.error)fail(res.j.error);}).catch(function(){})
+        .then(function(){if(pending===p)pending=null;});
+      return p;
     };
     document.querySelectorAll('[data-report]').forEach(function(a){a.addEventListener('click',function(e){
       var action;try{action=new URL(form.action,location.href);}catch(err){return;}
@@ -379,9 +384,11 @@ export const PAGE_SCRIPT = `
     });});
     form.addEventListener('submit',function(e){
       e.preventDefault();if(sending)return;
-      var data={};['term','version','token','website','title','description'].forEach(function(k){data[k]=form.elements[k]?form.elements[k].value:'';});
       sending=true;button.disabled=true;var mine=round;
-      fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})
+      (pending&&!form.elements.token.value?pending:Promise.resolve()).then(function(){
+      if(mine!==round)return;
+      var data={};['term','version','token','website','title','description'].forEach(function(k){data[k]=form.elements[k]?form.elements[k].value:'';});
+      return fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})
         .then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
         .then(function(res){
           if(mine!==round)return;
@@ -396,8 +403,8 @@ export const PAGE_SCRIPT = `
             if(res.j.token)form.elements.token.value=res.j.token;else fresh();
           }
         })
-        .catch(function(){if(mine===round)fail('Could not send the report. Check your connection and try again.');})
-        .then(function(){if(mine===round){sending=false;button.disabled=false;}});
+        .catch(function(){if(mine===round)fail('Could not send the report. Check your connection and try again.');});
+      }).then(function(){if(mine===round){sending=false;button.disabled=false;}});
     });
   }
 

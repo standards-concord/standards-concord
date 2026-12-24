@@ -1,4 +1,4 @@
-import { test, expect, signIn, demoOntology, returningVisitor } from './fixtures';
+import { test, expect, signIn, demoOntology, returningVisitor, uniq } from './fixtures';
 
 /**
  * The public page behind the ontology IRI and every version IRI: what someone
@@ -420,6 +420,36 @@ test.describe('Public ontology page', () => {
     await expect(dialog.getByRole('heading', { name: 'Thanks for your report' })).toBeHidden();
     await expect(dialog.getByLabel('What’s the problem?')).toHaveValue('The second report, not sent yet.');
     await expect(dialog.getByRole('button', { name: 'Send report' })).toBeEnabled();
+  });
+
+  test('a report sent before its form token arrives waits for the token instead of being refused as expired', async ({ page, consoleGuard }) => {
+    // Used to go wrong: the dialog asks for a form token when it opens, and a report sent before that answer
+    // went with an empty token, so the visitor was told "This form has expired" on their first try.
+    consoleGuard.allow(/status of 400/);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let asked = 0;
+    await page.route('**/def/volunteering/-/report/token**', async (route) => {
+      asked++;
+      await held;
+      await route.continue();
+    });
+    let sentToken: string | undefined;
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/def/volunteering/-/report')) sentToken = (r.postDataJSON() as { token?: string }).token;
+    });
+    await page.goto(`${PAGE}#VolunteeringOpportunity`);
+    await page.locator('article.term#VolunteeringOpportunity').getByRole('link', { name: 'Report a problem with this term' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem with “volunteering opportunity”' });
+    await dialog.getByLabel('What’s the problem?').fill(`Early report ${uniq()}`);
+    await expect.poll(() => asked).toBe(1);
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    await page.waitForTimeout(300);
+    expect(sentToken).toBeUndefined();
+    release();
+    // The token arrived young, so the server's only complaint is that it was quick; the token was sent.
+    await expect(dialog.getByRole('alert')).toContainText('That was quick');
+    expect(sentToken).toMatch(/^\d+\./);
   });
 
   test('the form says what happens to a report if the working group takes it up', async ({ page }) => {
