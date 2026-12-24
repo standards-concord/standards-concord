@@ -152,7 +152,8 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     }
     // A class or property that is also a concept is a term of a taxonomy (as in DPV), not a code in a governed list:
     // its broader terms may be in other lists, as SKOS allows.
-    const termKinds = graph.kindsOf(t.iri);
+    // listedKinds: an rdf:Property is a property whether or not its range settles which kind.
+    const termKinds = graph.listedKinds(t.iri);
     const taxonomyTerm = TAXONOMY_KINDS.some((k) => termKinds.has(k));
     for (const parent of t.broader) {
       const p = concepts.get(parent);

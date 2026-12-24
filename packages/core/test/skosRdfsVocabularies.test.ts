@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OntologyGraph, deriveShapes, importOntology, lint, validate } from '../src/index.js';
+import { OntologyGraph, applyChangeOps, deriveShapes, importOntology, lint, validate } from '../src/index.js';
 
 // Vocabularies written in RDFS and SKOS, such as the W3C Data Privacy Vocabulary (DPV), make each term an rdfs:Class
 // (or rdf:Property) and a skos:Concept, name it with skos:prefLabel, place it with skos:broader, and say what a property
@@ -74,6 +74,24 @@ ex:loop1 a rdf:Property ; rdfs:subPropertyOf ex:loop2 . ex:loop2 a rdf:Property 
     const note = shape.properties.find((p) => p.path === x('note'))!;
     expect(note.minCount).toBe(1);
     expect(note.resource).toBeFalsy();
+  });
+
+  // Review of #54, round 2: with no kind, such a property was listed but couldn't be opened (term() gave nothing, so its
+  // page, edits and public report form answered "not found") or given the range that would settle it.
+  it('can open every property it lists, and give an unsettled one the range that settles it', async () => {
+    const g = await OntologyGraph.fromTurtle(PLAIN);
+    const v = g.view();
+    for (const p of [...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties]) expect(g.term(p.iri)?.iri, p.iri).toBe(p.iri);
+    const after = applyChangeOps(g, [{ op: 'setDomainRange', iri: x('note'), range: ['http://www.w3.org/2001/XMLSchema#string'] }]).graph;
+    expect([...after.kindsOf(x('note'))]).toEqual(['datatypeProperty']);
+  });
+
+  it('treats a property-and-concept as a taxonomy term whatever its range, so its broader term may be in another list', async () => {
+    const g = await OntologyGraph.fromTurtle(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> . @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix ex: <https://example.org/x#> . ex:s1 a skos:ConceptScheme . ex:s2 a skos:ConceptScheme .
+ex:hasRel a rdf:Property, skos:Concept ; skos:prefLabel "has rel"@en ; skos:inScheme ex:s1 .
+ex:hasSub a rdf:Property, skos:Concept ; skos:prefLabel "has sub"@en ; skos:inScheme ex:s2 ; skos:broader ex:hasRel .`);
+    expect(lint(g).filter((i) => i.code === 'code-invalid-broader')).toEqual([]);
   });
 
   it('takes an rdf:Property’s kind from its super-property, then its rdfs:range, then range includes', async () => {

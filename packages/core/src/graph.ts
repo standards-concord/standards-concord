@@ -396,8 +396,18 @@ export class OntologyGraph {
     };
   }
 
-  term(iri: string): TermView | undefined {
+  /**
+   * The kinds the view lists an IRI under: kindsOf, plus "object property" for an rdf:Property whose kind nothing
+   * settles (shown there as a guess). For finding and editing terms; checks and shapes use kindsOf, without the guess.
+   */
+  listedKinds(iri: string): Set<TermView['kind']> {
     const kinds = this.kindsOf(iri);
+    if (hasType(this.store, iri, T.RdfProperty) && !kinds.has('objectProperty') && !kinds.has('datatypeProperty') && !kinds.has('annotationProperty')) kinds.add('objectProperty');
+    return kinds;
+  }
+
+  term(iri: string): TermView | undefined {
+    const kinds = this.listedKinds(iri);
     if (kinds.has('concept')) return this.conceptView(iri);
     if (kinds.has('conceptScheme')) return this.conceptSchemeView(iri);
     if (kinds.has('class')) return this.classView(iri);

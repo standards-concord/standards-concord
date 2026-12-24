@@ -341,7 +341,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     if (r.filler && r.kind !== 'only' && r.kind !== 'value' && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
   };
   const setCodeList = (property: string, scheme: string | null, onClass?: string) => {
-    if (!g.kindsOf(property).has('objectProperty')) fail(`<${property}> is not an object property`);
+    if (!g.listedKinds(property).has('objectProperty')) fail(`<${property}> is not an object property`);
     if (scheme !== null) requireScheme(scheme);
     if (onClass !== undefined) {
       requireClass(onClass);
@@ -660,7 +660,8 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     }
     case 'setDomainRange': {
       const iri = requireTerm(ex(op.iri));
-      const kinds = g.kindsOf(iri);
+      // listedKinds: an rdf:Property whose kind nothing settles yet can be given the range that settles it.
+      const kinds = g.listedKinds(iri);
       if (!kinds.has('objectProperty') && !kinds.has('datatypeProperty')) fail(`<${iri}> is not an object or datatype property`);
       if (op.domain) {
         const domain = op.domain.map(ex).map(requireClass);
@@ -669,10 +670,12 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       }
       if (op.range) {
         const range = op.range.map(ex).map((r) => requireKnown(r, 'range'));
+        // Checked against the kind the graph settles (kindsOf), so an unsettled rdf:Property may take either kind of range.
+        const settled = g.kindsOf(iri);
         for (const r of range) {
           const dt = isDatatype(g, r);
-          if (kinds.has('objectProperty') && dt) fail(`object property range <${r}> is a datatype`);
-          if (kinds.has('datatypeProperty') && !dt) fail(`datatype property range <${r}> must be a datatype`);
+          if (settled.has('objectProperty') && dt) fail(`object property range <${r}> is a datatype`);
+          if (settled.has('datatypeProperty') && !dt) fail(`datatype property range <${r}> must be a datatype`);
         }
         removeAll(iri, P.range);
         for (const r of range) add(iri, P.range, nn(r));
@@ -773,7 +776,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     }
     case 'setCharacteristics': {
       const iri = requireTerm(ex(op.iri));
-      const kinds = g.kindsOf(iri);
+      const kinds = g.listedKinds(iri);
       if (kinds.has('datatypeProperty') && op.characteristics.some((c) => c !== 'functional')) {
         fail('datatype properties can only be functional');
       }

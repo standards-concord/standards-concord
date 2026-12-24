@@ -453,6 +453,59 @@ test.describe('Public ontology page', () => {
     expect(sentToken).toMatch(/^\d+\./);
   });
 
+  test('a report waiting for its form token is not sent if the dialog is closed first', async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let first = true;
+    await page.route('**/def/volunteering/-/report/token**', async (route) => {
+      if (first) (first = false, await held);
+      await route.continue();
+    });
+    const sent: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/def/volunteering/-/report')) sent.push((r.postDataJSON() as { description: string }).description);
+    });
+    await page.goto(`${PAGE}#VolunteeringOpportunity`);
+    const open = () => page.locator('article.term#VolunteeringOpportunity').getByRole('link', { name: 'Report a problem with this term' }).click();
+    await open();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem with “volunteering opportunity”' });
+    const abandoned = `Abandoned ${uniq()}`;
+    await dialog.getByLabel('What’s the problem?').fill(abandoned);
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    const answered = page.waitForResponse('**/def/volunteering/-/report/token**');
+    release();
+    await answered;
+    // Opened again for a new report, sent once its token is old enough: that is the only report that goes.
+    await open();
+    const kept = `Kept ${uniq()}`;
+    await dialog.getByLabel('What’s the problem?').fill(kept);
+    await page.waitForTimeout(3_100);
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    await expect(dialog.getByRole('heading', { name: 'Thanks for your report' })).toBeVisible();
+    expect(sent).toEqual([kept]);
+  });
+
+  test('when the form token is refused, its reason stays and nothing is sent', async ({ page, consoleGuard }) => {
+    consoleGuard.allow(/status of 503/);
+    await page.route('**/def/volunteering/-/report/token**', (route) => route.fulfill({ status: 503, json: { error: 'Reports are paused for now.' } }));
+    let posts = 0;
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/def/volunteering/-/report')) posts++;
+    });
+    await page.goto(`${PAGE}#VolunteeringOpportunity`);
+    await page.locator('article.term#VolunteeringOpportunity').getByRole('link', { name: 'Report a problem with this term' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem with “volunteering opportunity”' });
+    await expect(dialog.getByRole('alert')).toHaveText('Reports are paused for now.');
+    await dialog.getByLabel('What’s the problem?').fill(`Refused ${uniq()}`);
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    // Used to be replaced by "This form has expired", from a report sent with no token.
+    await expect(dialog.getByRole('button', { name: 'Send report' })).toBeEnabled();
+    await expect(dialog.getByRole('alert')).toHaveText('Reports are paused for now.');
+    expect(posts).toBe(0);
+  });
+
   test('the form says what happens to a report if the working group takes it up', async ({ page }) => {
     await page.goto(`${PAGE}#VolunteeringOpportunity`);
     await page.locator('article.term#VolunteeringOpportunity').getByRole('link', { name: 'Report a problem with this term' }).click();
