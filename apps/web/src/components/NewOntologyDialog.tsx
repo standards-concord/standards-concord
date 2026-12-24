@@ -10,12 +10,24 @@ import { DemoAccountNotice } from './DemoAccountNotice';
 import { OntologyDetailsFields } from './OntologyDetails';
 import { Button, Dialog, Field, InlineError, Input, Select, Textarea } from './ui';
 
+/** Whom each policy suits, as in docs/running-a-group.md. The server uses Steward-led when none is chosen. */
+const DEFAULT_POLICY: GovernanceTemplateId = 'steward-led';
+const SUITS: Partial<Record<string, string>> = {
+  'solo-maintainer': 'One person',
+  'steward-led': 'A small team with early drafts',
+  'lazy-consensus': 'A group that trusts silence',
+  'working-group': 'Several organisations',
+  'w3c-process': 'People used to the W3C Process',
+  'membership-vote': 'Groups where every member decides',
+  'odi-stewarded': 'Standards an outside body watches',
+};
+
 export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const nav = useNavigate();
   const ontologies = useOntologies();
   const templates = useAsync(() => api.governanceTemplates(), []);
   const user = useSession().session?.user;
-  const [form, setForm] = useState({ title: '', prefix: '', description: '', domain: '', governanceTemplate: '' as GovernanceTemplateId | '', creditCreator: false, profile: false, turtle: '', namespace: '', license: '' });
+  const [form, setForm] = useState({ title: '', prefix: '', description: '', domain: '', governanceTemplate: DEFAULT_POLICY, creditCreator: false, profile: false, turtle: '', namespace: '', license: '' });
   const [fromFile, setFromFile] = useState(false);
   const [fileError, setFileError] = useState<string>();
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -25,7 +37,7 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
       prefix: form.prefix.trim(),
       description: form.description.trim(),
       domain: form.domain.trim() || undefined,
-      governanceTemplate: form.governanceTemplate || undefined,
+      governanceTemplate: form.governanceTemplate,
       creditCreator: form.creditCreator,
       profile: form.profile,
       namespace: form.namespace.trim() || undefined,
@@ -66,6 +78,8 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
       title="New ontology"
       footer={
         <>
+          {/* Down here it is seen whatever part of the form is on show. */}
+          {!!create.error && <div className="w-full"><InlineError error={create.error} /></div>}
           {missing && <p id={hintId} className="w-full text-sm text-muted">{missing}</p>}
           <Button variant="ghost" onClick={onClose}>
             Cancel
@@ -79,7 +93,7 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
       <div className="space-y-4">
         <DemoAccountNotice returnTo="/" shared="Anyone trying the demo can act as them, so anyone could run the group of an ontology you create now. Sign in as yourself first to run it yourself.">If you create an ontology with it, nobody can run the group once you sign out or clear this browser’s data.</DemoAccountNotice>
         <OntologyDetailsFields creating value={form} onChange={(field, value) => setForm((f) => ({ ...f, [field]: value, ...(field === 'title' && { prefix: f.prefix && f.prefix !== autoPrefix(f.title) ? f.prefix : autoPrefix(value) }) }))} afterTitle={<Field label={<>Prefix <span className="text-muted">(required)</span></>} hint="Short namespace prefix used in CURIEs, e.g. vol:Shift">
-          <Input required aria-required="true" value={form.prefix} onChange={set('prefix')} placeholder="vol" pattern="[a-z][a-z0-9-]*" />
+          <Input required aria-required="true" value={form.prefix} onChange={set('prefix')} placeholder="vol" pattern="[a-z][a-z0-9\-]*" />
         </Field>} />
         <div className="text-sm">
           <label className="flex items-start gap-2">
@@ -129,14 +143,16 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
         </div>
         <Field label="Governance policy" hint="W3C Working Group is one of several example templates. You can change any rule on the Governance page.">
           <Select value={form.governanceTemplate} onChange={set('governanceTemplate')} disabled={!templates.data}>
-            <option value="">Default</option>
+            {/* Grouped so that each choice says whom it suits before anyone picks it. */}
             {templates.data?.map((t) => (
-              <option key={t.templateId} value={t.templateId}>
-                {t.name}
-              </option>
+              <optgroup key={t.templateId} label={`${SUITS[t.templateId] ?? 'Other'}${t.templateId === DEFAULT_POLICY ? ' (the default)' : ''}`}>
+                <option value={t.templateId}>{t.name}</option>
+              </optgroup>
             ))}
           </Select>
         </Field>
+        {templates.error ? <InlineError error={templates.error} /> : null}
+        {chosen && <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{chosen.description}</p>}
         <label className="flex items-start gap-2 text-sm">
           <input
             type="checkbox"
@@ -154,9 +170,6 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
             </span>
           </span>
         </label>
-        {templates.error ? <InlineError error={templates.error} /> : null}
-        {chosen && <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{chosen.description}</p>}
-        <InlineError error={create.error} />
       </div>
     </Dialog>
   );

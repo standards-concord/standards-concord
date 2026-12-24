@@ -8,7 +8,7 @@ Before you start, sign in with Google, GitHub or a Solid WebID if the site offer
 
 On the home page, choose **New ontology**. It needs a title, a prefix and a description. You can start from an OWL file in Turtle or RDF/XML. Whoever creates an ontology is its owner, steward, editor and a voting member.
 
-The policy says who must agree before something changes. Changes and releases each have three levels: patch (wording), minor (additions) and major (anything that can break existing data). Concord works out the level of each change.
+The policy says who must agree before something changes. Changes and releases each have three levels: patch (wording), minor (additions) and major (anything that can break existing data). Concord works out the level of each change. Where a vote needs at least half in favour, a tie passes.
 
 | Policy | Good for | How a new term is agreed |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ Owners can switch template or change any rule later under **Governance**, **Edit
 
 ## 2. Invite people
 
-Under **Governance**, open **Members and roles**, then **Invite people**. Choose the roles, how many days the link works (up to 30) and how many people can use it (up to 50). Copy the link and send it yourself: Concord sends no email. Links can be revoked.
+Under **Governance**, open **Members and roles**, then **Invite people**. Choose the roles, how many days the link works (up to 30) and how many people can use it (up to 50). Copy the link and send it yourself: Concord sends no email. The page it opens says what the group is for and what each role does. Anyone already in the group is taken straight to it. Links can be revoked.
 
 | Role | What it is for |
 | --- | --- |
@@ -63,7 +63,7 @@ Open a change to **Approve**, **Request changes** or **Object**, or to comment. 
 
 ## 5. Release
 
-Merged changes collect in the working draft. By default Concord drafts a release from them. An owner or steward can also choose **Draft release** under **Changes**, **Releases**. The version number follows from the biggest change in it. The policy for releases is separate from the policy for changes.
+Merged changes collect in the working draft. By default Concord drafts a release from them. An owner or steward can also choose **Draft release** under **Changes**, **Releases**. The version number follows from the biggest change in it. The policy for releases is separate from the policy for changes. Releases have no sign-offs: where the policy asks for no vote, an owner or steward publishes when it is ready.
 
 Anyone in a role with a veto can stop a release until it is published: open it and choose **Veto this release**, with a reason. The same changes can't be drafted again until they lift the veto, something else merges, or they no longer hold the role. Voting No is not a veto, whoever does it.
 
@@ -112,6 +112,6 @@ If the only owner has gone, ask the site's administrator, who can transfer owner
 ## Limits
 
 - **Assume anything you write can be read.** Anyone signed in can read an ontology's change requests, discussions, votes, members and activity. The exceptions are use cases marked private (only their author) or shared with the group (members, but not contributors), changes that cite one the reader can't see, and calls (members and whoever recorded them). Published versions and the public use cases behind them are open to everyone.
-- **No email.** Concord sends none. The hub lists what is waiting for you across every ontology, and your **Profile** gives you a private feed address of the same list for a feed reader, Slack or Teams. Tell your group to set one up.
+- **No email.** Concord sends none. The hub lists what is waiting for you across every ontology, and what became of your own changes and use cases, and your **Profile** gives you a private feed address of the same list for a feed reader, Slack or Teams. Tell your group to set one up.
 - **It is an alpha.** Things change and can break. Keep a copy.
 - **AI drafts can be wrong.** People decide what merges.

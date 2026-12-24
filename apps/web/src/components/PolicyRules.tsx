@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import type { ApprovalRule, ChangeLevel, GovernancePolicy, Role } from '@concord/shared';
 import { policyRoleLabel } from '@concord/shared';
-import { pct, plural } from '../lib/format';
+import { inFavour, pct, plural } from '../lib/format';
 import { LevelBadge } from './badges';
 import { Disclosure } from './Disclosure';
 import { acceptedOnSilence, voteOnlyIfOpposed } from '../lib/governanceRules';
@@ -14,28 +14,35 @@ const LEVELS: ChangeLevel[] = ['patch', 'minor', 'major'];
  * One plain-language line per rule, following how the server actually evaluates it
  * (services/governance.ts): lazy consensus skips sign-offs and the vote for patch and minor
  * levels unless someone objects, any oversight power adds an oversight veto, and "final say" means
- * oversight must approve major changes and releases.
+ * oversight must approve major changes and releases. Releases have no sign-offs, and only a Call for Consensus waits for
+ * comments: without a vote a steward or owner publishes when ready (services/releases.ts).
  */
 export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', policy?: Pick<GovernancePolicy, 'odiPrivilege' | 'roleLabels'>, kind: 'change' | 'release' = 'change'): string {
   const roleLabel = (role: Role) => policyRoleLabel(policy, role);
+  const odi = policy && policy.odiPrivilege !== 'none';
+  const finalSay = !!odi && policy.odiPrivilege === 'final-say' && level === 'major';
+  const unvoted = kind === 'release' && !r.vote;
+  const ballotOnly = kind === 'release' && !voteOnlyIfOpposed(r, level);
   const lazySkips = acceptedOnSilence(r, level);
   const signOffs = r.approverRoles.length ? `${plural(r.minApprovals, 'sign-off')} from ${r.approverRoles.map(roleLabel).join(' or ')}` : `${plural(r.minApprovals, 'sign-off')}, but no role is allowed to give them`;
   const parts: string[] = [];
-  if (r.minApprovals > 0) parts.push(lazySkips ? `no sign-off unless someone objects (then ${signOffs})` : signOffs);
+  if (unvoted && !finalSay) parts.push(`${roleLabel('steward')} or ${roleLabel('owner')} publishes it when it is ready, with no vote or waiting period`);
+  else if (ballotOnly) {
+    // Nobody can sign off a release, and nothing waits for the comment period.
+  } else if (r.minApprovals > 0) parts.push(lazySkips ? `no sign-off unless someone objects (then ${signOffs})` : signOffs);
   else parts.push('no sign-off needed');
   if (kind === 'change' && r.minApprovals > 0 && r.selfApproval) parts.push('authors can approve their own');
-  if (r.reviewPeriodDays > 0) parts.push(`${plural(r.reviewPeriodDays, 'day')} open for comment`);
-  if (lazySkips) parts.push('accepted if nobody objects');
+  if (r.reviewPeriodDays > 0 && !ballotOnly) parts.push(`${plural(r.reviewPeriodDays, 'day')} open for comment`);
+  if (lazySkips && !ballotOnly) parts.push('accepted if nobody objects');
   if (r.vote) {
     const vote = voteOnlyIfOpposed(r, level) ? 'a vote only if someone objects' : 'a vote';
     const turnout = r.vote.quorum ? `, ${pct(r.vote.quorum)} turnout` : '';
-    parts.push(`${vote} (${pct(r.vote.threshold)} in favour${turnout})`);
+    parts.push(`${vote} (${inFavour(r.vote.threshold)}${turnout})`);
   }
-  const odi = policy && policy.odiPrivilege !== 'none';
-  if (odi && policy.odiPrivilege === 'final-say' && level === 'major') parts.push('Oversight must approve');
+  if (finalSay) parts.push('Oversight must approve');
   const veto = [...r.vetoRoles, ...(odi && !r.vetoRoles.includes('odi') ? (['odi'] as Role[]) : [])];
   if (veto.length) parts.push(`${veto.map(roleLabel).join(' or ')} can block it`);
-  if (r.autoMerge) parts.push(kind === 'release' ? 'published automatically' : 'merged automatically');
+  if (r.autoMerge && !unvoted) parts.push(kind === 'release' ? 'published automatically' : 'merged automatically');
   return parts.join(' · ');
 }
 

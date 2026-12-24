@@ -4,6 +4,7 @@ import { Compass, KeyRound } from 'lucide-react';
 import { api } from '../api';
 import { useSession } from '../lib/session';
 import { useAction, useAsync } from '../lib/hooks';
+import { RUNNING_A_GROUP } from '../lib/install';
 import { returnPath } from '../lib/returnPath';
 import { GitHubIcon, GoogleIcon } from '../components/badges';
 import { SolidSignIn } from '../components/SolidSignIn';
@@ -16,6 +17,8 @@ export function LoginPage() {
   const after = useRef<string>(undefined);
   const standards = useAsync(() => api.ontologies(), []);
   const next = returnPath(params.get('next'));
+  // Someone sent here from a link hears why, when the page they were after wouldn't make it plain.
+  const why = next.startsWith('/join/') ? 'Sign in to accept your invitation.' : /^\/o\/[^/]+\/validate\b/.test(next) ? 'Sign in to check a file against this standard.' : undefined;
   const solidError = params.get('solidError') ?? undefined;
   const demo = useAction(async () => {
     const s = await api.demoLogin({});
@@ -38,6 +41,10 @@ export function LoginPage() {
         <p className="mt-4 max-w-md text-muted">
           Requirements come in from interviews, meeting transcripts and coding agents. Every proposed change is checked for consistency, FAIR principles and the
           questions the standard must answer, then reviewed, signed off or voted on under rules each group sets for itself.
+        </p>
+        <p className="mt-4 max-w-md">
+          Starting a working group? Sign in, then choose New ontology.{' '}
+          <a href={RUNNING_A_GROUP} target="_blank" rel="noreferrer" className="text-accent underline">Guide to running a group</a>
         </p>
         {!standards.loading && (
           <section aria-label="Standards here" className="mt-6 max-w-md text-sm">
@@ -65,6 +72,7 @@ export function LoginPage() {
           <ErrorCard error={error} onRetry={() => void refresh()} />
         ) : (
           <Card className="p-6">
+            {why && <p className="mb-4 font-semibold">{why}</p>}
             <div className="space-y-3">
               {session.providers.google && (
                 <AnchorButton href={api.oauthUrl('google', next)} size="lg" className="flex w-full">
