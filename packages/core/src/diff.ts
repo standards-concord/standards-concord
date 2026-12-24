@@ -23,7 +23,7 @@ import { graphRuleWords } from './fieldRuleGraph.js';
 /** Stable string for a restriction, using full IRIs (also used by classification). */
 export function restrictionString(r: Restriction): string {
   const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${[...r.oneOf].sort().map((c) => `<${c}>`).join(' ')}}` : r.anyOf ? `any of {${r.anyOf.map((k) => `<${k}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
-  return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '', r.strength ? `(${r.strength})` : '']
+  return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? `${JSON.stringify(r.literal)}${r.language ? `@${r.language}` : r.datatype ? `^^<${r.datatype}>` : ''}` : '', r.strength ? `(${r.strength})` : '']
     .filter((x) => x !== '').join(' ');
 }
 

@@ -504,6 +504,15 @@
         "type": "string",
         "description": "For `value` restrictions on datatype properties."
        },
+       "datatype": {
+        "type": "string",
+        "format": "iri-or-curie",
+        "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+       },
+       "language": {
+        "type": "string",
+        "description": "The language of `literal`, for a property that holds text in a language."
+       },
        "cardinality": {
         "type": "number"
        },
@@ -1664,6 +1673,15 @@
        "type": "string",
        "description": "For `value` restrictions on datatype properties."
       },
+      "datatype": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+      },
+      "language": {
+       "type": "string",
+       "description": "The language of `literal`, for a property that holds text in a language."
+      },
       "cardinality": {
        "type": "number"
       },
@@ -1769,6 +1787,15 @@
       "literal": {
        "type": "string",
        "description": "For `value` restrictions on datatype properties."
+      },
+      "datatype": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+      },
+      "language": {
+       "type": "string",
+       "description": "The language of `literal`, for a property that holds text in a language."
       },
       "cardinality": {
        "type": "number"
@@ -1876,6 +1903,15 @@
       "literal": {
        "type": "string",
        "description": "For `value` restrictions on datatype properties."
+      },
+      "datatype": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+      },
+      "language": {
+       "type": "string",
+       "description": "The language of `literal`, for a property that holds text in a language."
       },
       "cardinality": {
        "type": "number"

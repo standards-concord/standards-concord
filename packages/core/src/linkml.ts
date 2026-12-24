@@ -28,6 +28,7 @@ import YAML from 'yaml';
 import type { Term } from 'n3';
 import type { ChangeOp, ClassView, DatatypeDefinition, DatatypeFacets, DatatypeView, FieldRule, PropertyView, Restriction } from './types.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
+import { derives } from './xsdTypes.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, removeAxiom, typedLit, writeList } from './rdf.js';
 import { inCodeOrder, isOrdered } from './codeSort.js';
@@ -218,7 +219,10 @@ export function toLinkML(graph: OntologyGraph): string {
         if (u.enum_range) u.all_of = [...((u.all_of as Obj[] | undefined) ?? []), only];
         else Object.assign(u, only);
       }
-      if (r.kind === 'value') u.equals_string = r.literal ?? curie(r.filler!);
+      if (r.kind === 'value') {
+        const whole = r.datatype && derives(r.datatype, NS.xsd + 'integer') && Number.isSafeInteger(Number(r.literal));
+        Object.assign(u, whole ? { equals_number: Number(r.literal) } : { equals_string: r.literal ?? curie(r.filler!) });
+      }
     }
     const annotations: Obj = {};
     const advice = k.restrictions.filter((r) => r.strength && (r.oneOf || !r.fillerExpression));

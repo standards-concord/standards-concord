@@ -21,6 +21,7 @@ import { eitherFieldRules } from './eitherFieldRules.js';
 import { heldRuleKey, orderCodes } from './fieldRules.js';
 import { eitherRules, isEither, valueKinds } from './eitherRules.js';
 import { datatypesOf } from './datatypeChoices.js';
+import { literalSaid } from './ruleValues.js';
 import { inCodeOrder, isOrdered } from './codeSort.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
@@ -551,7 +552,7 @@ export class OntologyGraph {
     else if (one('hasValue')) {
       r.kind = 'value';
       const v = one('hasValue')!;
-      if (v.termType === 'Literal') r.literal = v.value;
+      if (v.termType === 'Literal') Object.assign(r, literalSaid(v as Literal));
       else r.filler = v.value;
     } else {
       const cards: [string, Restriction['kind']][] = [

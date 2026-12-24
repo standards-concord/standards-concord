@@ -19,12 +19,16 @@ import { compactIRI, humanize, localName, NS } from './ns.js';
 import { codeModel, identifierFrom } from './codemodel.js';
 import { contextTerms } from './dataContext.js';
 import { type DataClass, type DataModel, type DataProperty, dataModel } from './dataModel.js';
+import type { Literal } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { ADDRESS, decimalBound, ecmaPattern, LEXICAL, WEB_ADDRESS } from './jsonPatterns.js';
+import type { ValueChoice, ValueKind } from './eitherShapes.js';
+import { inCodeOrder } from './codeSort.js';
+import { orderOf } from './fieldRules.js';
 import type { PropShape } from './shacl.js';
-import type { ConceptView, OntologyView, PropertyView, Restriction, TermView } from './types.js';
-import { compare, valueSpace } from './valuespace.js';
-import { derives } from './xsdTypes.js';
+import type { ConceptView, FieldRule, FieldTest, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from './types.js';
+import { compare, valueSpace, WHOLE_NUMBER_PATTERN } from './valuespace.js';
+import { derives, primitiveOf, writtenAs } from './xsdTypes.js';
 
 type Schema = Record<string, unknown>;
 
@@ -177,7 +181,7 @@ class Writer {
     };
     return {
       title: this.label(c.iri),
-      ...describe(term?.definition ?? term?.comment),
+      ...describe(term?.definition ?? term?.comment, ...this.recordWords(c)),
       type: 'object',
       properties: {
         '@type': { anyOf: [{ const: c.name }, listed] },
@@ -190,14 +194,85 @@ class Writer {
     };
   }
 
-  /**
-   * Rules about a record as a whole go here, as an `allOf` with one entry for each: `if` and `then` for a condition,
-   * `anyOf` or `oneOf` of `{ required: [name] }` for how many of several properties are given, and `dependentRequired`
-   * for one property that needs another. A name comes from `c.properties`. JSON Schema can't compare two values, so
-   * a comparison goes in the class's description and in `this.notes`.
-   */
-  private recordRules(_c: DataClass): Schema {
-    return {};
+  /** What JSON Schema can't check of the rules about a record as a whole: advice, and one value compared with another. */
+  private recordWords(c: DataClass): string[] {
+    return c.fields.flatMap(({ rule, text, on }) => {
+      const said = messageOf(rule.messages) ?? `${text}.`;
+      if (rule.strength) return [`Advice, not checked here: ${said}`];
+      if (rule.kind !== 'compare') return [];
+      this.notes.push(`${this.label(on)}: only SHACL checks that “${text}”.`);
+      return [`Not checked here: ${said}`];
+    });
+  }
+
+  /** Rules about a record as a whole, one entry of an `allOf` for each. A value that isn't given is a name left out, or an empty list. */
+  private recordRules(c: DataClass): Schema {
+    const entries = c.fields.flatMap(({ rule, text, on }): Schema[] => {
+      if (rule.strength || rule.kind === 'compare') return [];
+      const asked = this.recordRule(c, rule);
+      if (!asked) this.notes.push(`${this.label(on)}: only SHACL checks that “${text}”.`);
+      return asked ? [{ description: messageOf(rule.messages) ?? `${text}.`, ...asked }] : [];
+    });
+    return entries.length ? { allOf: entries } : {};
+  }
+
+  private recordRule(c: DataClass, rule: Exclude<FieldRule, { kind: 'compare' }>): Schema | undefined {
+    const property = (path: string) => c.properties.find((p) => p.path === path)!;
+    const given = (...paths: string[]): Schema => {
+      const lists = paths.map(property).filter((p) => p.many);
+      return {
+        required: paths.map((x) => property(x).name),
+        ...(lists.length && { properties: Object.fromEntries(lists.map((p) => [p.name, { type: 'array', minItems: 1 }])) }),
+      };
+    };
+    if (rule.kind === 'group') {
+      const ps = rule.properties;
+      if (rule.count !== 'atMostOne') return { [rule.count === 'atLeastOne' ? 'anyOf' : 'oneOf']: ps.map((p) => given(p)) };
+      const pairs = ps.flatMap((a, i) => ps.slice(i + 1).map((b): Schema => ({ not: given(a, b) })));
+      return pairs.length === 1 ? pairs[0] : { allOf: pairs };
+    }
+    const { when, then } = rule;
+    const [a, b] = [property(when.property), property(then.property)];
+    if (when.is === 'given' && then.is === 'given' && !a.many && !b.many) return { dependentRequired: { [a.name]: [b.name] } };
+    /** As a condition it is enough that one of the values is one of these. As what is asked, all of them have to be. */
+    const test = (t: FieldTest, p: DataProperty, all: boolean): Schema | undefined => {
+      if (t.is === 'given') return given(t.property);
+      if (t.is === 'notGiven') return { not: given(t.property) };
+      const is = this.oneOfValues(p, t);
+      if (!is) return undefined;
+      return { required: [p.name], properties: { [p.name]: !p.many ? is : { type: 'array', ...(all ? { minItems: 1, items: is } : { contains: is }) } } };
+    };
+    const [first, second] = [test(when, a, false), test(then, b, true)];
+    return first && second && { if: first, then: second };
+  }
+
+  /** One of the values that a condition names. Undefined when the schema has no sure way to tell. */
+  private oneOfValues(p: DataProperty, t: FieldTest): Schema | undefined {
+    if (!t.datatype) {
+      if (p.kind === 'literal') return NOTHING;
+      const address: Schema = { enum: t.values! };
+      const record: Schema = { type: 'object', properties: { '@id': address }, required: ['@id'] };
+      return p.kind === 'code' ? address : p.kind === 'link' ? { anyOf: [address, record] } : record;
+    }
+    if (p.kind === 'link' || p.kind === 'code') return NOTHING;
+    const each = t.values!.map((v) => this.literalIs(p, v, t.datatype!));
+    return each.every((x) => x) ? either(each as Schema[]) : undefined;
+  }
+
+  /** Exactly this value, or this number however it is written. */
+  private literalIs(p: DataProperty, value: string, datatype: string): Schema | undefined {
+    const dt = p.kind === 'literal' ? p.datatype! : datatype;
+    if (primitiveOf(dt) !== primitiveOf(datatype)) return NOTHING;
+    const number = orderOf(datatype) === 'number';
+    // A date with a time and one that has to have a time zone are written alike, but are two datatypes to SHACL.
+    if (dt !== datatype && !number) return undefined;
+    let is: Schema = { const: jsonValue(value, dt) };
+    if (number && datatypeSchema(dt).type === 'string') {
+      const [min, max] = [decimalBound(value, 'min', true), decimalBound(value, 'max', true)];
+      if (!min || !max) return undefined;
+      is = { type: 'string', allOf: [{ pattern: min }, { pattern: max }], $comment: `The number ${value}.` };
+    }
+    return p.kind === 'literal' ? is : tagged(dt, is);
   }
 
   /* ----------------------------- properties ----------------------------- */
@@ -213,10 +288,11 @@ class Writer {
     const value = this.valueSchema(p, musts);
     const counted = musts.flatMap((x) => [
       ...(x.hasValue ? [{ is: this.oneValue(p, x), min: 1, max: undefined as number | undefined }] : []),
-      ...x.qualified.flatMap((q) => {
+      ...x.qualified.flatMap((q): { is: Schema; min: number; max: number | undefined }[] => {
+        if (q.shape.number) return [{ is: this.literalIs(p, q.shape.number.value, q.shape.number.datatype.value) ?? this.missed(p, `the value ${q.shape.number.value}`), min: 1, max: undefined }];
         // An address doesn't say what it is the address of, so it can be one of the least asked for and is never one too many.
-        const sure = this.qualifiedValue(q.shape, false);
-        return [...(q.min ? [{ is: this.qualifiedValue(q.shape, true), min: q.min, max: undefined }] : []), ...(q.max !== undefined ? [{ is: sure, min: 0, max: q.max }] : [])];
+        const sure = this.qualifiedValue(p, q.shape, false);
+        return [...(q.min ? [{ is: this.qualifiedValue(p, q.shape, true), min: q.min, max: undefined }] : []), ...(q.max !== undefined ? [{ is: sure, min: 0, max: q.max }] : [])];
       }),
     ]);
     if (!p.many) {
@@ -235,19 +311,23 @@ class Writer {
     return { ...about, ...all(list, ...counted.map((q): Schema => ({ contains: q.is, minContains: q.min, ...(q.max !== undefined && { maxContains: q.max }) }))) };
   }
 
-  /** What one value of the property has to be. A property that takes links or text is an `anyOf` of two of these. */
+  /** What one value of the property has to be. */
   private valueSchema(p: DataProperty, musts: PropShape[]): Schema {
     if (p.impossible) return NOTHING;
-    if (p.kind === 'code') return this.codesSchema(musts);
-    if (p.kind === 'link') return this.linkSchema(musts);
-    if (p.kind === 'literal') return this.literalSchema(p, musts);
+    if (p.kind === 'code') {
+      const choices = musts.flatMap((x) => x.anyOf ?? []).map((x) => x.of.filter((k) => !isText(k)));
+      return this.codesSchema([...musts.flatMap((x) => (x.in ? [x.in] : [])), ...choices.filter((of) => of.every((k) => k.in)).map((of) => of.flatMap((k) => k.in!))]);
+    }
+    if (this.model.derived.propertyInfo.get(p.path)?.either) return this.choicesSchema(p, musts);
+    if (p.kind === 'link') return this.linkSchema(p, musts);
+    if (p.kind === 'literal') return this.literalSchema(p, p.datatype!, musts.flatMap((x) => (x.values ? [x.values] : [])));
     return {};
   }
 
   /** The set of codes that every rule allows, in the shapes' order, with what each code is called. */
-  private codesSchema(musts: PropShape[]): Schema {
-    const sets = musts.flatMap((x) => (x.in ? [x.in] : []));
-    const codes = sets.reduce((a, b) => a.filter((x) => b.includes(x)));
+  private codesSchema(sets: string[][]): Schema {
+    const allowed = sets.reduce((a, b) => a.filter((x) => b.includes(x)));
+    const codes = inCodeOrder(allowed.map((iri) => ({ iri, order: this.concepts.get(iri)?.order }))).map((x) => x.iri);
     if (!codes.length) return NOTHING;
     const key = [...codes].sort().join(' ');
     const known = this.codeSets.get(key);
@@ -272,13 +352,54 @@ class Writer {
   }
 
   /** A link is the other record's address, or the record itself in place. */
-  private linkSchema(musts: PropShape[]): Schema {
+  private linkSchema(p: DataProperty, musts: PropShape[]): Schema {
     const named = musts.some((x) => x.nodeKind === 'iri');
     const asked = [...new Set(musts.flatMap((x) => [x, ...(x.alsoTypes ?? [])].flatMap((t) => t.cls ?? [])))];
     const narrowest = asked.filter((a) => !asked.some((b) => b !== a && this.model.isKind(b, a) && !(this.model.isKind(a, b) && a < b)));
     const record = narrowest.length ? all(...narrowest.map((iri) => this.record(iri))) : this.ref(this.names.thing);
+    return this.linkTo(p, record, named);
+  }
+
+  /** The address of a record, or the record. Where text will do too, an address is `{ "@id": … }`, as plain text would be taken for text. */
+  private linkTo(p: DataProperty, record: Schema, named: boolean): Schema {
     const inPlace = named ? all(record, { type: 'object', properties: { '@id': this.ref(this.names.webAddress) }, required: ['@id'] }) : record;
-    return { anyOf: [this.ref(named ? this.names.webAddress : this.names.address), inPlace] };
+    const address = this.ref(named ? this.names.webAddress : this.names.address);
+    return { anyOf: [p.kind === 'either' ? { type: 'object', properties: { '@id': address }, required: ['@id'], additionalProperties: false } : address, inPlace] };
+  }
+
+  /** A value of a property that can take links or text: of one of the kinds that each rule allows. */
+  private choicesSchema(p: DataProperty, musts: PropShape[]): Schema {
+    const named = musts.some((x) => x.nodeKind);
+    const open: ValueChoice = { of: p.kind === 'literal' ? [{ datatype: p.datatype }] : [{ any: 'link' }, ...(p.kind === 'link' ? [] : [{ any: 'text' as const }])] };
+    const choices = musts.flatMap((x) => x.anyOf ?? []);
+    // Having an address is a rule about every link, whether or not another says which.
+    return all(...(choices.length ? choices : [open]).map(({ of }): Schema => {
+      const kinds = of.filter((k) => !of.some((x) => x !== k && x.datatype && k.datatype && x.datatype !== k.datatype && derives(k.datatype, x.datatype)));
+      const options = kinds.map((k) => (isText(k) ? this.textKind(p, k) : this.linkKind(p, k, named))).filter((x) => x !== NOTHING);
+      return options.length ? either(options) : NOTHING;
+    }));
+  }
+
+  private linkKind(p: DataProperty, k: ValueKind, named: boolean): Schema {
+    if (p.kind === 'literal') return NOTHING;
+    if (!k.in) return this.linkTo(p, k.cls ? this.record(k.cls) : this.ref(this.names.thing), named);
+    const code = this.codesSchema([k.in]);
+    const inPlace: Schema = { type: 'object', properties: { '@id': code }, required: ['@id'], propertyNames: this.ref(this.names.property) };
+    return p.kind === 'either' ? inPlace : { anyOf: [code, inPlace] };
+  }
+
+  private textKind(p: DataProperty, k: ValueKind): Schema {
+    if (p.kind === 'link') return NOTHING;
+    if (k.any) return p.kind === 'literal' ? datatypeSchema(p.datatype!) : ANY_TEXT;
+    // A datatype the ontology defines is checked by value, and written as the one it comes down to.
+    const own = k.datatype ? writtenAs(k.datatype, this.model.derived.datatypeBases) : k.values!.patterns.includes(WHOLE_NUMBER_PATTERN) ? XSD + 'integer' : k.values!.datatypes[0];
+    if (p.kind !== 'literal') return tagged(own, this.literalSchema(p, own, k.values ? [k.values] : []));
+    return primitiveOf(own) === primitiveOf(p.datatype!) ? this.literalSchema(p, p.datatype!, k.values ? [k.values] : []) : NOTHING;
+  }
+
+  private missed(p: DataProperty, what: string): Schema {
+    this.notes.push(`${this.short(p.path)}: only SHACL checks ${what}.`);
+    return {};
   }
 
   /** A record of a class or of any kind of it. */
@@ -304,16 +425,12 @@ class Writer {
     return out;
   }
 
-  private literalSchema(p: DataProperty, musts: PropShape[]): Schema {
-    const dt = p.datatype!;
+  private literalSchema(p: DataProperty, dt: string, values: NonNullable<PropShape['values']>[]): Schema {
     const base = datatypeSchema(dt);
     const text = base.type === 'string';
     const decimal = dt === XSD + 'decimal';
-    const missed = (what: string) => {
-      this.notes.push(`${this.short(p.path)}: only SHACL checks ${what}.`);
-      return {};
-    };
-    const facets = musts.flatMap((x) => (x.values ? [x.values] : [])).flatMap((v): Schema[] => {
+    const missed = (what: string) => this.missed(p, what);
+    const facets = values.flatMap((v): Schema[] => {
       if (v.oneOf) return [{ enum: v.oneOf.map((l) => jsonValue(l.value, dt)) }];
       const bound = (side: 'min' | 'max'): Schema => {
         const b = v[side];
@@ -323,7 +440,7 @@ class Writer {
         return pattern ? { pattern, $comment: `${side === 'min' ? (b.inclusive ? 'At least' : 'More than') : b.inclusive ? 'At most' : 'Less than'} ${b.value}.` } : missed(`the bound ${b.value}`);
       };
       const pattern = (x: string): Schema => {
-        if (!text) return base.type === 'integer' && x === WHOLE ? {} : missed(`the pattern ${x}, as the value is a JSON ${String(base.type)}`);
+        if (!text) return base.type === 'integer' && x === WHOLE_NUMBER_PATTERN ? {} : missed(`the pattern ${x}, as the value is a JSON ${String(base.type)}`);
         const ecma = ecmaPattern(x);
         return ecma ? { pattern: ecma } : missed(`the pattern ${x}, which JavaScript has no way to write`);
       };
@@ -338,10 +455,16 @@ class Writer {
   }
 
   /** A value of the type that a qualified count is about. `orAddress` also takes an address, which might be one. */
-  private qualifiedValue(shape: { cls?: string; datatype?: string }, orAddress: boolean): Schema {
-    if (shape.cls) return orAddress ? { anyOf: [this.ref(this.names.address), this.record(shape.cls)] } : this.record(shape.cls);
+  private qualifiedValue(p: DataProperty, shape: PropShape['qualified'][number]['shape'], orAddress: boolean): Schema {
+    if (shape.cls) return p.kind === 'literal' ? NOTHING : orAddress ? this.linkTo(p, this.record(shape.cls), false) : this.record(shape.cls);
+    if (shape.any) {
+      if (p.kind !== 'either') return (shape.any === 'link') === (p.kind !== 'literal') ? {} : NOTHING;
+      const text: Schema = { type: 'object', required: ['@value'] };
+      return shape.any === 'link' ? { type: 'object', not: text } : { anyOf: [{ not: { type: 'object' } }, text] };
+    }
     if (!shape.datatype) return {};
     const base = datatypeSchema(shape.datatype);
+    if (p.kind === 'either') return tagged(shape.datatype, base);
     const typed: Schema = { type: 'object', properties: { '@type': { const: shape.datatype } }, required: ['@value', '@type'] };
     // Text, whole numbers and true or false need no datatype beside them.
     return PLAIN.has(shape.datatype) ? { anyOf: [base, typed] } : typed;
@@ -349,17 +472,23 @@ class Writer {
 
   private oneValue(p: DataProperty, x: PropShape): Schema {
     const v = x.hasValue!;
-    if (v.termType === 'Literal') return { const: v.value };
-    return p.kind === 'link' ? { anyOf: [{ const: v.value }, { type: 'object', properties: { '@id': { const: v.value } }, required: ['@id'] }] } : { const: v.value };
+    if (v.termType === 'Literal') {
+      const { language, datatype } = v as Literal;
+      if (p.kind === 'link' || p.kind === 'code') return NOTHING;
+      if (language) return p.datatype && p.datatype !== NS.rdf + 'langString' ? NOTHING : { type: 'object', properties: { '@value': { const: v.value }, '@language': { const: language } }, required: ['@value', '@language'] };
+      return this.literalIs(p, v.value, datatype.value) ?? this.missed(p, `the value ${v.value}`);
+    }
+    if (p.kind === 'literal') return NOTHING;
+    const record: Schema = { type: 'object', properties: { '@id': { const: v.value } }, required: ['@id'] };
+    return p.kind === 'link' ? { anyOf: [{ const: v.value }, record] } : p.kind === 'code' ? { const: v.value } : record;
   }
 
   /** What the class's rules about a property tell people: a rule's message, and advice, which nothing here checks. */
   private ruleWords(c: DataClass, p: DataProperty): string[] {
     const holders = this.view.classes.filter((k) => this.model.isKind(c.iri, k.iri));
     const rules = holders.flatMap((k) => k.restrictions.filter((r) => r.property === p.path));
-    const message = (r: Restriction) => (r.messages ?? []).find((m) => !m.language || /^en\b/i.test(m.language)) ?? r.messages?.[0];
     const said = rules.map((r) => {
-      const m = message(r)?.text;
+      const m = messageOf(r.messages);
       return r.strength ? `Advice, not checked here: ${m ?? `${r.strength} ${this.asks(r)}.`}` : (m ?? '');
     });
     return [...new Set(said.filter(Boolean))];
@@ -381,7 +510,10 @@ class Writer {
   }
 }
 
-const WHOLE = '^[+-]?([0-9]+(\\.0*)?|\\.0+)$';
+const isText = (k: ValueKind) => k.any === 'text' || k.datatype !== undefined || k.values !== undefined;
+/** What to tell people, in English if it is said in English. */
+const messageOf = (messages: RuleMessage[] | undefined) => (messages?.find((m) => !m.language || /^en\b/i.test(m.language)) ?? messages?.[0])?.text;
+
 const PLAIN = new Set([XSD + 'string', XSD + 'integer', XSD + 'boolean']);
 
 const graphTitle = (g: OntologyGraph) => g.ontologyIRI || 'Ontology';
@@ -414,6 +546,23 @@ function datatypeSchema(dt: string): Schema {
   if (local === 'language') return { type: 'string', pattern: '^[a-zA-Z]{1,8}(-[a-zA-Z0-9]{1,8})*$' };
   return { type: 'string', ...(LEXICAL[local] && { pattern: LEXICAL[local] }) };
 }
+
+/** A literal where nothing else says its datatype: text, whole numbers, true and false as they are, and the rest with theirs beside them. */
+function tagged(dt: string, value: Schema): Schema {
+  if (PLAIN.has(dt) || dt === NS.rdf + 'langString') return value;
+  return { type: 'object', properties: { '@value': value, '@type': { const: dt } }, required: ['@value', '@type'], additionalProperties: false };
+}
+/** Any text, number or date. */
+const ANY_TEXT: Schema = {
+  anyOf: [
+    { type: 'string' }, { type: 'number' }, { type: 'boolean' },
+    {
+      type: 'object', description: 'A value with its datatype, or text with its language.',
+      properties: { '@value': { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }] }, '@type': { type: 'string', pattern: WEB_ADDRESS }, '@language': { type: 'string' } },
+      required: ['@value'], additionalProperties: false,
+    },
+  ],
+};
 
 /** A literal's value as JSON has it. */
 function jsonValue(value: string, dt: string): unknown {

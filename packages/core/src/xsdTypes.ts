@@ -47,3 +47,19 @@ export const INTEGER_BOUNDS: Record<string, [string | undefined, string | undefi
   unsignedByte: ['0', '255'],
   positiveInteger: ['1', undefined],
 };
+
+/**
+ * The datatype a value of `dt` is written as. A datatype the ontology defines is never a literal's own datatype (#27):
+ * the shapes check its values as the datatype from outside the ontology it comes down to, so they are written as that.
+ */
+export function writtenAs(dt: string, bases: Map<string, string[]>, seen = new Set<string>()): string {
+  const own = bases.get(dt);
+  if (!own || seen.has(dt)) return dt;
+  seen.add(dt);
+  for (const b of own) {
+    const w = writtenAs(b, bases, seen);
+    // Text the ontology defines is checked as xsd:string, even on xsd:token and the like (see combineDatatypes).
+    if (!bases.has(w)) return primitiveOf(w) === XSD + 'string' ? XSD + 'string' : w;
+  }
+  return dt;
+}

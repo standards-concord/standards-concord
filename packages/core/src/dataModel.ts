@@ -3,12 +3,14 @@
  * (dataContext.ts) and the JSON Schema (jsonSchema.ts) are both written from. It is the code model behind the generated
  * TypeScript classes, with the checks of the SHACL shapes beside each property, so all four agree.
  */
-import { writtenAs } from './codegen.js';
-import { codeModel } from './codemodel.js';
+import { codeModel, identifierFrom, type CodeProperty } from './codemodel.js';
+import { fieldRuleKey, fieldRuleProperties } from './fieldRules.js';
+import type { FieldShape } from './fieldRuleShapes.js';
 import type { OntologyGraph } from './graph.js';
-import { NS } from './ns.js';
+import { localName, NS } from './ns.js';
 import { type DerivedShapes, deriveShapes, type PropShape } from './shacl.js';
 import { classHierarchy } from './validation.js';
+import { writtenAs } from './xsdTypes.js';
 
 export interface DataProperty {
   /** The name of the TypeScript accessor. */
@@ -18,8 +20,11 @@ export interface DataProperty {
   many: boolean;
   min: number;
   max?: number;
-  /** link: another record. code: one of a set of addresses. literal: text, a number and so on. any: nothing says which. */
-  kind: 'link' | 'code' | 'literal' | 'any';
+  /**
+   * link: another record. code: one of a set of addresses. literal: text, a number and so on, all of one datatype. either: links
+   * or text, or text of several datatypes, so each value says what it is. any: nothing says which.
+   */
+  kind: 'link' | 'code' | 'literal' | 'either' | 'any';
   /** The datatype its values are written as. */
   datatype?: string;
   /** No value has all the datatypes that the rules ask for. */
@@ -32,6 +37,8 @@ export interface DataClass {
   name: string;
   iri: string;
   properties: DataProperty[];
+  /** Rules between the properties of a record, from this class and those it is a kind of. `on` is the class that has the rule. */
+  fields: (FieldShape & { on: string })[];
 }
 
 export interface DataModel {
@@ -73,14 +80,29 @@ export function dataModel(graph: OntologyGraph): DataModel {
     const shapes = [c.targetClass, ...reach(c.targetClass, up)].flatMap((iri) => shapeOf.get(iri) ?? []);
     const checksOn = new Map<string, PropShape[]>();
     for (const s of shapes) for (const p of s.properties) checksOn.set(p.path, [...(checksOn.get(p.path) ?? []), p]);
+    const said = shapes.flatMap((s) => (s.fields ?? []).map((f) => ({ ...f, on: s.targetClass })));
+    const fields = said.filter((f, i) => said.findIndex((x) => x.rule.strength === f.rule.strength && fieldRuleKey(x.rule) === fieldRuleKey(f.rule)) === i);
+    const properties = [...c.effective.values()];
+    // A rule can name a property that nothing else says this class has. Data needs a name for it all the same.
+    for (const path of new Set(fields.flatMap((f) => fieldRuleProperties(f.rule)))) if (!c.effective.has(path)) {
+      const taken = new Set(properties.map((p) => p.name));
+      const wanted = model.classes.flatMap((x) => x.effective.get(path)?.name ?? [])[0] ?? identifierFrom(localName(path), 'camel');
+      let name = wanted;
+      for (let n = 2; taken.has(name); n++) name = `${wanted}${n}`;
+      const info = derived.propertyInfo.get(path);
+      const range = info?.range.length === 1 ? info.range[0] : undefined;
+      const either = info?.either && { nodes: info.either.flatMap((k) => k.cls ?? (k.any === 'link' ? [path] : [])), datatypes: info.either.flatMap((k) => k.datatype ?? (k.any === 'text' ? [NS.rdfs + 'Literal'] : [])) };
+      properties.push({ path, name, ...(either ? { either } : !info?.objectProperty && range && { datatype: range }) });
+    }
     return {
       name: c.name,
       iri: c.targetClass,
-      properties: [...c.effective.values()].map((p): DataProperty => {
+      fields,
+      properties: properties.map((p: CodeProperty): DataProperty => {
         const checks = checksOn.get(p.path) ?? [];
         const musts = checks.filter((x) => !x.strength);
         const link = p.node || musts.some((x) => x.resource || x.cls) || derived.propertyInfo.get(p.path)?.objectProperty;
-        const kind = p.iri ? 'code' : link ? 'link' : p.datatype && p.datatype !== NS.rdfs + 'Literal' ? 'literal' : 'any';
+        const kind = p.either ? (p.either.datatypes.length ? 'either' : 'link') : p.iri ? 'code' : link ? 'link' : p.datatype && p.datatype !== NS.rdfs + 'Literal' ? 'literal' : 'any';
         let datatype = kind === 'literal' ? writtenAs(p.datatype!, derived.datatypeBases) : undefined;
         // Each check may take several datatypes. The value is written as one that they all take.
         const sets = musts.flatMap((x) => (x.datatype ? [[x.datatype]] : x.values?.datatypes.length ? [x.values.datatypes] : []));

@@ -15,7 +15,7 @@ type TermDefinition = Record<string, unknown>;
 /** JSON-LD reads and writes these as JSON's own numbers, text, true and false, so nothing has to say what they are. */
 const NATIVE = new Set([NS.xsd + 'string', NS.xsd + 'integer', NS.xsd + 'boolean', NS.rdf + 'langString']);
 
-/** Where a property that takes links or text comes in, it gets no `@type`: see `kind` in dataModel.ts. */
+/** A property that takes links or text gets no `@type`, as each value says what it is: `{ "@id": … }`, or text, a number and so on. */
 function termFor(p: DataProperty): TermDefinition {
   const type = p.kind === 'link' || p.kind === 'code' ? '@id' : p.datatype && !NATIVE.has(p.datatype) ? p.datatype : undefined;
   return { '@id': p.path, ...(type && { '@type': type }), ...(p.many && { '@container': '@set' }) };

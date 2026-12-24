@@ -60,6 +60,10 @@ export interface Restriction {
   anyOf?: IRI[];
   /** For `value` restrictions on datatype properties. */
   literal?: string;
+  /** The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out. */
+  datatype?: IRI;
+  /** The language of `literal`, for a property that holds text in a language. */
+  language?: string;
   cardinality?: number;
   /** Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms. */
   strength?: RuleStrength;

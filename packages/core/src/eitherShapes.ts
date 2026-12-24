@@ -9,6 +9,7 @@ import { blankNode, literal, nn, writeList } from './rdf.js';
 import type { Store } from 'n3';
 import { ANY_LINK, ANY_TEXT } from './eitherRules.js';
 import type { PropShape } from './shacl.js';
+import { valueInData } from './ruleValues.js';
 
 const SH = NS.sh;
 
@@ -35,6 +36,17 @@ export interface EitherContext {
   /** A datatype as the shapes check it, or undefined if no value is of it. */
   checked: (datatype: string) => ValueKind[];
   note: (list: string) => void;
+}
+
+/** Adds the check that a rule's value is there. */
+export function addValue(ps: PropShape, r: Restriction, written: string | undefined): { check: 'hasValue' | 'qualified'; index?: number } {
+  const value = valueInData(r, written);
+  if ('term' in value) {
+    ps.hasValue = value.term;
+    return { check: 'hasValue' };
+  }
+  ps.qualified.push({ shape: { number: value.number }, min: 1 });
+  return { check: 'qualified', index: ps.qualified.length - 1 };
 }
 
 const isText = (k: ValueKind) => k.any === 'text' || k.datatype !== undefined || k.values !== undefined;
@@ -109,8 +121,10 @@ export function addEitherChecks(ps: PropShape, rules: Restriction[], range: stri
     if (most(r) !== undefined && ps.maxCount === most(r)) said('maxCount', r);
   }
   const values = rules.filter((r) => r.kind === 'value');
-  for (const r of values) ps.hasValue = r.literal !== undefined ? literal(r.literal) : nn(r.filler!);
-  if (values.length) said('hasValue', values[values.length - 1]);
+  for (const r of values) {
+    const { check, index } = addValue(ps, r, undefined);
+    if (check === 'qualified' || r === values[values.length - 1]) said(check, r, index);
+  }
   if (ps.nodeKind) for (const r of rules) if (r.nodeKind) said('nodeKind', r);
   return rules.filter((r) => r.messages?.length && !shown.has(r));
 }

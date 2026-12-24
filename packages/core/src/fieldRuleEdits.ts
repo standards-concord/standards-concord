@@ -1,6 +1,6 @@
 /** What change operations do with rules between fields (docs/rules-between-fields.md): check them, find them, and keep them right when a term they name goes. */
 import type { Term } from 'n3';
-import type { FieldRule, FieldTest, RuleMessage, RuleStrength } from './types.js';
+import type { FieldRule, FieldTest, Restriction, RuleMessage, RuleStrength } from './types.js';
 import { type OntologyGraph, declareAnnotationProperties } from './graph.js';
 import { ruleHolder } from './profile.js';
 import { NS, isBuiltinDatatype } from './ns.js';
@@ -12,6 +12,7 @@ import { builtInOf, fieldRuleOf, holdsLiterals, replaceRuleNode, ruleSentence, v
 import { ANY_TEXT, HAS_FIELD_RULE, isEither, isTextKind, valueKinds } from './eitherRules.js';
 import { eitherFieldRules, isDataCheck, removeEitherFieldRule, setEitherFieldMessages, writeEitherFieldRule } from './eitherFieldRules.js';
 import { isXsdDateOrDateTime } from './changes.js';
+import { tidyValue } from './ruleValues.js';
 
 const SUBCLASS = NS.rdfs + 'subClassOf';
 const fail = (message: string): never => { throw new Error(message); };
@@ -30,6 +31,41 @@ export function strayCodes(g: OntologyGraph, test: FieldTest): { list: string; c
   const list = g.propertyView(test.property, 'objectProperty').codeList;
   const codes = list ? test.values.filter((v) => !g.store.countQuads(nn(v), nn(NS.skos + 'inScheme'), nn(list), null)) : [];
   return list && codes.length ? { list, codes } : undefined;
+}
+
+/** Refuses a value that the property can't have. */
+export function checkValue(g: OntologyGraph, p: string, v: string, datatype: string): void {
+  const problem = v.length > MAX_TEST_VALUE ? `is longer than ${MAX_TEST_VALUE} characters` : /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/.test(v) ? 'has control characters in it'
+    : ['date', 'dateTime'].some((d) => datatype === NS.xsd + d && (!isXsdDateOrDateTime(v) || v.includes('T') !== (d === 'dateTime'))) ? `isn't a ${datatype.endsWith('date') ? 'date such as 2026-11-04' : 'date and time such as 2026-11-04T10:00:00'}`
+      : valueProblem(v, datatype);
+  if (problem) fail(`the value ${JSON.stringify(v.slice(0, 80))} of <${p}> ${problem}`);
+  for (const r of objects(g.store, p, NS.rdfs + 'range')) {
+    const d = r.termType === 'NamedNode' ? g.term(r.value) : undefined;
+    if (d?.kind === 'datatype' && d.values && !d.values.includes(v)) fail(`${JSON.stringify(v.slice(0, 80))} is not one of the values <${r.value}> allows`);
+  }
+}
+
+/** Gives a rule's value ("has the value 4") the datatype it has on its property, and refuses one the property can't have. */
+export function checkRuleValue(g: OntologyGraph, r: Restriction): void {
+  const p = r.property;
+  if (r.language !== undefined) {
+    const known = valueDatatype(g, p);
+    if (r.datatype || (known && known !== NS.rdf + 'langString')) fail(`give a language only for a property that holds text in a language, without a datatype`);
+    if (!/^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$/.test(r.language)) fail(`"${r.language}" is not a language tag such as "en"`);
+    return;
+  }
+  if (r.datatype && !isBuiltinDatatype(r.datatype)) fail(`<${r.datatype}> is not a built-in datatype such as xsd:string or xsd:integer`);
+  const holds = isEither(g.store, p) ? valueKinds(g.store, p).filter((k) => isTextKind(g.store, k)).map((k) => (k === ANY_TEXT ? k : builtInOf(g, k))) : [];
+  // Of several datatypes, it is text if the property can hold text.
+  const known = holds.length ? (holds.length === 1 && holds[0] !== ANY_TEXT ? holds[0] : undefined) : valueDatatype(g, p);
+  if (holds.length && r.datatype && !holds.some((k) => k === ANY_TEXT || k === r.datatype)) fail(`<${p}> can't hold a value of the datatype <${r.datatype}>`);
+  const datatype = known ?? r.datatype ?? (holds.includes(ANY_TEXT) ? undefined : holds.find((k) => k === NS.xsd + 'string') ?? holds[0]) ?? NS.xsd + 'string';
+  if (datatype === NS.rdf + 'langString') fail(`<${p}> holds text in a language, so give the value's language as well`);
+  const value = datatype === NS.xsd + 'string' ? r.literal! : r.literal!.trim();
+  checkValue(g, p, value, datatype);
+  r.literal = tidyValue(value, datatype);
+  delete r.datatype;
+  if (datatype !== NS.xsd + 'string') r.datatype = datatype;
 }
 
 /**
@@ -83,16 +119,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
     }
     // Text is taken as it is, spaces and all; any other value can't have them.
     const values = datatype === NS.xsd + 'string' ? t.values! : t.values!.map((v) => v.trim());
-    if (adding) for (const v of values) {
-      const problem = v.length > MAX_TEST_VALUE ? `is longer than ${MAX_TEST_VALUE} characters` : /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/.test(v) ? 'has control characters in it'
-        : ['date', 'dateTime'].some((d) => datatype === NS.xsd + d && (!isXsdDateOrDateTime(v) || v.includes('T') !== (d === 'dateTime'))) ? `isn't a ${datatype.endsWith('date') ? 'date such as 2026-11-04' : 'date and time such as 2026-11-04T10:00:00'}`
-          : valueProblem(v, datatype);
-      if (problem) fail(`the value ${JSON.stringify(v.slice(0, 80))} of <${p}> ${problem}`);
-      for (const r of objects(g.store, p, NS.rdfs + 'range')) {
-        const d = r.termType === 'NamedNode' ? g.term(r.value) : undefined;
-        if (d?.kind === 'datatype' && d.values && !d.values.includes(v)) fail(`${JSON.stringify(v.slice(0, 80))} is not one of the values <${r.value}> allows`);
-      }
-    }
+    if (adding) for (const v of values) checkValue(g, p, v, datatype);
     return { property: p, is: 'oneOf', values, datatype };
   };
   const rest = () => {
