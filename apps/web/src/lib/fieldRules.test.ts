@@ -47,6 +47,23 @@ describe('what the form offers', () => {
     expect(writtenProblem('4.5', X + 'integer')).toMatch(/whole number/);
     expect(writtenProblem('2026-02-28', X + 'date')).toBeUndefined();
   });
+  it('offers properties that take links or text, with codes in the order of their list or text to write', () => {
+    const code = (n: string, order: number) => ({ iri: E + n, label: n, kind: 'concept', inScheme: [E + 'Stage'], broader: [], order });
+    const both = {
+      ...view, individuals: [], concepts: [code('early', 2), code('late', 1)],
+      objectProperties: [{ ...property('stage', []), kind: 'objectProperty', codeList: E + 'Stage' }],
+      eitherProperties: [{ ...property('place', ['http://www.w3.org/2002/07/owl#Thing', X + 'string']), kind: 'eitherProperty' }, { ...property('from', [E + 'Shop', X + 'date'], [E + 'Shop']), kind: 'eitherProperty' }],
+    } as unknown as OntologyView;
+    expect(propertyGroups(both, E + 'Loan', label)).toMatchObject({ own: expect.arrayContaining([E + 'place']), other: expect.arrayContaining([E + 'from']) });
+    expect(kindOf(both, E + 'place')).toMatchObject({ link: true, either: [X + 'string'] });
+    expect(kindOf(both, E + 'place', X + 'string')).toMatchObject({ link: false, datatype: X + 'string' });
+    expect(cannotCompare(both, 'lessThan', E + 'from', E + 'ends')).toBe(true);
+    expect(cannotCompare(both, 'disjoint', E + 'place', E + 'from')).toBe(false);
+    expect(cannotCompare(both, 'disjoint', E + 'place', E + 'stage')).toBe(false);
+    expect(valueChoices(both, E + 'place', label)?.map((c) => c.value).sort()).toEqual([E + 'early', E + 'late']);
+    expect(valueChoices(both, E + 'place', label, [], X + 'string')).toBeUndefined();
+    expect(valueChoices(both, E + 'stage', label)?.map((c) => c.value)).toEqual([E + 'late', E + 'early']);
+  });
   it('knows when a rule is filled in', () => {
     expect(isComplete({ kind: 'compare', property: E + 'a', compare: 'lessThan', other: E + 'a' })).toBe(false);
     expect(isComplete({ kind: 'group', count: 'atLeastOne', properties: [E + 'a'] })).toBe(false);

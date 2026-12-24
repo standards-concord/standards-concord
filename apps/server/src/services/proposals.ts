@@ -114,13 +114,16 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
   /** Rules between a class's properties, once all that this proposal adds is there. */
   const betweenOps = (classIri: string, t: ProposedTerm): ChangeOp[] => {
     const named = (iri: string, not: ProposedTerm['kind']) => terms.find((x) => x.kind !== not && (x.action === 'add' ? graph.namespace + toLocalName(x.localName ?? x.label ?? '', x.kind) : ['reuse', 'update'].includes(x.action) && r(x.existing ?? '', x.kind)) === iri);
-    const linking = (p: string, values: string[]) => {
-      const kind = named(p, 'class')?.kind ?? graph.term(p)?.kind;
-      if (kind !== 'eitherProperty') return kind === 'objectProperty';
-      // Links or text: codes if any value is the name of one, and text otherwise.
-      return values.some((v) => { const iri = expandIRI(v, graph.prefixes); return iri !== v && (graph.isDeclared(iri) || !!named(iri, 'class')); });
+    const holds = (p: string, values: string[]) => {
+      const added = named(p, 'class');
+      const kind = added?.kind ?? graph.term(p)?.kind;
+      if (kind !== 'eitherProperty') return { codes: kind === 'objectProperty' };
+      // Links or text: codes if any value is the name of one. Otherwise text, of the one datatype the property takes, or plain text.
+      const codes = values.some((v) => { const iri = expandIRI(v, graph.prefixes); return iri !== v && (graph.isDeclared(iri) || !!named(iri, 'class')); });
+      const texts = (added?.range?.map((x) => r(x)) ?? graph.view().eitherProperties?.find((x) => x.iri === p)?.range ?? []).filter((x) => x.startsWith(NS.xsd));
+      return { codes, ...(!codes && { datatype: texts.length === 1 ? texts[0] : `${NS.xsd}string` }) };
     };
-    const rules = (t.fieldRules ?? []).map((x) => proposedFieldRule(x, r, linking));
+    const rules = (t.fieldRules ?? []).map((x) => proposedFieldRule(x, r, holds));
     if (rules.includes(undefined)) resolver.warnings.push(`A rule between properties of <${classIri}> was left out, because it doesn't say everything it needs to.`);
     return fieldRuleOps(graph, classIri, rules.filter((x) => x !== undefined));
   };

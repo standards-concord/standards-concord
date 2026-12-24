@@ -70,7 +70,9 @@ const half = (t?: FieldTest): Half => ({ property: t?.property ?? '', is: t?.is 
 function testOf(h: Half, v: OntologyView, label: (iri: string) => string): FieldTest {
   if (h.is !== 'oneOf') return { property: h.property, is: h.is };
   const { link, datatype } = kindOf(v, h.property, h.text);
-  const values = valueChoices(v, h.property, label, [], h.text) ? h.ticked : [...new Set(h.lines.split('\n').map((x) => x.trim()).filter(Boolean))];
+  // Ticked values are said in the order they are offered in, which for codes is their list's own.
+  const choices = valueChoices(v, h.property, label, h.ticked, h.text);
+  const values = choices ? choices.map((c) => c.value).filter((x) => h.ticked.includes(x)) : [...new Set(h.lines.split('\n').map((x) => x.trim()).filter(Boolean))];
   return { property: h.property, is: 'oneOf', values, ...(!link && datatype && { datatype }) };
 }
 

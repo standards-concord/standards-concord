@@ -68,6 +68,7 @@ _:rule a owl:Restriction ; owl:onProperty v:valueType ; owl:allValuesFrom owl:Th
 - **The data is checked, the logic is not.** The shapes have `sh:in ( xsd:date xsd:string )`, as for codes. The reasoner's copy leaves the annotations out, so it can't notice two such rules that have nothing in common; the shapes then allow no value.
 - **Why `dcterms:references`.** It says only that the rule refers to these datatypes, which is true. `sh:in` would need an RDF list, and OWL 2 DL has no annotation that holds one. An annotation that refers to anything but datatypes, such as a paper, is left alone. As OWL keeps annotations and data apart, an ontology with such a rule can't also use `dcterms:references` as a property of its data.
 - **Built-in datatypes and the ontology's own** can be listed, but not together with codes. Give each its own rule.
+- **On a property that takes links or text**, the rule is kept as that property's other rules are ([either-properties.md](either-properties.md)), with a `sh:hasValue` for each datatype and no `dcterms:references`.
 - **Everything else is as for codes**: advice, messages, versions (fewer datatypes is major, more is minor), LinkML, generated code and agents. A code list itself can't hold a datatype, for the reason above.
 
 ## Limits

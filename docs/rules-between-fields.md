@@ -63,6 +63,24 @@ _:rule a owl:Restriction ; owl:onProperty v:start ; owl:allValuesFrom rdfs:Liter
 
 **Reading a file** recognises these patterns whoever wrote them, in any order, with `min 1`, `max 0` or `only owl:Nothing` in place of the forms above. Any other expression stays an expression, as before. Two rules that mean the same are written one way: "when A is given, B must not be" is "at most one of A and B", "when A is not given, B is needed" is "at least one of A and B", and "when A is not given, B must not be" is "when B is given, A is needed".
 
+## With a property that takes links or text
+
+A rule can also name a property that takes [links or text](either-properties.md). To OWL that is an annotation property, and OWL 2 DL can't have one in a class expression. So a rule that names one is kept as a check on data, on the class itself:
+
+```turtle
+# At least one of location and phone
+v:Visit sh:node [ sh:not [ sh:not [ sh:property [ sh:path v:location ; sh:minCount 1 ] ] ,
+                                  [ sh:property [ sh:path v:phone ; sh:minCount 1 ] ] ] ] .
+```
+
+SHACL reads this as it stands. `sh:not` twice says "one of these", because SHACL's own `sh:or` takes a list, and OWL 2 DL has no place for one in an annotation. The derived shapes use `sh:or` as for any other rule. Strength and messages are on the node. The code is in `packages/core/src/eitherFieldRules.ts`.
+
+- **Everything else is the same**: the words, the form, the data checks, versions, LinkML and the edits.
+- **The reasoner doesn't see these rules**, and its report says so.
+- **Values in a condition** are codes, or text with a datatype: `{ "property": "schema:location", "is": "oneOf", "values": ["online"], "datatype": "xsd:string" }`. One rule is about codes or about text, not both.
+- **Before and after** need a number, a date or a time on both sides, so such a property can only be the same as another or different from it.
+- **When a property changes its kind**, its rules move to the other way of writing them. If a rule couldn't hold any more (a comparison of dates, or a text value of a property that will only link), the change is refused and names the rule.
+
 ## Everywhere else
 
 - **Data checks.** A comparison is a property shape on the class's node shape. A group or a condition is a node shape of its own (`ContactShape-atLeastOne-email-phone`), so that it has its own message and severity. Each has a `sh:message`: the rule's own, or the rule in words. `sh:description` always has the rule in words.

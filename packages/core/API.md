@@ -126,7 +126,7 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   `{ kind: 'group', count: 'atLeastOne' | 'exactlyOne' | 'atMostOne', properties }` and
   `{ kind: 'condition', when: test, then: test }`, where a test is `{ property, is: 'given' | 'notGiven' }` or
   `{ property, is: 'oneOf', values, datatype? }`. Each can have a `strength` and `messages`. To change what a rule
-  says, remove it and add the new one. `fieldRuleText(rule, words)` gives it as a sentence.
+  says, remove it and add the new one. The properties can take links or text too; then `datatype` says that a test's values are text, not codes. `fieldRuleText(rule, words)` gives it as a sentence.
 - `addEitherProperty { localName, label, definition, domain?, range }`: a property that takes links or text
   (docs/either-properties.md). `range` names at least one of each. `PropertyView.kind` is `eitherProperty`, and
   `OntologyView.eitherProperties` lists them; it is left out when there are none.
