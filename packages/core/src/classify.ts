@@ -353,7 +353,7 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
       const was = removed.get(t.iri);
       // dcterms:title, declared for the ontology's own header, being reused for data: nothing said about data before.
       // If an individual already uses it, its value becomes a fact, which a domain or a cardinality can turn on.
-      const reused = was?.kind === 'annotationProperty' && isWellKnown(t.iri) && (RECORDED.has(t.iri) || !usedByIndividual(before, t.iri));
+      const reused = was?.kind === 'annotationProperty' && isWellKnown(t.iri) && (RECORDED.has(t.iri) || !usedByIndividual(t.iri === P.contributor ? after : before, t.iri));
       if (was && !reused) emit('term-kind-changed', t.iri, `${name} changed from ${was.kind} to ${t.kind}`);
       else if (!renameTargets.has(t.iri)) emit(t.kind === 'concept' ? 'code-added' : t.kind === 'conceptScheme' ? 'code-list-added' : 'term-added', t.iri, `new ${kind} ${name}`);
       continue;

@@ -12,6 +12,7 @@ import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
 import { LICENSE_STATUS_IRI, isLicenseStatus, licenseStatusOf } from './licence.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
+import { contributorIsData, creditProperty, moveCredits } from './credits.js';
 import { chosenOrder, clearOrder, dropUnusedPlace, placeLast, setOrder } from './codeOrder.js';
 import { sameOrder } from './codeSort.js';
 import { isReused, usesOfReused, usesText } from './reuse.js';
@@ -72,9 +73,9 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       g.choices = op.op === 'addRestriction' ? g.choices ?? new Map() : undefined;
       const before = aboutRecorded(g);
       const wasProfile = g.isProfile;
-      // A recorded date that data uses too (RECORD_DATES) can go back to being only a record.
+      // A recorded property that data uses too (ALSO_DATA) can go back to being only a record.
       const undone = op.op === 'stopReusingTerm' ? expandIRI(op.iri, g.prefixes) : undefined;
-      const wasData = (iri: string) => iri === undone && RECORD_DATES.has(iri);
+      const wasData = (iri: string) => iri === undone && iri in ALSO_DATA;
       const marks = new Set(marksOf(g).map((q) => q.predicate.value));
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
       const noteProperties = [RULE_MESSAGE, RULE_NODE_KIND, RULE_DATATYPE, CODE_ORDER].filter((p) => g.store.countQuads(null, nn(p), null, null));
@@ -93,11 +94,11 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       }
       // Whatever an edit names or builds (a new term, a rename's destination, every class in a
       // disjointness), it may not end up changing the recorded provenance properties.
-      const data = (iri: string) => RECORD_DATES.has(iri) && hasType(g.store, iri, T.DatatypeProperty);
+      const data = (iri: string) => !!ALSO_DATA[iri]?.some((kind) => g.kindsOf(iri).has(kind));
       for (const t of touched) if (!data(t) && !wasData(t)) notRecorded(t);
       // And whatever route it takes (a mapping, a class's own axioms, a rewritten list), it may not
       // add or remove a statement about them; only their declaration as annotation properties.
-      // A date that data records too (RECORD_DATES) can also be reused, and restricted like any other property.
+      // One that data records too (ALSO_DATA) can also be reused, and restricted like any other property.
       const after = aboutRecorded(g);
       const allowed = (k: string) => {
         const [s, p, o] = k.split(' ');
@@ -127,12 +128,13 @@ const fail = (msg: string): never => {
  */
 const ENGINE_RECORDED = new Set([P.provenance, P.created, P.contributor, NS.dcterms + 'modified']);
 /**
- * The recorded dates that people's data also carries (when a note was made or changed), so an ontology may say how
- * its records use them. OWL lets a property be an annotation or a data property, not both, so reusing one replaces
+ * The recorded properties that people's data also carries (when a note was made or changed, and by whom), so an
+ * ontology may say how its records use them, and as what kind of property. OWL lets a property be an annotation or a data property, not both, so reusing one replaces
  * its declaration; what Concord records on terms is left out of the reasoner's reading
  * (reasoner.ts), where it would be data about whichever terms are individuals.
+ * Credits have a property of their own then (credits.ts).
  */
-const RECORD_DATES = new Set([P.created, NS.dcterms + 'modified']);
+const ALSO_DATA: Record<string, ('objectProperty' | 'datatypeProperty')[]> = { [P.created]: ['datatypeProperty'], [NS.dcterms + 'modified']: ['datatypeProperty'], [P.contributor]: ['objectProperty', 'datatypeProperty'] };
 const ON_PROPERTY = NS.owl + 'onProperty';
 const DECLARATIONS = new Set([...ENGINE_RECORDED].map((p) => `${p} ${RDF_TYPE} ${T.AnnotationProperty}`));
 /**
@@ -150,7 +152,7 @@ function aboutRecorded(g: OntologyGraph): Set<string> {
   return keys;
 }
 const notRecorded = (pred: string) => {
-  if (ENGINE_RECORDED.has(pred)) fail(`<${pred}> is recorded by Concord when a term changes and can't be changed by an edit; use dcterms:source or a note for provenance you want to state${RECORD_DATES.has(pred) ? ', or reuse it as a datatype property to say how your data uses it' : ''}`);
+  if (ENGINE_RECORDED.has(pred)) fail(`<${pred}> is recorded by Concord when a term changes and can't be changed by an edit; use dcterms:source or a note for provenance you want to state${pred in ALSO_DATA ? `, or reuse it as ${ALSO_DATA[pred].length > 1 ? 'a property' : 'a datatype property'} to say how your data uses it` : ''}`);
   return pred;
 };
 
@@ -198,7 +200,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
   const ex = (i: IRI) => expandIRI(i, g.prefixes);
   // No edit may add, change, rename, deprecate or remove the recorded provenance properties
   // themselves (removing dcterms:provenance as a term would erase every record).
-  if ('iri' in op && typeof op.iri === 'string' && !(op.op === 'stopReusingTerm' && RECORD_DATES.has(ex(op.iri))) && !(op.op === 'reuseTerm' && op.kind === 'datatypeProperty' && RECORD_DATES.has(ex(op.iri)))) notRecorded(ex(op.iri));
+  if ('iri' in op && typeof op.iri === 'string' && !(op.op === 'stopReusingTerm' && ex(op.iri) in ALSO_DATA) && !(op.op === 'reuseTerm' && op.kind !== 'class' && ALSO_DATA[ex(op.iri)]?.includes(op.kind))) notRecorded(ex(op.iri));
   // (The ontology header's created, contributors and modified are ordinary metadata people edit:
   // forks compare them field by field, and refuse only the fields they stamp themselves.)
   const notRuleClass = (iri: IRI) => {
@@ -270,10 +272,10 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     annotate(iri, fields);
     if (g.ontologyIRI) add(iri, P.isDefinedBy, nn(g.ontologyIRI));
     add(iri, P.created, typedLit(date, NS.xsd + 'date'));
-    if (ctx.author) add(iri, P.contributor, looksLikeIRI(ctx.author) ? nn(ctx.author) : literal(ctx.author));
+    if (ctx.author) add(iri, creditProperty(g), looksLikeIRI(ctx.author) ? nn(ctx.author) : literal(ctx.author));
     if (ctx.source && !(fields.source ?? []).includes(ctx.source)) add(iri, P.source, looksLikeIRI(ctx.source) ? nn(ctx.source) : literal(ctx.source));
     usedAnnotations.add(P.created).add(P.definition);
-    if (ctx.author) usedAnnotations.add(P.contributor);
+    if (ctx.author) usedAnnotations.add(creditProperty(g));
     if (ctx.provenance) add(iri, P.provenance, literal(ctx.provenance));
     if (ctx.source || fields.source?.length) usedAnnotations.add(P.source);
     if (ctx.provenance) usedAnnotations.add(P.provenance);
@@ -639,6 +641,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new term instead`);
       if (TEXT_ANNOTATIONS.has(iri)) fail(`<${iri}> is built into RDF Schema and needs no declaration; give a class a rule about it directly`);
       if (isBuiltinTerm(iri)) fail(`<${iri}> is part of OWL, RDF or XML Schema and needs no declaration`);
+      if (iri === P.contributor && !contributorIsData(g)) moveCredits(g, op.kind === 'objectProperty' ? 'links' : 'text');
       const kinds = g.kindsOf(iri);
       if (iri === RULE_DATATYPE && s.getSubjects(nn(iri), null, null).some((a) => isRuleNote(s, a as Term))) fail(`Concord keeps the datatypes that a rule here lists with <${iri}>, so its data can't use it`);
       if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind !== 'class' && !iri.startsWith(NS.skos)) {
@@ -670,6 +673,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
         s.removeQuad(q);
         removeBlankSubtree(s, q.object as Term);
       }
+      if (iri === P.contributor) moveCredits(g, undefined);
       // The ontology's own description may use it still (dcterms:title), as it did before it was reused.
       if (s.countQuads(null, nn(iri), null, null)) usedAnnotations.add(iri);
       touched.add(iri);
@@ -1398,11 +1402,13 @@ export function setMetadata(g: OntologyGraph, set: Record<string, unknown>): voi
       if (value !== undefined) setLicenseStatus(g, String(value ?? ''));
       continue;
     }
-    const spec = METADATA_PREDICATES[field];
-    if (!spec) fail(`unknown metadata field "${field}"`);
+    const found = METADATA_PREDICATES[field];
+    if (!found) fail(`unknown metadata field "${field}"`);
+    const spec = field === 'contributors' ? { ...found, p: creditProperty(g) } : found;
     if (value === undefined) continue;
     const given = (Array.isArray(value) ? value : [value]).map(String);
-    for (const q of s.getQuads(nn(o), nn(spec.p), null, null)) {
+    // The header reads contributors from both Dublin Core properties, so new ones replace both.
+    for (const p of field === 'contributors' ? [P.contributor, NS.dc + 'contributor'] : [spec.p]) for (const q of s.getQuads(nn(o), nn(p), null, null)) {
       s.removeQuad(q);
       removeBlankSubtree(s, q.object as Term);
     }

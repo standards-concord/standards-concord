@@ -20,6 +20,7 @@ import { cloneStore, literal, nn, objects, readList, removeAxiom, typedLit } fro
 import type { Literal, Quad, Store, Term } from 'n3';
 import { writeNTriples } from './turtle.js';
 import { assumeProfile } from './profile.js';
+import { contributorIsData } from './credits.js';
 import { withoutRuleNotes } from './ruleNotes.js';
 import { storeRevision } from './storeRevision.js';
 
@@ -610,9 +611,15 @@ function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
   // A property declared as a data or object property is logical even in a vocabulary namespace.
   const logicalProps = new Set([...view.datatypeProperties, ...view.objectProperties].map((p) => p.iri));
   const isAnnotation = (p: string) => !logicalProps.has(p) && (annotationProps.has(p) || p.startsWith(NS.dcterms) || p.startsWith(NS.skos) || p.startsWith(NS.rdfs));
+  const credits = contributorIsData(graph);
   for (const q of store.getQuads(null, null, null, null)) {
     const o = q.object as Term;
     const p = q.predicate.value;
+    if (credits && p === P.contributor && (q.subject.value === graph.ontologyIRI || graph.ruleClassOf(q.subject.value) || [...graph.kindsOf(q.subject.value)].some((k) => k !== 'individual'))) {
+      // In a file from elsewhere: who worked on the ontology or a term, not data (credits.ts).
+      store.removeQuad(q);
+      continue;
+    }
     if (RECORD_DATES.has(p) && q.subject.termType === 'NamedNode' && (o as any).datatype?.value === NS.xsd + 'date') {
       // Concord's record of when the term was made, not data: read as data, it would break the ontology's own rule for
       // dates that data carries (its individuals may hold a date where records must hold a date and time).

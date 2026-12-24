@@ -9,6 +9,7 @@ import type {
 } from './types.js';
 import { compactIRI } from './ns.js';
 import { canonical, objects } from './rdf.js';
+import { creditProperty } from './credits.js';
 import { sameOrder } from './codeSort.js';
 import { CODE_ORDER, P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
 import { RULE_DATATYPE } from './datatypeChoices.js';
@@ -88,9 +89,10 @@ function fieldValues(t: TermView): Partial<Record<FieldName, string[]>> {
 function allTerms(g: OntologyGraph): Map<string, TermView> {
   const v = g.view();
   const m = new Map<string, TermView>();
+  const credit = creditProperty(g);
   for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     // Declared by Concord along with rule classes and the profile mark: not a change anyone made.
-    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, RULE_MESSAGE, RULE_NODE_KIND, RULE_DATATYPE, CODE_ORDER, PROFILE.p].includes(t.iri)) continue;
+    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, RULE_MESSAGE, RULE_NODE_KIND, RULE_DATATYPE, CODE_ORDER, PROFILE.p, ...(credit === P.contributor ? [] : [credit])].includes(t.iri)) continue;
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;
@@ -198,9 +200,10 @@ const PROVENANCE = new Set(['http://purl.org/dc/terms/created', 'http://purl.org
 export function termDescription(g: OntologyGraph, iri: string): string {
   const store = g.store;
   const lines: string[] = [];
+  const credit = creditProperty(g);
   for (const q of store.getQuads(iri, null, null, null)) {
     // A code's place is its lists' to say.
-    if (PROVENANCE.has(q.predicate.value) || (q.predicate.value === CODE_ORDER && g.kindsOf(iri).has('concept'))) continue;
+    if (PROVENANCE.has(q.predicate.value) || q.predicate.value === credit || (q.predicate.value === CODE_ORDER && g.kindsOf(iri).has('concept'))) continue;
     lines.push(`<${q.predicate.value}> ${canonical(store, q.object as Term)}`);
   }
   const codeOrder = g.kindsOf(iri).has('conceptScheme') && g.conceptSchemeView(iri).codeOrder;
