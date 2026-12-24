@@ -12,6 +12,7 @@ r:type a owl:ObjectProperty ; rdfs:label "type"@en ; skos:definition "What the l
 r:proof a owl:ObjectProperty ; rdfs:label "proof"@en ; skos:definition "A page that shows it."@en .
 r:checked a owl:ObjectProperty ; rdfs:label "checked detail"@en ; skos:definition "Which detail was checked."@en .
 r:demo a owl:DatatypeProperty ; rdfs:label "is made up"@en ; skos:definition "Whether the loan is made up."@en ; rdfs:range xsd:boolean .
+r:start a owl:DatatypeProperty ; rdfs:label "starts on"@en ; skos:definition "When the loan starts."@en ; rdfs:range xsd:date .
 r:Purposes a skos:ConceptScheme , owl:NamedIndividual ; skos:prefLabel "purposes"@en ; skos:definition "Why money is lent."@en .
 r:Uses a skos:ConceptScheme , owl:NamedIndividual ; skos:prefLabel "uses"@en ; skos:definition "How a home is used."@en .
 ${[['buy', 'Purposes'], ['build', 'Purposes'], ['live', 'Uses'], ['let', 'Uses'], ['holiday', 'Uses']].map(([a, b]) => code(a, b)).join('\n')}`;
@@ -67,6 +68,10 @@ test('a rule can say how web addresses start, someone else can propose another s
   const text = form(page).getByLabel('Each address starts with');
   await text.fill('a page');
   await expect(form(page).getByRole('alert')).toContainText('spaces');
+  await expect(propose(page)).toBeDisabled();
+  // Without its https://, no address starts this way: the rule was once taken, and then refused all data.
+  await text.fill('example.org');
+  await expect(form(page).getByRole('alert')).toContainText('the very beginning of the address');
   await expect(propose(page)).toBeDisabled();
   await text.fill('http://\nhttps://');
   await propose(page).click();
@@ -147,7 +152,7 @@ test('a yes or no property can be made to be yes, and properties can be the valu
   test.setTimeout(150_000);
   const { id, ns, at, shapes } = await start(page);
   await openForm(page, at('Loan'), 'is made up');
-  await form(page).getByLabel('Its values are').selectOption({ label: 'Yes, or no' });
+  await form(page).getByLabel('Its values are').selectOption({ label: 'Always yes, or always no' });
   await expect(propose(page)).toBeDisabled();
   await expect(form(page).getByText('could give others beside it', { exact: false })).toBeVisible();
   await form(page).getByLabel('How many').selectOption({ label: 'Exactly' });
@@ -174,4 +179,19 @@ test('a yes or no property can be made to be yes, and properties can be the valu
   await passes(data('r:type'));
   await fails(data('r:type', 'false'), /must have the value true for/);
   await expectNoCrash(page);
+});
+
+// "soon" was once taken as a date, and the change request then said only that it needs work.
+test('a value that the property can’t hold is refused in the form, in words', async ({ page }) => {
+  const { at } = await start(page);
+  await openForm(page, at('Loan'), 'starts on');
+  await form(page).getByLabel('Its values are').selectOption({ label: 'One exact value' });
+  const value = form(page).getByLabel('The value it must have');
+  await value.fill('soon');
+  await expect(form(page).getByRole('alert')).toHaveText('The value must be a date such as 2026-01-31.');
+  await expect(propose(page)).toBeDisabled();
+  await value.fill('2026-01-31');
+  await expect(form(page).getByRole('alert')).toHaveCount(0);
+  await propose(page).click();
+  await expect(notice(page)).toBeVisible();
 });

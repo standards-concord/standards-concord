@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { OntologyView, Restriction } from '@concord/core/types';
 import { canChange } from '../components/ClassRules';
-import { datatypeOf, listsProperties, lookOf, patternOf } from '../components/RuleValues';
+import { datatypeOf, exactProblem, listsProperties, lookOf, patternOf } from '../components/RuleValues';
 import { describeOp, restrictionText, ruleNotes } from './ontology';
 import { adviceText } from './ontologyModel';
 import { ShapesIndex, describeFindings, displayPrefixes } from './shaclFindings';
@@ -29,6 +29,9 @@ describe('rules about the values themselves, in words', () => {
     expect(patternOf(look)).toEqual({ pattern: '^https?://' });
     expect(patternOf({ ...look, text: 'https://' })).toEqual({ pattern: '^https://' });
     expect(patternOf({ how: 'starts', text: 'nothing here' }).problem).toBeTruthy();
+    // Without its https://, no address would start this way, so the rule would refuse all data.
+    for (const text of ['example.org', 'www.example.org/', 'example']) expect(patternOf({ how: 'starts', text }).problem, text).toMatch(/very beginning/);
+    for (const text of ['http', 'https:', 'urn:isbn:']) expect(patternOf({ how: 'starts', text }).problem, text).toBeUndefined();
     expect(patternOf({ how: 'starts', text: '' }).problem).toMatch(/Write how/);
     expect(patternOf(lookOf('#it$'))).toEqual({ pattern: '#it$' });
     expect(patternOf(lookOf())).toEqual({});
@@ -43,6 +46,19 @@ describe('rules about the values themselves, in words', () => {
     const props: Restriction = { property: I('type'), kind: 'only', oneOf: [I('demo'), I('type')] };
     expect([listsProperties(props, v), listsProperties(count, v), canChange(props, v)]).toEqual([true, false, true]);
     expect(datatypeOf(I('demo'), v)).toBe('http://www.w3.org/2001/XMLSchema#boolean');
+  });
+});
+
+describe('one exact value', () => {
+  it('is refused in the form when the property can’t hold it', () => {
+    const holds = (type: string, more: object = {}) => ({ datatypeProperties: [{ iri: I('p'), range: [`http://www.w3.org/2001/XMLSchema#${type}`] }], ...more }) as unknown as OntologyView;
+    const problem = (type: string, value: string) => exactProblem(I('p'), holds(type), value);
+    expect(problem('date', 'soon')).toMatch(/date such as 2026-01-31/);
+    expect(problem('date', '2026-02-30')).toMatch(/date such as/);
+    expect(problem('dateTime', '2026-01-31')).toMatch(/date and time such as/);
+    expect(problem('integer', '4.5')).toBe('The value must be a whole number.');
+    expect(problem('decimal', 'four')).toMatch(/plain number/);
+    for (const [type, value] of [['date', '2024-02-29'], ['dateTime', '2026-01-31T09:30:00Z'], ['integer', ' 4 '], ['string', 'soon'], ['date', '']]) expect(problem(type, value), value).toBeUndefined();
   });
 });
 

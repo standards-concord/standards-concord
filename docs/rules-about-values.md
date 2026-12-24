@@ -23,7 +23,7 @@ _:rule a owl:Restriction ; owl:onProperty v:statusList ; owl:cardinality 1 .
 
 ## One exact value
 
-"Every record in the demo is flagged as made up." For a property that holds text, a number, a date or yes and no, choose **Yes, or no** or **One exact value** under "Its values are". In OWL it is `owl:hasValue`, with the property's own datatype, and in SHACL `sh:hasValue`.
+"Every record in the demo is flagged as made up." For a property that holds text, a number, a date or yes and no, choose **Always yes, or always no** or **One exact value** under "Its values are". In OWL it is `owl:hasValue`, with the property's own datatype, and in SHACL `sh:hasValue`.
 
 It asks for that value to be among those given. To allow no other, add "Exactly 1" in the same form. Two rules that each ask for a value on the same property ask for both.
 

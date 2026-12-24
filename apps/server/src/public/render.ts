@@ -793,13 +793,13 @@ function jsonSection(input: OntologyPageInput): string {
   const { pageUrl, code } = input;
   return `<section class="block" id="sec-json">
   <h2>Use with JSON</h2>
-  <p>The JSON-LD context gives plain JSON names their meaning, and the JSON Schema checks the same document in any language. Both use the names of the classes above. A document starts like this:</p>
+  <p>You can write your data as ordinary JSON, with the names of the classes above. Two files go with it. The JSON-LD context says what the names mean, and the JSON Schema checks the data in most programming languages. A document starts like this:</p>
   <pre class="code"><code>{
   &quot;@context&quot;: &quot;${esc(pageUrl)}.context.jsonld&quot;,
   &quot;@id&quot;: &quot;https://example.org/1&quot;,
   &quot;@type&quot;: &quot;${esc(code?.exampleClass ?? 'Thing')}&quot;
 }</code></pre>
-  <p>Check it against <a href="${esc(pageUrl)}.schema.json"><code>${esc(pageUrl)}.schema.json</code></a> (JSON Schema, draft 2020-12). A JSON Schema can’t look up the records that data links to, so what it leaves to the SHACL shapes is listed at the top of the file.</p>
+  <p>Check it against <a href="${esc(pageUrl)}.schema.json"><code>${esc(pageUrl)}.schema.json</code></a> (JSON Schema, draft 2020-12). A JSON Schema can’t look up the records that data links to, so the top of the file lists what only the full check, under “Validate data”, can find.</p>
 </section>`;
 }
 

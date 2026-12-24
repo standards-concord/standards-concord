@@ -13,7 +13,7 @@ import { Reason, SaveButtons, useFormLifetime } from './CodeLists';
 import { CodePicker } from './CodePicker';
 import { PROPOSED } from './DefineTerms';
 import { eitherProperties } from '../lib/valueKinds';
-import { AddressLook, ExactValue, WhatCounts, datatypeOf, isYesNo, listsProperties, lookOf, patternOf, propertyChoices, type Look } from './RuleValues';
+import { AddressLook, ExactValue, WhatCounts, datatypeOf, exactProblem, isYesNo, listsProperties, lookOf, patternOf, propertyChoices, type Look } from './RuleValues';
 import { KindPicker, useKindsProblem } from './ValueKinds';
 
 const COUNTS = [['', 'Any number'], ['min', 'At least'], ['exactly', 'Exactly'], ['max', 'At most']] as const;
@@ -181,7 +181,7 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   const limits = [v.objectProperties.find((p) => p.iri === property)?.codeList, ...cls.restrictions.filter((r) => r.kind === 'only' && !r.strength && r.property === property).map((r) => r.filler)].filter((x) => v.conceptSchemes.some((s) => s.iri === x));
   const outside = list && !some ? limits.flatMap((l) => { const out = codes.filter((c) => chosen.includes(c.iri) && !c.inScheme.includes(l!)); return out.length ? [{ list: l!, out }] : []; })[0] : undefined;
   const borrowed = !cls.iri.startsWith(ontology.namespace);
-  const valid = !!property && changes.length > 0 && !addressLook.problem && (!picked || chosen.length > 0) && (type !== VALUE || !!literal.trim()) && !(type === CHOICE && problem) && (!count || n !== undefined) && twice(said) === undefined;
+  const valid = !!property && changes.length > 0 && !addressLook.problem && (!picked || chosen.length > 0) && (type !== VALUE || (!!literal.trim() && !exactProblem(property, v, literal))) && !(type === CHOICE && problem) && (!count || n !== undefined) && twice(said) === undefined;
   const choose = (value: string) => {
     setType(value);
     setLiteral('');
@@ -238,7 +238,7 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
           )}
           {(either || !links) && (
             <>
-              {!either && datatypeOf(property, v) && <option value={VALUE}>{isYesNo(property, v) ? 'Yes, or no' : 'One exact value'}</option>}
+              {!either && datatypeOf(property, v) && <option value={VALUE}>{isYesNo(property, v) ? 'Always yes, or always no' : 'One exact value'}</option>}
               {!!v.datatypes?.length && <optgroup label="Datatypes defined here">{byLabel(v.datatypes).map((d) => <option key={d.iri} value={d.iri}>{label(d.iri)}</option>)}</optgroup>}
               <optgroup label="Standard datatypes">{Object.entries(DATATYPE_NAMES).map(([iri, name]) => <option key={iri} value={iri}>{name}</option>)}</optgroup>
             </>

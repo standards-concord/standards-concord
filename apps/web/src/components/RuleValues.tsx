@@ -1,4 +1,5 @@
 import { addressPatternProblem, startProblem, startsOf, startsWithPattern, MAX_STARTS } from '@concord/core/address-patterns';
+import { valueProblem } from '@concord/core/field-rules';
 import type { OntologyView, Restriction } from '@concord/core/types';
 import { Field, Input, Select, Textarea } from './ui';
 
@@ -70,8 +71,26 @@ export const isYesNo = (property: string, v: OntologyView) => datatypeOf(propert
 
 const HINTS: Record<string, string> = { date: 'Such as 2026-01-31', dateTime: 'Such as 2026-01-31T09:30:00Z', time: 'Such as 09:30:00', integer: 'A whole number', decimal: 'A number such as 0.5' };
 
+/** A day that is in the calendar. */
+const isDay = (y: string, m: string, d: string) => { const t = new Date(Date.UTC(2000, 0, 1)); t.setUTCFullYear(Number(y), Number(m) - 1, Number(d)); return t.getUTCMonth() === Number(m) - 1 && t.getUTCDate() === Number(d); };
+
+/** Why the property can't have this value. The server checks it too; this says so before anything is proposed. */
+export function exactProblem(property: string, v: OntologyView, value: string): string | undefined {
+  const text = value.trim();
+  const datatype = datatypeOf(property, v);
+  if (!text || !datatype) return undefined;
+  const type = datatype.slice(XSD.length);
+  if (type === 'date' || type === 'dateTime') {
+    const m = /^(\d{4,})-(\d\d)-(\d\d)(T\d\d:\d\d:\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?$/.exec(text);
+    if (!m || !isDay(m[1], m[2], m[3]) || !!m[4] !== (type === 'dateTime')) return type === 'date' ? 'The value must be a date such as 2026-01-31.' : 'The value must be a date and time such as 2026-01-31T09:30:00Z.';
+  }
+  const problem = valueProblem(text, datatype);
+  return problem && `The value ${problem}.`;
+}
+
 export function ExactValue({ property, view, value, onChange, single }: { property: string; view: OntologyView; value: string; onChange: (v: string) => void; /** Whether a rule already keeps the property to one value. */ single: boolean }) {
   const datatype = datatypeOf(property, view);
+  const problem = exactProblem(property, view, value);
   return (
     <div className="space-y-1">
       <Field label="The value it must have" hint={HINTS[datatype?.slice(XSD.length) ?? '']}>
@@ -79,6 +98,7 @@ export function ExactValue({ property, view, value, onChange, single }: { proper
           ? <Select value={value} onChange={(e) => onChange(e.target.value)}><option value="">Choose one</option><option value="true">Yes (true)</option><option value="false">No (false)</option></Select>
           : <Input value={value} onChange={(e) => onChange(e.target.value)} />}
       </Field>
+      {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
       {!single && <p className="text-xs text-muted">Data must give this value, and could give others beside it. To allow no other, choose “Exactly” 1 under “How many” as well.</p>}
     </div>
   );
