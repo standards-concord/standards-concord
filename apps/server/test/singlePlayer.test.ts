@@ -83,11 +83,11 @@ it('refuses a file it can’t start from, and an address another ontology here a
   expect(empty.status).toBe(409);
   // Nor can an address made from a title be one that somebody typed.
   const slug = `typed-address-${++n}-${Date.now()}`;
-  const typed = await owner.agent.post('/api/ontologies').send({ title: 'Typed', description: 'x', prefix: 'ty', namespace: `https://w3id.org/odi/${slug}#` });
+  const typed = await owner.agent.post('/api/ontologies').send({ title: 'Typed', description: 'x', prefix: 'ty', namespace: `https://w3id.org/concord/${slug}#` });
   expect(typed.status).toBe(201);
   const titled = await owner.agent.post('/api/ontologies').send({ title: slug, description: 'x', prefix: 'ti' });
   expect(titled.status).toBe(201);
-  expect(titled.body.namespace).toBe(`https://w3id.org/odi/${slug}-2#`);
+  expect(titled.body.namespace).toBe(`https://w3id.org/concord/${slug}-2#`);
   expect((await request(app).post('/api/ontologies').send({ title: 'x', description: 'x', prefix: 'x', turtle: turtle('https://example.org/none#') })).status).toBe(401);
 });
 

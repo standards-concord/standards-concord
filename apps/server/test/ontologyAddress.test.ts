@@ -16,7 +16,7 @@ it('an ontology started empty takes an address of its own, and only one its term
   const create = (namespace?: string) => agent.post('/api/ontologies').send({ title: 'Address', prefix: 'ad', description: 'Test.', namespace });
   for (const [typed, stored] of [['https://example.org/one', 'https://example.org/one#'], ['https://example.org/two/', 'https://example.org/two/'], ['urn:example:three:', 'urn:example:three:']])
     expect((await create(typed).expect(201)).body.namespace).toBe(stored);
-  expect((await create().expect(201)).body.namespace).toMatch(/^https:\/\/w3id\.org\/odi\/address.*#$/);
+  expect((await create().expect(201)).body.namespace).toMatch(/^https:\/\/w3id\.org\/concord\/address.*#$/);
   // Stored for good, so what the finished address would be is what counts.
   for (const bad of ['one', 'https://example.org/a#b', 'https://example.org/v?x=1', 'https://example.org/a b#']) expect((await create(bad)).status, bad).toBe(400);
   // However it is written, it is still theirs: another ontology importing it here would have got this one instead.
