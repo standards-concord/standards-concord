@@ -58,7 +58,14 @@ describe('storing a message and an address setting', () => {
     noOrphans(g);
     for (const r of [structuralReasoner(g), await owlReasoner(g)]) expect(r.consistent).toBe(true);
     const full = await owlReasoner(g);
-    expect(full.profileNotes ?? []).toEqual((await owlReasoner(base())).profileNotes ?? []);
+    expect(full.profile ?? []).toEqual((await owlReasoner(base())).profile ?? []);
+    // The check above leaves the annotations out. The file as published has to be OWL 2 DL with them in.
+    const { checkOwlDl } = (await import('@sparq-org/sparq')) as unknown as { checkOwlDl: (nt: string, abox?: string, options?: object) => Promise<{ consistent: boolean; profile: { dl: boolean; violations: unknown[] } }> };
+    const small = await OntologyGraph.fromTurtle(`@prefix owl: <${OWL}> . @prefix rdfs: <${NS.rdfs}> . @prefix v: <${E}> .
+      <https://example.org/visits> a owl:Ontology . v:Visit a owl:Class . v:Place a owl:Class . v:place a owl:ObjectProperty . v:Visit rdfs:subClassOf [ a owl:Restriction ; owl:onProperty v:place ; owl:someValuesFrom v:Place ] .`);
+    const said = apply(small, set('v:Visit', { property: 'v:place', kind: 'some', filler: 'v:Place' }, { messages: [WHERE], nodeKind: 'iri' }));
+    expect(annotations(said)).toBe(1);
+    expect(await checkOwlDl(await serialize(said, 'ntriples'), undefined, { format: 'ntriples' })).toMatchObject({ consistent: true, profile: { dl: true, violations: [] } });
     const ttl = await g.toTurtle();
     expect(ttl).toContain('sh:message "Say where the visit was."@en');
     expect(await (await OntologyGraph.fromTurtle(ttl)).toTurtle()).toBe(ttl);

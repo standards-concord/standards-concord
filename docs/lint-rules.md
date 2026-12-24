@@ -61,6 +61,7 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `punning` | warning | An IRI is both an individual and a class or property, or both a class and a property. | OWL 2 punning; OOPS! P31-style ambiguity |
 | `illegal-builtin-use` | error | An axiom (subclass, domain, range and so on) is asserted about a term in the OWL, RDF, RDFS or XSD namespaces. | ROBOT report `illegal_use_of_built_in_vocabulary` |
 | `profile-claim` | warning | Strict only. The ontology is a [profile](profiles.md) but states a superclass, equivalent or disjoint class, domain, range or characteristic of another vocabulary's term, which holds for everyone's data. | W3C Profiles Vocabulary; OWL 2 semantics of class axioms |
+| `rule-message-unused` | info | A rule on a class has a [message](profiles.md#messages-and-web-addresses) that no data check can show, because a stricter rule about the same property is checked instead, or nothing is. | SHACL §2.1.5 (Declaring Messages for a Shape) |
 
 ### Deprecation and replacement (all terms)
 

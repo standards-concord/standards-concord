@@ -48,6 +48,7 @@ Line numbers refer to [changes.ts, `applyOne`](../packages/core/src/changes.ts#L
 | `setSuperClasses` | Replace named parents of an explicitly declared class. Exclude itself. Only newly asserted parents need the class reference check. | [403–414](../packages/core/src/changes.ts#L403-L414) |
 | `setDomainRange` | Replace supplied sides of a declared object or datatype property, applying the corresponding domain and range checks above. Empty arrays clear values. | [415–436](../packages/core/src/changes.ts#L415-L436) |
 | `addRestriction` | Add a valid restriction to an explicitly declared class with no matching restriction, at this strength or another. With `strength` `should` or `may` it is [advice](profiles.md). | [437–445](../packages/core/src/changes.ts#L437-L445) |
+| `updateRestriction` | Replace the messages of a restriction the class has, or ask or stop asking for web addresses (`nodeKind` `iri` or null, object properties only). At least one of the two must be given. At most one message per language, each non-blank and at most 500 characters. If supplied, expected messages must match the current ones. See [Messages and web addresses](profiles.md#messages-and-web-addresses). | [changes.ts](../packages/core/src/changes.ts) |
 | `removeRestriction` | Remove a matching restriction from a declared term. Skip the class and known-IRI checks, retaining other restriction checks. | [446–455](../packages/core/src/changes.ts#L446-L455) |
 | `addDisjointness` | Assert disjointness for at least two distinct class references. | [456–467](../packages/core/src/changes.ts#L456-L467) |
 | `removeDisjointness` | Supply at least two distinct IRIs and remove at least one asserted pair or overlap of two or more members of an all-disjoint axiom. Preserve other pairs. | [468–506](../packages/core/src/changes.ts#L468-L506) |
@@ -141,9 +142,12 @@ Levels follow [classify.ts, `CLASSIFICATION_RULES`](../packages/core/src/classif
 | `restriction-existential-added` | Added `some` or `value` restriction | major | [318–321](../packages/core/src/classify.ts#L318-L321) |
 | `cardinality-added` | Other restriction added (`min`, `max`, `exactly`) | major | [318–321](../packages/core/src/classify.ts#L318-L321) |
 | `restriction-removed` | Restriction removed, including the old side of a replacement | major | [323](../packages/core/src/classify.ts#L323) |
-| `advice-changed` | Advice (`should` or `may`) added, removed, or changed from one to the other | minor | [classify.ts](../packages/core/src/classify.ts) |
+| `advice-changed` | Advice (`should` or `may`) added, removed, changed from one to the other, or asking for a web address or no longer | minor | [classify.ts](../packages/core/src/classify.ts) |
 | `restriction-relaxed` | The same restriction goes from must to advice | major | [classify.ts](../packages/core/src/classify.ts) |
 | `advice-made-required` | The same restriction goes from advice to must | major | [classify.ts](../packages/core/src/classify.ts) |
+| `rule-message-changed` | A restriction's messages added, changed or removed, the restriction staying | patch | [classify.ts](../packages/core/src/classify.ts) |
+| `address-required` | A must that stays now asks for values with a web address | major | [classify.ts](../packages/core/src/classify.ts) |
+| `address-not-required` | A must that stays no longer asks for one | minor | [classify.ts](../packages/core/src/classify.ts) |
 | `profile-set` | Ontology marked as a profile | major (minor when it had no must rules about borrowed classes) | [classify.ts](../packages/core/src/classify.ts) |
 | `profile-cleared` | Ontology no longer a profile | major (minor when it has no such rules) | [classify.ts](../packages/core/src/classify.ts) |
 | `datatype-range-changed` | Any datatype-property range change | major | [328–331](../packages/core/src/classify.ts#L328-L331) |
