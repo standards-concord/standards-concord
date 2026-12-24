@@ -164,6 +164,7 @@ test.describe('use cases', () => {
     await expect(page.getByText('Private', { exact: true }).first()).toBeVisible();
     await expect(page.getByText(/Private use cases are not triaged/)).toBeVisible();
     await page.getByRole('radio', { name: /Working group/ }).click();
+    await page.getByRole('dialog', { name: 'Share this use case with the working group?' }).getByRole('button', { name: 'Share it' }).click();
     await expect(page.getByRole('radio', { name: /Working group/ })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByText('Needs triage').first()).toBeVisible();
     await expect(page.getByRole('region', { name: 'Anonymised version' })).toHaveCount(0);

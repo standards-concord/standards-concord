@@ -45,6 +45,8 @@ async function openBotDialog(page: Page, ontologyId: string) {
   await settle(page);
   // An empty list offers three cards; once there are meetings, an "Add meeting" menu.
   const add = page.getByRole('button', { name: 'Add meeting' });
+  // Which of the two shows is known only once the list has loaded.
+  await expect(add.or(page.getByRole('button', { name: 'Invite to a Meet' }))).toBeVisible({ timeout: 30_000 });
   if (await add.isVisible()) {
     await add.click();
     await page.getByRole('menuitem', { name: /Invite the co-lead bot/ }).click();
@@ -332,7 +334,7 @@ test.describe('Meet co-lead bot', () => {
     const menu = page.getByRole('menu', { name: 'Add meeting' });
     await expect(menu.getByRole('menuitem')).toHaveCount(3);
     await menu.getByRole('menuitem', { name: /Upload a transcript/ }).click();
-    const dialog = page.getByRole('dialog', { name: undefined }).filter({ has: page.getByRole('heading', { name: 'Upload a meeting transcript' }) });
+    const dialog = page.getByRole('dialog', { name: undefined }).filter({ has: page.getByRole('heading', { name: 'Upload a transcript or minutes' }) });
     // Choose a file or paste text first; only that input shows.
     await expect(dialog.getByLabel('Transcript file')).toBeVisible();
     await expect(dialog.getByRole('textbox', { name: 'Transcript' })).toHaveCount(0);

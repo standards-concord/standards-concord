@@ -23,6 +23,8 @@ Priya Shah: Let's capture that as a requirement and propose the change.`;
 async function addMeeting(page: Page, card: 'Upload' | 'Start simulation' | 'Invite to a Meet', menuItem: RegExp) {
   await settle(page);
   const add = page.getByRole('button', { name: 'Add meeting' });
+  // Which of the two shows is known only once the list has loaded.
+  await expect(add.or(page.getByRole('button', { name: card }))).toBeVisible({ timeout: 30_000 });
   if (await add.isVisible()) {
     await add.click();
     await page.getByRole('menu', { name: 'Add meeting' }).getByRole('menuitem', { name: menuItem }).click();
@@ -35,7 +37,7 @@ test.describe('meetings', () => {
     await signInAsPersona(page, 'Priya Shah');
     await page.goto(`/o/${demo.id}/meetings`);
     await addMeeting(page, 'Upload', /Upload a transcript/);
-    const d = page.getByRole('dialog', { name: 'Upload a meeting transcript' });
+    const d = page.getByRole('dialog', { name: 'Upload a transcript or minutes' });
     await expect(d.getByRole('button', { name: 'Upload and analyse' })).toBeDisabled();
     const title = `Recurring shifts call ${uniq()}`;
     await d.getByLabel('Title').fill(title);
@@ -78,7 +80,7 @@ test.describe('meetings', () => {
     fs.writeFileSync(file, `WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Aisha Rahman>We need to record DBS checks.\n\n00:00:05.000 --> 00:00:08.000\n<v Tom Okafor>That could be a Credential class.\n`);
     await page.goto(`/o/${demo.id}/meetings`);
     await addMeeting(page, 'Upload', /Upload a transcript/);
-    const d = page.getByRole('dialog', { name: 'Upload a meeting transcript' });
+    const d = page.getByRole('dialog', { name: 'Upload a transcript or minutes' });
     await d.getByLabel('Transcript file').setInputFiles(file);
     await expect(d.getByText(/: \d+ lines read$/)).toBeVisible();
     await d.getByRole('button', { name: 'Upload and analyse' }).click();
