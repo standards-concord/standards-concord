@@ -7,8 +7,12 @@
 import type { Term } from 'n3';
 import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLocalName, isWellKnown, localName } from './ns.js';
+import { RANGE_INCLUDES } from './eitherRules.js';
 import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
+import { fieldRuleProblem, strayCodes } from './fieldRuleEdits.js';
+import { graphRuleWords } from './fieldRuleGraph.js';
+import { fieldRuleText } from './fieldRules.js';
 import { unusableCodes } from './changes.js';
 import { RDF_FIRST, RDF_REST, nn, objects, readList } from './rdf.js';
 import { deriveShapes } from './shacl.js';
@@ -41,10 +45,12 @@ export const LINT_REFERENCES = {
   owl2Datatype: 'OWL 2 Structural Specification §4 (datatype maps); ROBOT validate-profile --profile DL',
   skosLabel: 'SKOS Reference §5 (Lexical Labels; integrity condition S14)',
   skosScheme: 'SKOS Reference §4 (Concept Schemes)',
+  shOrder: 'SHACL §2.3.2.2 (sh:order)',
   skosBroader: 'SKOS Reference §8 (Semantic Relations)',
   skosNotation: 'SKOS Reference §6 (Notations)',
   skosDefinition: 'SKOS Reference §7 (Documentation Properties)',
   profile: 'W3C Profiles Vocabulary (prof:Profile): a profile constrains the use of other vocabularies, it does not redefine them',
+  comparison: 'SHACL §4.5 (Property Pair Constraint Components): values with no order between them never satisfy a comparison',
   shapes: 'SHACL §2.1.5 (Declaring Messages for a Shape, sh:message): a shape has the messages people are shown',
   propertyKind: 'OWL 2 DL: an IRI cannot be both an object and a datatype property',
 } as const;
@@ -80,7 +86,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
 
   const local = (t: TermView) => !!ns && t.iri.startsWith(ns);
   const classes = v.classes;
-  const props = [...v.objectProperties, ...v.datatypeProperties];
+  const props = [...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? [])];
   const datatypes = v.datatypes ?? [];
   const coreTerms: TermView[] = [...classes, ...props, ...datatypes].filter(local);
   const deprecated = new Set([...classes, ...props, ...datatypes, ...v.individuals, ...v.annotationProperties, ...v.concepts, ...v.conceptSchemes].filter((t) => t.deprecated).map((t) => t.iri));
@@ -129,7 +135,13 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (new Set(languages).size !== languages.length) push('warning', 'skos-multiple-pref-labels', `${c(t.iri)} has more than one skos:prefLabel in the same language`, t.iri, LINT_REFERENCES.skosLabel);
     if (!t.definition) push('warning', 'code-missing-definition', `${c(t.iri)} has no definition`, t.iri, LINT_REFERENCES.skosDefinition);
     if (t.kind === 'conceptScheme') {
-      if (!v.concepts.some((code) => code.inScheme.includes(t.iri))) push('warning', 'code-list-empty', `${c(t.iri)} has no codes`, t.iri, LINT_REFERENCES.skosScheme);
+      const codes = v.concepts.filter((code) => code.inScheme.includes(t.iri));
+      const unplaced = codes.filter((code) => code.order === undefined);
+      if (unplaced.length && unplaced.length < codes.length && codes.every((code) => code.inScheme.length === 1)) push('info', 'code-order-incomplete', `some codes of ${c(t.iri)} have a place in its order (sh:order), but ${unplaced.slice(0, 5).map((code) => c(code.iri)).join(', ')}${unplaced.length > 5 ? ` and ${unplaced.length - 5} more` : ''} ${unplaced.length === 1 ? 'has' : 'have'} none, so the order isn't used`, t.iri, LINT_REFERENCES.shOrder);
+      const named = new Map<string, string[]>();
+      for (const code of codes) if (!code.deprecated && code.label) named.set(code.label.trim().toLowerCase(), [...(named.get(code.label.trim().toLowerCase()) ?? []), code.iri]);
+      for (const [label, iris] of named) if (iris.length > 1) push('warning', 'code-duplicate-label', `label "${label}" is used by ${iris.map(c).join(', ')} in ${c(t.iri)}, so people can't tell them apart`, iris[0], LINT_REFERENCES.skosLabel);
+      if (!codes.length) push('warning', 'code-list-empty', `${c(t.iri)} has no codes`, t.iri, LINT_REFERENCES.skosScheme);
       continue;
     }
     if (!t.inScheme.length) push('error', 'code-missing-scheme', `${c(t.iri)} is in no code list`, t.iri, LINT_REFERENCES.skosScheme);
@@ -154,6 +166,15 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     }
   } finally {
     graph.choices = undefined;
+  }
+  for (const k of classes) for (const r of k.fieldRules ?? []) {
+    const text = fieldRuleText(r, graphRuleWords(graph, c));
+    const problem = fieldRuleProblem(graph, r);
+    if (problem) push('error', 'rule-cannot-compare', `no data can follow the rule “${text}” of ${c(k.iri)}: ${problem.replace(/<([^>]+)>/g, (_, iri) => c(iri))}`, k.iri, LINT_REFERENCES.comparison);
+    if (r.kind === 'condition') for (const t of [r.when, r.then]) {
+      const stray = strayCodes(graph, t);
+      for (const code of stray?.codes ?? []) push('warning', 'rule-code-not-allowed', `the rule “${text}” of ${c(k.iri)} names ${c(code)}, but it isn't in the code list ${c(stray!.list)}, which the values of ${c(t.property)} have to come from, so it can never be used`, k.iri, LINT_REFERENCES.skosScheme);
+    }
   }
   for (const p of v.objectProperties) if (p.codeList && !schemes.has(p.codeList)) push('error', 'property-invalid-code-list', `${c(p.iri)} names a code list that is not a scheme: ${c(p.codeList)}`, p.iri, LINT_REFERENCES.skosScheme);
 
@@ -193,6 +214,9 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (!okRef(p) && p !== RDF_FIRST && p !== RDF_REST) reportUndeclared(p, `a triple about ${q.subject.termType === 'NamedNode' ? c(q.subject.value) : 'an anonymous node'}`);
   }
 
+  // The other property of a comparison is named in an annotation, which the triples above don't show as a use.
+  for (const k of classes) for (const r of k.fieldRules ?? []) if (r.kind === 'compare') reportUndeclared(r.other, `a rule of ${c(k.iri)}`);
+
   /* --- property domain/range ------------------------------------------- */
   for (const p of props) {
     if (p.deprecated) continue;
@@ -201,6 +225,11 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     const hasRng = p.codeList || p.range.length || p.rangeExpressions?.length;
     if (isLocal && !hasDom) push('warning', 'missing-domain', `${c(p.iri)} has no rdfs:domain`, p.iri, LINT_REFERENCES.domainRange);
     if (isLocal && !hasRng) push('warning', 'missing-range', `${c(p.iri)} has no rdfs:range`, p.iri, LINT_REFERENCES.domainRange);
+    if (p.kind === 'eitherProperty') {
+      // Its range lists kinds of which a value has any one, and a union can't be its domain.
+      if (p.domain.length > 1) push('warning', 'multiple-domains', `${c(p.iri)} has several rdfs:domain axioms, which say that whatever has it is in all of those classes at once. If any one is meant, leave the domain out and give each class a rule`, p.iri, LINT_REFERENCES.multipleDomainRange);
+      continue;
+    }
     if (p.domain.length + (p.domainExpressions?.length ?? 0) > 1) {
       push('warning', 'multiple-domains', `${c(p.iri)} has several rdfs:domain axioms; their intersection is the domain. Use a union if either is meant`, p.iri, LINT_REFERENCES.multipleDomainRange);
     }
@@ -225,7 +254,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   }
   const objIris = new Set(v.objectProperties.map((p) => p.iri));
   for (const p of v.datatypeProperties) {
-    if (objIris.has(p.iri)) push('error', 'property-kind-conflict', `${c(p.iri)} is declared as both an object and a datatype property`, p.iri, LINT_REFERENCES.propertyKind);
+    if (objIris.has(p.iri)) push('error', 'property-kind-conflict', `${c(p.iri)} is declared as both an object and a datatype property, and OWL allows only one. If its values can be links in one place and text in another, make it a property that takes links or text`, p.iri, LINT_REFERENCES.propertyKind);
   }
 
   /* --- deprecation ------------------------------------------------------- */
@@ -252,7 +281,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       const p = q.predicate.value;
       if (p === P.replacedBy || p === P.iaoReplacedBy || MAPPING_PROPERTIES.includes(p)) continue;
       if (deprecated.has(p)) note(p, subj);
-      if (q.object.termType === 'NamedNode' && deprecated.has(q.object.value) && (AXIOM_PREDICATES.includes(p) || p === RDF_TYPE)) note(q.object.value, subj);
+      if (q.object.termType === 'NamedNode' && deprecated.has(q.object.value) && (AXIOM_PREDICATES.includes(p) || p === RDF_TYPE || EITHER_USES.has(p))) note(q.object.value, subj);
       // The codes a rule lists keep their retired ones, as a code list does, so that data already written stays valid.
       if (p === NS.owl + 'oneOf' && s.countQuads(null, nn(NS.owl + 'allValuesFrom'), q.subject, null)) continue;
       if (LIST_AXIOMS.includes(p)) for (const m of readList(s, q.object as Term) ?? []) if (deprecated.has(m.value)) note(m.value, subj);
@@ -378,6 +407,10 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   } else {
     for (const [field, code, prop, strictSev] of header) {
       const val = m[field];
+      if (field === 'license' && m.licenseStatus) {
+        push('warning', 'header-license-not-stated', `${m.licenseStatus === 'none' ? 'the ontology states no licence' : 'the ontology’s licence isn’t known'}, so nobody else can be sure that they may copy, change or build on it. Add one once whoever owns the ontology has agreed to it`, graph.ontologyIRI, LINT_REFERENCES.header);
+        continue;
+      }
       if (val === undefined || (Array.isArray(val) && !val.length)) {
         push(sev(strictSev, 'warning'), `header-missing-${code}`, `ontology header has no ${prop}`, graph.ontologyIRI, LINT_REFERENCES.header);
       }
@@ -389,6 +422,9 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
 }
 
 /* ------------------------------------------------------------------------ */
+
+/** Where a property that takes links or text, or a rule about one, names the terms it uses. */
+const EITHER_USES = new Set([RANGE_INCLUDES, NS.sh + 'path', NS.sh + 'class', NS.sh + 'datatype']);
 
 /** The named subject an (possibly nested blank) node belongs to. */
 function rootSubject(graph: OntologyGraph, t: Term, depth = 0): string | undefined {
