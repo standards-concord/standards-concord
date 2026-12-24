@@ -168,8 +168,10 @@ test('a yes or no property can be made to be yes, and properties can be the valu
   expect(await shapes()).toMatch(/sh:in \( \S+:demo \S+:type \)/);
   await rules(page, at('Loan'));
   await expect(page.getByText('checked detail only one of is made up, type').first()).toBeVisible();
-  const { fails } = await checks(page, id);
-  const data = (value: string) => `@prefix r: <${ns}> .\n<https://example.org/it> r:checked ${value} ; a r:Loan .`;
+  const { passes, fails } = await checks(page, id);
+  const data = (value: string, demo = 'true') => `@prefix r: <${ns}> .\n<https://example.org/it> r:checked ${value} ; r:demo ${demo} ; a r:Loan .`;
   await fails(data('r:proof'), /isn’t one of the allowed values for/);
+  await passes(data('r:type'));
+  await fails(data('r:type', 'false'), /must have the value true for/);
   await expectNoCrash(page);
 });

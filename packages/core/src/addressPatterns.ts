@@ -1,5 +1,5 @@
 /**
- * How the web address of a link has to look (docs/address-rules.md). A rule keeps it as a SHACL pattern, which is found
+ * How the web address of a link has to look (docs/rules-about-values.md). A rule keeps it as a SHACL pattern, which is found
  * anywhere in the address unless `^` and `$` tie it to the start and the end. Most rules only say how an address
  * starts, so people write and read those as plain text. No RDF here: the web app's form uses this too.
  */

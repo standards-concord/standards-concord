@@ -54,7 +54,7 @@ export interface Restriction {
   /**
    * Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each
    * meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or
-   * properties that are counted, where the property may have other values too (docs/counting-codes.md).
+   * properties that are counted, where the property may have other values too (docs/rules-about-values.md).
    */
   oneOf?: IRI[];
   /**
@@ -75,7 +75,7 @@ export interface Restriction {
   messages?: RuleMessage[];
   /** For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node. */
   nodeKind?: 'iri';
-  /** With `nodeKind`: a SHACL pattern that the address of every value has to match, such as "^https://" (docs/address-rules.md). */
+  /** With `nodeKind`: a SHACL pattern that the address of every value has to match, such as "^https://" (docs/rules-about-values.md). */
   addressPattern?: string;
   /** Addition: Manchester rendering of a complex (anonymous) filler, e.g. "(vol:A or vol:B)". */
   fillerExpression?: string;

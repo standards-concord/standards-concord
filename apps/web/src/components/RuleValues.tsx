@@ -2,7 +2,7 @@ import { addressPatternProblem, startProblem, startsOf, startsWithPattern, MAX_S
 import type { OntologyView, Restriction } from '@concord/core/types';
 import { Field, Input, Select, Textarea } from './ui';
 
-/** What a rule can ask of the values themselves: how an address looks, one exact value, and what a number counts (docs/address-rules.md, docs/counting-codes.md). */
+/** What a rule can ask of the values themselves: how an address looks, one exact value, and what a number counts (docs/rules-about-values.md). */
 
 /* ---------------------------- how an address looks --------------------------- */
 

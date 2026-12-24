@@ -124,6 +124,10 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   annotations, and `sh:in` in the shapes (docs/profiles.md, "Datatypes as values").
   `restriction: { property, kind: 'only', anyOf: [kind, …] }`, for a property that takes links or text, allows
   any one of several kinds: classes, datatypes, code lists, `owl:Thing` (a link to anything) or `rdfs:Literal`.
+  With `kind` `some`, `min`, `max` or `exactly`, `oneOf` or a code list as `filler` counts only those codes, whatever other values
+  there are. `oneOf` can also list properties of the ontology. `kind: 'value'` with `literal` asks for one exact value.
+  `addressPattern`, with `nodeKind: 'iri'`, says how the address of each value has to look; `updateRestriction` changes it, and null
+  clears it (docs/rules-about-values.md).
 - `addFieldRule`/`removeFieldRule { classIri, rule }` and `updateFieldRule { classIri, rule, set: { messages }, expect? }`:
   a rule between properties of the same record (docs/rules-between-fields.md). `rule` is one of
   `{ kind: 'compare', property, compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint', other }`,

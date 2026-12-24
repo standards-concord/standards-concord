@@ -490,7 +490,7 @@
          "type": "string",
          "format": "iri-or-curie"
         },
-        "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/counting-codes.md)."
+        "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
        },
        "anyOf": {
         "type": "array",
@@ -549,7 +549,7 @@
        },
        "addressPattern": {
         "type": "string",
-        "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/address-rules.md)."
+        "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
        },
        "fillerExpression": {
         "type": "string",
@@ -1663,7 +1663,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/counting-codes.md)."
+       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
       },
       "anyOf": {
        "type": "array",
@@ -1722,7 +1722,7 @@
       },
       "addressPattern": {
        "type": "string",
-       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/address-rules.md)."
+       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
       },
       "fillerExpression": {
        "type": "string",
@@ -1782,7 +1782,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/counting-codes.md)."
+       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
       },
       "anyOf": {
        "type": "array",
@@ -1841,7 +1841,7 @@
       },
       "addressPattern": {
        "type": "string",
-       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/address-rules.md)."
+       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
       },
       "fillerExpression": {
        "type": "string",
@@ -1902,7 +1902,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/counting-codes.md)."
+       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
       },
       "anyOf": {
        "type": "array",
@@ -1961,7 +1961,7 @@
       },
       "addressPattern": {
        "type": "string",
-       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/address-rules.md)."
+       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
       },
       "fillerExpression": {
        "type": "string",

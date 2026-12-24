@@ -22,7 +22,7 @@ export const ANNOTATED_TARGET = NS.owl + 'annotatedTarget';
 const SUBCLASS = NS.rdfs + 'subClassOf';
 export const RULE_MESSAGE = NS.sh + 'message';
 export const RULE_NODE_KIND = NS.sh + 'nodeKind';
-/** How the address has to look, beside `sh:nodeKind sh:IRI` (docs/address-rules.md). */
+/** How the address has to look, beside `sh:nodeKind sh:IRI` (docs/rules-about-values.md). */
 export const RULE_PATTERN = NS.sh + 'pattern';
 const IRI_KIND = NS.sh + 'IRI';
 /** What a comparison between two properties is written with (docs/rules-between-fields.md). */
