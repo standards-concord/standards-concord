@@ -22,17 +22,19 @@ export const ANNOTATED_TARGET = NS.owl + 'annotatedTarget';
 const SUBCLASS = NS.rdfs + 'subClassOf';
 export const RULE_MESSAGE = NS.sh + 'message';
 export const RULE_NODE_KIND = NS.sh + 'nodeKind';
+/** How the address has to look, beside `sh:nodeKind sh:IRI` (docs/address-rules.md). */
+export const RULE_PATTERN = NS.sh + 'pattern';
 const IRI_KIND = NS.sh + 'IRI';
 /** What a comparison between two properties is written with (docs/rules-between-fields.md). */
 export const RULE_COMPARISONS = COMPARISONS.map((c) => NS.sh + c);
 /** Every annotation property that Concord writes on a rule. */
-export const RULE_NOTE_PROPERTIES = [RULE_MESSAGE, RULE_NODE_KIND, ...RULE_COMPARISONS];
+export const RULE_NOTE_PROPERTIES = [RULE_MESSAGE, RULE_NODE_KIND, RULE_PATTERN, ...RULE_COMPARISONS];
 const FRAME = new Set([RDF_TYPE, ANNOTATED_SOURCE, ANNOTATED_PROPERTY, ANNOTATED_TARGET]);
 
 export const MAX_MESSAGE = 500;
 export const MAX_MESSAGES = 20;
 
-type RuleNotes = Pick<Restriction, 'messages' | 'nodeKind'> & { /** Datatypes to list as the values the rule allows. What is there stays when left out. */ datatypes?: string[] };
+type RuleNotes = Pick<Restriction, 'messages' | 'nodeKind' | 'addressPattern'> & { /** Datatypes to list as the values the rule allows. What is there stays when left out. */ datatypes?: string[] };
 
 /** The language tag in the case SHACL and Turtle readers compare it in. */
 const tag = (language: string | undefined) => language?.trim().toLowerCase() || undefined;
@@ -99,7 +101,8 @@ export function readRuleNotes(store: Store, holder: string, node: Term): RuleNot
   if (!axioms.length) return {};
   const messages = messagesOf(axioms.flatMap((a) => store.getObjects(a as never, nn(RULE_MESSAGE), null) as Term[]));
   const address = axioms.some((a) => store.countQuads(a as never, nn(RULE_NODE_KIND), nn(IRI_KIND), null) > 0);
-  return { ...(messages.length && { messages }), ...(address && { nodeKind: 'iri' as const }) };
+  const patterns = address ? [...new Set(axioms.flatMap((a) => (store.getObjects(a as never, nn(RULE_PATTERN), null) as Term[]).map((t) => t.value)))] : [];
+  return { ...(messages.length && { messages }), ...(address && { nodeKind: 'iri' as const }), ...(patterns.length === 1 && { addressPattern: patterns[0] }) };
 }
 
 function removeAxiomNote(store: Store, a: Term): void {
@@ -114,7 +117,7 @@ function removeAxiomNote(store: Store, a: Term): void {
 export function writeRuleNotes(store: Store, holder: string, node: Term, notes: RuleNotes): void {
   const [first] = axiomNotes(store, holder, node);
   for (const a of axiomNotes(store, holder, node)) {
-    for (const p of [RULE_MESSAGE, RULE_NODE_KIND, ...(notes.datatypes ? [RULE_DATATYPE] : [])]) store.removeQuads(store.getQuads(a as never, nn(p), null, null));
+    for (const p of [RULE_MESSAGE, RULE_NODE_KIND, RULE_PATTERN, ...(notes.datatypes ? [RULE_DATATYPE] : [])]) store.removeQuads(store.getQuads(a as never, nn(p), null, null));
   }
   if (notes.messages?.length || notes.nodeKind || notes.datatypes?.length) {
     const a = first ?? blankNode();
@@ -125,6 +128,7 @@ export function writeRuleNotes(store: Store, holder: string, node: Term, notes: 
     add(ANNOTATED_TARGET, node);
     for (const m of notes.messages ?? []) add(RULE_MESSAGE, messageLiteral(m));
     if (notes.nodeKind) add(RULE_NODE_KIND, nn(IRI_KIND));
+    if (notes.nodeKind && notes.addressPattern !== undefined) add(RULE_PATTERN, literal(notes.addressPattern));
     for (const d of notes.datatypes ?? []) add(RULE_DATATYPE, nn(d));
   }
   for (const a of axiomNotes(store, holder, node)) if (store.getQuads(a as never, null, null, null).every((q) => FRAME.has(q.predicate.value))) removeAxiomNote(store, a);

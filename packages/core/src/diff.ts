@@ -8,6 +8,7 @@ import type {
   ClassView, DatatypeView, FieldChange, IndividualView, OntologyDiff, OntologyMetadata, PropertyView, Restriction, RuleStrength, TermChange, TermView,
 } from './types.js';
 import { compactIRI } from './ns.js';
+import { addressPatternText } from './addressPatterns.js';
 import { canonical, objects } from './rdf.js';
 import { creditProperty } from './credits.js';
 import { storeRevision } from './storeRevision.js';
@@ -70,7 +71,7 @@ function fieldValues(t: TermView, words: FieldRuleWords): Partial<Record<FieldNa
       ruleMessages: [...c.restrictions.map((r) => ({ of: restrictionString(r), r })), ...between.map((r) => ({ of: fieldRuleText(r, words), r }))]
         .flatMap(({ of, r }) => (r.messages ?? []).map((m) => `${of}: ${messageText(m)}`)),
       // Asked of the property's values, whichever of the class's rules says it.
-      ruleAddresses: c.restrictions.filter((r) => r.nodeKind).map((r) => `<${r.property}>${r.strength ? ` (${r.strength})` : ''}`),
+      ruleAddresses: c.restrictions.filter((r) => r.nodeKind).flatMap((r) => ['', ...(r.addressPattern !== undefined ? [` to ${addressPatternText(r.addressPattern)}`] : [])].map((asked) => `<${r.property}>${asked}${r.strength ? ` (${r.strength})` : ''}`)),
       superClassExpressions: c.superClassExpressions ?? [],
       equivalentExpressions: c.equivalentExpressions ?? [],
     });

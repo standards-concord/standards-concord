@@ -20,9 +20,9 @@
  *    `owl_either` annotation; the rules about it are in full in `owl_rules`
  *  - owl:deprecated → deprecated (history note text)
  */
-import { fieldRuleCodes, fieldRuleProperties } from './fieldRules.js';
+import { fieldRuleCodes, fieldRuleProperties, orderOf } from './fieldRules.js';
 import { checkedFieldRule, findFieldRules, placeFieldRule } from './fieldRuleEdits.js';
-import { graphRuleWords } from './fieldRuleGraph.js';
+import { graphRuleWords, valueDatatype } from './fieldRuleGraph.js';
 import { fieldRulesNote, linkmlRules } from './fieldRuleLinkml.js';
 import YAML from 'yaml';
 import type { Term } from 'n3';
@@ -125,7 +125,7 @@ export function toLinkML(graph: OntologyGraph): string {
 
   const props = allProps.filter((p) => isLocal(p.iri));
   // Properties and classes of other vocabularies come in where a restriction uses them, or the restriction would be lost.
-  const restricted = new Set([...v.classes].flatMap((k) => [...k.restrictions.map((r) => r.property), ...(k.fieldRules ?? []).flatMap(fieldRuleProperties)]));
+  const restricted = new Set([...v.classes].flatMap((k) => [...k.restrictions.flatMap((r) => [r.property, ...(r.oneOf ?? [])]), ...(k.fieldRules ?? []).flatMap(fieldRuleProperties)]));
   props.push(...allProps.filter((p) => !isLocal(p.iri) && restricted.has(p.iri)));
   // rdfs:label and rdfs:comment are never declared, but a rule about them needs a slot.
   const declared = new Set(props.map((p) => p.iri));
@@ -188,6 +188,8 @@ export function toLinkML(graph: OntologyGraph): string {
     const slots = new Set<string>();
     for (const p of props) if (domainOf(p).includes(k.iri)) slots.add(slotName(p.iri));
     const usage: Record<string, Obj> = {};
+    /** Whether a rule counts codes, among whatever else the property has. */
+    const counts = (r: Restriction) => r.kind !== 'only' && r.kind !== 'value' && (!!r.oneOf || graph.term(r.filler ?? '')?.kind === 'conceptScheme');
     for (const r of k.restrictions) {
       const p = propByIri.get(r.property);
       if (!p) continue;
@@ -201,7 +203,16 @@ export function toLinkML(graph: OntologyGraph): string {
       }
       if (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && n >= 1)) u.required = true;
       // How many there can be of one kind, among others, is only said in full.
-      if ((r.kind === 'max' || r.kind === 'exactly') && n <= 1 && !(p.kind === 'eitherProperty' && r.filler)) u.multivalued = false;
+      if ((r.kind === 'max' || r.kind === 'exactly') && n <= 1 && !(p.kind === 'eitherProperty' && r.filler) && !counts(r)) u.multivalued = false;
+      if (counts(r)) {
+        // LinkML can say that one of the values is such a code. How many are is only in the rule in full.
+        if (r.kind === 'some' || (r.kind !== 'max' && n >= 1)) {
+          const one = { has_member: r.oneOf ? { enum_range: { permissible_values: permissible(r.oneOf) } } : kindRange(r.filler!) };
+          if (u.has_member) u.all_of = [...((u.all_of as Obj[] | undefined) ?? []), one];
+          else Object.assign(u, one);
+        }
+        continue;
+      }
       if (p.kind === 'eitherProperty') {
         if (r.kind === 'only' && !r.oneOf) {
           const only = kindRanges(r.anyOf ?? [r.filler!]);
@@ -218,13 +229,17 @@ export function toLinkML(graph: OntologyGraph): string {
         if (u.enum_range) u.all_of = [...((u.all_of as Obj[] | undefined) ?? []), only];
         else Object.assign(u, only);
       }
-      if (r.kind === 'value') u.equals_string = r.literal ?? curie(r.filler!);
+      if (r.kind === 'value') {
+        const number = r.literal !== undefined && orderOf(valueDatatype(graph, p.iri)) === 'number' && Number.isSafeInteger(Number(r.literal));
+        if (number) u.equals_number = Number(r.literal);
+        else u.equals_string = r.literal ?? curie(r.filler!);
+      }
     }
     const annotations: Obj = {};
     const advice = k.restrictions.filter((r) => r.strength && (r.oneOf || !r.fillerExpression));
     const inFull = (rules: Restriction[]) => JSON.stringify(rules.map(({ fillerExpression: _, ...r }) => ({ ...r, property: curie(r.property), ...(r.oneOf && { oneOf: r.oneOf.map(curie) }), ...(r.anyOf && { anyOf: r.anyOf.map(curie) }), ...(r.filler && { filler: curie(r.filler) }) })));
     if (advice.length) annotations.owl_advice = inFull(advice);
-    const noted = k.restrictions.filter((r) => !r.strength && (r.oneOf || !r.fillerExpression) && (r.messages || r.nodeKind || propByIri.get(r.property)?.kind === 'eitherProperty'));
+    const noted = k.restrictions.filter((r) => !r.strength && (r.oneOf || !r.fillerExpression) && (r.messages || r.nodeKind || r.kind === 'value' || k.restrictions.some((x) => !x.strength && x.property === r.property && counts(x)) || propByIri.get(r.property)?.kind === 'eitherProperty'));
     if (noted.length) annotations.owl_rules = inFull(noted);
     for (const p of (k.fieldRules ?? []).flatMap(fieldRuleProperties)) if (propByIri.has(p)) slots.add(slotName(p));
     if (k.fieldRules) annotations.owl_field_rules = fieldRulesNote(k.fieldRules, curie);
@@ -448,7 +463,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   const sameCodes = (codes: string[], have: string[] | undefined) => have?.length === new Set(codes).size && have.every((c) => codes.includes(c));
   /** Codes that a class's rule lists, with a label for any that no enum has. */
   const listed = new Map<string, string>();
-  for (const code of adviceNotes.flatMap(({ rules }) => rules.flatMap((r) => r.oneOf ?? []))) if (!isDatatype(ex(code))) listed.set(ex(code), localName(ex(code)));
+  for (const code of [...adviceNotes, ...ruleNotes].flatMap(({ rules }) => rules.flatMap((r) => r.oneOf ?? []))) if (!isDatatype(ex(code))) listed.set(ex(code), localName(ex(code)));
   for (const code of fieldNotes.flatMap(({ rules }) => rules.flatMap(fieldRuleCodes))) listed.set(ex(code), localName(ex(code)));
   /** Rules that list datatypes, which are written as edits: they need an annotation too. */
   const ofDatatypes: { cn: string; rules: Restriction[] }[] = [];

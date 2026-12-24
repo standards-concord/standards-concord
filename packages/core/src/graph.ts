@@ -532,11 +532,11 @@ export class OntologyGraph {
     const setFiller = (f: Term | undefined) => {
       if (!f) return;
       // A list this ontology doesn't declare stays an expression: read as a filler it would pass for a class.
-      const found = r.kind === 'only' ? this.codeListOf(f) : undefined;
+      const found = this.codeListOf(f);
       const list = found && hasType(s, found, T.ConceptScheme) ? found : undefined;
       if (f.termType === 'NamedNode' || list) r.filler = list ?? f.value;
       else {
-        const codes = r.kind === 'only' ? this.choiceOf(f) : undefined;
+        const codes = this.choiceOf(f);
         if (!codes || about === undefined) r.fillerExpression = manchesterExpr(s, f, this.prefixes);
         if (codes) r.oneOf = codes;
       }

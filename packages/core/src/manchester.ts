@@ -3,10 +3,10 @@
  */
 import type { Literal, Term } from 'n3';
 import { NS, RDF_TYPE } from './ns.js';
-import { manchesterExpr, nn, objects, readList, renderLiteral, renderName, subjects } from './rdf.js';
+import { literal, manchesterExpr, nn, objects, readList, renderLiteral, renderName, subjects } from './rdf.js';
 import { ANNOTATION_PREDICATES, MAPPING_PROPERTIES, P, T } from './graph.js';
 import { RULE_DATATYPE, datatypesOf } from './datatypeChoices.js';
-import { RULE_MESSAGE, RULE_NODE_KIND, messageLiteral, readRuleNotes } from './ruleNotes.js';
+import { RULE_MESSAGE, RULE_NODE_KIND, RULE_PATTERN, messageLiteral, readRuleNotes } from './ruleNotes.js';
 import type { OntologyGraph } from './graph.js';
 
 const CHARACTERISTIC_NAMES: Record<string, string> = {
@@ -40,8 +40,8 @@ export function toManchester(graph: OntologyGraph): string {
   };
   /** A rule's message and address setting, as annotations of its SubClassOf axiom. */
   const said = (cls: string, rule: Term) => {
-    const { messages = [], nodeKind } = readRuleNotes(s, cls, rule);
-    const notes = [...messages.map((x) => `${name(RULE_MESSAGE)} ${renderLiteral(messageLiteral(x), prefixes)}`), ...(nodeKind ? [`${name(RULE_NODE_KIND)} ${name(NS.sh + 'IRI')}`] : []), ...datatypesOf(s, rule).map((d) => `${name(RULE_DATATYPE)} ${name(d)}`)];
+    const { messages = [], nodeKind, addressPattern } = readRuleNotes(s, cls, rule);
+    const notes = [...messages.map((x) => `${name(RULE_MESSAGE)} ${renderLiteral(messageLiteral(x), prefixes)}`), ...(nodeKind ? [`${name(RULE_NODE_KIND)} ${name(NS.sh + 'IRI')}`] : []), ...(addressPattern !== undefined ? [`${name(RULE_PATTERN)} ${renderLiteral(literal(addressPattern), prefixes)}`] : []), ...datatypesOf(s, rule).map((d) => `${name(RULE_DATATYPE)} ${name(d)}`)];
     return notes.length ? `Annotations: ${notes.join(', ')} ` : '';
   };
   const section = (label: string, items: string[], indent = '    ') =>

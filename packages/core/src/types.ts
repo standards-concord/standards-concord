@@ -48,14 +48,18 @@ export interface Restriction {
   kind: RestrictionKind;
   /** Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal. */
   filler?: IRI;
-  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md). */
+  /**
+   * Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each
+   * meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or
+   * properties that are counted, where the property may have other values too (docs/counting-codes.md).
+   */
   oneOf?: IRI[];
   /**
    * For `only` on a property that takes links or text, instead of a filler: the kinds of value allowed, any of them. Classes,
    * owl:Thing (a link to anything), datatypes, rdfs:Literal (any text, number or date) and code lists.
    */
   anyOf?: IRI[];
-  /** For `value` restrictions on datatype properties. */
+  /** For `value` restrictions on datatype properties: the value as data writes it ("true", "5"), of the property's datatype. */
   literal?: string;
   cardinality?: number;
   /** Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms. */
@@ -64,6 +68,8 @@ export interface Restriction {
   messages?: RuleMessage[];
   /** For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node. */
   nodeKind?: 'iri';
+  /** With `nodeKind`: a SHACL pattern that the address of every value has to match, such as "^https://" (docs/address-rules.md). */
+  addressPattern?: string;
   /** Addition: Manchester rendering of a complex (anonymous) filler, e.g. "(vol:A or vol:B)". */
   fillerExpression?: string;
 }
@@ -370,9 +376,9 @@ export type ChangeOp =
       op: 'updateRestriction';
       classIri: IRI;
       restriction: Restriction;
-      set: { messages?: RuleMessage[]; nodeKind?: 'iri' | null };
-      /** The messages when the edit was proposed. Applying fails if they have changed since. */
-      expect?: { messages?: RuleMessage[] };
+      set: { messages?: RuleMessage[]; nodeKind?: 'iri' | null; addressPattern?: string | null };
+      /** The messages and the pattern (null for none) when the edit was proposed. Applying fails if they have changed since. */
+      expect?: { messages?: RuleMessage[]; addressPattern?: string | null };
     }
   /** Adds a rule between properties of a class's records, such as a start before an end. To change one, remove it and add another. */
   | { op: 'addFieldRule'; classIri: IRI; rule: FieldRule }

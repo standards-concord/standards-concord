@@ -21,12 +21,13 @@ import { boundDatatype, datatypeDefinitions, family, intersect, uncheckable, WHO
 import { derivedTypes } from './xsdTypes.js';
 import { type FieldShape, deriveFieldShapes, writeFieldShapes } from './fieldRuleShapes.js';
 import { inCodeOrder } from './codeSort.js';
+import { patternUnrunnable } from './patterns.js';
 export { identifierFrom } from './codemodel.js';
 
 const SH = NS.sh;
 
 /** The checks of a property shape that can come from one rule or another. */
-type Check = 'in' | 'cls' | 'datatype' | 'values' | 'alsoTypes' | 'minCount' | 'maxCount' | 'hasValue' | 'nodeKind' | 'qualified';
+type Check = 'in' | 'cls' | 'datatype' | 'values' | 'alsoTypes' | 'minCount' | 'maxCount' | 'hasValue' | 'nodeKind' | 'addressPatterns' | 'qualified';
 
 export interface PropShape {
   path: string;
@@ -67,7 +68,10 @@ export interface PropShape {
   };
   /** The value type for generated code, when the shape checks values without one sh:datatype or sh:class. */
   codeType?: { cls?: string; datatype?: string };
-  qualified: { shape: { cls?: string; datatype?: string; any?: 'link' | 'text' }; min?: number; max?: number }[];
+  /** Patterns (SHACL's own, not anchored) that every address has to match. */
+  addressPatterns?: string[];
+  /** `codes`: how many of these there are, whatever else the property has. */
+  qualified: { shape: { cls?: string; datatype?: string; any?: 'link' | 'text'; codes?: string[]; list?: string }; min?: number; max?: number }[];
   /** Every value (or every link, where text will do too) has to have a web address (an IRI): a nameless node won't do. */
   nodeKind?: 'iri' | 'iriOrLiteral';
   /** For a property that takes links or text: each value has to be of one of the kinds in every one of these. */
@@ -75,8 +79,8 @@ export interface PropShape {
   /** The kinds that come to, all together, for generated code. */
   codeTypes?: ValueKind[];
   /**
-   * Checks set by rules with a message of their own, one entry for each such rule. `index` is the place in `qualified`
-   * or `alsoTypes`; `codes` are those that the rule itself allows, which `in` may narrow. A check that isn't here shows the validator's own words.
+   * Checks set by rules with a message of their own, one entry for each such rule. `index` is the place in `qualified`,
+   * `alsoTypes` or `addressPatterns`; `codes` are those that the rule itself allows, which `in` may narrow. A check that isn't here shows the validator's own words.
    */
   said?: { check: Check; index?: number; codes?: string[]; messages: RuleMessage[] }[];
 }
@@ -180,9 +184,13 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
     const choices = new Map<PropShape, string[][]>();
     for (const r of k.restrictions)
       if (props.get(r.property)?.kind === 'eitherProperty') get(r.property, r.strength);
-      else if (r.oneOf) choices.set(get(r.property, r.strength), [...(choices.get(get(r.property, r.strength)) ?? []), r.oneOf]);
+      else if (r.oneOf && r.kind === 'only') choices.set(get(r.property, r.strength), [...(choices.get(get(r.property, r.strength)) ?? []), r.oneOf]);
       else if (r.kind === 'only' && r.filler && schemes.has(r.filler)) lists.set(get(r.property, r.strength), [...(lists.get(get(r.property, r.strength)) ?? []), r.filler]);
-      else applyRestriction(graph, get(r.property, r.strength), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
+      else if (r.kind !== 'value' && (r.oneOf || schemes.has(r.filler ?? ''))) {
+        const codes = r.oneOf ?? v.concepts.filter((c) => c.inScheme.includes(r.filler!)).map((c) => c.iri);
+        if (codes.length || isOwn(r.filler!)) countCodes(get(r.property, r.strength), r, sorted(codes));
+        else notes.push(`${compactIRI(k.iri, graph.prefixes)}, ${compactIRI(r.property, graph.prefixes)}: the code list ${compactIRI(r.filler!, graph.prefixes)} has no codes in this ontology, so its codes are not counted.`);
+      } else applyRestriction(graph, get(r.property, r.strength), r, props.get(r.property)?.range ?? [], narrowerOrEqual);
     for (const ps of byPath.values()) {
       const either = props.get(ps.path)?.kind === 'eitherProperty' ? props.get(ps.path)! : undefined;
       if (either) {
@@ -225,19 +233,25 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
       // The check on codes is about the narrowest sets: a rule is passed over if another allows only some of its codes.
       const sets = [...codeLists.map(codesIn), ...chosen].map((codes) => new Set(codes));
       const codesOf = (r: Restriction) => {
+        if (r.kind !== 'only') return undefined;
         const codes = r.oneOf ?? (r.filler && codeLists.includes(r.filler) ? codesIn(r.filler) : undefined);
         return ps.in && codes && !sets.some((x) => x.size < new Set(codes).size && [...x].every((c) => codes.includes(c))) ? sorted(codes) : undefined;
       };
       const types = [ps, ...(ps.alsoTypes ?? [])].flatMap((t) => t.datatype ?? t.cls ?? []);
       const had = ps.maxCount;
       combineDatatypes(k.iri, ps, defs, notes);
-      if (rules.some((r) => r.nodeKind) && !(graph.kindsOf(ps.path).has('datatypeProperty') || types.some((t) => isDatatype(graph, t)))) ps.nodeKind = 'iri';
+      if (rules.some((r) => r.nodeKind) && !(graph.kindsOf(ps.path).has('datatypeProperty') || types.some((t) => isDatatype(graph, t)))) {
+        ps.nodeKind = 'iri';
+        const patterns = [...new Set(rules.flatMap((r) => (r.addressPattern !== undefined && !patternUnrunnable(r.addressPattern) ? [r.addressPattern] : [])))].sort();
+        if (patterns.length) ps.addressPatterns = patterns;
+      }
       for (const r of rules) if (r.messages?.length) {
         const said = checksOf(graph, ps, r, props.get(ps.path)?.range ?? [], types, had !== ps.maxCount, codesOf(r));
         if (said.length) (ps.said ??= []).push(...said.map((s) => ({ ...s, messages: r.messages! })));
         else unshown.push({ classIri: k.iri, rule: r });
       }
-      const checked = ps.cls || ps.in || ps.hasValue || ps.qualified.length;
+      // A count of codes says nothing of the other values.
+      const checked = ps.cls || ps.in || ps.hasValue || ps.qualified.some((q) => !q.shape.codes);
       // Asked of the graph, as the view leaves out SKOS's own properties (skos:broader).
       if (!checked && graph.kindsOf(ps.path).has('objectProperty') && !ps.nodeKind) ps.resource = true;
     }
@@ -334,6 +348,7 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
       if (ps.cls) add(b, SH + 'class', nn(ps.cls));
       if (ps.nodeKind) add(b, SH + 'nodeKind', nn(SH + (ps.nodeKind === 'iri' ? 'IRI' : 'IRIOrLiteral')));
       if (ps.resource) add(b, SH + 'nodeKind', nn(SH + 'BlankNodeOrIRI'));
+      ps.addressPatterns?.forEach((pattern, i) => add(i === 0 ? b : propertyShape(), SH + 'pattern', literal(pattern)));
       const facets = (at: Term, vc: NonNullable<PropShape['values']>, more: () => Term) => {
         if (vc.datatypes.length === 1) add(at, SH + 'datatype', nn(vc.datatypes[0]));
         else if (vc.datatypes.length)
@@ -376,6 +391,7 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
         add(qb, SH + 'qualifiedValueShape', vs);
         if (q.shape.cls) add(vs, SH + 'class', nn(q.shape.cls));
         if (q.shape.datatype) add(vs, SH + 'datatype', nn(q.shape.datatype));
+        if (q.shape.codes) add(vs, SH + 'in', writeList(out, q.shape.codes.map(nn)));
         if (q.shape.any) add(vs, SH + 'nodeKind', anyKind(q.shape.any));
         if (q.min !== undefined) add(qb, SH + 'qualifiedMinCount', int(q.min));
         if (q.max !== undefined) add(qb, SH + 'qualifiedMaxCount', int(q.max));
@@ -916,6 +932,12 @@ function applyRestriction(graph: OntologyGraph, ps: PropShape, r: Restriction, r
   }
 }
 
+/** How many of its values have to be among these codes. Unlike an `only` rule it says nothing of the others. */
+function countCodes(ps: PropShape, r: Restriction, codes: string[]): void {
+  const n = r.kind === 'some' ? 1 : r.cardinality ?? 0;
+  ps.qualified.push({ shape: { codes, ...(r.filler && { list: r.filler }) }, ...(r.kind !== 'max' && { min: n }), ...(r.kind !== 'some' && r.kind !== 'min' && { max: n }) });
+}
+
 /** Whether a rule with this filler counts every value of the property, not only those of a narrower type. */
 function countsAll(range: string[], filler: string | undefined): boolean {
   return !filler || filler === NS.owl + 'Thing' || filler === NS.rdfs + 'Literal' || (range.length === 1 && range[0] === filler);
@@ -941,14 +963,16 @@ function checksOf(graph: OntologyGraph, ps: PropShape, r: Restriction, range: st
     }
   } else if (r.kind === 'value') {
     if (ps.hasValue && canonical(graph.store, ps.hasValue) === canonical(graph.store, r.literal !== undefined ? literal(r.literal) : nn(r.filler!))) out.push({ check: 'hasValue' });
-  } else if (countsAll(range, r.filler)) {
+  } else if (!r.oneOf && countsAll(range, r.filler)) {
     if (least && n > 0 && ps.minCount === n) out.push({ check: 'minCount' });
     if (most && !emptied && ps.maxCount === n) out.push({ check: 'maxCount' });
   } else {
-    const at = ps.qualified.findIndex((q) => (q.shape.cls ?? q.shape.datatype) === r.filler && q.min === (least ? n : undefined) && q.max === (most ? n : undefined));
+    const at = ps.qualified.findIndex((q) => (r.oneOf ? !q.shape.list && q.shape.codes?.length === r.oneOf.length && q.shape.codes.every((c) => r.oneOf!.includes(c)) : (q.shape.cls ?? q.shape.datatype ?? q.shape.list) === r.filler) && q.min === (least ? n : undefined) && q.max === (most ? n : undefined));
     if (at >= 0) out.push({ check: 'qualified', index: at });
   }
   if (r.nodeKind && ps.nodeKind) out.push({ check: 'nodeKind', ...(codes && { codes }) });
+  const pattern = ps.addressPatterns?.indexOf(r.addressPattern ?? '') ?? -1;
+  if (pattern >= 0) out.push({ check: 'addressPatterns', index: pattern, ...(codes && { codes }) });
   return out;
 }
 
@@ -961,7 +985,7 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
   if (!ps.said && !spoken?.length) return [{ ...ps, first: true }];
   const base: PropShape = { ...ps, qualified: [...ps.qualified], ...(ps.alsoTypes && { alsoTypes: [...ps.alsoTypes] }) };
   const parts = new Map<string, PropShape & { messages: RuleMessage[] }>();
-  const taken = { qualified: new Set<number>(), alsoTypes: new Set<number>() };
+  const taken = { qualified: new Set<number>(), alsoTypes: new Set<number>(), addressPatterns: new Set<number>() };
   spoken?.forEach(({ of, messages }, i) => parts.set(`choice ${i}`, { path: ps.path, ...(ps.strength && { strength: ps.strength }), qualified: [], messages: messages!, anyOf: [{ of }] }));
   if (spoken?.length) base.anyOf = ps.anyOf!.filter((c) => !c.messages);
   for (const { check, index, codes, messages } of ps.said ?? []) {
@@ -975,6 +999,9 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
     } else if (check === 'alsoTypes') {
       Object.assign(part, ps.alsoTypes![index!]);
       taken.alsoTypes.add(index!);
+    } else if (check === 'addressPatterns') {
+      part.addressPatterns = [...new Set([...(part.addressPatterns ?? []), ps.addressPatterns![index!]])];
+      taken.addressPatterns.add(index!);
     } else if (check === 'in' && codes) {
       // The rule's own codes: a value that only another rule refuses isn't what this message is about.
       part.in = codes;
@@ -988,6 +1015,9 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
   if (own.length && own[0].filter((c) => own.every((codes) => codes.includes(c))).every((c) => ps.in!.includes(c))) delete base.in;
   base.qualified = ps.qualified.filter((_, i) => !taken.qualified.has(i));
   const also = (ps.alsoTypes ?? []).filter((_, i) => !taken.alsoTypes.has(i));
+  const patterns = (ps.addressPatterns ?? []).filter((_, i) => !taken.addressPatterns.has(i));
+  if (patterns.length) base.addressPatterns = patterns;
+  else delete base.addressPatterns;
   if (also.length) base.alsoTypes = also;
   else delete base.alsoTypes;
   // The next type takes the main one's place, which a shape needs something in.
@@ -995,7 +1025,7 @@ function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[];
     Object.assign(base, base.alsoTypes[0]);
     base.alsoTypes = base.alsoTypes.length > 1 ? base.alsoTypes.slice(1) : undefined;
   }
-  const checks: Check[] = ['in', 'cls', 'datatype', 'values', 'minCount', 'maxCount', 'hasValue', 'nodeKind'];
+  const checks: Check[] = ['in', 'cls', 'datatype', 'values', 'minCount', 'maxCount', 'hasValue', 'nodeKind', 'addressPatterns'];
   const left = base.resource || base.qualified.length || base.anyOf?.length || checks.some((x) => base[x] !== undefined);
   return [...(left ? [base] : []), ...parts.values()].map((p, i) => ({ ...p, first: i === 0 }));
 }

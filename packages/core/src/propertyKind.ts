@@ -71,6 +71,9 @@ export function toEither({ g, iri, range, warnings, fail, addRule }: Omit<KindCh
     }
     const { fillerExpression: _, ...rule } = read;
     const held = g.ruleClassOf(holder);
+    const asks = readRuleNotes(s, holder, node).addressPattern !== undefined ? 'says how its web addresses look'
+      : rule.kind !== 'only' && rule.kind !== 'value' && (rule.oneOf || g.term(rule.filler ?? '')?.kind === 'conceptScheme') ? 'counts its codes' : undefined;
+    if (asks) fail(`a rule on <${held?.target ?? holder}> ${asks}, so <${iri}> can't become ${KIND_WORDS.eitherProperty}: change or remove that rule first`);
     rules.push({
       cls: held?.target ?? holder, holder, node,
       rule: { ...rule, ...(held?.strength && { strength: held.strength }), ...(either && { anyOf: either }), ...readRuleNotes(s, holder, node) },
