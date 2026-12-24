@@ -50,7 +50,7 @@ import { nudgeRunsSoon } from './appGithub.js';
 import { decisionOrder, evaluate, reviewsInRound, votesOnEdits } from './governance.js';
 import { triageBudgetAvailable, withTriageBudget } from './budget.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
-import { competencyTests, getProject, mayTakePart, members, requireRole, rolesFor, updateProject } from './ontologies.js';
+import { competencyTests, getProject, mayTakePart, members, refuseArchived, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { OWN_TEST, SOURCE_GONE, sourcesPublic, withConsentLock } from './useCases.js';
 import { ontologyStore } from './ontologyStore.js';
 import { describeOp, proposalToOps, toLocalName } from './proposals.js';
@@ -235,6 +235,7 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   let title = input.title;
   let aiDrafting = input.aiDrafting;
   // Every way of proposing a change comes through here (agents' included).
+  await refuseArchived(project.id);
   await mayTakePart(project, author);
   const working = await ontologyStore.working(project);
 
@@ -281,6 +282,8 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   // Numbering and saving in one transaction, so two requests opened at once can't both take the same number.
   const store = async () => {
     await transaction(async () => {
+      // Again: drafting and checking it can take a while, and it may have been archived meanwhile.
+      await refuseArchived(project.id);
       cr.number = (await list<ChangeRequest>('changeRequests', project.id)).reduce((m, c) => Math.max(m, c.number), 0) + 1;
       await input.atSave?.(cr);
       await putFenced('changeRequests', cr, cr.ontologyId); // new, so nobody else can be changing it yet (fenced, as in stamp)
@@ -295,6 +298,7 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   if (input.submit) {
     Object.assign(cr, await locked(cr, async (c) => {
       if (c.status !== 'draft') return c; // withdrawn meanwhile
+      await refuseArchived(c.ontologyId);
       if (!await sourcesPublic(c)) throw new HttpError(409, SOURCE_GONE);
       await setStatus(c, 'review', 'submitted for review', author.id);
       await save(c);
@@ -755,6 +759,7 @@ export async function submit(cr: ChangeRequest, actor: User) {
   const check = async (c: ChangeRequest) => {
     if (c.authorId !== actor.id && !(await rolesFor(c.ontologyId, actor.id)).some((r) => ['steward', 'editor', 'owner'].includes(r)))
       throw new HttpError(403, 'Only the author or an editor can submit this');
+    await refuseArchived(c.ontologyId);
     await mayTakePart(await getProject(c.ontologyId), actor);
     if (!['draft', 'needs-work'].includes(c.status)) throw new HttpError(409, `Cannot submit a request that is ${c.status}`);
     if (!await sourcesPublic(c)) throw new HttpError(409, SOURCE_GONE);

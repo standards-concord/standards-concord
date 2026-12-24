@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ApprovalRule, ChangeLevel, GovernancePolicy, OwnershipTransferView, Role } from '@concord/shared';
 import { policyGaps, policyRoleLabel, ROLE_INFO } from '@concord/shared';
-import { Crown, EyeOff, GitPullRequest, LogOut, Package, Pencil, Save, UserPlus, Users, Scale, Trash2 } from 'lucide-react';
+import { Archive, Crown, EyeOff, GitPullRequest, LogOut, Package, Pencil, Save, UserPlus, Users, Scale, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { plural, ringRoles } from '../../lib/format';
@@ -127,7 +127,7 @@ function RulesTable({
 }
 
 function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: OwnershipTransferView | null; onTransfer: () => Promise<unknown>; /** A new one opens the section at its invitation form. */ inviteKey?: number }) {
-  const { id, ontology, hasRole, reload } = useOntology();
+  const { id, ontology, hasRole, holdsRole, reload } = useOntology();
   const { session } = useSession();
   // Anyone trying the demo can act as a simulated member, so a group run by a real person can't add one.
   const demo = !!session?.providers.demo && !ontology.realOwner;
@@ -139,7 +139,8 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
   const [memberSearch, setMemberSearch] = useState('');
   const [left, setLeft] = useState(false);
   const canManage = hasRole('owner', 'steward');
-  const isOwner = hasRole('owner');
+  // Someone can still be taken out of an archived ontology, or take it over.
+  const isOwner = holdsRole('owner');
   const { ownership } = ontology.governance;
   const me = ontology.members.find((m) => m.userId === session?.user?.id);
   const owners = ontology.members.filter((m) => m.roles.includes('owner'));
@@ -223,7 +224,7 @@ function Members({ transfer: latest, onTransfer, inviteKey }: { transfer?: Owner
                 <p className="w-full text-xs text-muted">{m.roles.includes('owner') ? 'An ontology always has an owner. Use Transfer ownership below to hand it over.' : ownership.model === 'single' ? 'This policy has one owner at a time. Transfer ownership, below, puts them in the present owner’s place. To have several, change Ownership in the policy first.' : 'To make someone an owner, use Transfer ownership below.'}</p>
               )}
             </div>
-            {canManage && m.userId !== me?.userId && (!m.roles.includes('owner') || (isOwner && owners.length > 1)) && (
+            {holdsRole('owner', 'steward') && m.userId !== me?.userId && (!m.roles.includes('owner') || (isOwner && owners.length > 1)) && (
               <button className="p-1 text-muted hover:text-danger" title="Remove member" onClick={() => confirm(`Remove ${m.user?.name}?`) && void act.run(() => api.removeMember(id, m.userId))}>
                 <Trash2 className="size-4" />
               </button>
@@ -782,6 +783,39 @@ export function GovernanceTab() {
       {editing && <div className="flex justify-end">{saveBar}</div>}
 
       <Members transfer={transfer.data} onTransfer={transfer.reload} inviteKey={inviteKey} />
+      <ArchiveOntology />
+    </div>
+  );
+}
+
+/** For owners: set the ontology aside, or take it up again. */
+function ArchiveOntology() {
+  const { id, ontology, holdsRole, reload } = useOntology();
+  const { archivedAt } = ontology;
+  const act = useAction(async () => {
+    await (archivedAt ? api.restoreOntology(id) : api.archiveOntology(id));
+    await reload();
+  });
+  if (ontology.demo || !holdsRole('owner')) return null;
+  return (
+    <div id="archive">
+    <Card className="p-5">
+      <h3 className="text-sm font-semibold">{archivedAt ? 'Restore this ontology' : 'Archive this ontology'}</h3>
+      <p className="mt-1 max-w-2xl text-sm text-muted">
+        {archivedAt
+          ? 'People can propose and decide changes again, with the same members and rules as before.'
+          : 'For one your group has finished with. Everything stays readable, and published versions keep their addresses, but nothing new can be added. You can restore it at any time.'}
+      </p>
+      <Button
+        className="mt-3"
+        icon={Archive}
+        loading={act.pending}
+        onClick={() => (archivedAt || confirm(`Archive ${ontology.title}? Nobody can add or change anything in it until an owner restores it.`)) && void act.run()}
+      >
+        {archivedAt ? 'Restore' : 'Archive'}
+      </Button>
+      <InlineError error={act.error} />
+    </Card>
     </div>
   );
 }

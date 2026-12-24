@@ -105,6 +105,8 @@ The safest way is to have two owners before you need them. How you add one depen
 
 To step back completely, use **Transfer ownership**, then leave the group. When the policy says the owner decides, it happens at once. Under a policy that asks for a vote or for oversight's approval, the proposal opens at the top of **Governance** for the group to decide, with a deadline, and those who can decide see it under **Waiting for you**. The person must already be a member. Concord won't let the only owner leave or step down first.
 
+If the group has finished its work, an owner can use **Archive this ontology** at the bottom of **Governance** instead. Everything stays readable at the same addresses, but nothing new is accepted until an owner restores it. Finish or withdraw open change requests first.
+
 If the only owner has gone, ask the site's administrator, who can transfer ownership.
 
 ## Limits

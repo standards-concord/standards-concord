@@ -25,7 +25,7 @@ import { CHANGE_DRAFTER } from '../llm/prompts.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { fairContext } from './fairResolution.js';
 import { hostedImportClosure } from './importClosure.js';
-import { competencyTests, findProject, getProject, ensureContributor } from './ontologies.js';
+import { competencyTests, findProject, getProject, ensureContributor, refuseArchived } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { describeOp, proposalToOps } from './proposals.js';
 import { getUser, logActivity, publicUser } from './users.js';
@@ -522,6 +522,7 @@ async function uniqueForkSlug(p: OntologyProject, base: string) {
 }
 
 export async function createFork(p: OntologyProject, owner: User, input: { name: string; purpose?: string }): Promise<OntologyFork> {
+  await refuseArchived(p.id);
   const name = input.name.trim();
   if (!name) throw new HttpError(400, 'Give the fork a name');
   const slug = await uniqueForkSlug(p, slugify(name).replace(/^-+|-+$/g, '') || 'fork');
@@ -617,6 +618,7 @@ async function requireConsistent(p: OntologyProject, graph: OntologyGraph, what:
 
 /** Add or change terms on the fork. Refuses edits that would make the ontology inconsistent. */
 export async function editFork(fork: OntologyFork, user: User | undefined, input: ForkEditInput): Promise<ForkEditResult> {
+  await refuseArchived(fork.ontologyId);
   requireOwner(fork, user, 'edit it');
   return locked(fork.id, async (f, from) => {
     requireOpen(f);
@@ -787,6 +789,7 @@ export async function proposeFork(fork: OntologyFork, user: User | undefined, in
  * same term), or if the result would be inconsistent.
  */
 export async function syncFork(fork: OntologyFork, user: User | undefined): Promise<ForkSyncResult> {
+  await refuseArchived(fork.ontologyId);
   requireOwner(fork, user, 'sync it');
   return locked(fork.id, async (f, from) => {
     requireOpen(f);

@@ -19,6 +19,7 @@ export interface CatalogueEntry {
   version?: string;
   publishedAt?: string;
   held: boolean;
+  archived?: true;
   counts?: { classes: number; properties: number };
 }
 
@@ -39,6 +40,7 @@ export async function catalogueEntries(base: string): Promise<CatalogueEntry[]> 
       description: catalogueDescription(project.description),
       url: `${base}${PUBLIC_BASE}/${encodeURIComponent(project.slug)}`,
       domain: project.domain,
+      ...(project.archivedAt && { archived: true as const }),
       held: await isHeld(project, version),
     };
     // Decide before reading any graph. In particular, never count a held working draft.
@@ -116,7 +118,7 @@ export function renderCatalogue(entries: CatalogueEntry[], base: string): string
     header: `<p class="crumbs">Concord</p><h1>${TITLE}</h1><p>${DESCRIPTION}</p>`,
     main: entries.length ? `<ul class="catalogue" aria-label="Standards">${entries.map((entry) => {
       const version = entry.held ? 'Being reviewed' : entry.version === 'draft' ? 'Draft, no published version yet' : `Version ${entry.version}${entry.publishedAt ? `, ${formatDate(entry.publishedAt)}` : ''}`;
-      const facts = [version, entry.domain, entry.counts ? `${entry.counts.classes} classes, ${entry.counts.properties} properties` : undefined].filter(Boolean);
+      const facts = [entry.archived && 'Archived', version, entry.domain, entry.counts ? `${entry.counts.classes} classes, ${entry.counts.properties} properties` : undefined].filter(Boolean);
       return `<li><h2><a href="${esc(entry.url)}">${esc(entry.title)}</a></h2>${entry.description ? `<p>${esc(entry.description)}</p>` : ''}<p class="muted">${facts.map((fact) => esc(fact!)).join(' · ')}</p></li>`;
     }).join('')}</ul>` : '<p>No standards have been published here yet.</p>',
     footer: `<p>Published with Concord · <a href="${esc(base)}/login">Sign in to Concord</a></p>`,
