@@ -15,17 +15,25 @@ const LEVELS: ChangeLevel[] = ['patch', 'minor', 'major'];
  * (services/governance.ts): lazy consensus skips sign-offs and the vote for patch and minor
  * levels unless someone objects, any oversight power adds an oversight veto, and "final say" means
  * oversight must approve major changes and releases.
+ *
+ * A release has no reviews. Without a vote, an owner or steward publishes it whenever they like, and one that must go to a
+ * vote goes at once: sign-offs and days for comment only count where silence can carry it (see policyGaps.ts). Listing
+ * them told groups that a release was held for a sign-off and three days when anyone who runs it could publish it.
  */
 export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', policy?: Pick<GovernancePolicy, 'odiPrivilege' | 'roleLabels'>, kind: 'change' | 'release' = 'change'): string {
   const roleLabel = (role: Role) => policyRoleLabel(policy, role);
   const lazySkips = acceptedOnSilence(r, level);
   const signOffs = r.approverRoles.length ? `${plural(r.minApprovals, 'sign-off')} from ${r.approverRoles.map(roleLabel).join(' or ')}` : `${plural(r.minApprovals, 'sign-off')}, but no role is allowed to give them`;
   const parts: string[] = [];
-  if (r.minApprovals > 0) parts.push(lazySkips ? `no sign-off unless someone objects (then ${signOffs})` : signOffs);
+  const reviewed = kind === 'change' || (!!r.vote && voteOnlyIfOpposed(r, level));
+  const onlyOversight = policy?.odiPrivilege === 'final-say' && level === 'major' && !r.vote;
+  if (!reviewed) {
+    if (!r.vote && !onlyOversight) parts.push(`${roleLabel('owner')} or ${roleLabel('steward')} publishes it when it is ready, with no vote`);
+  } else if (r.minApprovals > 0) parts.push(lazySkips ? `no sign-off unless someone objects (then ${signOffs})` : signOffs);
   else parts.push('no sign-off needed');
   if (kind === 'change' && r.minApprovals > 0 && r.selfApproval) parts.push('authors can approve their own');
-  if (r.reviewPeriodDays > 0) parts.push(`${plural(r.reviewPeriodDays, 'day')} open for comment`);
-  if (lazySkips) parts.push('accepted if nobody objects');
+  if (reviewed && r.reviewPeriodDays > 0) parts.push(`${plural(r.reviewPeriodDays, 'day')} open for comment`);
+  if (reviewed && lazySkips) parts.push('accepted if nobody objects');
   if (r.vote) {
     const vote = voteOnlyIfOpposed(r, level) ? 'a vote only if someone objects' : 'a vote';
     const turnout = r.vote.quorum ? `, ${pct(r.vote.quorum)} turnout` : '';
@@ -35,7 +43,7 @@ export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', polic
   if (odi && policy.odiPrivilege === 'final-say' && level === 'major') parts.push('Oversight must approve');
   const veto = [...r.vetoRoles, ...(odi && !r.vetoRoles.includes('odi') ? (['odi'] as Role[]) : [])];
   if (veto.length) parts.push(`${veto.map(roleLabel).join(' or ')} can block it`);
-  if (r.autoMerge) parts.push(kind === 'release' ? 'published automatically' : 'merged automatically');
+  if (r.autoMerge && (kind === 'change' || r.vote || onlyOversight)) parts.push(kind === 'release' ? 'published automatically' : 'merged automatically');
   return parts.join(' · ');
 }
 

@@ -15,13 +15,24 @@ it('describes the Call for Consensus and the extra Chair sign-off for major chan
   expect(ruleSummary({ ...change, reviewPeriodDays: 14 }, 'major', policy)).toBe('1 sign-off from Chair · 14 days open for comment · a vote only if someone objects (51% in favour) · merged automatically');
 });
 
-it('describes the release ballot without a turnout requirement', () => {
+it('describes the release ballot without a turnout requirement, or the sign-offs that a ballot never asks for', () => {
   const release: ApprovalRule = {
     approverRoles: ['owner'], minApprovals: 1, lazyConsensus: false, reviewPeriodDays: 0, vetoRoles: [], autoMerge: false,
     vote: { voterRoles: ['reviewer'], threshold: 0.51, quorum: 0, durationDays: 28 },
   };
   for (const level of ['minor', 'major'] as const)
-    expect(ruleSummary(release, level, policy, 'release')).toBe('1 sign-off from Team Contact · a vote (51% in favour)');
+    expect(ruleSummary(release, level, policy, 'release')).toBe('a vote (51% in favour)');
+});
+
+it('says who publishes a release that is not put to a vote, not sign-offs and days nobody waits for', () => {
+  const release: ApprovalRule = { approverRoles: ['steward'], minApprovals: 1, lazyConsensus: false, reviewPeriodDays: 3, vetoRoles: ['owner'], autoMerge: true };
+  expect(ruleSummary(release, 'minor', { odiPrivilege: 'none' }, 'release')).toBe('Owner or Steward publishes it when it is ready, with no vote · Owner can block it');
+  // Oversight with the final say approves a major one by a ballot of its own.
+  expect(ruleSummary(release, 'major', { odiPrivilege: 'final-say' }, 'release')).toBe('Oversight must approve · Owner or Oversight can block it · published automatically');
+});
+
+it('keeps sign-offs and days for comment where a release passes on silence', () => {
+  expect(ruleSummary(change, 'minor', policy, 'release')).toContain('7 days open for comment · accepted if nobody objects');
 });
 
 it('keeps default role names and nonzero quorum for policies without labels', () => {

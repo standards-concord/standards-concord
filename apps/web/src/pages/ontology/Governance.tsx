@@ -399,6 +399,7 @@ function RulesSection({
         </Chip>
       </div>
       <RulesTable policy={policy} rules={rules} onChange={onChange} levels={level === 'all' ? LEVELS : [level]} kind={kind} />
+      {kind === 'release' && <p className="mt-3 text-xs text-muted">A release has no reviews of its own, as its changes were reviewed one by one. Approvals and the review period count only where a vote is held just when someone objects. Without a vote, an owner or steward can publish as soon as a release is drafted.</p>}
       {level !== 'all' && <p className="mt-3 text-xs text-muted">In short: {ruleSummary(rules[level], level, policy, kind)}</p>}
     </div>
   );

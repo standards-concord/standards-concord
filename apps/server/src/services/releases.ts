@@ -12,6 +12,7 @@ import {
   stampRelease,
 } from '@concord/core';
 import type { OntologyGraph } from '@concord/core';
+import { addedNames, plainEdits } from './releaseNotes.js';
 import type { ChangeLevel, ClassificationReason, OutputFormat } from '@concord/core/types';
 import { hierarchyInWorker } from '../reasoner/pool.js';
 import type { ChangeRequest, GovernanceEvaluation, OntologyProject, Release, ReleaseApprovalSource, ReleasePlan, ReleaseDetail, ReleaseListItem, User, Vote } from '@concord/shared';
@@ -310,13 +311,14 @@ export async function releaseDetail(stored: Release, viewer?: User): Promise<Rel
  * appears without its title or edits. Nothing is rewritten.
  */
 const published = (c: ChangeRequest, text: string) => (!needsPublicationApproval(c) ? text : (c.privacyCleared?.title ?? 'Changes from use cases'));
-const publishedEdits = (c: ChangeRequest) => (!needsPublicationApproval(c) ? (c.kgcl ?? []) : (c.privacyCleared?.kgcl ?? []));
+const publishedEdits = (c: ChangeRequest, names: ReadonlyMap<string, string>) => (!needsPublicationApproval(c) ? plainEdits(c.ops, names) : (c.privacyCleared?.kgcl ?? []).map((k) => `\`${k}\``));
 
 /** Release notes grouped by level, from the merged change requests. */
 function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: ChangeLevel, version: string, prior: string = project.currentVersion, entailments?: ClassificationReason[]) {
   const by = (l: ChangeLevel) => crs.filter((c) => (c.classification?.level ?? 'minor') === l);
+  const names = new Map(crs.filter((c) => !needsPublicationApproval(c)).flatMap((c) => [...addedNames(c.ops)]));
   const section = (title: string, items: ChangeRequest[]) =>
-    items.length ? `### ${title}\n\n${items.map((c) => `- #${c.number} ${published(c, c.title)}${publishedEdits(c).length ? `\n${publishedEdits(c).slice(0, 6).map((k) => `  - \`${k}\``).join('\n')}` : ''}`).join('\n')}\n` : '';
+    items.length ? `### ${title}\n\n${items.map((c) => [`- #${c.number} ${published(c, c.title)}`, ...publishedEdits(c, names).map((line) => `  - ${line}`)].join('\n')).join('\n')}\n` : '';
   const header = prior === '0.0.0' && !crs.length ? `${version} is the first release here: the ontology as it was in the file it was started from${project.importedAsProfile ? ', made a profile' : ''}${project.importedVersion ? `, which said it was version ${project.importedVersion}` : ''}.`
     : prior === '0.0.0' ? `${version} is the first release.`
     : level === 'major'
@@ -325,6 +327,8 @@ function draftNotes(project: OntologyProject, crs: ChangeRequest[], level: Chang
   // Differences the reasoner found between the releases, which no one change accounts for.
   const entailed = (entailments ?? []).filter((x) => x.level === 'major');
   const reasoned = entailed.length ? `### Changes in what existing classes entail\n\nTogether, these changes alter what the reasoner concludes about classes that were already in ${prior}:\n\n${entailed.map((x) => `- ${x.message}`).join('\n')}\n` : '';
+  // Nothing can break before there is a release to break.
+  if (prior === '0.0.0') return [header, section('What is in it', crs)].filter(Boolean).join('\n');
   return [header, reasoned, section('Breaking changes', by('major')), section('New terms and features', by('minor')), section('Fixes and clarifications', by('patch'))]
     .filter(Boolean)
     .join('\n');
