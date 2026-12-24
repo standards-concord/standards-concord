@@ -4,7 +4,7 @@
  * shapes on the class, one for each rule. This file reads and writes both, without RDF lists, which OWL 2 DL has no
  * room for in annotations.
  */
-import type { Store, Term } from 'n3';
+import type { Literal, Store, Term } from 'n3';
 import type { IRI, Restriction, RuleStrength } from './types.js';
 import { NS, RDF_TYPE, isBuiltinDatatype } from './ns.js';
 import { blankNode, cloneStore, hasType, literal, nn, objects, removeBlankSubtree, subjects, typedLit } from './rdf.js';
@@ -166,7 +166,9 @@ export function readEitherRule(store: Store, rule: Term): Restriction | undefine
   }
   const rest = (): Partial<Restriction> | undefined => {
     const value = says.get(SH + 'hasValue');
-    if (value) return says.size === 1 && value.length === 1 ? { kind: 'value', ...(value[0].termType === 'Literal' ? { literal: value[0].value } : { filler: value[0].value }) } : undefined;
+    // A rule asks for plain text or a link, so a number or text in a language stays the note it was.
+    const plain = (t: Term) => t.termType !== 'Literal' || (t as Literal).datatype.value === NS.xsd + 'string';
+    if (value) return says.size === 1 && value.length === 1 && plain(value[0]) ? { kind: 'value', ...(value[0].termType === 'Literal' ? { literal: value[0].value } : { filler: value[0].value }) } : undefined;
     const not = says.get(SH + 'not');
     if (not) {
       const none = not.length === 1 && says.size === 1 ? saysOf(store, not[0]) : undefined;

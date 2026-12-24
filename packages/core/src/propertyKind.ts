@@ -52,6 +52,7 @@ export function toEither({ g, iri, range, warnings, fail, addRule }: Omit<KindCh
   const list = views.find((v) => v.codeList)?.codeList;
   const old = objects(s, iri, P.range).flatMap((t) => (t.termType === 'NamedNode' ? [t.value] : list ? [] : unionOf(g, t) ?? []));
   const domain = domainClasses(g, iri);
+  const joined = objects(s, iri, P.domain).filter((d) => d.termType === 'BlankNode');
   if (list && !domain.length) fail(`<${iri}> takes its values from the code list <${list}> everywhere, and has no class to keep that rule on. Clear its code list first, or give it a domain`);
   if (!range) {
     const sides = { link: old.filter((k) => !isTextKind(s, k)), text: old.filter((k) => isTextKind(s, k)) };
@@ -98,6 +99,14 @@ export function toEither({ g, iri, range, warnings, fail, addRule }: Omit<KindCh
   s.removeQuads(s.getQuads(nn(iri), nn(RDF_TYPE), null, null).filter((q) => [T.ObjectProperty, T.DatatypeProperty, NS.rdf + 'Property', ...Object.values(CHARACTERISTIC_TYPES)].includes(q.object.value)));
   s.addQuad(nn(iri), nn(RDF_TYPE), nn(T.AnnotationProperty));
   setValueKinds(g, iri, range);
+  // The domain of an annotation property has to be a class with a name. Several would each hold of every record, so
+  // "A or B" becomes what it does in the data checks: a rule on each of the classes.
+  const each = new Set(joined.flatMap((d) => unionOf(g, d) ?? []));
+  for (const d of joined) {
+    s.removeQuads(s.getQuads(nn(iri), nn(P.domain), d as never, null));
+    removeBlankSubtree(s, d);
+  }
+  if (joined.length) warnings.push(`<${iri}> no longer has ${each.size ? `${[...each].map((c) => `<${c}>`).join(' or ')} as its domain` : 'the domain it had'}, as ${KIND_WORDS.eitherProperty} can't have a class expression there${each.size ? ': a rule on each of those classes says what its values can be' : ''}`);
 
   putBackFieldRules(g, iri, between, fail);
 
@@ -110,6 +119,7 @@ export function toEither({ g, iri, range, warnings, fail, addRule }: Omit<KindCh
     } else addRule(cls, forEither(rule));
   }
   if (list) for (const cls of domain) addRule(cls, { property: iri, kind: 'only', anyOf: [list, ...range.filter((k) => isTextKind(s, k))] });
+  if (!list) for (const cls of each) if (!objects(s, iri, P.domain).some((d) => d.value === cls) && !g.classView(cls).restrictions.some((r) => r.property === iri && r.kind === 'only' && !r.strength)) addRule(cls, { property: iri, kind: 'only', anyOf: widestKinds(s, range) });
   if (functional) {
     for (const cls of domain) if (!g.classView(cls).restrictions.some((r) => r.property === iri && !r.strength && !r.filler && ['max', 'exactly'].includes(r.kind) && r.cardinality! <= 1)) addRule(cls, { property: iri, kind: 'max', cardinality: 1 });
     if (!domain.length) warnings.push(`<${iri}> had at most one value everywhere. It has no domain to keep that on, so give the classes that use it an "at most 1" rule`);

@@ -57,7 +57,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
       return { property: p, is: t.is };
     }
     if (!Array.isArray(t.values) || !t.values.length || t.values.some((v) => typeof v !== 'string' || !v.trim())) fail(`list at least one value for <${p}>, and no empty ones`);
-    if (t.values!.length > MAX_TEST_VALUES) fail(`a rule can list at most ${MAX_TEST_VALUES} values for a property`);
+    if (adding && t.values!.length > MAX_TEST_VALUES) fail(`a rule can list at most ${MAX_TEST_VALUES} values for a property`);
     if (!holdsLiterals(g.store, p) && !(t.datatype && !g.kindsOf(p).has('objectProperty'))) {
       const values = t.values!.map((v) => ex(v.trim()));
       if (adding) {
@@ -114,7 +114,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
       if (!Array.isArray(given.properties)) fail('properties must be a list');
       const properties = [...new Set(given.properties.map((p) => property(p)))];
       if (properties.length < 2) fail('name at least two different properties');
-      if (properties.length > MAX_GROUP) fail(`a rule can be about at most ${MAX_GROUP} properties`);
+      if (adding && properties.length > MAX_GROUP) fail(`a rule can be about at most ${MAX_GROUP} properties`);
       return { kind: 'group', count: given.count, properties, ...rest() };
     }
     if (given.kind !== 'condition') return fail(`unknown kind of rule "${String((given as { kind?: unknown }).kind)}": use compare, group or condition`);

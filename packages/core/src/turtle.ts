@@ -82,6 +82,8 @@ export function writeTurtle(store: Store, prefixes: Record<string, string>, opts
   }
   const rootBnodes = [...allBnodes].filter((b) => !refCount.has(b));
   for (const b of rootBnodes) visit(blankNode(b));
+  // What hangs only on a labelled node is written inside it, whichever of the two the store has first.
+  for (const b of labeled) visit(blankNode(b));
   // Remaining (cyclic or multiply-referenced) blank nodes get labels.
   let changed = true;
   while (changed) {

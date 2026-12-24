@@ -24,10 +24,20 @@ export function chosenOrder(g: OntologyGraph, scheme: string): string[] | undefi
 /** Whether the list had an order before `code` came into it: then the code goes last. */
 export function placeLast(g: OntologyGraph, scheme: string, code: string): boolean {
   if (g.placeOf(code) !== undefined) return false;
-  const others = codesOf(g, scheme).filter((c) => c.iri !== code);
+  // Every new code of a long list asks this, so only its places are looked up, and the first code without one ends it.
+  let last = 0;
+  const others: string[] = [];
+  for (const { value: iri, termType } of subjects(g.store, P.inScheme, scheme)) {
+    if (iri === code || termType !== 'NamedNode') continue;
+    const order = g.placeOf(iri);
+    if (order === undefined && g.kindsOf(iri).has('concept')) return false;
+    if (order === undefined) continue;
+    others.push(iri);
+    last = Math.max(last, order);
+  }
   // One code borrowed from an ordered list doesn't make an order for this one.
-  if (!isOrdered(others) || (others.length === 1 && listsOf(g, others[0].iri).length > 1)) return false;
-  place(g, code, Math.floor(others.reduce((m, c) => Math.max(m, c.order!), 0)) + 1);
+  if (!others.length || (others.length === 1 && listsOf(g, others[0]).length > 1)) return false;
+  place(g, code, Math.floor(last) + 1);
   return true;
 }
 

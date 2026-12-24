@@ -11,6 +11,7 @@ import { langLit, nn, objects, subjects, typedLit } from './rdf.js';
 import { relinkAxiomNotes } from './ruleNotes.js';
 import { OntologyGraph, T, declareAnnotationProperties, looksLikeIRI } from './graph.js';
 import { setMetadata } from './changes.js';
+import { declareEitherVocabulary } from './eitherRules.js';
 import { mergeDoubleKinds } from './propertyKind.js';
 import { isLicenseStatus, type LicenseStatus } from './licence.js';
 import { claimedClasses, setProfile } from './profile.js';
@@ -133,6 +134,7 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   for (const [p, ns] of Object.entries(g.prefixes)) if (p === '' && ns === namespace) delete g.prefixes[p];
   if (g.prefixes[prefix] !== undefined && g.prefixes[prefix] !== namespace) fail(`The file uses the prefix “${prefix}” for <${g.prefixes[prefix]}>. Choose another prefix for this ontology.`);
   g.prefixes[prefix] = namespace;
+  if (g.view().eitherProperties) declareEitherVocabulary(store);
   const { graph, notes } = mergeDoubleKinds(new OntologyGraph(g.store, g.prefixes));
   // Also for a file that says it is a profile but states some of its rules as plain claims.
   const asProfile = opts.profile || graph.isProfile;

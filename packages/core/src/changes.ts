@@ -721,6 +721,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (iri === P.contributor && op.kind !== 'eitherProperty' && !contributorIsData(g)) moveCredits(g, op.kind === 'objectProperty' ? 'links' : 'text');
       const kinds = g.kindsOf(iri);
       if (iri === RULE_DATATYPE && s.getSubjects(nn(iri), null, null).some((a) => isRuleNote(s, a as Term))) fail(`Concord keeps the datatypes that a rule here lists with <${iri}>, so its data can't use it`);
+      if (iri === RANGE_INCLUDES && op.kind !== 'eitherProperty') fail(`Concord says with <${iri}> what properties that take links or text can hold, so data can't use it as ${KIND_WORDS[op.kind as 'objectProperty'] ?? 'a class'}`);
       if (op.kind === 'eitherProperty' && isRecordDate(iri)) fail(`<${iri}> holds a date: reuse it as a datatype property`);
       if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind === 'eitherProperty' && !iri.startsWith(NS.skos)) {
         // An annotation property already, so whatever the ontology's own description says with it stays right.
