@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { CheckCircle2, Download, FileUp, ListChecks, LoaderCircle, RotateCcw, ShieldCheck, Terminal, TriangleAlert, WandSparkles } from 'lucide-react';
+import { CheckCircle2, Download, FileUp, ListChecks, LoaderCircle, PenLine, RotateCcw, ShieldCheck, Terminal, TriangleAlert, WandSparkles } from 'lucide-react';
 import { DATA_FORMATS, dataFormatForFile, sniffDataFormat, type DataFormat } from '@concord/core/data-formats';
 import { DATA_CHECK_LIMITS, DEFAULT_DATA_BASE } from '@concord/core/data-check';
 import { DataCheckError, checkDataInBrowser, resetDataCheck, warmDataCheck } from '../../lib/checkDataInBrowser';
@@ -12,7 +12,8 @@ import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { CodeEditor, type CodeEditorHandle } from '../../components/code/CodeEditor';
 import { Pager, ProblemItem, listLabel, usePage, useTurtleChecks } from '../../components/check/turtleChecks';
 import type { Finding, RawFinding } from '../../lib/shaclFindings';
-import { defaultSampleData, useSampleData } from '../../lib/sampleData';
+import { exampleRecord } from '../../lib/exampleRecord';
+import { defaultSampleData, hasSampleRecords, useSampleData } from '../../lib/sampleData';
 import { termCompletions } from '../../lib/termCompletions';
 import type { CodeLanguage } from '../../components/code/languages';
 import { parseTurtle, RDF_TYPE } from '../../lib/turtleDoc';
@@ -198,7 +199,7 @@ export function ValidateTab() {
   const [fallback, setFallback] = useState('');
   const [queryPreview, setQueryPreview] = useState('');
   const [picked, setPicked] = useState<Picked>('auto');
-  const [report, setReport] = useState<{ result: DataValidation; text: string; format: DataFormat; version: string; ms?: number } | null>(null);
+  const [report, setReport] = useState<{ result: DataValidation & { usesOntology?: boolean }; text: string; format: DataFormat; version: string; ms?: number } | null>(null);
   // The version's ontology and shapes, for describing problems in Turtle.
   const [src, setSrc] = useState<Sources & { version: string }>();
   const [error, setError] = useState<unknown>();
@@ -354,7 +355,7 @@ export function ValidateTab() {
   };
 
   /** Checks data in this browser against a version's ontology and shapes (downloaded once per release). */
-  const checkHere = async (s: { text: string; format: DataFormat; version: string }, turtle = false, signal?: AbortSignal): Promise<DataValidation & { turtle?: string; ms: number }> => {
+  const checkHere = async (s: { text: string; format: DataFormat; version: string }, turtle = false, signal?: AbortSignal): Promise<DataValidation & { usesOntology?: boolean; turtle?: string; ms: number }> => {
     if (new Blob([s.text]).size > DATA_CHECK_LIMITS.bytes) throw new Error(`The data is larger than ${DATA_CHECK_LIMITS.bytes / 1024 / 1024} MB.`);
     const src = await versionSources(id, s.version);
     const outcome = await checkDataInBrowser({ key: src.key, ontology: src.turtle, shapes: src.shapes, text: s.text, format: s.format, baseIRI: DEFAULT_DATA_BASE, maxTriples: DATA_CHECK_LIMITS.triples, turtle }, { signal });
@@ -495,6 +496,21 @@ export function ValidateTab() {
     }
   };
 
+  const writeExample = async () => {
+    setUploadError(undefined);
+    const mine = loads.current;
+    try {
+      const example = exampleRecord(await api.view(id, version === 'draft' ? 'working' : version), ontology.namespace);
+      if (mine !== loads.current) return; // Something newer took the editor meanwhile.
+      if (!example) throw new Error('This version has no classes to write an example of.');
+      setPicked('turtle');
+      setData(example);
+      invalidate(true);
+    } catch (e) {
+      if (mine === loads.current) setUploadError(e instanceof Error ? e : new Error(String(e)));
+    }
+  };
+
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
@@ -567,6 +583,7 @@ export function ValidateTab() {
                 Use example data
               </a>
             )}
+            {!file && !hasSampleRecords(data) && <Button icon={PenLine} onClick={() => void writeExample()}>Write an example record</Button>}
             <Button
               variant="ghost"
               icon={RotateCcw}
@@ -723,7 +740,7 @@ export function ValidateTab() {
       </Card>
 
       {report && (
-        <Report
+        <Report namespace={ontology.namespace}
           stale={stale}
           report={report.result}
           prefixes={{ ...dataPrefixes(report.text), ...prefixes }}
@@ -806,7 +823,7 @@ function CheckStatus({ checking, done, ms }: { checking: boolean; done: boolean;
 /** Turtle's problems, as sentences with where each one is in the data. */
 type Located = { findings: Finding[]; terms: Finding[]; onReveal?: (from: number, to: number) => void };
 
-function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpointSample }: { report: DataValidation; prefixes: Record<string, string>; onTurtle: () => Promise<string>; name: string; stale: boolean; located?: Located; drift?: ReactNode; endpointSample?: boolean }) {
+function Report({ report, namespace, prefixes, onTurtle, name, stale, located, drift, endpointSample }: { report: DataValidation & { usesOntology?: boolean }; namespace: string; prefixes: Record<string, string>; onTurtle: () => Promise<string>; name: string; stale: boolean; located?: Located; drift?: ReactNode; endpointSample?: boolean }) {
   const [saving, setSaving] = useState(false);
   const shapesPage = usePage(located?.findings ?? []);
   const [saveError, setSaveError] = useState<unknown>();
@@ -818,6 +835,8 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
   const { violations, warnings, infos, termErrors, termWarnings } = report.summary;
   // The lists may be cut short (see truncated); the summary counts everything.
   const termIssues = termErrors + termWarnings;
+  // A green "conforms" on data that shares nothing with the ontology told people their data was right.
+  const nothingChecked = report.usesOntology === false && report.conforms && !termIssues && !report.results.length;
   return (
     // While the data is checked again, the old report stays (faded) rather than flashing away, and can't be downloaded.
     <Card className={cx('transition-opacity', stale && 'opacity-60')}>
@@ -855,7 +874,11 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
       <div className="space-y-4 p-4" data-testid="validation-report" aria-busy={stale}>
         {saveError ? <InlineError error={saveError} /> : null}
         <div className="flex flex-wrap items-center gap-2" data-testid="validation-verdict">
-          {report.conforms ? (
+          {nothingChecked ? (
+            <Badge tone="warn" icon={TriangleAlert}>
+              Nothing was checked
+            </Badge>
+          ) : report.conforms ? (
             <Badge tone="ok" icon={CheckCircle2}>
               Conforms to the shapes
             </Badge>
@@ -869,7 +892,7 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
               {[warnings && `${warnings.toLocaleString('en')} warning${warnings === 1 ? '' : 's'}`, infos && `${infos.toLocaleString('en')} note${infos === 1 ? '' : 's'}`].filter(Boolean).join(', ')}
             </Badge>
           )}
-          {termIssues > 0 ? (
+          {nothingChecked ? null : termIssues > 0 ? (
             <Badge tone={termErrors ? 'danger' : 'warn'}>
               {termIssues.toLocaleString('en')} term issue{termIssues === 1 ? '' : 's'}
             </Badge>
@@ -877,6 +900,13 @@ function Report({ report, prefixes, onTurtle, name, stale, located, drift, endpo
             <Badge tone="ok">Every term is defined</Badge>
           )}
         </div>
+        {nothingChecked && (
+          <p className="text-sm">
+            {report.triples
+              ? <>This data uses no class or property of the ontology, so none of its rules apply. Check that the data uses the ontology’s own web address: <C>{namespace}</C></>
+              : 'There are no records here yet, only prefixes or comments.'}
+          </p>
+        )}
         {warnings + infos > 0 && <p className="text-sm text-muted">Warnings and notes are advice from the ontology. They don’t make the data invalid.</p>}
         {drift}
         {report.truncated && (

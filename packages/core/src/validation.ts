@@ -824,6 +824,16 @@ function termIndexOf(graph: OntologyGraph) {
 
 const WELL_KNOWN = [NS.rdf, NS.rdfs, NS.owl, NS.xsd, NS.skos, NS.dcterms, NS.schema, NS.foaf, NS.prov];
 
+/**
+ * Whether the data uses any class or property the ontology says something about. If not, no rule could apply, so
+ * "conforms" would say nothing: usually the data has another namespace than the ontology.
+ */
+export function usesOntology(graph: OntologyGraph, data: Quad[]): boolean {
+  const { known } = termIndexOf(graph);
+  const own = (iri: string) => known.has(iri) && ![NS.rdf, NS.rdfs, NS.owl, NS.xsd].some((ns) => iri.startsWith(ns));
+  return data.some((q) => own(q.predicate.value) || (q.predicate.value === RDF_TYPE && own(q.object.value)));
+}
+
 /** Edit distance (case-insensitive), giving up once it passes `limit`. */
 function editDistance(a: string, b: string, limit: number): number {
   if (Math.abs(a.length - b.length) > limit) return limit + 1;
