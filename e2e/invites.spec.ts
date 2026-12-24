@@ -81,6 +81,9 @@ test('a steward copies a complete web URL, a real reviewer joins without storing
   await guest.goto(link);
   await expect(guest.getByRole('heading', { name: `You've been invited to join ${title}` })).toBeVisible();
   await expect(guest.getByText('as a reviewer and member', { exact: true })).toBeVisible();
+  // It named the group and the role, and explained neither.
+  await expect(guest.getByText('Inviting our working group.', { exact: true })).toBeVisible();
+  await expect(guest.getByText('Reviewer: Reviews proposed changes for modelling quality.', { exact: true })).toBeVisible();
   await expect(guest.locator('meta[name="referrer"]')).toHaveAttribute('content', 'no-referrer');
   await accessible(guest, 'main');
   expect(await guest.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -95,7 +98,11 @@ test('a steward copies a complete web URL, a real reviewer joins without storing
   await guest.getByRole('button', { name: `Join as ${session.user.name}`, exact: true }).click();
   await expect(guest).toHaveURL(new RegExp(`/o/${id}$`));
   await expectInvitationNotStored(guest, secret);
-  await expect(guest.getByRole('status').filter({ hasText: `You've joined ${title} as a reviewer and member.` })).toBeVisible();
+  await expect(guest.getByRole('status').filter({ hasText: `You've joined ${title} as a reviewer and member. Reviewer: Reviews proposed changes` })).toBeVisible();
+  // People use the link they joined with as their way back. It said "Invitation unavailable".
+  await guest.goto(link);
+  await expect(guest).toHaveURL(new RegExp(`/o/${id}$`));
+  await expect(guest.getByRole('status').filter({ hasText: 'You’re already in this group.' })).toBeVisible();
   // The steward is already on this address, so going to it again would not load the page afresh.
   await page.reload();
   await expect(page.locator('#roles').getByText(session.user.name, { exact: true })).toBeVisible();

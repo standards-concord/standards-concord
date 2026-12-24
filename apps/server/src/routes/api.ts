@@ -213,10 +213,10 @@ export function apiRouter(): Router {
   });
   // Public lookup comes before the signed-in read gate. Neither route may be cached.
   r.get('/invites/:secret', inviteLimiter, async (req, res) => {
-    const { info, status } = await invites.lookupInvite(String(req.params.secret));
+    const { info, status } = await invites.lookupInvite(String(req.params.secret), req.user);
     // A link that no longer works says only which standard it was for, so the page can point there: not who
-    // sent it or what it granted.
-    res.status(status).json(status === 200 ? info : { ontology: info.ontology, state: info.state, error: invites.inactiveMessage(info.state) });
+    // sent it or what it granted. Someone who joined with it learns that they are already in.
+    res.status(status).json(status === 200 ? info : { ontology: info.ontology, state: info.state, error: invites.inactiveMessage(info.state), ...(info.already && { already: true }) });
   });
   r.post('/invites/:secret/accept', inviteLimiter, async (req, res) => {
     requireJson(req, 'the invitation acceptance');

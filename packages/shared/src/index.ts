@@ -146,11 +146,13 @@ export interface InviteInput {
   note?: string;
 }
 export interface InviteLookup {
-  ontology: { id: string; title: string; slug: string };
+  ontology: { id: string; title: string; slug: string; description?: string };
   roles: Role[];
   invitedBy: string;
   expiresAt: string;
   state: InviteState;
+  /** The signed-in person already holds every role it gives, so there is nothing to accept. */
+  already?: boolean;
 }
 
 /**
