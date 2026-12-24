@@ -231,9 +231,15 @@ export const MAX_RULE_CODES = 10_000;
 export function checkEditCount(ops: readonly unknown[] | undefined) {
   if (ops && ops.length > MAX_EDITS)
     throw new HttpError(413, `A change request can have at most ${MAX_EDITS} edits, and this one has ${ops.length}. Split it into smaller change requests.`);
+  checkRuleCodes(ops);
+}
+
+/** Refuses rules that list too many codes between them, wherever an edit holds them. */
+export function checkRuleCodes(ops: readonly unknown[] | undefined) {
+  type Rule = { oneOf?: unknown } | null | undefined;
   const codes = (ops ?? []).reduce((n: number, op) => {
-    const listed = (op as { restriction?: { oneOf?: unknown } } | null)?.restriction?.oneOf;
-    return n + (Array.isArray(listed) ? listed.length : 0);
+    const { restriction, restrictions } = (op ?? {}) as { restriction?: Rule; restrictions?: unknown };
+    return [restriction, ...(Array.isArray(restrictions) ? restrictions as Rule[] : [])].reduce((m, r) => m + (Array.isArray(r?.oneOf) ? r.oneOf.length : 0), n);
   }, 0);
   if (codes > MAX_RULE_CODES)
     throw new HttpError(413, `The rules in a change request can list at most ${MAX_RULE_CODES.toLocaleString('en-GB')} codes between them, and these list ${codes.toLocaleString('en-GB')}. Give the codes a list of their own, or split it into smaller change requests.`);

@@ -478,6 +478,12 @@ describe('messages and the edits around them', () => {
     annotate(E + 'Trip', NS.rdfs + 'subClassOf', S + 'Place');
     expect(annotations(apply(g, { op: 'renameTerm', iri: 'v:Trip', newLocalName: 'Journey' }))).toBe(2);
     expect(annotations(apply(g, { op: 'setSuperClasses', iri: 'v:Trip', superClasses: [] }))).toBe(1);
+    // An annotation's own annotation goes with it, as OWL writes those.
+    const [note] = g.store.getSubjects(OWL + 'annotatedTarget', nn(E + 'Visit'), null);
+    const nested = blankNode();
+    for (const [p, o] of [['annotatedSource', note], ['annotatedProperty', nn(NS.rdfs + 'seeAlso')], ['annotatedTarget', nn('https://example.org/why')]] as const) g.store.addQuad(nested, nn(OWL + p), o as never);
+    expect(annotations(g)).toBe(3);
+    expect(annotations(apply(g, { op: 'setSuperClasses', iri: 'v:Trip', superClasses: [] }))).toBe(1);
   });
   it('reads each long set of codes once, however many rules a class has', () => {
     // Forty rules of 200 codes each took 19 seconds to add and 8 to lint: every rule read all the others, code by code.

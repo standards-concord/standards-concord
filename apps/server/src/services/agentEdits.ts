@@ -167,7 +167,8 @@ export async function reviseExactChange(id: string, user: User, agentName: strin
       if (editsChange || input.dryRun) await checkApply(project, user, all);
       if (input.dryRun) return { dryRun: await dryRun(project, user, ops, cr) };
       let now = cr;
-      if (editsChange || input.title !== undefined || input.description !== undefined)
+      let saved = false;
+      if (editsChange || input.title !== undefined || input.description !== undefined) {
         now = await updateOps(cr, user, { title: input.title, description: input.description, ...(editsChange ? { ops } : {}) }, {
           ai: agentDrafted(),
           ...(editsChange ? { note: `The agent ${agentName.slice(0, 80)} revised this: ${[added.length && `added ${added.length}`, drop.size && `removed ${drop.size}`].filter(Boolean).join(' and ')} edit${added.length + drop.size === 1 ? '' : 's'}.` } : {}),
@@ -178,13 +179,15 @@ export async function reviseExactChange(id: string, user: User, agentName: strin
             requireVersion(c, input.version);
           },
         });
+        saved = true;
+      }
       if (input.submit && ['draft', 'needs-work'].includes(now.status)) {
         try {
           now = await submit(now, user);
         } catch (e) {
-          if (now === cr) throw e;
-          const saved = await getCR(id);
-          throw new HttpError(e instanceof HttpError ? e.status : 500, `The changes were saved, and change request #${saved.number} is now at version ${contentVersion(saved)}, but it could not be submitted: ${e instanceof HttpError ? e.message : 'something went wrong'}`);
+          if (!saved) throw e;
+          const kept = await getCR(id);
+          throw new HttpError(e instanceof HttpError ? e.status : 500, `The changes were saved, and change request #${kept.number} is now at version ${contentVersion(kept)}, but it could not be submitted: ${e instanceof HttpError ? e.message : 'something went wrong'}`);
         }
       }
       return { cr: now };

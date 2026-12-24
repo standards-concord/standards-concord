@@ -328,7 +328,10 @@ export function CodeEditForm({ term, onCancel, onProposed }: { term: ConceptView
   const changed = fields.filter((f) => !same(f, form, baseline));
   // A new parent takes over only in the lists it is in, so the old one can keep its place in another.
   const parentLists = isCode && baseline.parent ? listsOf(baseline.parent).filter((s) => baseline.lists.includes(s) && form.lists.includes(s)) : [];
-  const staysIn = form.parent && form.parent !== baseline.parent && !parentLists.some((s) => listsOf(form.parent).includes(s)) ? parentLists[0] : undefined;
+  // The move is made while the code is in its old lists and its new ones.
+  const during = new Set([...baseline.lists, ...form.lists]);
+  const share = listsOf(baseline.parent).some((s) => during.has(s) && listsOf(form.parent).includes(s));
+  const staysIn = form.parent && form.parent !== baseline.parent && !share ? parentLists[0] : undefined;
   const rewords = changed.includes('definition') && !!baseline.definition && !!form.definition.trim();
   const valid = (changed.length > 0 || deprecating) && form.label.trim() && (!isCode || form.lists.length > 0) && (!rewords || intent) && (!deprecating || deprecationReason.trim()) && !refreshed?.unresolved.length;
   const codes = isCode ? (view.data!.concepts ?? []).filter((c) => c.inScheme.some((s) => form.lists.includes(s))) : [];

@@ -127,17 +127,19 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   const there = (r: Restriction) => cls.restrictions.find((x) => sameRule(x, r) && x.strength === r.strength);
   // The same rule, meant more or less strongly, is swapped for this one. So are the codes a rule as strong as this one allows.
   const swapped = (r: Restriction) => cls.restrictions.filter((x) => (sameRule(x, r) ? x.strength !== r.strength : r.oneOf && x.oneOf && x.kind === 'only' && x.property === r.property && x.strength === r.strength));
-  const replaced = change ? (rules.some((r) => isChanged(r)) ? [] : [change]) : rules.flatMap((r) => (there(r) ? [] : swapped(r)));
+  const replaced = change ? (rules.some((r) => isChanged(r) && there(r)) ? [] : [change]) : rules.flatMap((r) => (there(r) ? [] : swapped(r)));
   /** The messages a rule has now, with these in place of any in the same language. A rule being changed shows all it has, so these are the ones to keep. */
   const over = (old: RuleMessage[] = []) => (change ? said : [...old.filter((m) => !said.some((x) => x.language === m.language)), ...said]);
   const changes = rules.flatMap((r): ChangeOp[] => {
     const same = there(r);
     if (same) {
-      const next = over(same.messages);
-      const reworded = messagesKey(next) !== messagesKey(same.messages);
-      const nodeKind = r.nodeKind && !same.nodeKind ? 'iri' : change && same.nodeKind && !r.nodeKind ? null : undefined;
+      // What the form opened with, not what the rule says since: someone may have changed it meanwhile.
+      const seen = change && isChanged(r) ? change : same;
+      const next = over(seen.messages);
+      const reworded = messagesKey(next) !== messagesKey(seen.messages);
+      const nodeKind = r.nodeKind && !seen.nodeKind ? 'iri' : change && seen.nodeKind && !r.nodeKind ? null : undefined;
       if (!reworded && nodeKind === undefined) return [];
-      return [{ op: 'updateRestriction', classIri: cls.iri, restriction: plain(same), set: { ...(reworded && { messages: next }), ...(nodeKind !== undefined && { nodeKind }) }, ...(reworded && { expect: { messages: same.messages ?? [] } }) }];
+      return [{ op: 'updateRestriction', classIri: cls.iri, restriction: plain(same), set: { ...(reworded && { messages: next }), ...(nodeKind !== undefined && { nodeKind }) }, ...(reworded && { expect: { messages: seen.messages ?? [] } }) }];
     }
     const old = change ? undefined : swapped(r)[0];
     const kept = over(old?.messages);

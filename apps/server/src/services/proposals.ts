@@ -69,6 +69,8 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
   const ops: ChangeOp[] = [];
   /** Restrictions on reused classes, which may name properties this proposal adds. */
   const late: ChangeOp[] = [];
+  /** Rules that others have taken the place of, which two entries about one class would both do. */
+  const replaced = new Set<Restriction>();
   const r = (x: string, k: ProposedTerm['kind'] = 'class') => resolver.resolve(x, k);
   const restrictions = (t: ProposedTerm): Restriction[] =>
     (t.restrictions ?? []).map((x) => ({
@@ -92,8 +94,9 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       const property = expandIRI(restriction.property, graph.prefixes);
       const alike = (x: Restriction) => x.oneOf && expandIRI(x.property, graph.prefixes) === property && x.strength === restriction.strength;
       // Only the first of several proposed at once does so, and a rule that is proposed again stays.
-      const others = !same && restriction.oneOf && cls?.kind === 'class' && all.findIndex(alike) === i ? cls.restrictions.filter((x) => alike(x) && !all.some((y) => key(y) === key(x))) : [];
+      const others = !same && restriction.oneOf && cls?.kind === 'class' && all.findIndex(alike) === i ? cls.restrictions.filter((x) => alike(x) && !replaced.has(x) && !all.some((y) => key(y) === key(x))) : [];
       if (others.length) {
+        others.forEach((x) => replaced.add(x));
         const said = [...(others[0].messages ?? []).filter((m) => !(message?.trim() && m.language === 'en')), ...(restriction.messages ?? [])];
         const address = webAddress === undefined ? others[0].nodeKind : restriction.nodeKind;
         return [...others.map((x): ChangeOp => ({ op: 'removeRestriction', classIri, restriction: x })), { op: 'addRestriction', classIri, restriction: { ...restriction, ...(said.length && { messages: said }), ...(address && { nodeKind: address }) } }];

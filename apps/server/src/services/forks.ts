@@ -19,7 +19,7 @@ import { PUBLIC_BASE } from '../public/w3id.js';
 import { get, HttpError, list, mustGet, put, putIf, withFence } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import type { ProposedTerm } from '../llm/schemas.js';
-import { createChangeRequest, draftFromNaturalLanguage, getCR, MAX_FORK_EDITS, submit, updateOps } from './changeRequests.js';
+import { checkRuleCodes, createChangeRequest, draftFromNaturalLanguage, getCR, MAX_FORK_EDITS, submit, updateOps } from './changeRequests.js';
 import { addPass, drafted as draftedBy, editedByPerson } from './aiDisclosure.js';
 import { CHANGE_DRAFTER } from '../llm/prompts.js';
 import { reasonInWorker } from '../reasoner/pool.js';
@@ -650,6 +650,7 @@ export async function editFork(fork: OntologyFork, user: User | undefined, input
     // A fork is proposed as one change request, and works out which edits still matter by replaying them (see MAX_FORK_EDITS).
     if (f.ops.length + ops.length > MAX_FORK_EDITS)
       throw new HttpError(413, `A fork can hold at most ${MAX_FORK_EDITS} edits, and this would make ${f.ops.length + ops.length}. Propose what the fork has first, or discard some of its edits.`);
+    checkRuleCodes([...f.ops, ...ops]);
     const own = [...new Set(ops.flatMap((o) => (o.op === 'setMetadata' ? Object.keys(o.set).filter((k) => STAMPED.has(k)) : [])))];
     if (own.length) throw new HttpError(400, `The fork sets its own ${own.join(', ')}, which identify it as a fork version; they can't be edited on a fork. Change them on the main ontology with a change request.`);
 

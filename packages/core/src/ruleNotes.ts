@@ -159,10 +159,12 @@ export function watchAxiomNotes(store: Store): () => void {
     return remove(...x);
   };
   return () => {
-    const were = [...disturbed.values()];
-    disturbed.clear();
-    for (const a of were) if (!isStated(store, a)) removeAxiomNote(store, a);
-    disturbed.clear();
+    // An annotation can have annotations of its own, which go with it.
+    while (disturbed.size) {
+      const were = [...disturbed.values()];
+      disturbed.clear();
+      for (const a of were) if (!isStated(store, a)) removeAxiomNote(store, a);
+    }
   };
 }
 

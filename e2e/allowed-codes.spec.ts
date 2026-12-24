@@ -190,6 +190,26 @@ test('a rule on codes keeps its message when its codes change, and the message c
   const proposed = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/change-requests'));
   await change.getByRole('button', { name: 'Propose change' }).click();
   expect((await proposed).postDataJSON().ops.map((o: { op: string }) => o.op)).toEqual(['updateRestriction']);
+
+  // If someone changed the message while the form was open, the request says which one it was written against.
+  await rules();
+  await page.getByRole('button', { name: /^Change the rule status/ }).click();
+  await networkQuiet(page);
+  const open = await json(await page.request.post(`/api/ontologies/${id}/change-requests`, { data: { title: 'Other words', description: 'Clearer.', kind: 'feature', submit: true, ops: [
+    { op: 'updateRestriction', classIri: `${ns}Invoice`, restriction: { property: `${ns}status`, kind: 'only', oneOf: ['lost', 'paid', 'sent'].map((c) => ns + c) }, set: { messages: [{ text: 'Someone else’s words.', language: 'en' }] } },
+  ] } }));
+  expect((await json(await page.request.post(`/api/change-requests/${open.id}/reviews`, { data: { decision: 'approve', round: open.round ?? 1 } }))).status).toBe('merged');
+  const again = page.waitForResponse((r) => r.request().method() === 'GET' && /\/api\/ontologies\/[^/]+\/view/.test(r.url()));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await (await again).finished();
+  await networkQuiet(page);
+  await change.getByRole('textbox', { name: 'Message', exact: true }).fill('Lost, sent or paid.');
+  const late = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/change-requests'));
+  await change.getByRole('button', { name: 'Propose change' }).click();
+  expect((await late).postDataJSON().ops).toMatchObject([{ op: 'updateRestriction', expect: { messages: [{ text: 'An invoice is lost, sent or paid.' }] } }]);
+  await openRequest(page);
+  await expect(page.getByRole('button', { name: /^Status: Needs work/ })).toBeVisible();
+  expect(await shapes()).toContain('Someone else’s words.');
   await expectNoCrash(page);
 });
 

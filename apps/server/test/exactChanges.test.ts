@@ -338,6 +338,8 @@ it('refuses rules that list too many codes between them', () => {
   const rules = (each: number, n: number) => Array.from({ length: n }, () => ({ op: 'addRestriction', restriction: { oneOf: Array(each).fill('x:a') } }));
   expect(() => checkEditCount(rules(MAX_RULE_CODES / 10, 10))).not.toThrow();
   expect(() => checkEditCount([...rules(MAX_RULE_CODES / 10, 10), ...rules(1, 1)])).toThrow(/at most 10,000 codes between them, and these list 10,001/);
+  const inClass = { op: 'addClass', restrictions: [null, { oneOf: Array(MAX_RULE_CODES).fill('x:a') }, { oneOf: ['x:a'] }] };
+  expect(() => checkEditCount([inClass])).toThrow(/these list 10,001/);
   // Whatever an agent sends in its place is refused later, by the check on each operation's shape.
   expect(() => checkEditCount([null, 3, { restriction: { oneOf: 'x' } }])).not.toThrow();
 });
