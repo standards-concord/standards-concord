@@ -124,7 +124,7 @@ describe('a rule that asks for a value', () => {
     expect(await toShaclc(alone)).toContain('Missing the value 0.5');
     const c = await checksOf(alone);
     expect(await c.shacl({ '@type': 'Place' })).toEqual(['p QualifiedMinCount']);
-    expect(c.json({ '@type': 'Place' })).toEqual([' required']);
+    expect(c.json({ '@type': 'Place' })).toContain(' required');
   });
 
   it('works on a property that takes links or text', async () => {

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import { expect, networkQuiet, signIn, test, type Page } from './fixtures';
+import { expect, networkQuiet, signIn, test, uniq, type Page } from './fixtures';
 
 /**
  * Data as plain JSON: the JSON Schema and the JSON-LD context of a version, where they are offered, and the same
@@ -57,6 +57,50 @@ test('Validate data takes a document that names the version’s own context, and
   expect(matches(bad)).toBe(false);
   await setEditor(page, JSON.stringify(bad, null, 2));
   await expect(page.getByTestId('validation-verdict')).toContainText('1 violation');
+});
+
+test('rules between properties, a link or text, and a number a rule asks for: Validate data and the JSON Schema agree', async ({ page }) => {
+  const u = uniq().replace(/[^a-z]/g, 'x');
+  const ns = `https://example.org/json-${u}#`;
+  const named = (localName: string) => ({ localName, label: localName, definition: `The ${localName} of something.` });
+  await signIn(page, { name: `JSON ${u}`, role: 'steward' });
+  const created = await page.request.post('/api/ontologies', { data: {
+    title: `Visits ${u}`, description: 'Places people visited.', prefix: 'v', governanceTemplate: 'solo-maintainer', license: 'https://creativecommons.org/licenses/by/4.0/',
+    turtle: `@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix skos: <http://www.w3.org/2004/02/skos/core#> . <${ns}Visit> a owl:Class ; rdfs:label "visit"@en ; skos:definition "An occasion when a person went somewhere."@en .`,
+  } });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { id, slug } = await created.json();
+  const sent = await page.request.post(`/api/ontologies/${id}/change-requests`, { data: { title: 'Rules', description: 'Why.', submit: true, ops: [
+    { op: 'addClass', ...named('Plot') },
+    { op: 'addDatatypeProperty', ...named('phone'), domain: ['v:Visit'], range: ['xsd:string'], functional: true },
+    { op: 'addDatatypeProperty', ...named('formVersion'), domain: ['v:Visit'], range: ['xsd:integer'], functional: true },
+    { op: 'addEitherProperty', ...named('place'), domain: ['v:Visit'], range: ['v:Plot', 'xsd:string'] },
+    { op: 'addFieldRule', classIri: 'v:Visit', rule: { kind: 'group', count: 'atLeastOne', properties: ['v:phone', 'v:place'] } },
+    { op: 'addRestriction', classIri: 'v:Visit', restriction: { property: 'v:formVersion', kind: 'value', literal: '4' } },
+  ] } });
+  expect(sent.ok(), await sent.text()).toBe(true);
+  const cr = await sent.json();
+  const merged = await page.request.post(`/api/change-requests/${cr.id}/reviews`, { data: { decision: 'approve', round: cr.round ?? 1 } });
+  expect((await merged.json()).status).toBe('merged');
+
+  const ajv = new Ajv2020({ allErrors: true });
+  addFormats.default(ajv);
+  const matches = ajv.compile(await (await page.request.get(`/def/${slug}/draft.schema.json`)).json());
+  const context = (await (await page.request.get(`/def/${slug}/draft.context.jsonld`)).json())['@context'];
+  await page.goto(`/o/${id}/validate?version=draft`);
+  await networkQuiet(page);
+  const verdict = page.getByTestId('validation-verdict');
+  for (const [more, verdictText] of [
+    [{ formVersion: 4, place: ['by phone'] }, 'Conforms to the shapes'],
+    [{ formVersion: 4 }, '1 violation'],
+    [{ formVersion: 4, place: [{ '@id': 'https://example.org/plot', '@type': 'Plot' }] }, 'Conforms to the shapes'],
+    [{ formVersion: 5, phone: '01234' }, '1 violation'],
+  ] as const) {
+    const doc = { '@context': context, '@id': 'https://example.org/visit', '@type': 'Visit', ...more };
+    expect(matches(doc), JSON.stringify(more)).toBe(verdictText !== '1 violation');
+    await setEditor(page, JSON.stringify(doc, null, 2));
+    await expect(verdict).toContainText(verdictText);
+  }
 });
 
 test('signed out, the public page says how to use the data as JSON and links to the schema, but Source asks for sign-in', async ({ page }) => {
