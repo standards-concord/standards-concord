@@ -345,6 +345,13 @@ describe('lifecycle and the requirements document', () => {
     const pub = await request(app).get(`/api/ontologies/${demoId}/requirements/${draft.version}`);
     expect(pub.status).toBe(200);
     expect(pub.body.coverage.closed).toBeGreaterThanOrEqual(1);
+    // Its change was released, but its questions have no tests and no editor has confirmed it: that isn't "covered".
+    expect(pub.body.useCases.find((u: { id: string }) => u.id === useCaseId).covered).toBeUndefined();
+    expect(pub.body.coverage.covered).toBeLessThan(pub.body.coverage.closed);
+    // An editor can confirm it, which keeps the version that released it.
+    const confirmed = await editor.post(`/api/use-cases/${useCaseId}/triage`).send({ status: 'closed' });
+    expect(confirmed.status).toBe(200);
+    expect((await author.get(`/api/use-cases/${useCaseId}`)).body.resolution).toMatchObject({ version: draft.version, by: expect.any(String) });
     expect((await steward.post(`/api/releases/${draft.id}/requirements`)).status).toBe(409);
     // The released commit includes USE_CASES.md.
     const list = await request(app).get(`/api/ontologies/${demoId}/requirements`);

@@ -51,6 +51,7 @@ import { listTemplates } from '../services/governance.js';
 import { mediaFile, mediaIndex, mediaRedirect, MEDIA_TYPES } from '../services/media.js';
 import * as meetBot from '../services/meetBot.js';
 import * as meetings from '../services/meetings.js';
+import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange } from '../services/meetingEdits.js';
 import {
   competencyTests,
   createProject,
@@ -602,6 +603,13 @@ export function apiRouter(): Router {
     res.json(await useCases.runQuestion(String(req.params.id), requireUser(req), String(req.params.cqId))));
   r.post('/use-cases/:id/visibility', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.setVisibility(u, user, req.body?.visibility))));
   r.post('/use-cases/:id/withdraw', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.withdrawUseCase(u, user))));
+  /** Someone it quotes takes their words back. They can't see it afterwards, so the answer is only that it is done. */
+  r.post('/use-cases/:id/withdraw-words', async (req, res) => {
+    const user = requireUser(req);
+    const u = await useCases.getUseCaseFor(String(req.params.id), user);
+    await useCases.withConsentLock(u.ontologyId, async () => useCases.withdrawWords(await useCases.getUseCaseFor(u.id, user), user));
+    res.json({ ok: true });
+  });
   r.post('/use-cases/:id/submit', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.submitUseCase(u, user))));
   r.post('/use-cases/:id/triage', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.triageUseCase(u, user, req.body?.status, optStr(req.body?.note)))));
   r.post('/use-cases/:id/links', async (req, res) => {
@@ -688,7 +696,7 @@ export function apiRouter(): Router {
     res.json(shown);
   });
   r.post('/ontologies/:id/meetings/upload', async (req, res) => {
-    res.status(201).json(await meetings.uploadTranscript(await project(req), requireUser(req), optStr(req.body?.title) ?? 'Uploaded call', str(req.body?.transcript, 'transcript', 2_000_000)));
+    res.status(201).json(await meetings.uploadTranscript(await project(req), requireUser(req), optStr(req.body?.title) ?? 'Uploaded call', str(req.body?.transcript, 'transcript', 2_000_000), parseHeldOn(req.body?.heldOn)));
   });
   r.post('/ontologies/:id/meetings/bot', async (req, res) => {
     await requireRole((await project(req)).id, requireUser(req), meetings.FACILITATOR_ROLES, 'send the co-lead bot into a call');
@@ -737,7 +745,24 @@ export function apiRouter(): Router {
   r.patch('/meetings/:id', async (req, res) => {
     const b = req.body ?? {};
     const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
+    // Its title, date and transcript, put right by whoever uploaded it or runs calls.
+    if (['title', 'heldOn', 'lines'].some((k) => b[k] !== undefined)) {
+      const user = requireUser(req);
+      await meetingFor(req);
+      return void res.json(await editMeeting(String(req.params.id), user, { title: b.title === undefined ? undefined : str(b.title, 'title', 300), heldOn: parseHeldOn(b.heldOn), lines: parseLineEdits(b.lines), keepUseCases: b.keepUseCases === true }));
+    }
     res.json(await meetings.updateMeeting(String(req.params.id), requireUser(req), { postPromptsToChat: bool(b.postPromptsToChat), skip: bool(b.skip), approve: bool(b.approve) }));
+  });
+  r.post('/meetings/:id/change-preview', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json({ useCases: await previewMeetingChange(String(req.params.id), user, parseLineEdits(req.body?.lines) ?? 'all') });
+  });
+  r.delete('/meetings/:id', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    await deleteMeeting(String(req.params.id), user, { keepUseCases: req.query.keepUseCases === 'true' });
+    res.json({ ok: true });
   });
   r.post('/meetings/:id/bot/dismiss', async (req, res) => {
     res.json(await meetings.dismissBooking(String(req.params.id), requireUser(req)));
