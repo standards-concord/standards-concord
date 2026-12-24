@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { CheckCircle2, Download, FileUp, ListChecks, LoaderCircle, RotateCcw, ShieldCheck, Terminal, TriangleAlert, WandSparkles } from 'lucide-react';
-import { DATA_FORMATS, dataFormatForFile, sniffDataFormat, type DataFormat } from '@concord/core/data-formats';
+import { DATA_FORMATS, dataFormatForFile, namedContext, sniffDataFormat, type DataFormat, writeOutContext } from '@concord/core/data-formats';
 import { DATA_CHECK_LIMITS, DEFAULT_DATA_BASE } from '@concord/core/data-check';
 import { DataCheckError, checkDataInBrowser, resetDataCheck, warmDataCheck } from '../../lib/checkDataInBrowser';
 import { accountToken, onAccountChange, stillCurrent, useSession } from '../../lib/session';
@@ -17,6 +17,7 @@ import { termCompletions } from '../../lib/termCompletions';
 import type { CodeLanguage } from '../../components/code/languages';
 import { parseTurtle, RDF_TYPE } from '../../lib/turtleDoc';
 import { endpointClasses, endpointDrift, endpointFallback, EndpointNetworkError, fetchEndpointSample, sampleQuery, type EndpointSample } from '../../lib/sparqlEndpoint';
+import { publicPageUrl } from '../../lib/format';
 import { useOntology } from './Layout';
 
 /**
@@ -357,7 +358,10 @@ export function ValidateTab() {
   const checkHere = async (s: { text: string; format: DataFormat; version: string }, turtle = false, signal?: AbortSignal): Promise<DataValidation & { turtle?: string; ms: number }> => {
     if (new Blob([s.text]).size > DATA_CHECK_LIMITS.bytes) throw new Error(`The data is larger than ${DATA_CHECK_LIMITS.bytes / 1024 / 1024} MB.`);
     const src = await versionSources(id, s.version);
-    const outcome = await checkDataInBrowser({ key: src.key, ontology: src.turtle, shapes: src.shapes, text: s.text, format: s.format, baseIRI: DEFAULT_DATA_BASE, maxTriples: DATA_CHECK_LIMITS.triples, turtle }, { signal });
+    // Contexts are never fetched, but this version's own is known.
+    const own = `${window.location.origin}${publicPageUrl(ontology.slug, s.version)}.context.jsonld`;
+    const text = s.format === 'jsonld' && namedContext(s.text) === own ? writeOutContext(s.text, await api.source(id, 'context', s.version === 'draft' ? 'working' : s.version)) : s.text;
+    const outcome = await checkDataInBrowser({ key: src.key, ontology: src.turtle, shapes: src.shapes, text, format: s.format, baseIRI: DEFAULT_DATA_BASE, maxTriples: DATA_CHECK_LIMITS.triples, turtle }, { signal });
     return { ontology: ontology.ontologyIRI, version: s.version, ...outcome };
   };
 

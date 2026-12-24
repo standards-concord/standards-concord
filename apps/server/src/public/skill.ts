@@ -146,6 +146,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     ...(release && meta.versionIRI ? [`- This version: ${code(meta.versionIRI)}`] : []),
     `- Turtle: ${input.links.versionBase}/${input.version}.ttl (JSON-LD: ${input.links.versionBase}/${input.version}.jsonld)`,
     `- SHACL shapes that data is checked against: ${shapes}`,
+    `- For plain JSON: the JSON-LD context ${input.links.versionBase}/${input.version}.context.jsonld (name it in ${code('@context')}) and the JSON Schema ${input.links.versionBase}/${input.version}.schema.json, which checks a document in that context without a server`,
     ...(meta.license && /^[a-z][a-z0-9+.-]*:\S+$/i.test(meta.license) ? [`- Licence of the standard: ${meta.license}`] : meta.licenseStatus ? [`- Licence of the standard: ${LICENSE_STATUS_TEXT[meta.licenseStatus]}`] : []),
     '',
   );
@@ -158,7 +159,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     '',
     fenced('sh', `curl -X POST ${input.pageUrl} \\\n  -H 'Content-Type: text/turtle' --data-binary @data.ttl`),
     '',
-    `   JSON-LD, N-Triples, N-Quads, TriG and RDF/XML work too: set ${code('Content-Type')} to match.`,
+    `   JSON-LD, N-Triples, N-Quads, TriG and RDF/XML work too: set ${code('Content-Type')} to match. JSON-LD can name this version's own context by its address, but no other. The JSON Schema is a quick first check: it can't look up linked records, so finish with this one.`,
     `2. Or, with the Concord MCP connector, call ${code('validate_data')} with ontology ${code(project.slug)} and version ${code(release ? input.version : 'draft')}.`,
     `3. Fix every violation and check again. A result with severity ${code('Warning')} or ${code('Info')} is advice: it never makes data invalid. Follow warnings unless the person you work for has a reason not to.`,
     '',

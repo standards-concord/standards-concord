@@ -357,4 +357,6 @@ export const FORMAT_LANGUAGE: Record<string, CodeLanguage> = {
   shaclc: 'shaclc',
   javascript: 'javascript',
   typescript: 'typescript',
+  jsonschema: 'json',
+  context: 'json',
 };

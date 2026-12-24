@@ -16,9 +16,9 @@ import { isDatatype } from './changes.js';
 import { SEVERITY_IRI, type OntologyGraph } from './graph.js';
 import { writeTurtle } from './turtle.js';
 import { codeModel, derivesFrom, type PropertyInfo } from './codemodel.js';
-import { addEitherChecks, anyKind, writeChoice, type ValueChoice, type ValueKind } from './eitherShapes.js';
+import { addEitherChecks, addValue, anyKind, writeChoice, type ValueChoice, type ValueKind } from './eitherShapes.js';
 import { boundDatatype, datatypeDefinitions, family, intersect, uncheckable, WHOLE_NUMBER_PATTERN } from './valuespace.js';
-import { derivedTypes } from './xsdTypes.js';
+import { derivedTypes, writtenAs } from './xsdTypes.js';
 import { type FieldShape, deriveFieldShapes, writeFieldShapes } from './fieldRuleShapes.js';
 import { inCodeOrder } from './codeSort.js';
 import { patternUnrunnable } from './patterns.js';
@@ -70,8 +70,8 @@ export interface PropShape {
   codeType?: { cls?: string; datatype?: string };
   /** Patterns (SHACL's own, not anchored) that every address has to match. */
   addressPatterns?: string[];
-  /** `codes`: how many of these there are, whatever else the property has. */
-  qualified: { shape: { cls?: string; datatype?: string; any?: 'link' | 'text'; codes?: string[]; list?: string }; min?: number; max?: number }[];
+  /** Counts of some of the values: those of a class or a datatype, any link or any text, one of these codes, or one number, however it is written. */
+  qualified: { shape: { cls?: string; datatype?: string; any?: 'link' | 'text'; codes?: string[]; list?: string; number?: Literal }; min?: number; max?: number }[];
   /** Every value (or every link, where text will do too) has to have a web address (an IRI): a nameless node won't do. */
   nodeKind?: 'iri' | 'iriOrLiteral';
   /** For a property that takes links or text: each value has to be of one of the kinds in every one of these. */
@@ -245,8 +245,11 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
         const patterns = [...new Set(rules.flatMap((r) => (r.addressPattern !== undefined && !patternUnrunnable(r.addressPattern) ? [r.addressPattern] : [])))].sort();
         if (patterns.length) ps.addressPatterns = patterns;
       }
+      const written = [ps.datatype ?? ps.codeType?.datatype, ...(props.get(ps.path)?.range ?? [])].find((d) => d && isDatatype(graph, d));
+      const valued = new Map(rules.filter((r) => r.literal !== undefined).map((r) => [r, addValue(ps, r, written && writtenAs(written, bases))]));
       for (const r of rules) if (r.messages?.length) {
-        const said = checksOf(graph, ps, r, props.get(ps.path)?.range ?? [], types, had !== ps.maxCount, codesOf(r));
+        const value = valued.get(r);
+        const said = value ? (value.check === 'qualified' || rules.filter((x) => valued.get(x)?.check === 'hasValue').at(-1) === r ? [value] : []) : checksOf(graph, ps, r, props.get(ps.path)?.range ?? [], types, had !== ps.maxCount, codesOf(r));
         if (said.length) (ps.said ??= []).push(...said.map((s) => ({ ...s, messages: r.messages! })));
         else unshown.push({ classIri: k.iri, rule: r });
       }
@@ -386,13 +389,17 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
       if (ps.hasValue) add(b, SH + 'hasValue', ps.hasValue);
       for (const q of ps.qualified) {
         // Each qualified constraint needs its own property shape in SHACL.
-        const qb = q === ps.qualified[0] ? b : propertyShape();
+        // A validator says of a number only that something is missing, so without words of its own the rule says which.
+        const wordless = q.shape.number && !ps.messages;
+        const qb = q === ps.qualified[0] && !wordless ? b : propertyShape();
+        if (wordless) add(qb, SH + 'message', literal(`Missing the value ${q.shape.number!.value}`, 'en'));
         const vs = blankNode();
         add(qb, SH + 'qualifiedValueShape', vs);
         if (q.shape.cls) add(vs, SH + 'class', nn(q.shape.cls));
         if (q.shape.datatype) add(vs, SH + 'datatype', nn(q.shape.datatype));
         if (q.shape.codes) add(vs, SH + 'in', writeList(out, q.shape.codes.map(nn)));
         if (q.shape.any) add(vs, SH + 'nodeKind', anyKind(q.shape.any));
+        if (q.shape.number) for (const side of ['minInclusive', 'maxInclusive']) add(vs, SH + side, q.shape.number);
         if (q.min !== undefined) add(qb, SH + 'qualifiedMinCount', int(q.min));
         if (q.max !== undefined) add(qb, SH + 'qualifiedMaxCount', int(q.max));
       }
@@ -913,7 +920,8 @@ function applyRestriction(graph: OntologyGraph, ps: PropShape, r: Restriction, r
       if (filler) addOnlyType(ps, typed, narrowerOrEqual);
       break;
     case 'value':
-      ps.hasValue = r.literal !== undefined ? literal(r.literal) : nn(r.filler!);
+      // One that is text, a number or a date waits until the datatype is known.
+      if (r.literal === undefined) ps.hasValue = nn(r.filler!);
       break;
     case 'min':
       if (sameAsRange) ps.minCount = Math.max(ps.minCount ?? 0, n);
@@ -962,7 +970,7 @@ function checksOf(graph: OntologyGraph, ps: PropShape, r: Restriction, range: st
       else if (emptied) out.push({ check: 'maxCount' });
     }
   } else if (r.kind === 'value') {
-    if (ps.hasValue && canonical(graph.store, ps.hasValue) === canonical(graph.store, r.literal !== undefined ? literal(r.literal) : nn(r.filler!))) out.push({ check: 'hasValue' });
+    if (ps.hasValue && canonical(graph.store, ps.hasValue) === canonical(graph.store, nn(r.filler!))) out.push({ check: 'hasValue' });
   } else if (!r.oneOf && countsAll(range, r.filler)) {
     if (least && n > 0 && ps.minCount === n) out.push({ check: 'minCount' });
     if (most && !emptied && ps.maxCount === n) out.push({ check: 'maxCount' });

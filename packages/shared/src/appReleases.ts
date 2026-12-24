@@ -53,6 +53,38 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.73.0',
+    date: '2026-12-24',
+    title: 'Check plain JSON, and ask for an exact value',
+    changes: [
+      {
+        id: 'json-schema',
+        type: 'feat',
+        title: 'Check plain JSON data without RDF tools',
+        detail: 'Every version now has a JSON Schema, which checks JSON data in any programming language, and a context that says what its short names mean. The schema knows the rules between properties, properties that take a link or text, and the order of your codes.',
+        roles: ['steward', 'odi', 'agent'],
+        to: '{o}/source?format=jsonschema',
+        ask: 'Would the people who send you data use it?',
+      },
+      {
+        id: 'exact-value-rules',
+        type: 'fix',
+        title: 'A rule can ask for a number, a date or yes or no',
+        detail: 'A rule that a property has a given value, such as 4, refused all data unless the property held text. It now takes the value as the property holds it. Ontologies that already have such a rule are put right too.',
+        roles: ['steward', 'agent'],
+        to: '{o}/validate',
+      },
+      {
+        id: 'quick-report',
+        type: 'fix',
+        title: 'Reports from the public page no longer expire at once',
+        detail: 'If you sent a problem report on a slow connection, the page could say that the form had expired. The report now waits until the form is ready.',
+        roles: ['member', 'contributor'],
+        to: '/def/volunteering/1.0.0',
+      },
+    ],
+  },
+  {
     version: '0.72.0',
     date: '2026-12-24',
     title: 'Rules between properties, and links or text',

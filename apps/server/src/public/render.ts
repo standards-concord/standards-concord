@@ -554,6 +554,7 @@ curl -L -H 'Accept-Profile: &lt;http://www.w3.org/ns/shacl#&gt;' ${esc(exampleTa
   ${input.links.app ? `<p>Or <a href="${esc(input.links.app)}/validate?version=${esc(encodeURIComponent(input.kind === 'release' ? input.version : 'draft'))}">upload a file in the validator</a>.</p>` : ''}
 </section>
 ${input.code ? codeSection(input.code) : ''}
+${jsonSection(input)}
 ${agentSection(input)}
 <section class="block">
   <h2>Cite this ${input.kind === 'release' ? 'version' : 'draft'}</h2>
@@ -784,6 +785,21 @@ const data = new ${esc(code.datasetClass)}(store, DataFactory);${esc(loop)}</cod
   <pre class="code"><code>npm install ${esc(code.packageUrl)}</code></pre>
   <pre class="code"><code>import { ${esc(code.datasetClass)}${code.exampleClass ? `, ${esc(code.exampleClass)}` : ''} } from &quot;${esc(code.packageName)}&quot;;</code></pre>
   <p class="muted small">The package name stays the same for every version and fork, so moving an app from a fork to a release only changes the URL in <code>package.json</code>. The TypeScript source and declarations are at <a href="${esc(code.moduleUrl.replace(/\.js$/, '.ts'))}"><code>.ts</code></a> and <a href="${esc(code.moduleUrl.replace(/\.js$/, '.d.ts'))}"><code>.d.ts</code></a>.</p>
+</section>`;
+}
+
+/** How to write data as plain JSON and check it with JSON Schema (packages/core/src/jsonSchema.ts). */
+function jsonSection(input: OntologyPageInput): string {
+  const { pageUrl, code } = input;
+  return `<section class="block" id="sec-json">
+  <h2>Use with JSON</h2>
+  <p>The JSON-LD context gives plain JSON names their meaning, and the JSON Schema checks the same document in any language. Both use the names of the classes above. A document starts like this:</p>
+  <pre class="code"><code>{
+  &quot;@context&quot;: &quot;${esc(pageUrl)}.context.jsonld&quot;,
+  &quot;@id&quot;: &quot;https://example.org/1&quot;,
+  &quot;@type&quot;: &quot;${esc(code?.exampleClass ?? 'Thing')}&quot;
+}</code></pre>
+  <p>Check it against <a href="${esc(pageUrl)}.schema.json"><code>${esc(pageUrl)}.schema.json</code></a> (JSON Schema, draft 2020-12). A JSON Schema can’t look up the records that data links to, so what it leaves to the SHACL shapes is listed at the top of the file.</p>
 </section>`;
 }
 

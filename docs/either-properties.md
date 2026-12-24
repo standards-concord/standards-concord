@@ -53,6 +53,7 @@ A file that declares one property as both an object and a datatype property is o
 | Turtle, RDF/XML, JSON-LD | As above, and it reads back the same |
 | SHACL | `sh:or` of `sh:class`, `sh:datatype`, `sh:nodeKind` or `sh:in` |
 | TypeScript and JavaScript | A union, such as `Place \| string`. A value that is a link is wrapped in its class, and a literal is read by its datatype |
+| JSON Schema | `anyOf` of the kinds. A link is `{ "@id": … }` or a nested record, never plain text ([data as JSON](json-schema.md)) |
 | LinkML | `any_of`, on the slot and in `slot_usage`. The rules are also in full in the `owl_rules` annotation, for reading back |
 | Manchester syntax | The property as an annotation property. The rules are left out, as the syntax has no place for them |
 

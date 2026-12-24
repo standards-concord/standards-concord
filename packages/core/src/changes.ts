@@ -9,7 +9,6 @@ import type { Store, Term } from 'n3';
 import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { addressPatternProblem } from './addressPatterns.js';
-import { checkedValue, retypeValues, valueTerm } from './literalValues.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, FieldRule, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
 import { LICENSE_STATUS_IRI, isLicenseStatus, licenseStatusOf } from './licence.js';
@@ -22,7 +21,8 @@ import { isReused, usesOfReused, usesText } from './reuse.js';
 import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
 import { RULE_DATATYPE, choicesOfDatatype, datatypesOf, isDatatypeValue, isKnownDatatype } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, RULE_NODE_KIND, RULE_NOTE_PROPERTIES, RULE_PATTERN, checkedMessages, messageText, isRuleNote, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
-import { checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, fieldRuleMessages, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule, removeFieldRule, setFieldRuleMessages } from './fieldRuleEdits.js';
+import { ruleValue } from './ruleValues.js';
+import { checkRuleValue, checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, fieldRuleMessages, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule, removeFieldRule, setFieldRuleMessages } from './fieldRuleEdits.js';
 import { fieldRuleOf } from './fieldRuleGraph.js';
 import {
   ANY_LINK, ANY_TEXT, EITHER_VOCABULARY, allowBeside, codesAllowed, declareEitherVocabulary, disallow, eitherRules, eitherRulesNaming, isEither, isTextKind, removeEitherRule,
@@ -352,11 +352,9 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     }
     if (text && r.oneOf) fail(`<${r.property}> holds text, so its values can't be codes`);
     if (text && (r.filler ? r.kind === 'value' || !isDatatype(g, r.filler) : r.kind === 'value' && r.literal === undefined)) fail(`<${r.property}> holds text, so its values need a datatype`);
+    if (r.kind === 'value' && r.literal !== undefined && g.kindsOf(r.property).has('objectProperty')) fail(`<${r.property}> links to things, so the value a rule asks for has to be a thing (filler), not text`);
+    if (r.kind === 'value' && r.literal !== undefined && !text) checkRuleValue(g, r);
     listOnly(r);
-    if (r.kind === 'value' && !r.filler && !isEither(s, r.property)) {
-      if (g.kindsOf(r.property).has('objectProperty')) fail(`<${r.property}> links to things, so the value a rule asks for has to be a thing (filler), not text`);
-      r.literal = checkedValue(g, r.property, r.literal, warnings);
-    }
     const datatypes = datatypesIn(g, r);
     if (datatypes.length) {
       if (r.kind !== 'only') fail('only an "only" restriction can list datatypes');
@@ -830,7 +828,6 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
         }
         removeAll(iri, P.range);
         for (const r of range) add(iri, P.range, nn(r));
-        if (kinds.has('datatypeProperty')) for (const cls of retypeValues(g, iri, warnings)) touched.add(cls);
       }
       touched.add(iri);
       break;
@@ -1213,7 +1210,8 @@ function normaliseRestriction(
     if (kinds.length > 1) out.anyOf = kinds;
     else out.filler = kinds[0];
   }
-  if (r.literal !== undefined) out.literal = r.literal;
+  if ((r.datatype !== undefined || r.language !== undefined) && r.literal === undefined) fail('a datatype or a language goes with a literal');
+  if (r.literal !== undefined) Object.assign(out, { literal: r.literal, ...(r.datatype && { datatype: ex(r.datatype) }), ...(r.language && { language: r.language }) });
   if (r.strength !== undefined) {
     if (r.strength !== 'should' && r.strength !== 'may') fail(`unknown strength "${String(r.strength)}": leave it out for a must, or use "should" or "may" for advice`);
     out.strength = r.strength;
@@ -1363,7 +1361,7 @@ export function writeRestriction(g: OntologyGraph, r: Restriction): Term {
   switch (r.kind) {
     case 'some': add('someValuesFrom', counted()); break;
     case 'only': add('allValuesFrom', r.oneOf ? (datatypesIn(g, r).length ? nn(T.Thing) : choiceClass(s, r.oneOf)) : g.term(r.filler!)?.kind === 'conceptScheme' ? codeListClass(g, r.filler!) : nn(r.filler!)); break;
-    case 'value': add('hasValue', r.literal !== undefined ? valueTerm(g, r.property, r.literal) : nn(r.filler!)); break;
+    case 'value': add('hasValue', ruleValue(r)); break;
     case 'min': qual('minCardinality', 'minQualifiedCardinality'); break;
     case 'max': qual('maxCardinality', 'maxQualifiedCardinality'); break;
     case 'exactly': qual('cardinality', 'qualifiedCardinality'); break;

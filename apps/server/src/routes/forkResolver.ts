@@ -9,7 +9,8 @@ import { ontologyStore } from '../services/ontologyStore.js';
  *
  *   /def/<ontology>/forks/<fork>          content negotiated (Turtle unless the client asks for HTML)
  *   /def/<ontology>/forks/<fork>.ttl      one format by extension: every format a release offers (.jsonld, .owl,
- *                                         .nt, .omn, .linkml.yaml, .shacl.ttl, .shaclc, .js, .ts, .d.ts, .tgz)
+ *                                         .nt, .omn, .linkml.yaml, .shacl.ttl, .shaclc, .js, .ts, .d.ts, .tgz,
+ *                                         .schema.json, .context.jsonld)
  *
  * Always the fork's latest revision, so an application that imports it picks
  * up new terms as soon as they are added. Browsers asking for HTML are sent

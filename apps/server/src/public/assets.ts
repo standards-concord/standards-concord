@@ -358,12 +358,14 @@ export const PAGE_SCRIPT = `
       if(field==='description'){desc.setAttribute('aria-invalid','true');desc.setAttribute('aria-describedby',alertBox.id);desc.focus();}
     };
     var clearError=function(){alertBox.hidden=true;desc.removeAttribute('aria-invalid');desc.removeAttribute('aria-describedby');};
+    // Settles to the form token, or to nothing, once the server has answered.
+    var ready=Promise.resolve('');
     var fresh=function(){
       var mine=round;
       form.elements.token.value='';
       var q='?term='+encodeURIComponent(form.elements.term.value)+'&version='+encodeURIComponent(form.elements.version.value);
-      return fetch(form.action+'/token'+q,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
-        .then(function(res){if(mine!==round)return;if(res.ok&&res.j.token)form.elements.token.value=res.j.token;else if(res.j.error)fail(res.j.error);}).catch(function(){});
+      ready=fetch(form.action+'/token'+q,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
+        .then(function(res){var t=(res.ok&&res.j.token)||'';if(mine===round){if(t)form.elements.token.value=t;else if(res.j.error)fail(res.j.error);}return t;}).catch(function(){return '';});
     };
     document.querySelectorAll('[data-report]').forEach(function(a){a.addEventListener('click',function(e){
       var action;try{action=new URL(form.action,location.href);}catch(err){return;}
@@ -382,7 +384,8 @@ export const PAGE_SCRIPT = `
       e.preventDefault();if(sending)return;
       var data={};['term','version','token','website','title','description'].forEach(function(k){data[k]=form.elements[k]?form.elements[k].value:'';});
       sending=true;button.disabled=true;var mine=round;
-      fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})
+      // A report sent before its token has come waits for it. Without one, the server would say the form has expired.
+      ready.then(function(t){data.token=data.token||t;return fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)});})
         .then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
         .then(function(res){
           if(mine!==round)return;

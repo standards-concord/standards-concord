@@ -22,7 +22,7 @@ import { messageText } from './ruleNotes.js';
 import { addressPatternText } from './addressPatterns.js';
 import { deriveShapes, type DerivedShapes } from './shacl.js';
 import { EITHER_HELPERS, EITHER_IMPORTS, EITHER_TYPES, eitherCode, withEither } from './eitherCode.js';
-import { primitiveOf } from './xsdTypes.js';
+import { writtenAs } from './xsdTypes.js';
 import { codeModel, identifierFrom, JS_KEYWORDS, RESERVED_CLASSES, THING, type CodeModel } from './codemodel.js';
 
 const SH = NS.sh;
@@ -152,22 +152,6 @@ function converterShapes(derived: DerivedShapes): { store: Store; model: CodeMod
 
 /** Text for a code comment: nothing in it can end the comment or the line. */
 export const commentSafe = (s: string) => s.replace(/\*\//g, '*\u2215').replace(/[\r\n\u2028\u2029]+/g, ' ');
-
-/**
- * The datatype a value of `dt` is written as. A datatype the ontology defines is never a literal's own datatype (#27):
- * the shapes check its values as the datatype from outside the ontology it comes down to, so they are written as that.
- */
-function writtenAs(dt: string, bases: Map<string, string[]>, seen = new Set<string>()): string {
-  const own = bases.get(dt);
-  if (!own || seen.has(dt)) return dt;
-  seen.add(dt);
-  for (const b of own) {
-    const w = writtenAs(b, bases, seen);
-    // Text the ontology defines is checked as xsd:string, even on xsd:token and the like (see combineDatatypes).
-    if (!bases.has(w)) return primitiveOf(w) === XSD + 'string' ? XSD + 'string' : w;
-  }
-  return dt;
-}
 
 /** A writer for a typed literal, for datatypes the converter's built-in mappings would get wrong. */
 const LITERAL_WRITER = `/** Writes a value as a literal of the given datatype (dates in ISO 8601). */

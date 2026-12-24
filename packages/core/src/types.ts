@@ -21,7 +21,10 @@ export type OutputFormat =
   | 'shacl'
   | 'shaclc'
   | 'typescript'
-  | 'javascript';
+  | 'javascript'
+  /** JSON Schema for data written as JSON-LD with `context`, the JSON-LD context for data. */
+  | 'jsonschema'
+  | 'context';
 
 export type PropertyCharacteristic =
   | 'functional'
@@ -61,6 +64,10 @@ export interface Restriction {
   anyOf?: IRI[];
   /** For `value` restrictions on datatype properties: the value as data writes it ("true", "5"), of the property's datatype. */
   literal?: string;
+  /** The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out. */
+  datatype?: IRI;
+  /** The language of `literal`, for a property that holds text in a language. */
+  language?: string;
   cardinality?: number;
   /** Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms. */
   strength?: RuleStrength;
