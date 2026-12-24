@@ -11,6 +11,7 @@
  *    max 1 / exactly 1 / functional → multivalued: false; `only` → slot_usage range
  *  - advice → `recommended: true` where it says a value should be there, and in full in the `owl_advice` annotation;
  *    a profile → the schema's `owl_profile` annotation
+ *  - `only` with a set of codes → slot_usage enum_range, an enum of just those codes
  *  - classes equivalent to owl:oneOf → enums
  *  - datatypes listing their values → enums; datatypes with bounds, lengths or a pattern → types
  *    (what LinkML has no slot for goes in the `owl_facets` annotation, so importing gives the same datatype)
@@ -143,6 +144,20 @@ export function toLinkML(graph: OntologyGraph): string {
     ...mappingsOf(t),
   });
 
+  /** Codes as LinkML permissible values, keyed by notation or name. */
+  const codes = new Map(v.concepts.map((code) => [code.iri, code]));
+  const permissible = (iris: string[]): Obj => {
+    const out: Obj = {};
+    for (const iri of iris) {
+      const code = codes.get(iri);
+      const base = code?.notation ?? name(iri);
+      let key = base;
+      for (let suffix = 2; key in out; suffix++) key = `${base}-${suffix}`;
+      out[key] = clean({ meaning: iri, description: code ? code.definition : graph.term(iri)?.label });
+    }
+    return out;
+  };
+
   const classes: Obj = {};
   for (const k of localClasses) {
     if (enumMembers.has(k.iri)) continue;
@@ -168,11 +183,17 @@ export function toLinkML(graph: OntologyGraph): string {
       if ((r.kind === 'some' || r.kind === 'min' || r.kind === 'exactly') && r.filler && r.filler !== p.range[0] && !isBuiltinDatatype(r.filler)) {
         u.range = rangeOf(r.filler).range;
       }
+      if (r.oneOf) {
+        const only = { enum_range: { permissible_values: permissible(r.oneOf) } };
+        // Every rule holds: a second set of codes narrows the first.
+        if (u.enum_range) u.all_of = [...((u.all_of as Obj[] | undefined) ?? []), only];
+        else Object.assign(u, only);
+      }
       if (r.kind === 'value') u.equals_string = r.literal ?? curie(r.filler!);
     }
     const annotations: Obj = {};
-    const advice = k.restrictions.filter((r) => r.strength && !r.fillerExpression);
-    if (advice.length) annotations.owl_advice = JSON.stringify(advice.map((r) => ({ ...r, property: curie(r.property), ...(r.filler && { filler: curie(r.filler) }) })));
+    const advice = k.restrictions.filter((r) => r.strength && (r.oneOf || !r.fillerExpression));
+    if (advice.length) annotations.owl_advice = JSON.stringify(advice.map(({ fillerExpression: _, ...r }) => ({ ...r, property: curie(r.property), ...(r.oneOf && { oneOf: r.oneOf.map(curie) }), ...(r.filler && { filler: curie(r.filler) }) })));
     if (local.length > 1) annotations.additional_superclasses = local.slice(1).map(curie).join(' ');
     if (k.superClassExpressions?.length || k.equivalentExpressions?.length) {
       annotations.owl_axioms = [...(k.equivalentExpressions ?? []).map((e) => `EquivalentTo: ${e}`), ...(k.superClassExpressions ?? []).map((e) => `SubClassOf: ${e}`)].join('; ');
@@ -219,17 +240,9 @@ export function toLinkML(graph: OntologyGraph): string {
 
   const enums: Obj = {};
   for (const scheme of v.conceptSchemes.filter((t) => isLocal(t.iri))) {
-    const keys = new Set<string>();
-    const permissibleValues = v.concepts.filter((c) => c.inScheme.includes(scheme.iri)).map((code) => {
-      const base = code.notation ?? name(code.iri);
-      let key = base;
-      for (let suffix = 2; keys.has(key); suffix++) key = `${base}-${suffix}`;
-      keys.add(key);
-      return [key, clean({ meaning: code.iri, description: code.definition })];
-    });
     enums[name(scheme.iri)] = clean({
       enum_uri: curie(scheme.iri), description: scheme.definition,
-      permissible_values: Object.fromEntries(permissibleValues),
+      permissible_values: permissible(v.concepts.filter((c) => c.inScheme.includes(scheme.iri)).map((c) => c.iri)),
     });
   }
   for (const [iri, members] of enumMembers) {
@@ -368,8 +381,21 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   // A property with no range of its own is an object property if advice about it names a class or an individual.
   const adviceNotes = Object.entries(classes).flatMap(([cn, c]) => { const note = annotationOf(c, 'owl_advice'); return note ? [{ cn, rules: adviceIn(note, cn) }] : []; });
   const isDatatype = (iri: string) => isBuiltinDatatype(iri) || [...typeDefinitions.keys()].some((n) => typeIri(n) === iri) || Object.keys(enums).some((n) => isDatatypeEnum(n) && classIri(n) === iri);
-  const advisedLinks = new Set(adviceNotes.flatMap(({ rules }) => rules.filter((r) => r.filler && !isDatatype(ex(r.filler))).map((r) => ex(r.property))));
+  /** The sets of codes a class's use of a slot is limited to, by the codes' names in the schema. */
+  const codeSets = (u: Obj | undefined): [string, Obj | null][][] =>
+    [u, ...((u?.all_of as Obj[] | undefined) ?? [])].flatMap((x) => {
+      const values = (x?.enum_range as Obj | undefined)?.permissible_values as Record<string, Obj | null> | undefined;
+      return values && typeof values === 'object' && Object.keys(values).length ? [Object.entries(values)] : [];
+    });
+  const memberIri = (name: string, def: Obj | null) => (def?.meaning ? ex(String(def.meaning)) : ns + name.replace(/[^A-Za-z0-9-]/g, ''));
+  const advisedLinks = new Set([
+    ...adviceNotes.flatMap(({ rules }) => rules.filter((r) => r.oneOf || (r.filler && !isDatatype(ex(r.filler)))).map((r) => ex(r.property))),
+    ...Object.values(classes).flatMap((c) => Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => codeSets(u).length).map(([sn]) => slotIri(sn))),
+  ]);
 
+  /** Codes that a class's rule lists, with a label for any that no enum has. */
+  const listed = new Map<string, string>();
+  for (const code of adviceNotes.flatMap(({ rules }) => rules.flatMap((r) => r.oneOf ?? []))) listed.set(ex(code), localName(ex(code)));
   const slotUsers = new Map<string, Set<string>>();
   for (const [cn, c] of Object.entries(classes)) {
     // Stub classes for external terms are referenced, not defined.
@@ -397,6 +423,13 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     for (const [sn, u] of Object.entries(usages)) {
       if (TEXT_ANNOTATIONS.has(slotIri(sn))) continue;
       const slot = slots[sn] ?? {};
+      for (const set of codeSets(u)) {
+        for (const [name, def] of set) {
+          const code = memberIri(name, def);
+          listed.set(code, String(def?.description ?? name));
+        }
+        add(iri, P.subClassOf, writeRestriction(g, { property: slotIri(sn), kind: 'only', oneOf: [...new Set(set.map(([name, def]) => memberIri(name, def)))].sort() }));
+      }
       const rangeName = (u.range ?? slot.range) as string | undefined;
       const filler = isClassRange(rangeName) ? classIri(rangeName!) : !rangeName && advisedLinks.has(slotIri(sn)) ? T.Thing : xsdOf(rangeName);
       if (u.required) g.store.addQuad(nn(iri), nn(P.subClassOf), writeRestriction(g, { property: slotIri(sn), kind: 'some', filler }) as any);
@@ -457,7 +490,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     annotate(iri, e, en);
     const members: Term[] = [];
     for (const [pv, pvDef] of Object.entries((e.permissible_values ?? {}) as Record<string, Obj | null>)) {
-      const mIri = pvDef?.meaning ? ex(String(pvDef.meaning)) : ns + pv.replace(/[^A-Za-z0-9-]/g, '');
+      const mIri = memberIri(pv, pvDef);
       add(mIri, RDF_TYPE, nn(T.NamedIndividual));
       add(mIri, RDF_TYPE, nn(iri));
       add(mIri, P.label, langLit(String(pvDef?.description ?? pv)));
@@ -469,6 +502,11 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
       add(one, NS.owl + 'oneOf', writeList(s, members));
       add(iri, P.equivalentClass, one);
     }
+  }
+  for (const [code, label] of listed) {
+    if (g.isDeclared(code)) continue;
+    add(code, RDF_TYPE, nn(T.NamedIndividual));
+    add(code, P.label, langLit(label));
   }
   declareAnnotationProperties(s, [P.definition, P.altLabel, P.historyNote, ...Object.keys(MAPPING_KEYS).filter((k) => k.startsWith(NS.skos))]);
   // Advice in full where Concord wrote it; a plain `recommended` is "should have at least one".

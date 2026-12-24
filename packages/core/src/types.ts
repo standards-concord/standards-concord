@@ -42,6 +42,8 @@ export interface Restriction {
   kind: RestrictionKind;
   /** Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal. */
   filler?: IRI;
+  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in. */
+  oneOf?: IRI[];
   /** For `value` restrictions on datatype properties. */
   literal?: string;
   cardinality?: number;
@@ -165,7 +167,12 @@ export type CodeListOp =
   /** Put a term from another vocabulary (schema:EventCancelled) in a code list, keeping its address. */
   | { op: 'reuseConcept'; iri: IRI; scheme: IRI; label: string; definition?: string; notation?: string; broader?: IRI }
   | { op: 'updateConcept'; iri: IRI; set: ConceptAnnotations; expect?: ConceptAnnotations }
-  | { op: 'moveConcept'; iri: IRI; broader: IRI | null; expect?: { broader: IRI | null } }
+  /** Without `scheme`, null puts the code at the top of every list it is in; with it, only of that one. */
+  | { op: 'moveConcept'; iri: IRI; broader: IRI | null; scheme?: IRI; expect?: { broader: IRI | null } }
+  /** Puts a code that is in one list in another as well. Without `broader` it sits under a parent it already has there, or at the top. */
+  | { op: 'addConceptToScheme'; iri: IRI; scheme: IRI; broader?: IRI }
+  /** Takes a code out of one of the lists it is in. It stays in the others. */
+  | { op: 'removeConceptFromScheme'; iri: IRI; scheme: IRI }
   | { op: 'deprecateConcept'; iri: IRI; reason: string; replacedBy?: IRI }
   /** With `onClass`, only on records of that class: the way to list values for a property of another vocabulary. */
   | { op: 'setCodeList'; property: IRI; scheme: IRI | null; onClass?: IRI };

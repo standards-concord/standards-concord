@@ -14,7 +14,7 @@ import type { OntologyGraph } from './graph.js';
 
 /** Stable string for a restriction, using full IRIs (also used by classification). */
 export function restrictionString(r: Restriction): string {
-  const filler = r.filler ? `<${r.filler}>` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
+  const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${r.oneOf.map((c) => `<${c}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
   return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '', r.strength ? `(${r.strength})` : '']
     .filter((x) => x !== '').join(' ');
 }
