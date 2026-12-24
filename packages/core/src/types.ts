@@ -50,6 +50,11 @@ export interface Restriction {
   filler?: IRI;
   /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in. */
   oneOf?: IRI[];
+  /**
+   * For `only` on a property that takes links or text, instead of a filler: the kinds of value allowed, any of them. Classes,
+   * owl:Thing (a link to anything), datatypes, rdfs:Literal (any text, number or date) and code lists.
+   */
+  anyOf?: IRI[];
   /** For `value` restrictions on datatype properties. */
   literal?: string;
   cardinality?: number;
@@ -107,8 +112,10 @@ export interface ClassView extends TermBase {
 }
 
 export interface PropertyView extends TermBase {
-  kind: 'objectProperty' | 'datatypeProperty' | 'annotationProperty';
+  /** `eitherProperty` takes links or text (docs/either-properties.md). */
+  kind: 'objectProperty' | 'datatypeProperty' | 'annotationProperty' | 'eitherProperty';
   domain: IRI[];
+  /** For an `eitherProperty` a value is of any one of these; for the others, of all of them. */
   range: IRI[];
   superProperties: IRI[];
   inverseOf?: IRI;
@@ -218,6 +225,8 @@ export interface OntologyView {
   objectProperties: PropertyView[];
   datatypeProperties: PropertyView[];
   annotationProperties: PropertyView[];
+  /** Properties whose values may be links or text. Absent when there are none. */
+  eitherProperties?: PropertyView[];
   /** Datatypes the ontology defines. Absent in views saved before Concord listed them. */
   datatypes?: DatatypeView[];
   individuals: IndividualView[];
@@ -264,6 +273,13 @@ export type ChangeOp =
       subPropertyOf?: IRI[];
       functional?: boolean;
     } & NewTermFields)
+  /** A property whose values may be links or text: `range` names both kinds (docs/either-properties.md). */
+  | ({ op: 'addEitherProperty'; domain?: IRI[]; range: IRI[] } & NewTermFields)
+  /**
+   * Makes a property take links or text (`eitherProperty`), or only one of them. Its rules move with it. `range` is what the values
+   * can be afterwards; without it, what they were, and any text (or a link to anything) as well.
+   */
+  | { op: 'setPropertyKind'; iri: IRI; kind: 'eitherProperty' | 'objectProperty' | 'datatypeProperty'; range?: IRI[] }
   /** Defines a datatype: a closed list of values, or a built-in datatype narrowed by facets. */
   | ({ op: 'addDatatype' } & NewTermFields & DatatypeDefinition)
   /** Replaces what an existing datatype of this ontology allows. */
@@ -272,7 +288,15 @@ export type ChangeOp =
    * Declares a term another vocabulary defines (schema:Place), so this ontology can say how it uses
    * it: restrictions, domains and derived shapes. The term keeps its IRI and its owner.
    */
-  | { op: 'reuseTerm'; iri: IRI; kind: 'class' | 'objectProperty' | 'datatypeProperty'; label: string; comment?: string }
+  | {
+      op: 'reuseTerm';
+      iri: IRI;
+      kind: 'class' | 'objectProperty' | 'datatypeProperty' | 'eitherProperty';
+      label: string;
+      comment?: string;
+      /** For an `eitherProperty`: what its values can be. Without it, a link to anything or text. */
+      range?: IRI[];
+    }
   | ({
       op: 'addIndividual';
       types: IRI[];

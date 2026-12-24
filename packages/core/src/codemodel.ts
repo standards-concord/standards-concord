@@ -17,6 +17,7 @@
  */
 import { NS, localName } from './ns.js';
 import type { DerivedNodeShape, DerivedShapes, PropShape } from './shacl.js';
+import type { ValueKind } from './eitherShapes.js';
 import { XSD_BASE } from './xsdTypes.js';
 
 export { XSD_BASE };
@@ -30,6 +31,8 @@ export interface CodeProperty {
   /** Resource-valued primitive: the accessor reads and writes an IRI string. */
   iri?: boolean;
   datatype?: string;
+  /** Links or text (or several kinds of link): the classes, by shape IRI or THING, and the datatypes, of which rdfs:Literal is any text. */
+  either?: { nodes: string[]; datatypes: string[] };
   minCount?: number;
   maxCount?: number;
 }
@@ -113,7 +116,7 @@ function allocate(wanted: string, taken: Set<string>, reserved: Set<string>): st
 
 /** Same accessor type: same arity (set, required or optional) and same value type. */
 const typeKey = (p: Omit<CodeProperty, 'name' | 'path'>) =>
-  `${p.maxCount === 1 ? ((p.minCount ?? 0) >= 1 ? 'one' : 'opt') : 'set'}|${p.node ?? ''}|${p.datatype ?? ''}|${p.iri ?? false}`;
+  `${p.maxCount === 1 ? ((p.minCount ?? 0) >= 1 ? 'one' : 'opt') : 'set'}|${p.node ?? ''}|${p.datatype ?? ''}|${p.iri ?? false}${p.either ? `|${JSON.stringify(p.either)}` : ''}`;
 
 /** Whether datatype `a` is `b` or derived from it, through the ontology's own datatypes (`bases`) and XML Schema's. */
 export function derivesFrom(a: string, b: string, bases: Map<string, string[]> = new Map()): boolean {
@@ -131,6 +134,8 @@ export function derivesFrom(a: string, b: string, bases: Map<string, string[]> =
 export interface PropertyInfo {
   objectProperty: boolean;
   range: string[];
+  /** The kinds of value of a property that takes links or text. */
+  either?: ValueKind[];
 }
 
 export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo>): CodeModel {
@@ -151,10 +156,19 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
   nameAll(reused);
 
   type Raw = Omit<CodeProperty, 'name'>;
-  type ValueType = Pick<CodeProperty, 'node' | 'datatype' | 'iri'>;
+  type ValueType = Pick<CodeProperty, 'node' | 'datatype' | 'iri' | 'either'>;
 
+  /** One type where there is one kind of value, and a union of them otherwise. A code beside text has to be told from it, so it is a link there, not a string. */
+  const kindsType = (kinds: ValueKind[]): ValueType => {
+    if (kinds.every((k) => k.in)) return { iri: true };
+    const datatypes = [...new Set(kinds.flatMap((k) => k.datatype ?? (k.any === 'text' ? NS.rdfs + 'Literal' : [])))].sort();
+    const nodes = [...new Set(kinds.flatMap((k) => (k.in || k.any === 'link' ? THING : k.cls ? byClass.get(k.cls)?.iri ?? THING : [])))].sort();
+    if (nodes.length + datatypes.length === 1 && datatypes[0] !== NS.rdfs + 'Literal') return nodes.length ? { node: nodes[0] } : { datatype: datatypes[0] };
+    return { either: { nodes, datatypes } };
+  };
   /** The value type a property shape states itself (sh:datatype, or a class from a restriction). */
   const statedType = (ps: PropShape): ValueType | undefined => {
+    if (ps.codeTypes) return kindsType(ps.codeTypes);
     if (ps.in) return { iri: true };
     const t = ps.datatype || ps.cls ? ps : ps.codeType;
     if (t?.datatype) return { datatype: t.datatype };
@@ -164,6 +178,7 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
   /** The value type from the property's global range, for a property shape that states none. */
   const rangeType = (path: string): ValueType => {
     const pi = info.get(path);
+    if (pi?.either) return kindsType(pi.either);
     const range = pi?.range ?? [];
     if (pi?.objectProperty) return { node: (range.length === 1 && byClass.get(range[0])?.iri) || THING };
     if (range.length === 1) return { datatype: range[0] };
@@ -182,6 +197,25 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
     }
     return false;
   };
+  /** The same where either is a union: what both allow, or `preferred` if that comes to nothing. */
+  const narrowerEither = (preferred: ValueType, other: ValueType): ValueType => {
+    type Part = { node?: string; datatype?: string; iri?: boolean };
+    const parts = (t: ValueType): Part[] => (t.either ? [...t.either.nodes.map((node) => ({ node })), ...t.either.datatypes.map((datatype) => ({ datatype }))] : t.iri ? [{ iri: true }] : t.node || t.datatype ? [t] : []);
+    const [a, b] = [parts(preferred), parts(other)];
+    if (!a.length || !b.length) return a.length ? preferred : other;
+    const ANY = NS.rdfs + 'Literal';
+    const both = a.flatMap((x) => b.flatMap((y): Part[] => {
+      if (Boolean(x.datatype) !== Boolean(y.datatype)) return [];
+      if (x.datatype && y.datatype) return [x.datatype === ANY || derivesFrom(y.datatype, x.datatype, derived.datatypeBases) ? y : x];
+      if (x.iri || y.iri) return [{ iri: true }];
+      return [x.node === THING || (y.node !== THING && isSub(y.node!, x.node!)) ? y : x];
+    }));
+    if (!both.length) return preferred;
+    if (both.every((x) => x.iri)) return { iri: true };
+    const [nodes, datatypes] = [[...new Set(both.flatMap((x) => (x.iri ? THING : x.node ?? [])))].sort(), [...new Set(both.flatMap((x) => x.datatype ?? []))].sort()];
+    if (nodes.length + datatypes.length === 1 && datatypes[0] !== ANY) return nodes.length ? { node: nodes[0] } : { datatype: datatypes[0] };
+    return { either: { nodes, datatypes } };
+  };
   /**
    * Both constraints apply, so the value type is the narrower of the two when
    * one class is a subclass of the other, or one datatype is derived from the
@@ -189,6 +223,7 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
    * own statement over an inherited one, the first superclass over later ones).
    */
   const narrower = (preferred: ValueType, other: ValueType): ValueType => {
+    if (preferred.either || other.either) return narrowerEither(preferred, other);
     if (preferred.node && other.node && preferred.node !== THING && other.node !== THING && isSub(other.node, preferred.node)) return other;
     if (preferred.node === THING && other.node) return other;
     if (preferred.datatype && other.datatype && derivesFrom(other.datatype, preferred.datatype, derived.datatypeBases)) return other;
@@ -206,8 +241,8 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
    */
   const merge = (preferred: Raw, other: Raw, where: string): Raw => {
     const max = Math.min(preferred.maxCount ?? Infinity, other.maxCount ?? Infinity);
-    const a = { node: preferred.node, datatype: preferred.datatype, iri: preferred.iri };
-    const b = { node: other.node, datatype: other.datatype, iri: other.iri };
+    const a = { node: preferred.node, datatype: preferred.datatype, iri: preferred.iri, either: preferred.either };
+    const b = { node: other.node, datatype: other.datatype, iri: other.iri, either: other.either };
     const t = narrower(a, b);
     const typed = (x: ValueType) => Boolean(x.datatype || (x.node && x.node !== THING));
     if (typed(a) && typed(b) && t === a && narrower(b, a) === b && typeName(a) !== typeName(b))
@@ -217,6 +252,7 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
       ...(t.node ? { node: t.node } : {}),
       ...(t.iri ? { iri: true } : {}),
       ...(t.datatype ? { datatype: t.datatype } : {}),
+      ...(t.either ? { either: t.either } : {}),
       minCount: Math.max(preferred.minCount ?? 0, other.minCount ?? 0) || undefined,
       maxCount: max === Infinity ? undefined : max,
     };
@@ -348,7 +384,7 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
     classes.push(c);
   }
 
-  const needThing = classes.some((c) => [...c.effective.values()].some((p) => p.node === THING));
+  const needThing = classes.some((c) => [...c.effective.values()].some((p) => p.node === THING || p.either?.nodes.includes(THING) || (p.either?.nodes.length ?? 0) > 1));
   const thingName = needThing ? keptThing ?? allocate('Thing', taken, RESERVED_CLASSES) : undefined;
   return { classes, byShape, thingName, taken, notes: [...notes] };
 }

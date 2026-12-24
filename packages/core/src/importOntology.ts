@@ -10,6 +10,7 @@ import { langLit, nn, objects, subjects, typedLit } from './rdf.js';
 import { relinkAxiomNotes } from './ruleNotes.js';
 import { OntologyGraph, T, declareAnnotationProperties, looksLikeIRI } from './graph.js';
 import { setMetadata } from './changes.js';
+import { mergeDoubleKinds } from './propertyKind.js';
 import { claimedClasses, setProfile } from './profile.js';
 
 export interface ImportOntologyOptions {
@@ -32,6 +33,8 @@ export interface ImportedOntology {
   versionIRI?: string;
   /** Making it a profile took back claims the file makes about borrowed classes. */
   retracts: boolean;
+  /** What Concord had to change to keep the ontology valid, in full sentences. */
+  notes?: string[];
 }
 
 /** The file can't be started from; the message says why, for the person who gave it. */
@@ -123,10 +126,10 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   for (const [p, ns] of Object.entries(g.prefixes)) if (p === '' && ns === namespace) delete g.prefixes[p];
   if (g.prefixes[prefix] !== undefined && g.prefixes[prefix] !== namespace) fail(`The file uses the prefix “${prefix}” for <${g.prefixes[prefix]}>. Choose another prefix for this ontology.`);
   g.prefixes[prefix] = namespace;
-  const graph = new OntologyGraph(g.store, g.prefixes);
+  const { graph, notes } = mergeDoubleKinds(new OntologyGraph(g.store, g.prefixes));
   // Also for a file that says it is a profile but states some of its rules as plain claims.
   const asProfile = opts.profile || graph.isProfile;
   const retracts = asProfile && claimedClasses(graph).length > 0;
   if (asProfile) setProfile(graph, true);
-  return { graph, version, versionIRI: meta.versionIRI, retracts };
+  return { graph, version, versionIRI: meta.versionIRI, retracts, ...(notes.length && { notes }) };
 }

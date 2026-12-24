@@ -19,6 +19,7 @@ import { literal, nn, typedLit } from './rdf.js';
 import type { OntologyGraph } from './graph.js';
 import { messageText } from './ruleNotes.js';
 import { deriveShapes, type DerivedShapes } from './shacl.js';
+import { EITHER_HELPERS, EITHER_IMPORTS, EITHER_TYPES, eitherCode, withEither } from './eitherCode.js';
 import { primitiveOf } from './xsdTypes.js';
 import { codeModel, identifierFrom, JS_KEYWORDS, RESERVED_CLASSES, THING, type CodeModel } from './codemodel.js';
 
@@ -240,6 +241,7 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
   const wrapperImports = new Set<string>(['DatasetWrapper']);
   let needsWriter = false;
   let needsLangString = false;
+  let needsEither = false;
   const bodies: string[] = [];
   for (const c of ordered) {
     const code: string = quietly(() => generator.generate(models.get(c.shapeIRI)));
@@ -279,6 +281,15 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
       wrapperImports.add('NamedNodeAs');
       wrapperImports.add('NamedNodeFrom');
     }
+    for (const p of model.byShape.get(c.shapeIRI)?.declared ?? []) {
+      if (!p.either) continue;
+      const { nodes, datatypes: texts } = p.either;
+      const links = nodes.filter((n) => n !== THING).map((n) => ({ iri: model.byShape.get(n)!.targetClass, name: model.byShape.get(n)!.name }));
+      // Several classes, and data that names none of them: any resource.
+      const other = nodes.includes(THING) || links.length > 1 ? model.thingName : undefined;
+      text = withEither(text, p.name, p.path, eitherCode(links, other, texts, (dt) => writtenAs(dt, derived.datatypeBases)));
+      needsEither = true;
+    }
     if (/\bILangString\b/.test(text)) needsLangString = true;
     const doc = c === thing
       ? `/** Any resource. Values whose class has no class of its own here are wrapped as ${c.name}. */`
@@ -313,13 +324,14 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
   ].join('\n');
   const ontologyConst = `/** The ontology these classes were generated from. */\nexport const ontology = ${JSON.stringify(Object.fromEntries(Object.entries(ontology).filter(([, x]) => x !== undefined)), null, 2)} as const;`;
 
-  const typeImports = [...(needsWriter ? ['ITermFromValueMapping'] : []), ...(needsLangString ? ['ILangString'] : [])];
+  if (needsEither) for (const name of EITHER_IMPORTS) wrapperImports.add(name);
+  const typeImports = [...(needsEither ? ['ITermAsValueMapping'] : []), ...(needsWriter || needsEither ? ['ITermFromValueMapping'] : []), ...(needsLangString || needsEither ? ['ILangString'] : [])];
   const imports = [
     `import { ${[...wrapperImports].sort().join(', ')} } from "@rdfjs/wrapper";`,
     ...(typeImports.length ? [`import type { ${typeImports.join(', ')} } from "@rdfjs/wrapper";`] : []),
-    ...(needsWriter ? [`import type { DataFactory, Term } from "@rdfjs/types";`] : []),
+    ...(needsWriter || needsEither ? [`import type { DataFactory, ${needsEither ? EITHER_TYPES : ''}Term } from "@rdfjs/types";`] : []),
   ];
-  const ts = [header, imports.join('\n'), ontologyConst, ...(needsWriter ? [LITERAL_WRITER] : []), ...bodies, dataset].join('\n\n') + '\n';
+  const ts = [header, imports.join('\n'), ontologyConst, ...(needsWriter ? [LITERAL_WRITER] : []), ...(needsEither ? [EITHER_HELPERS] : []), ...bodies, dataset].join('\n\n') + '\n';
 
   const esbuild = await import('esbuild');
   const { code } = await esbuild.transform(ts, { loader: 'ts', format: 'esm', target: 'es2022', legalComments: 'none' });
@@ -335,13 +347,14 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
 function declarations(ts: string): string {
   return ts
     .replace(/\/\*\* Writes a value as a literal[\s\S]*?\n\}\n/, '')
+    .replace(/\/\*\* (?:Reads|Writes) a value that is a link in one place[\s\S]*?\n\}\n/g, '')
     .replace(/^export class /gm, 'export declare class ')
     .replace(/^export const ontology = /m, 'export declare const ontology: ')
     .replace(/(export declare const ontology: [\s\S]*?\n\}) as const;/, '$1;')
     .replace(/^(  (?:get|set) \w+\([^)]*\)(?:: [^{\n]+?)?) \{\n[\s\S]*?\n  \}/gm, '$1;')
-    .replace(/^import type \{ DataFactory, Term \} from "@rdfjs\/types";\n/m, '')
-    .replace(/^import type \{ ([^}]*) \} from "@rdfjs\/wrapper";\n/m, (_m, names: string) => {
-      const keep = names.split(',').map((x) => x.trim()).filter((x) => x && x !== 'ITermFromValueMapping');
+    .replace(/^import type \{ DataFactory, (?:DatasetCore, Literal, )?Term \} from "@rdfjs\/types";\n/m, '')
+    .replace(/^import type \{ ([^}]*) \} from "@rdfjs\/wrapper";\n/m, (_m, names: string, _at: number, whole: string) => {
+      const keep = names.split(',').map((x) => x.trim()).filter((x) => x && !/^ITerm(From|As)ValueMapping$/.test(x) && (x !== 'ILangString' || /[|:<] ?ILangString\b/.test(whole.replace(/^import .*$/gm, ''))));
       return keep.length ? `import type { ${keep.join(', ')} } from "@rdfjs/wrapper";\n` : '';
     });
 }
