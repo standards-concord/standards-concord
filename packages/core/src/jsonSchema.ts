@@ -27,7 +27,7 @@ import type { ValueChoice, ValueKind } from './eitherShapes.js';
 import { inCodeOrder } from './codeSort.js';
 import { orderOf } from './fieldRules.js';
 import type { PropShape } from './shacl.js';
-import type { ConceptView, FieldRule, FieldTest, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from './types.js';
+import type { ClassView, ConceptView, FieldRule, FieldTest, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from './types.js';
 import { compare, valueSpace, WHOLE_NUMBER_PATTERN } from './valuespace.js';
 import { derives, primitiveOf, writtenAs } from './xsdTypes.js';
 
@@ -59,6 +59,8 @@ function all(...parts: Schema[]): Schema {
 }
 const either = (options: Schema[]): Schema => (options.length === 1 ? options[0] : { anyOf: options });
 const NOTHING: Schema = { not: {} };
+/** How many classes one definition checks a record against. */
+const MAX_TOGETHER = 200;
 
 export function toJsonSchema(graph: OntologyGraph, opts: JsonSchemaOptions = {}): string {
   const model = dataModel(graph);
@@ -75,6 +77,8 @@ class Writer {
   private readonly properties: Map<string, PropertyView>;
   private readonly recordOf = new Map<string, Schema>();
   private readonly codeSets = new Map<string, Schema>();
+  /** The classes whose rules a class has: its own and those it is a kind of. */
+  private readonly holders = new Map<string, ClassView[]>();
   /** Names in `$defs` for what every schema has. */
   private readonly names: Record<'thing' | 'address' | 'webAddress' | 'type' | 'property', string>;
 
@@ -118,7 +122,7 @@ class Writer {
       properties: { '@id': this.ref(names.address), '@type': { anyOf: [this.ref(names.type), { type: 'array', items: this.ref(names.type) }] } },
       propertyNames: this.ref(names.property),
       ...(model.classes.length && {
-        allOf: model.classes.map((c) => ({ if: { type: 'object', properties: { '@type': this.ref(`${c.name}/properties/@type`) }, required: ['@type'] }, then: this.ref(c.name) })),
+        allOf: this.inParts(model.classes.map((c) => ({ if: { type: 'object', properties: { '@type': this.ref(`${c.name}/properties/@type`) }, required: ['@type'] }, then: this.ref(c.name) }))),
       }),
     };
     this.defs[names.address] = { title: 'Address', description: 'The address (IRI) of a record in full, or the "_:" label of a record in the same document that has none.', type: 'string', pattern: ADDRESS };
@@ -154,6 +158,16 @@ class Writer {
       else: this.ref(names.thing),
       $defs: this.defs,
     };
+  }
+
+  /** Schemas for an `allOf`, in definitions of their own when there are many: a validator makes one function of a definition, and one about thousands of classes is too big to run. */
+  private inParts(schemas: Schema[]): Schema[] {
+    if (schemas.length <= MAX_TOGETHER) return schemas;
+    return Array.from({ length: Math.ceil(schemas.length / MAX_TOGETHER) }, (_, i) => {
+      const name = this.name(`${this.names.thing}Part${i + 1}`);
+      this.defs[name] = { title: `Any record, part ${i + 1}`, type: 'object', allOf: schemas.slice(i * MAX_TOGETHER, (i + 1) * MAX_TOGETHER) };
+      return this.ref(name);
+    });
   }
 
   /** What the schema is for and what it leaves to SHACL. */
@@ -498,7 +512,8 @@ class Writer {
 
   /** What the class's rules about a property tell people: a rule's message, and advice, which nothing here checks. */
   private ruleWords(c: DataClass, p: DataProperty): string[] {
-    const holders = this.view.classes.filter((k) => this.model.isKind(c.iri, k.iri));
+    let holders = this.holders.get(c.iri);
+    if (!holders) this.holders.set(c.iri, (holders = this.view.classes.filter((k) => k.restrictions.length && this.model.isKind(c.iri, k.iri))));
     const rules = holders.flatMap((k) => k.restrictions.filter((r) => r.property === p.path));
     const said = rules.map((r) => {
       const m = messageOf(r.messages);

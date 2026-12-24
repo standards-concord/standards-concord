@@ -295,6 +295,19 @@ describe('the TypeScript, the context and the schema of an ontology with awkward
   });
 });
 
+describe('an ontology with very many classes', () => {
+  it('has no definition about all of them at once, and still checks a record of each', async () => {
+    // One definition about 2,000 classes made a function too big for a JavaScript validator to run.
+    const turtle = Array.from({ length: 401 }, (_, i) => `<${X(`C${i}`)}> a owl:Class . <${X(`p${i}`)}> a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:domain <${X(`C${i}`)}> ; rdfs:range xsd:integer .`).join('\n');
+    const c = await checksOf(await OntologyGraph.fromTurtle(`@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix xsd: <http://www.w3.org/2001/XMLSchema#> . <https://example.org/test> a owl:Ontology .\n${turtle}`));
+    for (const d of Object.values(c.schema.$defs as Record<string, Json>)) expect((d.allOf as unknown[] | undefined)?.length ?? 0).toBeLessThanOrEqual(200);
+    for (const i of [0, 199, 200, 400]) {
+      expect(c.json({ '@type': `C${i}`, [`p${i}`]: 1 }), `C${i}`).toEqual([]);
+      expect(c.json({ '@type': `C${i}`, [`p${i}`]: 'x' }), `C${i}`).not.toEqual([]);
+    }
+  }, 60000);
+});
+
 describe('a document that names its context by address', () => {
   it('has it written in place, once, wherever the first one is', () => {
     const own = 'https://example.org/def/test/1.0.0.context.jsonld';
