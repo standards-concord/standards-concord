@@ -2,6 +2,7 @@
   "_comment": "Seconds each browser spec took in a local run (scripts/ci-local.sh), used to split the suite into shards of similar length. Refresh with scripts/ci-local.sh --update-timings; files missing here count as the median.",
   "account.spec.ts": 18,
   "advanced.spec.ts": 6,
+  "agents-exact-change.spec.ts": 15,
   "agents.spec.ts": 6,
   "alignment.spec.ts": 39,
   "alpha.spec.ts": 50,

@@ -24,6 +24,30 @@ The OWL is ordinary OWL 2 DL and says something true: places described as this p
 - **The logic check assumes a profile's rules**, so it still finds two that contradict each other. The published file doesn't assume them.
 - **Data that breaks only advice is valid.** The app and the JSON report list a warning. The SHACL report keeps to the standard, where any result means `sh:conforms false`.
 
+## Messages and web addresses
+
+A rule can carry **its own message** for the person whose data breaks it, one per language. A rule about a link can also ask that **each value has a web address** of its own (an IRI), so details written in place as a blank node fail. OWL has no words for either: a message is not logic, and to OWL a nameless thing is as good as a named one. Both are kept as annotations on the rule's own axiom:
+
+```turtle
+v:Visit rdfs:subClassOf _:rule .
+_:rule a owl:Restriction ; owl:onProperty v:to ; owl:someValuesFrom v:Place .
+[] a owl:Axiom ; owl:annotatedSource v:Visit ; owl:annotatedProperty rdfs:subClassOf ; owl:annotatedTarget _:rule ;
+    sh:message "Say where the visit was."@en ; sh:nodeKind sh:IRI .
+```
+
+This is OWL 2's way to say something about an axiom. The rule is still asserted, which is right here: unlike advice, a message or an address doesn't make the rule any less true. `sh:message` and `sh:nodeKind` are declared annotation properties, and the reasoner's copy leaves these annotations out. The shapes are still derived from the ontology. A rule that asks only for an address is stored as `only owl:Thing`, which claims nothing.
+
+- **The annotation goes where its rule goes**: through a rename, on to a rule class or back, and out when the rule, its class or its property is removed. Other people's annotations on the same axiom are kept. An import whose annotation holds a copy of the rule is joined up with the real one.
+- **Each failing check shows its own rule's message.** Rules about one property usually share a property shape, and SHACL shows a shape's message for every check in it. So a check whose rule has a message gets a property shape of its own, and checks with the same messages share one. If two rules ask for the same check, the stricter one's message is shown, as only that one is checked; if they are equally strict, both are. Rules that allow different codes are each checked with their own codes, so a value gets only the messages of the rules that refuse it. Lint notes a message that nobody can see (`rule-message-unused`).
+- **An address is asked of every value**, whichever of the property's rules says so, at that rule's strength: advice gives a warning.
+- **In reports**, the message comes first and what exactly was found comes under it. In the JSON report `message` is the English one (or else one with no language, or the first), and `messages` has them all. The SHACL report has every language.
+- **For versions**, a message is a patch. Asking for an address is major and no longer asking is minor; on advice, either is minor.
+- **Elsewhere**: LinkML keeps both in an `owl_rules` annotation, which only Concord reads. Generated code has them in its comments and doesn't check addresses itself.
+
+Any absolute IRI counts as a web address, `urn:` ones included, and nobody checks that it opens. A message is plain text of up to 500 characters, with no placeholders for the value found. Domains, ranges and characteristics can't carry a message, only rules on a class.
+
+An ontology that uses neither has the same files as before.
+
 ## Limits
 
 Profile marking moves rules only. A named superclass, equivalent or disjoint class, domain, range or characteristic stated about a borrowed term is still a claim about everyone's data. Lint warns about each one (`profile-claim`). In SPARQL and the downloaded files, rule classes appear as the classes they are.
@@ -32,8 +56,10 @@ An imported class counts as a rule class only if it looks exactly like one: name
 
 ## Rejected
 
-- **Annotate the axiom** (`owl:Axiom` with a severity). An annotated axiom is still asserted, so every reasoner would treat the advice as a must.
+- **Annotate the axiom with a severity.** An annotated axiom is still asserted, so every reasoner would treat the advice as a must.
 - **Point an annotation at a loose restriction.** An unused class expression has no place in OWL 2 DL, and other tools drop it on loading.
 - **Keep plain claims in the draft and rewrite them when publishing.** The draft and the release would differ, and a published file would not import back to what was agreed.
 - **Write shapes by hand beside the OWL.** Shapes are always derived.
+- **Put a message on the restriction itself.** OWL 2 DL has no annotations on class expressions, and other tools drop them.
+- **A rule class for each message.** It works, but adds a class to the ontology for every sentence.
 - **A property of our own for the link.** `sh:targetClass` and `sh:severity` already mean this.

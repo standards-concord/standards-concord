@@ -31,6 +31,8 @@ export interface Finding {
   /** The sentence, in parts (for display) and as plain text (for the editor's hover popup). */
   parts: Part[];
   text: string;
+  /** What the rule itself says to people, as its author wrote it, when `parts` says something else. */
+  message?: string;
   /** An example of a fix, when there's an obvious one. */
   hint?: Part[];
   /** Where it is in the data: the main place (for jumping), and every place to underline. */
@@ -310,6 +312,7 @@ const ENGINE_TEMPLATES: Record<string, RegExp> = {
   Or: /^Value does not conform to any member shape$/,
   And: /^Value does not conform to every member shape$/,
   Node: /^Value does not conform to the node shape$/,
+  NodeKind: /^Value does not have node kind (<[^<>\s]+>|[A-Za-z]+)$/,
   Not: /^Value conforms to the negated shape$/,
 };
 
@@ -589,6 +592,21 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
       }
       break;
     }
+    case 'NodeKind': {
+      const param = fromShapes('nodeKind');
+      const expected = param?.kind === 'iri' ? param.value : engineIri;
+      if (!value || !pathCode || expected !== `${SH}IRI` || value.kind === 'iri') {
+        parts = fallback();
+        break;
+      }
+      if (value.kind === 'blank') {
+        parts = [focusPart, ' links to a blank node, but each ', pathPart, ' must have a web address of its own'];
+        break;
+      }
+      parts = ['Value ', valuePart, ' is a literal, but must be a web address'];
+      if (/^https?:\/\/[^\s<>"{}|\\^`]+$/.test(value.value)) hint = ['Write it as ', { code: `<${value.value}>` }];
+      break;
+    }
     case 'In':
       parts = value ? ['Value ', valuePart, ' isn’t one of the allowed values for ', pathPart] : fallback();
       break;
@@ -631,16 +649,17 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
       parts = fallback();
   }
   // The author's own wording always shows, as written.
-  const note: Part[] | undefined = custom && !(parts.length === 1 && parts[0] === custom) ? [`“${custom}”`] : undefined;
-  if (note) hint = hint ? [...note, ' · ', ...hint] : note;
+  const authored = custom && !(parts.length === 1 && parts[0] === custom) ? custom : undefined;
   const sentence = textOf(parts);
+  const after = [...(authored ? [`“${authored}”`] : []), ...(hint ? [textOf(hint)] : [])].join(' · ');
   const at = ranges[0] ? { ...ranges[0], line: lineOf(ranges[0].from) } : undefined;
   return {
     severity: severityOf(raw.severity),
     focus: focusCode && focus?.kind !== 'blank' ? focusCode : undefined,
     path: pathCode,
     parts,
-    text: hint ? `${sentence}. ${textOf(hint)}` : sentence,
+    text: after ? `${sentence}. ${after}` : sentence,
+    ...(authored !== undefined && { message: authored }),
     hint,
     at,
     ranges,

@@ -1022,7 +1022,7 @@ export type TermEditInput = {
 export type CodeListEditOp = Exclude<CodeListOp, { op: 'updateConcept' | 'moveConcept' }> | {
   op: 'updateConcept'; iri: string; set: ConceptAnnotations; previous?: ConceptAnnotations;
   definitionIntent?: 'same-meaning' | 'new-meaning';
-} | { op: 'moveConcept'; iri: string; broader: string | null; previous?: { broader: string | null } };
+} | { op: 'moveConcept'; iri: string; broader: string | null; scheme?: string; previous?: { broader: string | null } };
 export interface CodeListEditInput {
   ops: CodeListEditOp[];
   reason?: string;
@@ -1270,7 +1270,7 @@ export interface AiDrafting {
   models?: string[];
   /** The offline stand-in drafted it, not a model. */
   simulated?: true;
-  /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-gap', 'revise'. */
+  /** What the model was asked to do, in order: 'draft-change', 'synthesise', 'agent-gap', 'revise', or 'agent-edits' for exact edits a connected agent sent. */
   tasks: string[];
   /** Short hashes of the system prompts used, one per task. */
   promptHashes?: string[];

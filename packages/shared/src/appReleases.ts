@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.70.2',
+    version: '0.71.1',
     date: '2026-12-24',
     title: 'New ontologies get a Concord address',
     changes: [{
@@ -71,6 +71,38 @@ export const APP_RELEASES: AppRelease[] = [
       roles: [],
       to: '/privacy',
     }],
+  },
+  {
+    version: '0.71.0',
+    date: '2026-12-24',
+    title: 'Say more with a rule, and propose exact edits',
+    changes: [
+      {
+        id: 'allowed-codes',
+        type: 'feat',
+        title: 'Allow just some codes of a list',
+        detail: 'A class rule can now allow just some codes of a code list, and a code can be in several lists.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse',
+        ask: 'Could you limit a class to the codes you wanted?',
+      },
+      {
+        id: 'rule-messages',
+        type: 'feat',
+        title: 'Give a rule its own message',
+        detail: 'A rule on a class can now carry its own message, in any language, for people whose data breaks it, and a rule about a link can ask for values with a web address of their own.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse',
+      },
+      {
+        id: 'exact-agent-edits',
+        type: 'feat',
+        title: 'Agents can propose the exact edits they want',
+        detail: 'Connected agents can now propose the exact edits they want, try them out first without saving anything, and build up a large model as a draft over several steps. A change request can hold up to 1,000 edits instead of 500.',
+        roles: ['agent', 'steward'],
+        to: '/connect',
+      },
+    ],
   },
   {
     version: '0.70.1',

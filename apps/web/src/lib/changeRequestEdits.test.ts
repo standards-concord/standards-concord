@@ -17,11 +17,16 @@ const cases: ChangeOp[] = [
   { op: 'updateAnnotations', iri: old, set: annotations, expect: { label: old, source: [old] } },
   { op: 'updateConcept', iri: old, set: { label: old, notation: old }, expect: { label: old } },
   { op: 'moveConcept', iri: old, broader: old, expect: { broader: old } },
+  { op: 'moveConcept', iri: old, broader: old, scheme: old, expect: { broader: old } },
+  { op: 'addConceptToScheme', iri: old, scheme: old, broader: old },
+  { op: 'removeConceptFromScheme', iri: old, scheme: old },
+  { op: 'addRestriction', classIri: old, restriction: { property: old, kind: 'only', oneOf: [old, ns + 'BeforeOther'] } },
   { op: 'setCodeList', property: old, scheme: old, onClass: old },
   { op: 'setSuperClasses', iri: old, superClasses: [old] },
   { op: 'setDomainRange', iri: old, domain: [old], range: [old] },
   { op: 'addRestriction', classIri: old, restriction: r },
   { op: 'removeRestriction', classIri: old, restriction: r },
+  { op: 'updateRestriction', classIri: old, restriction: r, set: { messages: [{ text: 'Say why', language: 'en' }], nodeKind: 'iri' } },
   { op: 'addDisjointness', classes: [old] },
   { op: 'removeDisjointness', classes: [old] },
   { op: 'setCharacteristics', iri: old, characteristics: ['transitive'] },
@@ -54,7 +59,8 @@ describe('rewriting drafted term references', () => {
     for (const key of ['label', 'definition', 'comment', 'altLabels', 'examples', 'editorialNote', 'reason', 'literal', 'notation'] as const)
       if (key in a) expect((a as Record<string, unknown>)[key]).toEqual((('set' in op ? op.set : op) as Record<string, unknown>)[key]);
     const restriction = 'restriction' in rewritten ? rewritten.restriction : 'restrictions' in rewritten ? rewritten.restrictions?.[0] : undefined;
-    if (restriction) expect(restriction).toEqual({ ...r, property: next, filler: next, fillerExpression: `(<${next}> or <${next}>) and ex:BeforeOther and "${old}"` });
+    if (restriction?.oneOf) expect(restriction).toEqual({ property: next, kind: 'only', oneOf: [next, ns + 'BeforeOther'] });
+    else if (restriction) expect(restriction).toEqual({ ...r, property: next, filler: next, fillerExpression: `(<${next}> or <${next}>) and ex:BeforeOther and "${old}"` });
     if ('facts' in rewritten) expect(rewritten.facts).toEqual({ [next]: [next, 'a literal'] });
     if (rewritten.op === 'moveConcept') expect(rewritten.expect).toEqual({ broader: next });
     if (rewritten.op === 'setMetadata') expect(rewritten.set).toEqual({ ...(op.op === 'setMetadata' ? op.set : {}), versionIRI: next, priorVersion: next, backwardCompatibleWith: [next], incompatibleWith: [next], creators: [next], contributors: [next], publisher: next, license: next, preferredNamespace: next });
