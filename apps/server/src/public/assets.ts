@@ -348,7 +348,7 @@ export const PAGE_SCRIPT = `
     var body=dialog.querySelector('[data-report-body]');var done=dialog.querySelector('[data-report-done]');
     // Each opening of the dialog is a round: replies from an earlier round (a report sent, then the dialog
     // closed and opened for another term) are ignored rather than shown against the new one.
-    var sending=false;var round=0;var button=form.querySelector('button[type="submit"]');
+    var sending=false;var round=0;var ready=Promise.resolve();var button=form.querySelector('button[type="submit"]');
     var close=function(){dialog.close();};
     dialog.querySelectorAll('[data-close]').forEach(function(b){b.addEventListener('click',close);});
     dialog.addEventListener('click',function(e){if(e.target===dialog)close();});
@@ -362,7 +362,7 @@ export const PAGE_SCRIPT = `
       var mine=round;
       form.elements.token.value='';
       var q='?term='+encodeURIComponent(form.elements.term.value)+'&version='+encodeURIComponent(form.elements.version.value);
-      return fetch(form.action+'/token'+q,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
+      ready=fetch(form.action+'/token'+q,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
         .then(function(res){if(mine!==round)return;if(res.ok&&res.j.token)form.elements.token.value=res.j.token;else if(res.j.error)fail(res.j.error);}).catch(function(){});
     };
     document.querySelectorAll('[data-report]').forEach(function(a){a.addEventListener('click',function(e){
@@ -382,7 +382,11 @@ export const PAGE_SCRIPT = `
       e.preventDefault();if(sending)return;
       var data={};['term','version','token','website','title','description'].forEach(function(k){data[k]=form.elements[k]?form.elements[k].value:'';});
       sending=true;button.disabled=true;var mine=round;
-      fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})
+      // On a slow connection the form's token may still be on its way: sent without it, the form would seem to have expired.
+      ready.then(function(){
+        if(mine===round)data.token=form.elements.token.value;
+        return fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)});
+      })
         .then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
         .then(function(res){
           if(mine!==round)return;

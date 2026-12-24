@@ -63,7 +63,7 @@ Open a change to **Approve**, **Request changes** or **Object**, or to comment. 
 
 ## 5. Release
 
-Merged changes collect in the working draft. By default Concord drafts a release from them. An owner or steward can also choose **Draft release** under **Changes**, **Releases**. The version number follows from the biggest change in it. The policy for releases is separate from the policy for changes.
+Merged changes collect in the working draft. By default Concord drafts a release from them. An owner or steward can also choose **Draft release** under **Changes**, **Releases**. The version number follows from the biggest change in it. The notes are drafted for you: every change, with what can break existing data first. The policy for releases is separate from the policy for changes.
 
 Anyone in a role with a veto can stop a release until it is published: open it and choose **Veto this release**, with a reason. The same changes can't be drafted again until they lift the veto, something else merges, or they no longer hold the role. Voting No is not a veto, whoever does it.
 

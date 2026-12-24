@@ -48,6 +48,10 @@ test('someone without an account can follow what became of their report, and the
   // The owner is asked on the home page and the Overview, without a stranger's words being repeated there.
   await page.goto('/');
   const waiting = page.getByTestId('waiting');
+  // The list folds after its first few, and other specs' changes in the shared demo may come first.
+  await expect(waiting.getByRole('link').first()).toBeVisible();
+  const all = waiting.getByRole('button', { name: /^Show all/ });
+  if (await all.count()) await all.click();
   await expect(waiting.getByRole('link', { name: 'Look at 2 reported problems' })).toBeVisible();
   await expect(waiting).not.toContainText('bulbs');
   await page.goto(`/o/${o.id}`);

@@ -362,7 +362,7 @@ test.describe('Public ontology page', () => {
     const thanks = dialog.getByRole('heading', { name: 'Thanks for your report' });
     await expect(thanks).toBeVisible();
     await expect(thanks).toBeFocused();
-    await expect(dialog.locator('[data-report-ref]')).toHaveText(/^prp_/);
+    await expect(dialog.locator('[data-report-ref]')).toHaveText(/\/-\/report\/prp_\w+\.[\w-]{32}$/);
     await dialog.getByRole('button', { name: 'Close' }).last().click();
     await expect(dialog).toBeHidden();
 
@@ -389,6 +389,21 @@ test.describe('Public ontology page', () => {
     await expect(steward.locator('img[src*="attacker.example"]')).toHaveCount(0);
     expect(remote).toEqual([]);
     await context.close();
+  });
+
+  // Sending before the form's token had arrived used to say the form had expired.
+  test('on a slow connection, a report sent before the form is ready waits for it', async ({ page, consoleGuard }) => {
+    consoleGuard.allow(/status of 400/);
+    await page.route('**/-/report/token*', async (route) => {
+      await new Promise((done) => setTimeout(done, 1_500));
+      await route.continue();
+    });
+    await page.goto(`${PAGE}#VolunteeringOpportunity`);
+    await page.locator('article.term#VolunteeringOpportunity').getByRole('link', { name: 'Report a problem with this term' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem with “volunteering opportunity”' });
+    await dialog.getByLabel('What’s the problem?').fill('Written faster than the connection.');
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('That was quick');
   });
 
   test('a reply to a report sent earlier never confirms the report being written now', async ({ page }) => {
