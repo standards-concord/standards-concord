@@ -167,6 +167,23 @@ export function refuseUnknownOrigin(res: Response) {
 export const mcpUrlFor = (origin: string) => `${origin}/mcp`;
 export const resourceMetadataUrlFor = (origin: string) => `${origin}/.well-known/oauth-protected-resource/mcp`;
 
+/**
+ * The answer to an MCP request without a usable token. Per the MCP authorization spec it points the client at our
+ * Protected Resource Metadata, so it can start the OAuth flow. It needs nothing stored when there is no token at all,
+ * so the Vercel function gives it without opening the database (src/vercel.ts).
+ */
+export function signInChallenge(res: Response, origin: string, why: 'missing' | 'invalid') {
+  const challenge = `Bearer resource_metadata="${resourceMetadataUrlFor(origin)}"${why === 'invalid' ? ', error="invalid_token", error_description="The access token is invalid or expired"' : ''}`;
+  res
+    .status(401)
+    .set('WWW-Authenticate', challenge)
+    .json({ jsonrpc: '2.0', error: { code: -32001, message: `Sign in to connect: your MCP client should open a browser window. Setup help: ${origin}/connect` }, id: null });
+}
+
+/** Whether a request carries a bearer token at all (authenticateMcp says whether it is a good one). */
+const bearerToken = (req: Request) => req.header('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+export const hasBearerToken = (req: Request) => !!bearerToken(req);
+
 /* ------------------------------------------------------------------------ */
 /* Clients                                                                   */
 /* ------------------------------------------------------------------------ */
@@ -662,8 +679,7 @@ export async function disconnect(userId: string, grantId: string) {
 
 /** Who an MCP request is acting for. Undefined means "send a 401 with the metadata link". */
 export async function authenticateMcp(req: Request): Promise<{ user: User; agentName: string; error?: undefined } | { error: 'missing' | 'invalid' }> {
-  const header = req.header('authorization');
-  const token = header?.match(/^Bearer\s+(.+)$/i)?.[1];
+  const token = bearerToken(req);
   if (!token) return { error: 'missing' };
   try {
     const info = await provider.verifyAccessToken(token);

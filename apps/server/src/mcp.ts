@@ -18,7 +18,7 @@ import { createProject, findProject, refuseArchived, stageOf } from './services/
 import { draftRelease, listReleases, publishRelease, releasePlan } from './services/releases.js';
 import { ontologyStore } from './services/ontologyStore.js';
 import { crForViewer, getUseCaseFor, listUseCases, setExpectedAnswer, withConsentLock } from './services/useCases.js';
-import { authenticateMcp, publicOrigin, refuseUnknownOrigin, resourceMetadataUrlFor } from './oauth.js';
+import { authenticateMcp, publicOrigin, refuseUnknownOrigin, signInChallenge } from './oauth.js';
 import { EXACT_CHANGE_INSTRUCTIONS, registerEditTools, revisable } from './mcpEdits.js';
 import { FORK_INSTRUCTIONS, registerForkTools } from './mcpForks.js';
 
@@ -394,15 +394,7 @@ export async function mcpHandler(req: Request, res: Response) {
   const origin = publicOrigin(req);
   if (!origin) return refuseUnknownOrigin(res);
   const who = await authenticateMcp(req);
-  if (who.error) {
-    // Per the MCP authorization spec: point the client at our Protected Resource Metadata so it can start the OAuth flow.
-    const challenge = `Bearer resource_metadata="${resourceMetadataUrlFor(origin)}"${who.error === 'invalid' ? ', error="invalid_token", error_description="The access token is invalid or expired"' : ''}`;
-    res
-      .status(401)
-      .set('WWW-Authenticate', challenge)
-      .json({ jsonrpc: '2.0', error: { code: -32001, message: `Sign in to connect: your MCP client should open a browser window. Setup help: ${origin}/connect` }, id: null });
-    return;
-  }
+  if (who.error) return void signInChallenge(res, origin, who.error);
   if (req.method !== 'POST') {
     res.status(405).set('Allow', 'POST').json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
     return;
