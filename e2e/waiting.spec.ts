@@ -241,6 +241,23 @@ test('what was waiting last time is not asked for again while the current list l
   await expect(ask).toHaveCount(0);
 });
 
+test('arriving on the home page shows what is waiting once, and keeps it there', async ({ page }) => {
+  // Counting the visit was taken for something the person had saved: the list went back to "Checking…" just after it appeared.
+  const g = await group(page);
+  await back(page, g.author);
+  await g.propose();
+  await back(page, g.member);
+  let asked = 0;
+  await page.route('**/api/me/waiting', (route) => (asked++ ? undefined : route.continue())); // Any later answer never comes.
+  const visit = page.waitForResponse((r) => r.url().endsWith('/api/alpha/visit'));
+  await page.goto('/');
+  await visit;
+  await expect(page.getByTestId('waiting')).toBeVisible();
+  await page.waitForTimeout(1_000); // Longer than the pause before the list is asked for again.
+  await expect(page.getByTestId('waiting')).toBeVisible();
+  expect(asked).toBe(1);
+});
+
 test('the home page says when it could not check what is waiting, and tries again', async ({ page }) => {
   // A failed request used to look the same as nothing waiting.
   const { member, propose } = await group(page);
