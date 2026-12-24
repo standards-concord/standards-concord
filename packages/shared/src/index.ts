@@ -1640,6 +1640,8 @@ export interface ReleaseDetail extends ReleaseListItem {
   veto?: { userId: string; reason: string; at: string; liftedAt?: string; ended?: 'lifted' | 'moved-on' | 'role' };
   governance: GovernanceEvaluation;
   approvalSource: ReleaseApprovalSource;
+  /** Published with a migration script, at /def/<slug>/<version>/migration.rq. */
+  migrationScript?: true;
   changeRequests: Pick<ChangeRequest, 'id' | 'number' | 'title' | 'classification'>[];
 }
 
@@ -2301,3 +2303,4 @@ export interface QueryChatResponse {
 }
 export * from './workflowYaml.js';
 export * from './policyGaps.js';
+export * from './describeOps.js';

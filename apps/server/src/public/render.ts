@@ -55,7 +55,7 @@ export interface OntologyPageInput {
   kind: 'release' | 'draft';
   /** '1.0.0', or 'draft' for the working draft. */
   version: string;
-  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string; aiUse?: ReleaseAiUse };
+  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string; aiUse?: ReleaseAiUse; /** Where its migration script is, if it has one. */ migrationHref?: string; /** Terms it removed that its notes don't name. */ removedUnsaid?: string[] };
   /** Every published release, newest first. */
   releases: PageRelease[];
   latestVersion?: string;
@@ -476,7 +476,9 @@ ${reportDialog}`;
   <h2>${input.kind === 'release' ? `What changed in ${esc(input.version)}` : 'Unreleased changes'}</h2>
   ${
     input.kind === 'release'
-      ? `${input.release ? `<p><span class="level level-${input.release.level}">${LEVEL_LABEL[input.release.level]} release</span></p>` : ''}<div class="prose">${renderMarkdown(input.release?.notes) || '<p class="muted">No release notes.</p>'}</div>`
+      ? `${input.release ? `<p><span class="level level-${input.release.level}">${LEVEL_LABEL[input.release.level]} release</span></p>` : ''}<div class="prose">${renderMarkdown(input.release?.notes) || '<p class="muted">No release notes.</p>'}</div>${
+          input.release?.removedUnsaid?.length ? `<p class="notice warn">This version also removes ${input.release.removedUnsaid.map((t, i, all) => `${i ? (i === all.length - 1 ? ' and ' : ', ') : ''}<strong>${esc(t)}</strong>`).join('')}, which its notes don’t mention. Data that uses ${input.release.removedUnsaid.length === 1 ? 'it' : 'them'} will no longer fit.</p>` : ''
+        }${input.release?.migrationHref ? `<p><a href="${esc(input.release.migrationHref)}">Migration script (migration.rq)</a>: a SPARQL update to run on data made for the version before.</p>` : ''}`
       : `<p>The working draft holds changes that have been approved but not yet released.${input.links.app ? ` See them as change requests <a href="${esc(input.links.app)}">in Concord</a>.` : ''}</p>`
   }
   ${input.kind === 'release' && aiUseSummary(input.release?.aiUse) ? `<h3 id="${id('sec-ai-use')}">How AI was used in this version</h3><p>${esc(aiUseSummary(input.release?.aiUse)!)}</p>` : ''}
