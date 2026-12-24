@@ -98,7 +98,7 @@ export interface WaitingItem {
   id: string;
   ontologyId: string;
   ontologyTitle: string;
-  kind: 'change' | 'release' | 'ownership';
+  kind: 'change' | 'release' | 'ownership' | 'publication';
   /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news only). */
   action: string;
   /** What it is asked about: "#12: Add shifts", "release v1.2.0". */
@@ -1077,6 +1077,8 @@ export interface PublicHold {
   /** 'draft' or a released version. */
   versions: string[];
   since: string;
+  /** When a release was last added to it, after it began. */
+  addedAt?: string;
   approved?: { version: string; by: string; at: string; fingerprint: string }[];
 }
 /** What a steward reviews before approving a held version. */
