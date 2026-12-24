@@ -136,7 +136,8 @@ export function PrivacyPage() {
               <strong>Reporting a problem on a public ontology page.</strong> Anyone can report a problem with a term without signing in. Concord keeps the title and
               description you write, and shows them only to that ontology’s editors, stewards and owners. It doesn’t store your IP address with the report: to stop abuse
               it keeps a scrambled form of it in memory only. Entries older than a day are cleared during a later clean-up that a report sets off, or when the server
-              restarts. It also sets a cookie on that page for one day.
+              restarts. It also sets a cookie on that page for one day. Whoever sends a report gets a private link that shows what became of it. If the report is
+              dismissed, Concord deletes it and keeps only that, and any reason the group chose to give, for that link.
             </li>
             <li>
               <strong>Public feedback summaries (opt-in).</strong> When you send feedback you can tick a box to post a short summary as a GitHub issue on the Concord

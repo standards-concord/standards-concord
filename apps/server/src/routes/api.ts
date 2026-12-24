@@ -831,7 +831,7 @@ export function apiRouter(): Router {
   });
   r.post('/ontologies/:id/public-reports/:reportId/dismiss', async (req, res) => {
     const { p } = await moderator(req);
-    await dismissPublicReport(p.id, String(req.params.reportId));
+    await dismissPublicReport(p.id, String(req.params.reportId), optStr(req.body?.reason)?.trim().slice(0, 1000));
     res.json({ ok: true });
   });
 
@@ -917,6 +917,9 @@ export function apiRouter(): Router {
       description: termIri ? `${description}\n\nTerm: <${termIri}>` : description,
       kind: 'bug',
       origin: { type: 'bug-report' },
+      // It goes to the group at once, with the fix drafted from it. With none there is nothing to review yet: it waits
+      // for an editor instead (services/waiting.ts).
+      submit: 'with-edits',
       naturalLanguage: `Bug report${termIri ? ` about <${termIri}>` : ''}: ${title}\n\n${description}`,
     });
     res.status(201).json(await crOut(cr, req));

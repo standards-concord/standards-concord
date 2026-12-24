@@ -455,12 +455,15 @@ test.describe('Public ontology page', () => {
     const region = page.getByRole('region', { name: /Reports from the public page/ });
     await region.locator('[data-public-report]').first().getByRole('button', { name: 'Dismiss' }).focus();
     await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Dismiss this report?' });
+    await dialog.getByRole('button', { name: 'Dismiss report' }).click();
     await expect(region.locator('[data-public-report]')).toHaveCount(1);
     // Focus moves to the report that took its place.
     await expect(region.locator('[data-public-report]').first().getByRole('button', { name: 'Open as bug report' })).toBeFocused();
     await expect(region.getByRole('status')).toHaveText('Report dismissed.');
     await region.getByRole('button', { name: 'Dismiss' }).focus();
     await page.keyboard.press('Enter');
+    await dialog.getByRole('button', { name: 'Dismiss report' }).click();
     await expect(region).toContainText('No reports left to review.');
     await expect(page.locator('#public-reports-h')).toBeFocused();
   });

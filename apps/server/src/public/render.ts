@@ -425,7 +425,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     ? `<dialog class="report-dialog" id="${id('report-dialog')}" aria-labelledby="${id('report-dialog-title')}">
   <div class="dialog-head"><h2 id="${id('report-dialog-title')}">Report a problem with “<span data-report-name></span>”</h2><button class="btn btn-ghost btn-icon" type="button" data-close aria-label="Close">×</button></div>
   <div data-report-body>${reportChoices({ action: input.links.report, iri: '', version: input.kind === 'draft' ? 'draft' : input.version, memberUrl: input.links.app ?? '#', id })}</div>
-  <div data-report-done hidden><h3 tabindex="-1" data-report-done-title>Thanks for your report</h3><p>Someone from the working group will review it.</p><p class="muted">Reference: <code data-report-ref></code></p><p><button class="btn" type="button" data-close>Close</button></p></div>
+  <div data-report-done hidden><h3 tabindex="-1" data-report-done-title>Thanks for your report</h3><p>The editors have been asked to look at it.</p><p>Keep this link to see where it stands: <a data-report-ref></a></p><p class="muted">Only someone with the link can see it. It can’t be sent again.</p><p><button class="btn" type="button" data-close>Close</button></p></div>
 </dialog>`
     : '';
   const spec = `

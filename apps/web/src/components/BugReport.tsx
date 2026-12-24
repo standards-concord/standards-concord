@@ -30,7 +30,7 @@ export function BugReportDialog({ open, onClose, ontologyId, termIri, termLabel 
       }
     >
       <div className="space-y-4">
-        <p className="text-sm text-muted">Describe what’s wrong in your own words. Concord turns it into a change request, suggests a fix and classifies it (most bugs are patch-level).</p>
+        <p className="text-sm text-muted">Describe what’s wrong in your own words. Concord opens it as a change request and tries to draft a fix. A fix goes to the group for review straight away. If there is none, the editors are asked to look at it.</p>
         <Field label="Short title">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={termLabel ? `e.g. Definition of ${termLabel} is circular` : 'e.g. Missing range on hasStartDate'} />
         </Field>

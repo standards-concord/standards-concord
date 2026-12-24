@@ -98,8 +98,8 @@ export interface WaitingItem {
   id: string;
   ontologyId: string;
   ontologyTitle: string;
-  kind: 'change' | 'release' | 'ownership' | 'publication';
-  /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news only). */
+  kind: 'change' | 'release' | 'ownership' | 'publication' | 'report';
+  /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news, or a reported problem). */
   action: string;
   /** What it is asked about: "#12: Add shifts", "release v1.2.0". */
   subject: string;

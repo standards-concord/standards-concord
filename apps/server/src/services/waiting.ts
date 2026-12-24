@@ -3,6 +3,7 @@ import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, t
 import { addDays, clock, DAY_MS, onOntologyClock, ontologyOffset } from '../clock.js';
 import { get, list, listWhere, put, transaction } from '../db.js';
 import { holdOf } from '../public/holds.js';
+import { listPublicReports } from '../public/report.js';
 import { listCRs, roundState, sayIsCurrent } from './changeRequests.js';
 import { effectiveRule, voteOnlyIfOpposed } from './governance.js';
 import { rolesFor } from './ontologies.js';
@@ -224,6 +225,26 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     // A new round, new edits or a reopened stage is a new ask.
     const about = action === 'Vote on' ? `${cr.editsVersion ?? 1}:${cr.statusSince}` : cr.status === 'review' ? `${cr.round ?? 1}` : cr.statusSince;
     add({ id: `${cr.id}:${cr.status}:${action === 'Vote on' ? 'vote' : 'act'}:${about}`, kind: 'change', action, subject, why: why[action], link, since: cr.status === 'review' ? reviewStarted : cr.statusSince, deadline, news });
+  }
+
+  // Problems people reported: nobody hears of one unless someone who can edit takes it up.
+  if (!project.archivedAt && roles.some((r) => r === 'editor' || r === 'steward' || r === 'owner')) {
+    const reports = await listPublicReports(project.id);
+    if (reports.length)
+      // Its text is a stranger's, so it is read on the page, never here: this also goes into feeds.
+      add({
+        id: `${project.id}:reports:${reports[0].id}`,
+        kind: 'report',
+        action: 'Look at',
+        subject: reports.length === 1 ? `a problem reported with “${reports[0].termName}”` : `${reports.length} reported problems`,
+        why: `Sent from the public page. Open ${reports.length === 1 ? 'it' : 'each one'} for the group to discuss, or dismiss it`,
+        link: `/o/${project.id}/changes`,
+        since: reports[0].createdAt,
+      });
+    for (const cr of changes) {
+      if (cr.status !== 'draft' || (cr.origin.type !== 'bug-report' && cr.origin.type !== 'public-report') || (await crWithheld(cr, user))) continue;
+      add({ id: `${cr.id}:reported`, kind: 'change', action: 'Look at', subject: `#${cr.number}: ${cr.title}`, why: 'Someone reported this problem. It needs an editor to propose a fix or close it', link: `/o/${project.id}/changes/${cr.id}`, since: cr.createdAt });
+    }
   }
 
   const canPublish = !!user.isPlatformAdmin || roles.some((r) => r === 'steward' || r === 'owner');

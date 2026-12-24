@@ -136,6 +136,7 @@ html:not(.js) .copy{display:none}
 .dialog-head h2{font-size:1.15rem;margin:0}
 .report-page{padding-top:32px;max-width:860px}
 .report-term{margin:16px 0}
+[data-report-ref],.report-page code{overflow-wrap:anywhere}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:8px}
 .stat{border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;text-decoration:none;color:var(--fg);background:var(--bg);box-shadow:var(--shadow)}
 .stat strong{display:block;font-size:1.6rem;line-height:1.1}
@@ -386,7 +387,7 @@ export const PAGE_SCRIPT = `
         .then(function(res){
           if(mine!==round)return;
           if(res.ok){
-            dialog.querySelector('[data-report-ref]').textContent=res.j.reference||'';
+            var link=dialog.querySelector('[data-report-ref]');link.textContent=link.href=res.j.status||'';
             body.hidden=true;done.hidden=false;
             // The form that had focus is gone: move to the confirmation, which screen readers announce.
             dialog.querySelector('[data-report-done-title]').focus();

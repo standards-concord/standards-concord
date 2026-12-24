@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import express, { Router, type Request, type Response } from 'express';
 import { ipKeyGenerator } from 'express-rate-limit';
 import type { TermView } from '@concord/core/types';
-import type { OntologyProject, PublicReport } from '@concord/shared';
+import type { ChangeRequest, OntologyProject, PublicReport, Release } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, insertOnce, list, put, remove, removeWhereAtMost, transaction } from '../db.js';
@@ -13,6 +13,7 @@ import { ontologyStore } from '../services/ontologyStore.js';
 import { isHeld, readOntology } from './holds.js';
 import { escapeHtml as esc } from './markdown.js';
 import { PAGE_CSS } from './assets.js';
+import { formatDate } from './shell.js';
 import { PUBLIC_BASE } from './w3id.js';
 import { memberReportUrl, REPORT_LIMITS, reportChoices, type FormState } from './reportForm.js';
 
@@ -39,8 +40,12 @@ import { memberReportUrl, REPORT_LIMITS, reportChoices, type FormState } from '.
  *     ontology and overall per day (stored, so a restart doesn't reset them);
  *   - sending the same report twice from one browser is answered as before,
  *     so nothing reveals what anyone else reported.
- * Nothing private is returned: the reply is a thank-you with an opaque
- * reference. Public reporting needs its own secret (REPORT_SECRET, at least
+ * Nothing private is returned: the reply is a thank-you with a private link
+ * that shows where the report stands (reportStatus). The link carries a
+ * signature, so knowing a report's id, as moderators do, isn't enough to
+ * open it, and it shows only what the reporter may know: that it was
+ * received, the number and outcome of the change request it became, or the
+ * reason a moderator chose to give when dismissing it. Public reporting needs its own secret (REPORT_SECRET, at least
  * 32 characters); without one it is switched off rather than run with a key
  * anyone could know. Only the test suite runs with a built-in key.
  */
@@ -72,7 +77,7 @@ function baseSecret(): string | undefined {
   return process.env.NODE_ENV === 'test' ? TEST_SECRET : undefined;
 }
 /** A key for one purpose: signing form tokens and pseudonymising addresses never share one. */
-const keyFor = (purpose: 'sign' | 'visitor' | 'duplicate') => {
+const keyFor = (purpose: 'sign' | 'visitor' | 'duplicate' | 'status') => {
   const secret = baseSecret();
   return secret ? crypto.createHmac('sha256', secret).update(`concord public reports: ${purpose}`).digest() : undefined;
 };
@@ -94,6 +99,15 @@ const signature = (scope: TokenScope, ts: string, nonce: string) =>
 export function reportToken(scope: TokenScope, now = Date.now()): string {
   const nonce = crypto.randomBytes(16).toString('base64url');
   return `${now}.${nonce}.${signature(scope, String(now), nonce).toString('base64url')}`;
+}
+
+/** What the reporter's private link ends with: the report's id and a signature nobody can guess. */
+const statusSignature = (id: string) => crypto.createHmac('sha256', keyFor('status')!).update(id).digest('base64url').slice(0, 32);
+const statusPath = (slug: string, id: string) => `${PUBLIC_BASE}/${encodeURIComponent(slug)}/-/report/${id}.${statusSignature(id)}`;
+/** The report a private link is for, if its signature is right. */
+function reportOfLink(link: string): string | undefined {
+  const m = /^([\w-]{1,80})\.([\w-]{32})$/.exec(link);
+  return m && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(statusSignature(m[1]))) ? m[1] : undefined;
 }
 
 const TOKEN_FORMAT = /^(\d{10,16})\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/;
@@ -265,14 +279,56 @@ ${reportChoices({ action: `${root}/-/report`, iri: term.iri, version, memberUrl:
 }
 
 function thanksPage(req: Request, project: OntologyProject, version: string, reference: string) {
+  const link = siteOrigin(req) + statusPath(project.slug, reference);
   const back = `${siteOrigin(req)}${PUBLIC_BASE}/${encodeURIComponent(project.slug)}/${version === 'draft' ? 'draft' : version}`;
   return page(
     'Thanks for your report',
     `<h1>Thanks for your report</h1>
-<p>Someone from the ${esc(project.title)} working group will review it.</p>
-<p class="muted">Reference: <code>${esc(reference)}</code></p>
+<p>The editors of ${esc(project.title)} have been asked to look at it.</p>
+<p>Keep this link to see where it stands: <a href="${esc(link)}"><code>${esc(link)}</code></a></p>
+<p class="muted">Only someone with the link can see it. It can’t be sent again.</p>
 <p><a href="${esc(back)}">Back to the specification</a></p>`,
   );
+}
+
+/** A dismissed report, once it has gone: only what its reporter is told. */
+interface Dismissed {
+  id: string;
+  reason?: string;
+  at: string;
+}
+const dismissedKey = (reportId: string) => `report-dismissed:${reportId}`;
+
+/** Where a report stands, for whoever holds its link. Nothing here may say more than the public may know. */
+async function statusPage(req: Request, project: OntologyProject, id: string): Promise<string> {
+  const base = siteOrigin(req);
+  const root = `${base}${PUBLIC_BASE}/${encodeURIComponent(project.slug)}`;
+  const say = (state: string, text: string) =>
+    page(
+      `Your report: ${state.toLowerCase()}`,
+      `<p class="crumbs"><a href="${esc(root)}">${esc(project.title)}</a> <span aria-hidden="true">/</span> Your report</p>
+<h1>${esc(state)}</h1>
+${text}
+<p><a href="${esc(root)}">Go to ${esc(project.title)}</a></p>`,
+    );
+  const waiting = await getPublicReport(project.id, id);
+  if (waiting) return say('Received', `<p>You reported a problem with “${esc(waiting.termName)}” on ${esc(formatDate(waiting.createdAt))}. The editors have been asked to look at it, and nobody has yet.</p>`);
+  const cr = (await list<ChangeRequest>('changeRequests', project.id)).find((c) => c.origin.type === 'public-report' && c.origin.reportId === id);
+  if (cr) {
+    const link = `<a href="${esc(`${base}/o/${encodeURIComponent(project.slug)}/changes/${cr.id}`)}">change request #${cr.number}</a>`;
+    const read = '<p class="muted">You can read the discussion if you sign in.</p>';
+    if (cr.status === 'released') {
+      const version = cr.releaseId ? (await get<Release>('releases', cr.releaseId))?.version : undefined;
+      return say('Answered', `<p>The group agreed ${link} because of your report${version ? `, and it is in <a href="${esc(`${root}/${version}`)}">version ${esc(version)}</a>` : ''}.</p>${read}`);
+    }
+    if (cr.status === 'merged') return say('Answered', `<p>The group agreed ${link} because of your report. It will be in the next version.</p>${read}`);
+    if (cr.status === 'rejected' || cr.status === 'withdrawn') return say('Answered', `<p>The group looked at your report in ${link} and closed it without changing the standard.</p>${read}`);
+    return say(`Opened as change #${cr.number}`, `<p>The group took your report up as ${link} and has not decided yet.</p>${read}`);
+  }
+  const closed = await get<Dismissed>('kv', dismissedKey(id));
+  if (closed)
+    return say('Dismissed', `<p>An editor looked at your report on ${esc(formatDate(closed.at))} and decided not to take it further.</p>${closed.reason ? `<p>Their reason:</p><blockquote style="white-space:pre-wrap">${esc(closed.reason)}</blockquote>` : '<p>They gave no reason.</p>'}`);
+  return say('No longer here', '<p>Concord no longer has this report.</p>');
 }
 
 /* ------------------------------- handling ------------------------------- */
@@ -348,7 +404,7 @@ async function submit(req: Request, res: Response, project: OntologyProject) {
   const tokenError = await tokenProblem(scope, b.token);
   if (tokenError) return fail(400, tokenError);
   // Bots fill every field; people never see this one.
-  if (typeof b.website === 'string' && b.website.trim()) return { found, fields, status: 201, reference: `r-${crypto.randomBytes(6).toString('base64url')}` };
+  if (typeof b.website === 'string' && b.website.trim()) return { found, fields, status: 201, reference: newId('prp') };
   if (fields.description.length < REPORT_LIMITS.minDescription) return fail(400, 'Please describe the problem in a sentence or two.', 'description');
   if (fields.description.length > REPORT_LIMITS.description) return fail(400, `Please keep the description under ${REPORT_LIMITS.description} characters.`, 'description');
   if ((`${fields.title} ${fields.description}`.match(/https?:\/\/|www\./gi) ?? []).length > REPORT_LIMITS.links) return fail(400, `Please include at most ${REPORT_LIMITS.links} links.`, 'description');
@@ -407,6 +463,20 @@ export function reportRouter(): Router {
     }
   });
 
+  r.get(`${base}/:link`, async (req, res, next) => {
+    try {
+      const p = await project(req, res);
+      if (!p) return;
+      // The address is the only key to this page: it isn't kept in caches or passed on to the pages it links to.
+      res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer');
+      const id = publicReportsEnabled() ? reportOfLink(String(req.params.link)) : undefined;
+      if (!id) return void res.status(404).type('html').send(page('Not found', '<h1>Not found</h1><p>There is no report at this address. Check that the whole link was copied.</p>'));
+      res.type('html').send(await statusPage(req, p, id));
+    } catch (err) {
+      next(err);
+    }
+  });
+
   r.get(base, async (req, res, next) => {
     try {
       const p = await project(req, res);
@@ -443,7 +513,7 @@ export function reportRouter(): Router {
         if (json) return void res.status(out.status).json({ error: out.error, field: out.field, token: out.token });
         return void res.status(out.status).type('html').send(reportPage(req, p, out.found.version, out.found.term, out.token, { ...out.fields, error: out.error, field: out.field }));
       }
-      if (json) return void res.status(out.status).json({ reference: out.reference });
+      if (json) return void res.status(out.status).json({ reference: out.reference, status: siteOrigin(req) + statusPath(p.slug, out.reference!) });
       res.status(out.status).type('html').send(thanksPage(req, p, out.found.version, out.reference));
     } catch (err) {
       next(err);
@@ -515,14 +585,17 @@ export async function releasePublicReport(c: ReportClaim) {
 /**
  * Dismisses a report, unless a moderator is opening it right now: then it's
  * a conflict, and the report becomes their change request. True if it was
- * dismissed, false if it was already gone.
+ * dismissed, false if it was already gone. `reason` is shown to whoever
+ * holds the report's private link.
  */
-export async function dismissPublicReport(ontologyId: string, id: string, now = Date.now()): Promise<boolean> {
+export async function dismissPublicReport(ontologyId: string, id: string, reason?: string, now = Date.now()): Promise<boolean> {
   return await transaction(async () => {
     const report = await getPublicReport(ontologyId, id);
     if (!report) return false;
     if (claimedNow(report, now)) throw new HttpError(409, 'Someone is opening this report as a change request right now');
     await remove('publicReports', id);
+    // The report's own words go; what its reporter is told stays.
+    await put<Dismissed>('kv', { id: dismissedKey(id), ...(reason && { reason }), at: clock.iso() });
     return true;
   });
 }
