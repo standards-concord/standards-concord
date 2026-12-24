@@ -341,6 +341,23 @@ test.describe('Public ontology page', () => {
     await expect(pub.locator('body')).not.toContainText(user.name);
   });
 
+  // Send pressed before the form's token had come used to post none, and the answer was that the form had expired.
+  test('a report sent before the form is ready waits for it, however slow the connection', async ({ page, consoleGuard }) => {
+    consoleGuard.allow(/status of 400/);
+    await page.route('**/-/report/token?*', async (route) => {
+      await new Promise((r) => setTimeout(r, 1_500));
+      await route.continue();
+    });
+    await page.goto(`${PAGE}#VolunteeringOpportunity`);
+    await page.locator('article.term#VolunteeringOpportunity').getByRole('link', { name: 'Report a problem with this term' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem with “volunteering opportunity”' });
+    await dialog.getByLabel('What’s the problem?').fill(`Slow connection ${Date.now()}: is this one term?`);
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/-/report'));
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    expect((await sent).postDataJSON().token).not.toBe('');
+    await expect(dialog.getByRole('alert')).toContainText('That was quick');
+  });
+
   test('anyone can report a problem with a term; it waits for a moderator, shown as plain text', async ({ page, browser, consoleGuard }) => {
     // The first try is refused on purpose (too quick), which the browser logs.
     consoleGuard.allow(/status of 400/);
