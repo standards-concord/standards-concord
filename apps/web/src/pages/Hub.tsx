@@ -51,7 +51,9 @@ function OntologyCard({ o, heading: Heading }: { o: OntologySummary; heading: 'h
 }
 
 /** The ontologies this person has a role in come first, under their own heading, then everyone else's. */
-function OntologyGroups({ all }: { all: OntologySummary[] }) {
+function OntologyGroups({ all: every }: { all: OntologySummary[] }) {
+  const all = every.filter((o) => !o.archivedAt);
+  const archived = every.filter((o) => o.archivedAt);
   const mine = all.filter((o) => o.myRoles?.length);
   const grid = (list: OntologySummary[], heading: 'h2' | 'h3') => (
     <div className="grid gap-4 sm:grid-cols-2">
@@ -60,7 +62,13 @@ function OntologyGroups({ all }: { all: OntologySummary[] }) {
       ))}
     </div>
   );
-  if (!mine.length) return grid(all, 'h2');
+  const shelf = archived.length > 0 && (
+    <details>
+      <summary className="mb-3 cursor-pointer text-sm text-muted">Archived ({archived.length})</summary>
+      {grid(archived, 'h2')}
+    </details>
+  );
+  if (!mine.length) return <div className="space-y-8">{grid(all, 'h2')}{shelf}</div>;
   const others = all.filter((o) => !o.myRoles?.length);
   return (
     <div className="space-y-8">
@@ -78,6 +86,7 @@ function OntologyGroups({ all }: { all: OntologySummary[] }) {
           {grid(others, 'h3')}
         </section>
       )}
+      {shelf}
     </div>
   );
 }

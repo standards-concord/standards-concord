@@ -74,9 +74,15 @@ export async function refuseSimulatedMember(p: OntologyProject, user: User, role
  * member can't take part in a real person's group, for the same reason they can't be given a role in it.
  */
 export async function ensureContributor(p: OntologyProject, user: User): Promise<void> {
+  await refuseArchived(p.id);
   if ((await rolesFor(p.id, user.id)).length) return;
   await mayTakePart(p, user);
   await setRoles(p.id, user.id, ['contributor']);
+}
+/** Agents, meetings and public forms propose things without going through the API's own check (services/archive.ts). */
+export async function refuseArchived(ontologyId: string) {
+  const p = await get<OntologyProject>('ontologies', ontologyId);
+  if (p?.archivedAt) throw new HttpError(409, `${p.title} is archived, so it takes nothing new. An owner can restore it under Governance.`);
 }
 export async function mayTakePart(p: OntologyProject, user: User): Promise<void> {
   if (user.simulated && (await hasRealOwner(p))) throw new HttpError(403, `You are acting as ${user.name}, a simulated member, so you can’t take part in this group: real people run it. Sign in as yourself to contribute.`);
@@ -313,6 +319,7 @@ export async function retireTemplateWording(): Promise<number> {
 }
 
 export async function setGovernance(p: OntologyProject, policy: GovernancePolicy, actor: User) { return transaction(async () => {
+  await refuseArchived(p.id);
   const labels: GovernancePolicy['roleLabels'] = {};
   for (const role of Object.keys(ROLE_INFO) as Role[]) {
     const value = policy.roleLabels?.[role];
@@ -389,6 +396,8 @@ export async function workingValidation(p: OntologyProject): Promise<ValidationR
   return { ...applyImportRules(await validateGraph(`${p.slug}@${revision}:${digest}`, graph, cqs, p.id), p.governance?.importChecks), revision };
 }
 
+export const stageOf = (p: OntologyProject) => (p.archivedAt ? 'archived' : p.stage);
+
 /**
  * An ontology with its counts and health. `withGraph: false` leaves out
  * everything read from the working draft (its counts and health) without
@@ -436,6 +445,7 @@ export async function summary(p: OntologyProject, { withHealth = true, withGraph
   const clockOffsetMs = ontologyOffset(p.id);
   return {
     ...p,
+    stage: stageOf(p),
     ...(clockOffsetMs && { clockOffsetMs }),
     stats: {
       ...(view && {

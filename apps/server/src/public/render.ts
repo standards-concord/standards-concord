@@ -48,6 +48,7 @@ export interface OntologyPageInput {
     prefix: string;
     namespace: string;
     ontologyIRI: string;
+    archivedAt?: string;
     github?: { repo: string };
   };
   view: OntologyView;
@@ -356,12 +357,12 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       : isLatest
         ? '<span class="status status-latest">Latest release</span>'
         : '<span class="status status-old">Superseded</span>';
-  const banner =
+  const banner = (project.archivedAt ? '<p class="notice warn" role="note">This standard is archived: its working group is no longer changing it. Its pages and files stay at these addresses.</p>' : '') + (
     input.kind === 'draft'
       ? `<p class="notice draft" role="note">This is the working draft. It is not a release and any term may still change.${input.latestVersion ? ` The latest release is <a href="${esc(input.links.latest)}">${esc(input.latestVersion)}</a>.` : ' Nothing has been released yet.'}</p>`
       : !isLatest && input.latestVersion
         ? `<p class="notice warn" role="note">This version has been superseded. The latest release is <a href="${esc(input.links.latest)}">${esc(input.latestVersion)}</a>.</p>`
-        : '';
+        : '');
 
   const people = (xs: string[]) => xs.map((x) => (isIri(x) && safeHref(x) ? `<a href="${esc(x)}" rel="noreferrer">${esc(x)}</a>` : esc(x))).join(', ');
   const versionHref = (iri?: string) => {

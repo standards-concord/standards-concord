@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.68.2',
+    version: '0.69.1',
     date: '2026-12-23',
     title: 'New ontologies get a Concord address',
     changes: [{
@@ -71,6 +71,21 @@ export const APP_RELEASES: AppRelease[] = [
       roles: [],
       to: '/privacy',
     }],
+  },
+  {
+    version: '0.69.0',
+    date: '2026-12-23',
+    title: 'Archive an ontology',
+    changes: [
+      {
+        id: 'archive-ontology',
+        type: 'feat',
+        title: 'Set a finished ontology aside',
+        detail: 'An owner can archive an ontology at the bottom of Governance. Everything stays readable and published addresses keep working, but nothing new can be added until an owner restores it. The home page lists archived ontologies separately.',
+        roles: ['steward'],
+        to: '{o}/governance',
+      },
+    ],
   },
   {
     version: '0.68.1',
