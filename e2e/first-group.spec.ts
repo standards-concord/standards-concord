@@ -52,14 +52,15 @@ test.describe('a change that asks for nothing', () => {
     await dialog.getByRole('button', { name: 'Create and draft changes' }).click();
     await expect(page).toHaveURL(/\/changes\/cr_/);
     await expect(page.getByRole('tabpanel')).toContainText('We keep losing track of who has the strimmer');
-    await page.getByRole('button', { name: 'Submit for review' }).click();
-    await expect(page.getByText('It has no edits, so there is nothing to approve.')).toBeVisible();
+    await expect(page.getByText('It has no edits yet. Add some, or close it with an answer.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Submit for review' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
     // Nor through the API.
     const id = page.url().split('/').at(-1)!;
     const cr = await (await page.request.get(`/api/change-requests/${id}`)).json() as ChangeRequestDetail;
-    await page.request.post(`/api/change-requests/${id}/reviews`, { data: { decision: 'approve', round: cr.round } });
-    expect((await (await page.request.get(`/api/change-requests/${id}`)).json()).status).toBe('needs-work');
+    expect((await page.request.post(`/api/change-requests/${id}/submit`)).status()).toBe(409);
+    expect((await page.request.post(`/api/change-requests/${id}/reviews`, { data: { decision: 'approve', round: cr.round } })).status()).toBe(409);
+    expect((await (await page.request.get(`/api/change-requests/${id}`)).json()).status).toBe('draft');
   });
 
   // The offline assistant (used without an AI key, over the spending limit, or when the AI fails) replaced every edit
@@ -138,13 +139,13 @@ test('an objection that does not block is shown where the decision is made, and 
   const why = reviewer.page.getByRole('dialog');
   await why.getByRole('textbox').fill('Half our sites have lockers instead.');
   await why.getByRole('button', { name: 'Object', exact: true }).click();
-  const theirs = reviewer.page.getByRole('region', { name: 'Decision' });
+  const theirs = reviewer.page.getByRole('group', { name: 'Decision', exact: true });
   await expect(theirs).toContainText('Half our sites have lockers instead.');
   await expect(theirs).toContainText('only an objection from Owner stops it');
   await expect(theirs).toContainText('To hold it until it is changed, choose Request changes.');
 
   await page.reload();
-  const seen = page.getByRole('region', { name: 'Decision' });
+  const seen = page.getByRole('group', { name: 'Decision', exact: true });
   await expect(seen).toContainText(`${reviewer.name} objects`);
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByTestId('decision-outcome')).toContainText(`An objection from ${reviewer.name} still stood.`);
