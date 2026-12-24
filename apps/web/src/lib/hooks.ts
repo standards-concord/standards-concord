@@ -6,6 +6,8 @@ export interface AsyncState<T> {
   data: T | undefined;
   error: unknown;
   loading: boolean;
+  /** What is shown is the copy kept from an earlier visit, and the current one hasn't arrived: it may be out of date. */
+  saved: boolean;
   reload: () => Promise<void>;
   setData: (d: T | ((prev: T | undefined) => T)) => void;
 }
@@ -13,12 +15,14 @@ export interface AsyncState<T> {
 /**
  * Run an async loader whenever deps change; keeps previous data while reloading. With `keep`, a key
  * naming what is loaded (with every dep in it), the last answer for that key is shown at once when the
- * page is opened again, and replaced when the new one arrives.
+ * page is opened again, and replaced when the new one arrives. A kept empty list isn't shown until then: it would
+ * say there is nothing when something may have been added since.
  */
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], opts?: { keep?: string }): AsyncState<T> {
   const [data, setDataState] = useState<T | undefined>(() => keptValue<T>(keptKey(opts?.keep))?.value);
   const [error, setError] = useState<unknown>();
   const [loading, setLoading] = useState(true);
+  const [saved, setSaved] = useState(data !== undefined);
   // The key (account included) of the data on show, so with no connection only data loaded for the
   // current request is shown, never the previous request's under the new one's name.
   const dataKey = useRef(data === undefined ? undefined : keptKey(opts?.keep));
@@ -38,6 +42,7 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], opts?: { keep
     const started = startLoad(key);
     const shown = keptValue<T>(key);
     if (shown) {
+      if (dataKey.current !== key) setSaved(true);
       dataKey.current = key;
       setDataState(shown.value);
       setError(undefined);
@@ -57,7 +62,11 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], opts?: { keep
       if (id === seq.current && !(e instanceof ApiError && e.offline && key && dataKey.current === key)) setError(e);
     } finally {
       finishLoad(started, answer);
-      if (id === seq.current) setLoading(false);
+      if (id === seq.current) {
+        setLoading(false);
+        // Answered, or there is no answer to wait for (no connection): the kept copy is all there is.
+        setSaved(false);
+      }
     }
   }, [owner]);
 
@@ -82,10 +91,11 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], opts?: { keep
   const setData = useCallback((d: T | ((prev: T | undefined) => T)) => {
     owner.changed(keepRef.current);
     dataKey.current = keptKey(keepRef.current);
+    setSaved(false);
     setDataState((prev) => (typeof d === 'function' ? (d as (p: T | undefined) => T)(prev) : d));
   }, [owner]);
 
-  return { data, error, loading: loading || stale, reload: run, setData };
+  return { data: saved && Array.isArray(data) && !data.length ? undefined : data, error, loading: loading || stale, saved, reload: run, setData };
 }
 
 /** Wrap an async action with pending/error state. */

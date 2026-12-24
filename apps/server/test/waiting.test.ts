@@ -148,8 +148,8 @@ async function setUp(minor: Partial<ApprovalRule> = {}, release: Partial<Approva
   const voter = await person();
   for (const [who, roles] of [[author, ['contributor']], [reviewer, ['reviewer']], [voter, ['member']]] as [Person, Role[]][])
     await owner.agent.put(`/api/ontologies/${id}/members/${who.id}`).send({ roles }).expect(200);
-  const propose = async () => {
-    const r = await author.agent
+  const propose = async (by = author) => {
+    const r = await by.agent
       .post(`/api/ontologies/${id}/change-requests`)
       .send({ title: `Add shift ${++n}`, description: 'Why.', submit: true, ops: [{ op: 'addClass', localName: `Shift${n}`, label: `shift ${n}`, definition: 'A period of time a volunteer is scheduled to work.' }] })
       .expect(201);
@@ -379,6 +379,14 @@ describe('GET /api/me/waiting', () => {
     expect((await waiting(t.author, t.id))[0].id).toBe(news.id);
     await t.author.agent.post('/api/me/waiting/seen').send({ ontologyId: t.id, id: news.id }).expect(204);
     expect(await waiting(t.author, t.id)).toEqual([]);
+  });
+
+  it('does not tell someone that their own approval merged their change', async () => {
+    const t = await setUp({ selfApproval: true, autoMerge: true, approverRoles: ['owner'], minApprovals: 1 });
+    const c = await t.propose(t.owner);
+    await review(t.owner, c, 'approve');
+    expect((await db.mustGet<ChangeRequest>('changeRequests', c.id)).status).toBe('merged');
+    expect((await waiting(t.owner, t.id)).filter((w) => w.kind === 'change')).toEqual([]);
   });
 
   it('asks those who can triage about use cases, and tells the author the outcome', async () => {

@@ -332,6 +332,7 @@ export const api = {
 
   // Waiting for you
   waiting: (ontologyId?: string) => get<WaitingItem[]>(`/api/me/waiting${qs({ ontologyId })}`),
+  seenNews: (ontologyId: string, id: string) => post<void>('/api/me/waiting/seen', { ontologyId, id }),
   markSeen: (crId: string, entries: number) => post<void>(`/api/change-requests/${e(crId)}/seen`, { entries }),
   waitingFeed: () => get<WaitingFeedStatus>('/api/me/feed'),
   createWaitingFeed: () => post<WaitingFeedStatus>('/api/me/feed'),

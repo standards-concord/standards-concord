@@ -134,7 +134,10 @@ async function newsOn(cr: ChangeRequest, me: string, seen: Seen): Promise<Waitin
   type Event = ChangeRequest['timeline'][number];
   const rejected = (e: Event) => mine && e.type === 'status' && e.message.startsWith('rejected');
   // Once it is released, the release is the news (see findItems).
-  const merged = (e: Event) => mine && cr.status === 'merged' && e.type === 'status' && e.message.startsWith('merged') && e.at >= more;
+  // Their own approval may have merged it there and then, which they saw. A review period that ends later is news.
+  const own = (cr.timeline ?? []).filter((e) => e.actorId === me).at(-1);
+  const byOwnAct = (e: Event) => !!own && Date.parse(e.at) - Date.parse(own.at) < 60_000 && !(cr.timeline ?? []).some((x) => x.actorId && x.actorId !== me && x.at >= own.at);
+  const merged = (e: Event) => mine && !byOwnAct(e) && cr.status === 'merged' && e.type === 'status' && e.message.startsWith('merged') && e.at >= more;
   const reply = (e: Event) => !!e.actorId && (mine ? e.type === 'review' || e.type === 'comment' : e.type === 'comment' && e.message.startsWith('commented') && e.at >= more);
   const from = unseenFrom(cr, me, seen);
   const fresh = (cr.timeline ?? []).map((e, i) => ({ ...e, i })).filter((e) => e.i >= from && e.at >= oldest && (rejected(e) || merged(e) || reply(e)));
