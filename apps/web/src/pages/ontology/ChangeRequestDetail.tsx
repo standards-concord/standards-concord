@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { aiDrafter, canCastVote, changeGaps, policyRoleLabel, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
-import { ArrowLeft, Check, CircleSlash, ClipboardList, GitMerge, Lightbulb, MessageSquare, Send, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X, Minus, History, Scale, PenLine, ScanSearch, FileDiff, Sparkles } from 'lucide-react';
+import { aiDrafter, canCastVote, changeGaps, isReport, policyRoleLabel, type ChangeOp, type ChangeRequestDetail } from '@concord/shared';
+import { ArrowLeft, Check, CircleSlash, ClipboardList, GitMerge, Lightbulb, MessageSquare, Send, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X, Minus, CheckCheck, ShieldAlert, History, Scale, PenLine, ScanSearch, FileDiff, Sparkles } from 'lucide-react';
 import { api, ApiError, type ReviewDecision, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
@@ -29,6 +29,41 @@ import { useOntology } from './Layout';
 import { MergePolicyNotice } from './MergePolicyNotice';
 import { needsOdiApproval, odiApproved } from '../../lib/asks';
 import { changeOutcome } from '../../lib/changeOutcome';
+import { approveEffect, objectEffect, requestChangesEffect, vetoEffect, voteEffect } from '../../lib/decisionEffects';
+import { restoreFocus } from '../../lib/focus';
+import { ReasonDialog } from '../../components/ReasonDialog';
+import { AfterDecision, CommentBox, Concerns } from './ChangeVoices';
+
+/** Where the keyboard goes when the button that was pressed has gone, e.g. once a decision settles the change. */
+const decisionPanel = () => document.getElementById('decision');
+
+/** What approving a change drafted from use cases would publish, shared by the card that shows it and the button that approves it. */
+function usePublication(cr: ChangeRequestDetail, onUpdate: (d: ChangeRequestDetail) => void) {
+  const needed = cr.origin.type === 'synthesis' && !cr.withheld && !['merged', 'released', 'rejected', 'withdrawn'].includes(cr.status);
+  const pub = useAsync(async () => (needed ? api.publication(cr.id) : undefined), [needed, cr.id, cr.opsUpdatedAt, cr.title, cr.status, cr.privacyCleared?.fingerprint]);
+  const approve = useAction(async (fingerprint: string) => {
+    const pressed = document.activeElement;
+    try {
+      onUpdate(await api.approvePublication(cr.id, fingerprint));
+    } catch (e) {
+      await pub.reload(); // Changed since it was shown (409): show what is there now.
+      throw e;
+    } finally {
+      restoreFocus(pressed, decisionPanel());
+    }
+  });
+  return { needed, pub, approve };
+}
+type Publication = ReturnType<typeof usePublication>;
+
+function ApprovePublishing({ publication: { pub, approve }, className }: { publication: Publication; className?: string }) {
+  const p = pub.data;
+  return (
+    <Button variant="primary" icon={Check} className={className} loading={approve.pending} disabled={!p} onClick={() => p && void approve.run(p.fingerprint)}>
+      Approve exactly this for publishing
+    </Button>
+  );
+}
 
 /**
  * A request drafted from use cases (which may be private) is published only
@@ -36,17 +71,9 @@ import { changeOutcome } from '../../lib/changeOutcome';
  * highlights what looks like a use case title or a person's name (a hint,
  * never a verdict), and approves that exact version.
  */
-function PublicationApproval({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: ChangeRequestDetail) => void }) {
+function PublicationApproval({ cr, publication }: { cr: ChangeRequestDetail; publication: Publication }) {
   const { hasRole, userById } = useOntology();
-  const pub = useAsync(() => api.publication(cr.id), [cr.id, cr.opsUpdatedAt, cr.title, cr.status, cr.privacyCleared?.fingerprint]);
-  const approve = useAction(async (fingerprint: string) => {
-    try {
-      onUpdate(await api.approvePublication(cr.id, fingerprint));
-    } finally {
-      // Changed since it was shown (409) or approved: either way, show what is there now.
-      await pub.reload();
-    }
-  });
+  const { pub, approve } = publication;
   const p = pub.data;
   const approved = !!p && cr.privacyCleared?.fingerprint === p.fingerprint;
   const hinted = p ? p.hints.length + p.statements.filter((st) => st.hint).length : 0;
@@ -112,12 +139,9 @@ function PublicationApproval({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpda
                 </div>
               )}
             </dl>
-            {!approved && hasRole('editor', 'steward', 'owner') && (
-              <Button variant="primary" icon={Check} loading={approve.pending} onClick={() => void approve.run(p.fingerprint)}>
-                Approve exactly this for publishing
-              </Button>
-            )}
-            <InlineError error={approve.error} />
+            {/* Once nothing else is awaited, the button is in the Decision panel instead. */}
+            {!approved && !cr.awaitingPublication && hasRole('editor', 'steward', 'owner') && <ApprovePublishing publication={publication} />}
+            {!cr.awaitingPublication && <InlineError error={approve.error} />}
           </>
         )}
       </div>
@@ -125,16 +149,43 @@ function PublicationApproval({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpda
   );
 }
 
-function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: ChangeRequestDetail) => void }) {
+type Ask = 'veto' | 'object' | 'request-changes' | 'answer';
+
+/** A button and, beside it, what pressing it does under this group's rules. */
+function Choice({ effect, button }: { effect: string; button: (describedBy: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="grid grid-cols-[10.75rem_minmax(0,1fr)] items-center gap-3">
+      {button(id)}
+      <p id={id} className="text-xs text-muted">{effect}</p>
+    </div>
+  );
+}
+
+function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onUpdate: (d: ChangeRequestDetail) => void; publication: Publication }) {
   const { hasRole, myRoles, ontology } = useOntology();
   const { session } = useSession();
   const uid = session?.user?.id;
   const [comment, setComment] = useState('');
   const [reviseOpen, setReviseOpen] = useState(false);
   const [instruction, setInstruction] = useState('');
+  const [ask, setAsk] = useState<Ask>();
+  const pressed = useRef<Element>(null);
+  const askFor = (a: Ask) => {
+    pressed.current = document.activeElement;
+    act.clearError();
+    setAsk(a);
+  };
   const act = useAction(async (fn: () => Promise<ChangeRequestDetail>, sent?: string) => {
-    const d = await fn();
-    onUpdate(d);
+    const from = ask ? pressed.current : document.activeElement;
+    try {
+      onUpdate(await fn());
+    } catch (e) {
+      if (!ask) restoreFocus(from, decisionPanel()); // An open dialog keeps the keyboard, and shows what went wrong.
+      throw e;
+    }
+    setAsk(undefined);
+    restoreFocus(from, decisionPanel());
     // Clear only what was sent with it: text typed while the request was on its way is kept, not wiped.
     setComment((now) => (sent !== undefined && now.trim() === sent ? '' : now));
   });
@@ -157,52 +208,96 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
   const myReview = [...cr.reviews].reverse().find((r) => r.userId === uid && r.decision !== 'comment');
   const c = comment.trim() || undefined;
   // Decisions name the round on screen, so one made on a version that has since changed is refused.
-  const review = (d: ReviewDecision) => act.run(() => api.review(cr.id, d, c, cr.round ?? 1), c);
+  const review = (d: ReviewDecision, said = c) => act.run(() => api.review(cr.id, d, said, cr.round ?? 1), c);
   const vote = (ch: VoteChoice) => act.run(() => api.voteChangeRequest(cr.id, ch, c, cr.round ?? 1), c);
   // Whoever wrote the edits can't send them back or object to them; they edit or withdraw instead.
   const wroteEdits = isAuthor || !!cr.revisedBy?.includes(uid ?? '');
-  const approverOk = cr.governance.rule.approverRoles.some((r) => myRoles.includes(r));
+  const canPublish = hasRole('editor', 'steward', 'owner');
   // Under final say the vote can open before oversight approves, but cannot pass without it.
   const odiNeeded = needsOdiApproval(ontology.governance, cr);
   // Reviews from an earlier round (before a resubmission or new edits) don't count, as on the server.
   const odiDone = odiNeeded && odiApproved(cr.reviews.filter((r) => !r.stale), ontology.members ?? [], '');
 
+  // Whoever holds a veto rejects the change by objecting, so that is what the button says.
+  const veto = !wroteEdits && cr.governance.rule.vetoRoles.some((r) => myRoles.includes(r));
+  const reviewing = ['review', 'triage', 'needs-work'].includes(cr.status) && !cr.awaitingPublication;
+  const empty = !cr.ops.length;
+
   if (!open) return null;
+  const withdrawButton = (isAuthor || hasRole('steward', 'owner')) && (
+    <Button size="sm" variant="ghost" icon={X} disabled={act.pending} onClick={() => confirm('Withdraw this change request?') && void act.run(() => api.withdraw(cr.id))}>
+      Withdraw
+    </Button>
+  );
+  // Nothing about it is shown to them, so there is nothing to decide on.
+  if (cr.withheld) return withdrawButton ? <div className="space-y-3">{withdrawButton}<InlineError error={act.error} /></div> : <p className="text-xs text-muted">Nothing for you to do here.</p>;
+
+  const vetoChoice = veto && (
+    <Choice
+      effect={vetoEffect}
+      button={(by) => (
+        <Button variant="ghost" icon={ShieldAlert} className="text-danger" aria-describedby={by} disabled={act.pending} onClick={() => askFor('veto')}>
+          Veto
+        </Button>
+      )}
+    />
+  );
 
   return (
     <div className="space-y-3">
-      {(cr.status === 'review' || cr.status === 'voting' || cr.status === 'triage' || cr.status === 'needs-work' || cr.status === 'draft') && (
-        <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment (optional for approvals, helpful for objections)…" />
+      {cr.awaitingPublication && canPublish && (
+        <div className="space-y-2" data-testid="publication-hold">
+          <p className="text-xs text-muted">Read all of “What this publishes” first.</p>
+          <ApprovePublishing publication={publication} className="w-full" />
+          <InlineError error={publication.approve.error} />
+        </div>
       )}
-      {cr.heldForPublication && cr.status === 'needs-work' && (
-        <p className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm" data-testid="publication-hold">
-          Held before merging until an editor approves exactly what it publishes (under “What this publishes”).
-        </p>
-      )}
-      {(cr.status === 'draft' || cr.status === 'needs-work') && canEdit && (
+      {(cr.status === 'draft' || cr.status === 'needs-work') && canEdit && !empty && !cr.awaitingPublication && (
         <Button variant="primary" icon={Send} className="w-full" loading={act.pending} onClick={() => void act.run(() => api.submitChangeRequest(cr.id))}>
           {cr.status === 'draft' ? 'Submit for review' : 'Resubmit'}
         </Button>
       )}
+      <div className="space-y-2">
+        <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} aria-label="Comment" placeholder={cr.status === 'voting' || (reviewing && !empty) ? 'Add a comment, on its own or with your decision…' : 'Add a comment…'} />
+        <Button size="sm" variant="ghost" icon={MessageSquare} disabled={act.pending || !c} onClick={() => void review('comment')}>
+          Comment
+        </Button>
+      </div>
       {/* Reviewers can still act while it needs work, e.g. approve once their concern is answered. */}
-      {(cr.status === 'review' || cr.status === 'triage' || cr.status === 'needs-work') && (
+      {reviewing && !empty && myRoles.length > 0 && (
         <>
-          <div className="grid grid-cols-2 gap-2">
-            <Button variant="primary" icon={Check} disabled={act.pending} onClick={() => void review('approve')}>
-              Approve
-            </Button>
-            <Button icon={Undo2} disabled={act.pending || wroteEdits} onClick={() => void review('request-changes')}>
-              Request changes
-            </Button>
-            <Button variant="ghost" icon={CircleSlash} disabled={act.pending || wroteEdits} onClick={() => void review('object')} className="text-danger">
-              Object
-            </Button>
-            <Button variant="ghost" icon={MessageSquare} disabled={act.pending || !c} onClick={() => void review('comment')}>
-              Comment
-            </Button>
+          <div className="space-y-2">
+            <Choice
+              effect={approveEffect(cr, ontology.governance, myRoles, wroteEdits)}
+              button={(by) => (
+                <Button variant="primary" icon={Check} aria-describedby={by} disabled={act.pending} onClick={() => void review('approve')}>
+                  Approve
+                </Button>
+              )}
+            />
+            {!wroteEdits && (
+              <Choice
+                effect={requestChangesEffect}
+                button={(by) => (
+                  <Button icon={Undo2} aria-describedby={by} disabled={act.pending} onClick={() => askFor('request-changes')}>
+                    Request changes
+                  </Button>
+                )}
+              />
+            )}
+            {!wroteEdits && !veto && (
+              <Choice
+                effect={objectEffect(cr)}
+                button={(by) => (
+                  <Button variant="ghost" icon={CircleSlash} className="text-danger" aria-describedby={by} disabled={act.pending} onClick={() => askFor('object')}>
+                    Object
+                  </Button>
+                )}
+              />
+            )}
+            {vetoChoice}
           </div>
-          {!approverOk && <p className="text-xs text-muted">Your approval is recorded but only {cr.governance.rule.approverRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} approvals count towards the threshold.</p>}
-          {wroteEdits && <p className="text-xs text-muted">You wrote these edits, so instead of requesting changes or objecting, edit them or withdraw the request.</p>}
+          {wroteEdits && <p className="text-xs text-muted">To change them, edit them or withdraw the request.</p>}
           {myReview?.stale ? (
             <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-xs">
               Your “{myReview.decision.replace('-', ' ')}” was for an earlier round, before this was resubmitted or its edits changed, so it no longer counts. Please review it again.
@@ -225,6 +320,7 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
               Abstain
             </Button>
           </div>
+          <p className="text-xs text-muted">{voteEffect(cr)}</p>
           {!canVote && <p className="text-xs text-muted">Only {voterRoles.map((role) => policyRoleLabel(ontology.governance, role)).join(', ')} can vote on this.</p>}
           {odiNeeded && !odiDone && myRoles.includes('odi') && (
             <div className="space-y-1.5 border-t border-line pt-3" data-testid="odi-approval">
@@ -244,6 +340,7 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
           )}
         </>
       )}
+      {(cr.status === 'voting' || cr.status === 'approved' || cr.awaitingPublication) && vetoChoice}
       {cr.mergeHold && <MergePolicyNotice message={cr.mergeHold} />}
       {cr.status === 'approved' && (
         <Button variant="primary" icon={GitMerge} className="w-full" loading={act.pending} disabled={!!cr.mergeHold || !hasRole('editor', 'steward', 'owner')} onClick={() => void act.run(() => api.merge(cr.id))}>
@@ -252,18 +349,46 @@ function ActionBar({ cr, onUpdate }: { cr: ChangeRequestDetail; onUpdate: (d: Ch
       )}
       {cr.status === 'approved' && !hasRole('editor', 'steward', 'owner') && <p className="text-xs text-muted">An editor or steward will merge this.</p>}
       <div className="flex flex-wrap gap-2 border-t border-line pt-3">
-        {['draft', 'review', 'needs-work', 'triage'].includes(cr.status) && (
+        {['draft', 'review', 'needs-work', 'triage'].includes(cr.status) && !cr.awaitingPublication && (
           <Button size="sm" icon={PenLine} onClick={() => setReviseOpen(true)}>
             Ask AI to revise
           </Button>
         )}
-        {(isAuthor || hasRole('steward', 'owner')) && (
-          <Button size="sm" variant="ghost" icon={X} disabled={act.pending} onClick={() => confirm('Withdraw this change request?') && void act.run(() => api.withdraw(cr.id))}>
-            Withdraw
+        {canEdit && (empty || isReport(cr)) && (
+          <Button size="sm" icon={CheckCheck} disabled={act.pending} onClick={() => askFor('answer')}>
+            Close with an answer
           </Button>
         )}
+        {withdrawButton}
       </div>
-      <InlineError error={act.error} />
+      {!ask && <InlineError error={act.error} />}
+      <ReasonDialog
+        open={ask === 'veto' || ask === 'object' || ask === 'request-changes'}
+        onClose={() => setAsk(undefined)}
+        title={ask === 'veto' ? 'Veto this change?' : ask === 'object' ? 'Object to this change?' : 'Request changes?'}
+        hint="Everyone who can see the change sees this."
+        confirm={ask === 'veto' ? 'Veto the change' : ask === 'object' ? 'Object' : 'Request changes'}
+        danger={ask === 'veto'}
+        initial={comment.trim()}
+        onConfirm={(why) => review(ask === 'request-changes' ? 'request-changes' : 'object', why)}
+        error={act.error}
+      >
+        {ask === 'veto' ? 'This rejects the change, whatever anyone else says. Its edits can be proposed again as a new change.' : ask === 'object' ? objectEffect(cr) : requestChangesEffect}
+      </ReasonDialog>
+      <ReasonDialog
+        open={ask === 'answer'}
+        onClose={() => setAsk(undefined)}
+        title="Close with an answer"
+        label="Answer"
+        hint="Everyone who can see the request sees this."
+        confirm="Close the request"
+        initial={comment.trim()}
+        max={4000}
+        onConfirm={(answer) => act.run(() => api.closeChangeRequest(cr.id, answer), c)}
+        error={act.error}
+      >
+        Nothing in the ontology changes.
+      </ReasonDialog>
       <Dialog
         open={reviseOpen}
         onClose={() => setReviseOpen(false)}
@@ -450,7 +575,7 @@ export function ChangeRequestPage() {
             <span className="font-normal text-muted">#{cr.number}</span> {cr.title}
           </h2>
           {canEdit && <Button size="sm" variant="ghost" icon={PenLine} aria-label="Edit title and reason" onClick={() => startEdit({ kind: 'title', cr })}>Edit</Button>}
-          <ChangeStatusBubble status={cr.status} hasVote={!!cr.governance.rule.vote} />
+          <ChangeStatusBubble status={cr.status} hasVote={!!cr.governance.rule.vote} awaitingPublication={cr.awaitingPublication} closed={!!cr.closedWith} />
           <ClassificationBubble cr={cr} />
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
@@ -485,13 +610,18 @@ export function ChangeRequestPage() {
             </Link>
           )}
         </div>
+        {cr.proposesAgain && (
+          <p className="mt-2 text-sm">
+            Proposes <Link className="text-accent hover:underline" to={`/o/${id}/changes/${cr.proposesAgain.id}`}>#{cr.proposesAgain.number}</Link> again.
+          </p>
+        )}
         {!cr.withheld && <AiDraftingNote cr={cr} />}
         {cr.withheld ? (
           <p role="note" className="mt-2 text-sm text-muted">
             This change request was drafted from, or cites, a use case that is no longer shared with you (its author may have withdrawn it), so its details are not shown. It can't be merged; a new request can be opened instead.
           </p>
         ) : (
-          cr.status === 'needs-work' && <p className="mt-2 text-xs font-medium text-warn">Sent back for more work: revise and resubmit.</p>
+          cr.status === 'needs-work' && !cr.awaitingPublication && !!cr.ops.length && <p className="mt-2 text-xs font-medium text-warn">Sent back for more work: revise and resubmit.</p>
         )}
       </div>
 
@@ -697,22 +827,47 @@ export function ChangeRequestPage() {
                     </li>
                   ))}
               </ol>
+              <CommentBox cr={cr} onUpdate={state.setData} />
             </Card>
             </div>
           )}
         </div>
 
-        <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
-          {cr.origin.type === 'synthesis' && !['merged', 'released', 'rejected', 'withdrawn'].includes(cr.status) && <PublicationApproval cr={cr} onUpdate={state.setData} />}
-          <Card>
-            <CardHeader icon={Scale} title="Decision" subtitle={`${ontology.governance.name} · ${plural(cr.reviews.filter((r) => r.decision !== 'comment').length, 'review')}`} />
-            <div className="space-y-4 p-5">
-              <GovernancePanel g={cr.governance} roleLabels={ontology.governance.roleLabels} userById={userById} outcome={changeOutcome(cr, (uid) => userById(uid)?.name)} notice={<ChangeGaps cr={cr} />} actions={<ActionBar cr={cr} onUpdate={state.setData} />} />
-              <PolicyGlance policy={ontology.governance} ontologyId={id} />
-            </div>
-          </Card>
-        </div>
+        <DecisionColumn cr={cr} onUpdate={state.setData} nameOf={(uid) => userById(uid)?.name ?? (uid === cr.authorId ? author?.name : undefined)} />
       </div>
+    </div>
+  );
+}
+
+function DecisionColumn({ cr, onUpdate, nameOf }: { cr: ChangeRequestDetail; onUpdate: (d: ChangeRequestDetail) => void; nameOf: (id: string) => string | undefined }) {
+  const { id, ontology, userById } = useOntology();
+  const { session } = useSession();
+  const publication = usePublication(cr, onUpdate);
+  const closed = cr.closedWith && `Closed with an answer by ${nameOf(cr.closedWith.by) ?? 'a former member'} on ${formatDate(cr.closedWith.at)}.`;
+  return (
+    <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+      {publication.needed && <PublicationApproval cr={cr} publication={publication} />}
+      <Card>
+        <CardHeader icon={Scale} title="Decision" subtitle={`${ontology.governance.name} · ${plural(cr.reviews.filter((r) => r.decision !== 'comment').length, 'review')}`} />
+        <div id="decision" tabIndex={-1} role="group" aria-label="Decision" className="space-y-4 p-5">
+          <GovernancePanel
+            g={cr.governance}
+            roleLabels={ontology.governance.roleLabels}
+            userById={userById}
+            outcome={closed ?? changeOutcome(cr, (uid) => userById(uid)?.name)}
+            notice={
+              <>
+                <ChangeGaps cr={cr} />
+                {cr.closedWith && <Markdown text={cr.closedWith.answer} className="break-words border-l-2 border-line-strong pl-3" />}
+                <Concerns cr={cr} nameOf={nameOf} />
+                <AfterDecision cr={cr} />
+              </>
+            }
+            actions={session?.user && <ActionBar cr={cr} onUpdate={onUpdate} publication={publication} />}
+          />
+          <PolicyGlance policy={ontology.governance} ontologyId={id} />
+        </div>
+      </Card>
     </div>
   );
 }

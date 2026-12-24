@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Page } from '@playwright/test';
 import type { GovernancePolicy, Role, WaitingItem } from '@concord/shared';
-import { test, expect, expectNoCrash, settle, signIn, signInAsPersona, uniq } from './fixtures';
+import { decideAgainst, test, expect, expectNoCrash, settle, signIn, signInAsPersona, uniq } from './fixtures';
 
 /**
  * What is waiting for someone, wherever they are in Concord. It used to be shown only on each ontology's own
@@ -68,7 +68,7 @@ test('a member sees what needs them on the home page and in the masthead, and it
   await expect(row).toContainText('It is open for review.');
   await row.getByRole('link', { name: `Review #${c.number}: ${c.title}` }).click();
   await expect(page).toHaveURL(new RegExp(`/changes/${c.id}$`));
-  await page.getByRole('button', { name: 'Object', exact: true }).click();
+  await decideAgainst(page, 'Object', 'We already have this.');
   await settle(page);
   await page.getByRole('link', { name: 'Concord: home' }).click();
   await expect(page.getByRole('heading', { name: 'Your ontologies' })).toBeVisible();

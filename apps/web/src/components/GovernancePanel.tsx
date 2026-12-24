@@ -44,7 +44,7 @@ export function GovernancePanel({
   subject?: 'change' | 'release';
   /** A terminal decision replaces the next step, with approval details still available below. */
   outcome?: string;
-  /** Shown straight after the next step: something that step can't get past. */
+  /** Shown straight after the next step or the outcome: what stands in the way, or what people said about it. */
   notice?: ReactNode;
 }) {
   const { now } = useSession();
@@ -122,7 +122,7 @@ export function GovernancePanel({
         </span>
       </p>}
 
-      {!outcome && notice}
+      {notice}
 
       {/* Vetoes */}
       {!outcome && g.vetoedBy.length > 0 && (

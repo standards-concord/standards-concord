@@ -13,7 +13,8 @@ import { PolicyGlance } from '../../components/PolicyRules';
 import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
 import { EntailmentReasons } from '../../components/EntailmentReasons';
-import { Button, Card, CardHeader, CopyButton, Dialog, ErrorCard, Field, InlineError, Loading, Textarea } from '../../components/ui';
+import { ReasonDialog } from '../../components/ReasonDialog';
+import { Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { MergePolicyNotice } from './MergePolicyNotice';
@@ -219,34 +220,14 @@ export function ReleaseDetailPage() {
 /** Stops the release, for someone the policy gives a veto. Asks for the reason, which everyone sees. */
 function VetoButton({ version, onVeto, error }: { version: string; onVeto: (reason: string) => Promise<unknown>; error?: unknown }) {
   const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState('');
-  const act = useAction(async () => onVeto(reason.trim()));
   return (
     <>
       <Button variant="ghost" icon={ShieldAlert} className="w-full" onClick={() => setOpen(true)}>
         Veto this release
       </Button>
-      <Dialog
-        open={open}
-        onClose={() => setOpen(false)}
-        title={`Veto v${version}?`}
-        footer={
-          <>
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
-            <Button variant="danger" loading={act.pending} disabled={!reason.trim()} onClick={() => void act.run()}>
-              Veto the release
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <p className="text-sm">This rejects the release, whatever the votes say. The same changes can’t be drafted again until you lift the veto or something else merges.</p>
-          <Field label="Why?" hint="Everyone who can see the release sees this.">
-            <Textarea value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
-          </Field>
-          <InlineError error={error} />
-        </div>
-      </Dialog>
+      <ReasonDialog open={open} onClose={() => setOpen(false)} title={`Veto v${version}?`} hint="Everyone who can see the release sees this." confirm="Veto the release" danger onConfirm={onVeto} error={error}>
+        This rejects the release, whatever the votes say. The same changes can’t be drafted again until you lift the veto or something else merges.
+      </ReasonDialog>
     </>
   );
 }

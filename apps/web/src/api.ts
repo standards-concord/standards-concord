@@ -458,6 +458,9 @@ export const api = {
   voteChangeRequest: (id: string, choice: VoteChoice, comment: string | undefined, round: number) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/votes`, { choice, comment, round }),
   merge: (id: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/merge`),
   withdraw: (id: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/withdraw`),
+  /** Copies a rejected or withdrawn change's edits into a new draft. */
+  proposeAgain: (id: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/propose-again`),
+  closeChangeRequest: (id: string, answer: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/close`, { answer }),
   revise: (id: string, instruction: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/revise`, { instruction }),
 
   // Federations (Advanced features)
