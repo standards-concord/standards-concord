@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.69.1',
+    version: '0.70.1',
     date: '2026-12-23',
     title: 'New ontologies get a Concord address',
     changes: [{
@@ -71,6 +71,21 @@ export const APP_RELEASES: AppRelease[] = [
       roles: [],
       to: '/privacy',
     }],
+  },
+  {
+    version: '0.70.0',
+    date: '2026-12-23',
+    title: 'Choose a new ontology’s web address',
+    changes: [
+      {
+        id: 'ontology-address',
+        type: 'feat',
+        title: 'Give a new ontology an address of your own',
+        detail: 'When you start an ontology you can say where its terms live, such as https://example.org/vol#. Before, only a file could bring its own address. Leave it empty and Concord makes one, as before.',
+        roles: ['steward'],
+        to: '/',
+      },
+    ],
   },
   {
     version: '0.69.0',

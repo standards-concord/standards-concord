@@ -28,7 +28,8 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
       governanceTemplate: form.governanceTemplate || undefined,
       creditCreator: form.creditCreator,
       profile: form.profile,
-      ...(fromFile && { turtle: form.turtle, namespace: form.namespace.trim() || undefined, license: form.license.trim() || undefined }),
+      namespace: form.namespace.trim() || undefined,
+      ...(fromFile && { turtle: form.turtle, license: form.license.trim() || undefined }),
     });
     onClose();
     nav(`/o/${o.id}`);
@@ -44,6 +45,7 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
     const turtle = await file.text();
     setForm((f) => ({ ...f, turtle }));
   };
+  const address = form.namespace.trim();
   const hintId = useId();
   // A description is needed from the start: without one in the ontology file, every change fails its checks.
   const needed = [!form.title.trim() && 'a title', !form.prefix.trim() && 'a prefix', !form.description.trim() && 'a description', fromFile && !form.turtle.trim() && 'the ontology file'].filter((x): x is string => !!x);
@@ -86,6 +88,16 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
           </label>
           <p id={`${hintId}-file`} className="ml-6 text-xs text-muted">Its terms, addresses and metadata are kept. The details above fill in what the file leaves out.</p>
         </div>
+        {!fromFile && (
+          <Field
+            label="Web address for its terms (optional)"
+            hint={/^https?:\/\/[^/]+./i.test(address)
+              ? `A term will be ${address}${/[#/]$/.test(address) ? '' : '#'}Shift. Choose an address you control: Concord publishes a page for it, but only you can send visitors there. It can’t be changed later.`
+              : 'Leave it empty and Concord makes one under w3id.org. It can’t be changed later.'}
+          >
+            <Input type="url" value={form.namespace} onChange={set('namespace')} placeholder="https://example.org/vol#" spellCheck={false} />
+          </Field>
+        )}
         {fromFile && (
           <div className="space-y-4 border-l-2 border-line pl-4">
             <Field label="Choose a file">
