@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { DataFactory, Parser, Store } from 'n3';
 import { describe, expect, it } from 'vitest';
 import {
-  NS, OntologyGraph, applyChangeOps, canonicalTriples, checkData, importOntology, prepareOntology, toShacl, toShaclc, toWrapperClasses,
+  NS, OntologyGraph, applyChangeOps, canonicalTriples, checkData, classifyChange, compareGraphs, diffOntologies, fromLinkML, importOntology, lint, owlReasoner, prepareOntology,
+  structuralReasoner, termDetail, toKGCL, toLinkML, toManchester, toShacl, toShaclc, toWrapperClasses, upstreamOps,
 } from '../src/index.js';
 import type { ChangeOp, Restriction } from '../src/index.js';
 
@@ -329,4 +330,91 @@ describe('generated classes', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+describe('the other formats and checks', () => {
+  const ruled = () => apply(withLocation(), ...CODES,
+    rule('ev:Event', { property: P, kind: 'min', cardinality: 1, messages: [{ text: 'Say where.', language: 'en' }] }),
+    rule('ev:Concert', { property: P, kind: 'only', anyOf: ['ev:Hall', 'xsd:string'] }), rule('ev:Concert', { property: P, kind: 'max', cardinality: 1, strength: 'should' }));
+
+  it('keeps OWL 2 DL valid and the rest reasoned about, and says that these rules were left out', async () => {
+    const g = apply(ruled(), { op: 'addDisjointness', classes: ['ev:Event', 'ev:Place'] }, { op: 'addClass', localName: 'Muddle', label: 'muddle', definition: 'An event that is a place.', subClassOf: ['ev:Event', 'ev:Place'] });
+    const r = await owlReasoner(g);
+    expect(r).toMatchObject({ engine: 'sparq', checked: 'complete', consistent: true, unsatisfiable: [E + 'Muddle'] });
+    expect(r.explanation).toMatch(/ev:location were left out of the logic check/);
+    expect(JSON.stringify(r.profile ?? '')).not.toMatch(/violation/i);
+    // A rule that needs one of a class nothing can be in is a check on data, and makes no class impossible.
+    expect(structuralReasoner(apply(g, rule('ev:Hall', { property: P, kind: 'min', cardinality: 1, filler: 'ev:Muddle' }))).unsatisfiable).toEqual([E + 'Muddle']);
+  });
+
+  it('goes to LinkML as any_of and comes back', async () => {
+    const yaml = toLinkML(ruled());
+    expect(yaml).toMatch(/location:\n\s+slot_uri: ev:location[^]*?any_of:\n\s+- range: string\n\s+- range: Place/);
+    const back = await fromLinkML(yaml);
+    expect(prop(back)).toMatchObject({ range: prop(ruled())!.range, domain: [E + 'Event'] });
+    for (const c of ['Event', 'Concert']) expect(rules(back, E + c)).toEqual(rules(ruled(), E + c));
+  });
+
+  it('is read from a LinkML schema of someone else', async () => {
+    const g = await fromLinkML(`id: https://example.org/s\nname: s\nprefixes: { s: https://example.org/s# }\ndefault_prefix: s
+classes: { Place: {}, Visit: { slots: [at], slot_usage: { at: { required: true, range: Place } } } }
+slots: { at: { multivalued: false, any_of: [{ range: Place }, { range: string }] } }`);
+    expect(g.view().eitherProperties).toMatchObject([{ range: [XSD + 'string', 'https://example.org/s#Place'], domain: ['https://example.org/s#Visit'] }]);
+    expect(rules(g, 'https://example.org/s#Visit').map((r) => r.kind).sort()).toEqual(['max', 'min', 'only']);
+  });
+
+  it('is an annotation property in Manchester syntax, and has KGCL lines', () => {
+    expect(toManchester(ruled())).toMatch(/AnnotationProperty: ev:location\n[^]*?dcam:rangeIncludes|AnnotationProperty: ev:location/);
+    const lines = toKGCL([LOCATION, { op: 'setPropertyKind', iri: 'ev:location', kind: 'datatypeProperty' }, rule('ev:Event', { property: P, kind: 'only', anyOf: ['ev:Hall', 'xsd:string'] })], ruled().prefixes, E);
+    expect(lines.join('\n')).toMatch(/links or text[^]*make ev:location a data property[^]*ev:Hall or xsd:string/);
+  });
+
+  it('is linted like any property, without calling its kinds of value an intersection', () => {
+    const codes = (g: OntologyGraph) => lint(g).filter((i) => i.iri === P || i.message.includes('ev:location')).map((i) => i.code);
+    expect(codes(ruled())).toEqual([]);
+    expect(codes(apply(withLocation(), { op: 'setDomainRange', iri: P, domain: ['ev:Event', 'ev:Hall'] }))).toEqual(['multiple-domains']);
+    expect(lint(apply(ruled(), { op: 'deprecateTerm', iri: 'ev:Hall', reason: 'Old.' } as ChangeOp)).find((i) => i.code === 'deprecated-term-used')?.message).toMatch(/ev:Concert/);
+  });
+
+  it('is found, with where it is used', () => {
+    expect(termDetail(ruled().view(), E + 'Hall')!.usedBy).toEqual([expect.objectContaining({ iri: E + 'Concert' })]);
+    expect(termDetail(ruled().view(), P)).toMatchObject({ kind: 'eitherProperty' });
+  });
+
+  it('is handed to another ontology with its kinds', () => {
+    const target = OntologyGraph.empty({ iri: 'https://example.org/up', namespace: 'https://example.org/up#', prefix: 'up', title: 'Up', description: 'Up.', license: 'https://creativecommons.org/licenses/by/4.0/', creators: ['A'] });
+    const { ops } = upstreamOps(withLocation(), [P], target);
+    expect(ops).toMatchObject([{ op: 'addEitherProperty', range: [THING, XSD + 'string'] }]);
+    expect(() => apply(target, ...ops)).not.toThrow();
+  });
+
+  const verdict = (a: OntologyGraph, b: OntologyGraph) => {
+    const c = classifyChange(diffOntologies(a, b), a, b);
+    return [c.level, ...new Set(c.reasons.filter((r) => r.level === c.level).map((r) => r.rule))];
+  };
+  it('classifies what changes', () => {
+    const g = withLocation();
+    const only = (...anyOf: string[]) => rule('ev:Event', { property: P, kind: 'only', anyOf });
+    const object = apply(base(), { op: 'addObjectProperty', localName: 'location', label: 'location', definition: 'Where something is.', domain: ['ev:Event'], range: ['ev:Place'] });
+    expect(verdict(base(), g)).toEqual(['minor', 'term-added']);
+    expect(verdict(object, apply(object, { op: 'setPropertyKind', iri: P, kind: 'eitherProperty' }))).toEqual(['major', 'term-kind-changed']);
+    expect(verdict(g, apply(g, { op: 'setPropertyKind', iri: P, kind: 'datatypeProperty' }))).toEqual(['major', 'term-kind-changed']);
+    expect(verdict(g, apply(g, { op: 'setDomainRange', iri: P, range: ['owl:Thing', 'xsd:string'] }))).toEqual(['minor', 'value-kinds-widened']);
+    expect(verdict(g, apply(g, { op: 'setDomainRange', iri: P, range: ['ev:Place', 'xsd:date'] }))).toEqual(['major', 'value-kinds-narrowed']);
+    expect(verdict(g, apply(g, only('ev:Place', 'xsd:string')))).toEqual(['major', 'restriction-universal-added']);
+    const a = apply(g, only('ev:Place'));
+    expect(verdict(a, apply(a, off('ev:Event', { property: P, kind: 'only', filler: 'ev:Place' }), only('ev:Place', 'xsd:string')))).toEqual(['minor', 'value-kinds-widened']);
+    expect(verdict(apply(g, only('ev:Place', 'xsd:string')), a)).toEqual(['major', 'value-kinds-narrowed']);
+    expect(verdict(g, apply(g, rule('ev:Event', { property: P, kind: 'max', cardinality: 1, strength: 'should' })))).toEqual(['minor', 'advice-changed']);
+    const noted = apply(a, { op: 'updateRestriction', classIri: 'ev:Event', restriction: { property: P, kind: 'only', filler: 'ev:Place' }, set: { messages: [{ text: 'A place.', language: 'en' }] } });
+    expect(verdict(a, noted)).toEqual(['patch', 'rule-message-changed']);
+  });
+
+  it('compares a rule by what it asks of data, not by its message', async () => {
+    const a = apply(withLocation(), rule('ev:Event', { property: P, kind: 'max', cardinality: 1 }));
+    const noted = apply(withLocation(), rule('ev:Event', { property: P, kind: 'max', cardinality: 1, messages: [{ text: 'One.', language: 'en' }] }));
+    const relation = async (x: OntologyGraph, y: OntologyGraph) => (await compareGraphs(x, y)).terms.find((t) => t.iri === E + 'Event')!.relation;
+    expect(await relation(a, noted)).toBe('equivalent');
+    expect(await relation(withLocation(), a)).toBe('tightened');
+  });
 });

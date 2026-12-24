@@ -11,11 +11,12 @@ import { compactIRI } from './ns.js';
 import { canonical, objects } from './rdf.js';
 import { P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
 import { ANNOTATED_SOURCE, RULE_MESSAGE, RULE_NODE_KIND, isRuleNote, messageText } from './ruleNotes.js';
+import { EITHER_VOCABULARY } from './eitherRules.js';
 import type { OntologyGraph } from './graph.js';
 
 /** Stable string for a restriction, using full IRIs (also used by classification). */
 export function restrictionString(r: Restriction): string {
-  const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${r.oneOf.map((c) => `<${c}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
+  const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${r.oneOf.map((c) => `<${c}>`).join(' ')}}` : r.anyOf ? `any of {${r.anyOf.map((k) => `<${k}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
   return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '', r.strength ? `(${r.strength})` : '']
     .filter((x) => x !== '').join(' ');
 }
@@ -86,9 +87,9 @@ function fieldValues(t: TermView): Partial<Record<FieldName, string[]>> {
 function allTerms(g: OntologyGraph): Map<string, TermView> {
   const v = g.view();
   const m = new Map<string, TermView>();
-  for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
+  for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     // Declared by Concord along with rule classes and the profile mark: not a change anyone made.
-    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, RULE_MESSAGE, RULE_NODE_KIND, PROFILE.p].includes(t.iri)) continue;
+    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, RULE_MESSAGE, RULE_NODE_KIND, PROFILE.p, ...EITHER_VOCABULARY].includes(t.iri)) continue;
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;
@@ -234,7 +235,7 @@ export function diffOntologies(before: OntologyGraph, after: OntologyGraph): Ont
     else if (tb.deprecated && !ta.deprecated) change = 'undeprecated';
     else if (fields.length) change = 'modified';
     else continue;
-    const kind = t.kind === 'concept' ? 'code' : t.kind === 'conceptScheme' ? 'code list' : t.kind;
+    const kind = t.kind === 'concept' ? 'code' : t.kind === 'conceptScheme' ? 'code list' : t.kind === 'eitherProperty' ? 'property that takes links or text' : t.kind;
     const details = change === 'added' ? [`added ${kind}`] : change === 'removed' ? [`removed ${kind}`] : describe(fields, prefixes);
     terms.push({ iri: t.iri, label: ta?.label ?? tb?.label, kind: t.kind, change, details, fields });
   }

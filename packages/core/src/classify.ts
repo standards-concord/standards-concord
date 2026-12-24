@@ -77,6 +77,8 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'restriction-removed', level: 'major', description: 'A restriction was removed from an existing class: entailments are retracted.' },
   { id: 'property-characteristic-added', level: 'major', description: 'A property was made functional, inverse-functional, transitive, symmetric, asymmetric, reflexive or irreflexive.' },
   { id: 'property-characteristic-removed', level: 'major', description: 'A property characteristic was removed: entailments are retracted.' },
+  { id: 'value-kinds-widened', level: 'minor', description: 'A property that takes links or text, or a rule about one, allows more kinds of value than it did: existing data stays valid.' },
+  { id: 'value-kinds-narrowed', level: 'major', description: 'A property that takes links or text, or a rule about one, no longer allows some kinds of value it did: existing data may fail validation.' },
   { id: 'domain-narrowed', level: 'major', description: 'A property domain was replaced by a subclass of the old domain (or added where there was none).' },
   { id: 'range-narrowed', level: 'major', description: 'A property range was replaced by a subclass of the old range (or added where there was none).' },
   { id: 'domain-range-replaced', level: 'major', description: 'A property domain/range was replaced by an unrelated class.' },
@@ -170,6 +172,10 @@ function compareConstraint(oldSet: string[], newSet: string[], sub: (a: string, 
   return 'replaced';
 }
 
+/** Whether every value of kind `a` is one of kind `b` too: owl:Thing is any link here, and never text. */
+const kindWithin = (a: string, b: string, sub: (a: string, b: string) => boolean): boolean =>
+  a === b || (b === T.Thing ? !isBuiltinDatatype(a) && a !== NS.rdfs + 'Literal' : sub(a, b));
+
 const datatypeOf = (g: OntologyGraph | undefined, iri: string): DatatypeView | undefined => {
   const t = g?.term(iri);
   return t?.kind === 'datatype' ? t : undefined;
@@ -200,6 +206,19 @@ function changedChoices(f: FieldChange, before: OntologyGraph | undefined, after
     if (!a || more || news.some((x) => x !== b && x.property === b.property) || !(a.codes || b.codes)) return [];
     const [was, now] = [codesOf(a, before), codesOf(b, after)];
     return was?.length && now?.length ? [{ rule: [a.rule, b.rule] as [string, string], property: b.property, was: [...new Set(was)], now: [...new Set(now)] }] : [];
+  });
+}
+
+/** Musts about the kinds of value of a property that takes links or text, where one `only` rule took the place of another: the kinds each allows. */
+function changedKinds(f: FieldChange, before: OntologyGraph | undefined, after: OntologyGraph | undefined): { rule: [string, string]; property: string; was: string[]; now: string[] }[] {
+  const only = (rules: string[], g: OntologyGraph | undefined) => rules.flatMap((rule) => {
+    const m = /^only <([^>\s]+)> (?:any of \{(<[^>\s]+>(?: <[^>\s]+>)*)\}|<([^>\s]+)>)$/.exec(rule);
+    return m && g?.kindsOf(m[1]).has('eitherProperty') ? [{ rule, property: m[1], kinds: m[2]?.slice(1, -1).split('> <') ?? [m[3]] }] : [];
+  });
+  const [olds, news] = [only(f.removed, before), only(f.added, after)];
+  return news.flatMap((b) => {
+    const [a, more] = olds.filter((x) => x.property === b.property);
+    return !a || more || news.some((x) => x !== b && x.property === b.property) ? [] : [{ rule: [a.rule, b.rule] as [string, string], property: b.property, was: a.kinds, now: b.kinds }];
   });
 }
 
@@ -270,6 +289,8 @@ function compareDatatypes(a: DatatypeView | undefined, b: DatatypeView | undefin
 /* Classification                                                            */
 /* ------------------------------------------------------------------------ */
 
+/** Kinds whose name in the data isn't one to show people. */
+const KIND_NAME: Record<string, string> = { eitherProperty: 'a property that takes links or text' };
 /** Concord's own records of when a term changed: never read as facts. */
 const RECORDED = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
 /** Whether anything but the ontology itself and its classes, datatypes and properties has a value for it. */
@@ -312,7 +333,7 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
   const isNew = (v: string) => added.has(v.replace(/^<|>$/g, ''));
 
   for (const t of diff.terms) {
-    const kind = t.kind === 'concept' ? 'code' : t.kind === 'conceptScheme' ? 'code list' : t.kind;
+    const kind = t.kind === 'concept' ? 'code' : t.kind === 'conceptScheme' ? 'code list' : t.kind === 'eitherProperty' ? 'property' : t.kind;
     const label = t.label ? ` "${t.label}"` : '';
     const name = t.kind === 'ontology' ? 'ontology' : `${c(t.iri)}${label}`;
 
@@ -351,7 +372,7 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
       // dcterms:title, declared for the ontology's own header, being reused for data: nothing said about data before.
       // If an individual already uses it, its value becomes a fact, which a domain or a cardinality can turn on.
       const reused = was?.kind === 'annotationProperty' && isWellKnown(t.iri) && (RECORDED.has(t.iri) || !usedByIndividual(before, t.iri));
-      if (was && !reused) emit('term-kind-changed', t.iri, `${name} changed from ${was.kind} to ${t.kind}`);
+      if (was && !reused) emit('term-kind-changed', t.iri, `${name} changed from ${KIND_NAME[was.kind] ?? was.kind} to ${KIND_NAME[t.kind] ?? t.kind}`);
       else if (!renameTargets.has(t.iri)) emit(t.kind === 'concept' ? 'code-added' : t.kind === 'conceptScheme' ? 'code-list-added' : 'term-added', t.iri, `new ${kind} ${name}`);
       continue;
     }
@@ -462,6 +483,13 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
             if (lost.length) emit('allowed-codes-narrowed', t.iri, `the rule of ${name} about ${c(property)} no longer allows ${lost.map(c).join(', ')}${also}`);
             else if (gained.length) emit('allowed-codes-widened', t.iri, `the rule of ${name} about ${c(property)} ${also}`);
           }
+          const covers = (kinds: string[], kind: string) => kinds.some((k) => kindWithin(kind, k, sub));
+          for (const { rule, was, now, property } of changedKinds(f, before, after)) {
+            if (rule.some((x) => compared.has(x))) continue;
+            compared.add(rule[0]).add(rule[1]);
+            const lost = was.some((x) => !covers(now, x));
+            emit(lost ? 'value-kinds-narrowed' : 'value-kinds-widened', t.iri, `the kinds of value the rule of ${name} allows for ${c(property)}: ${was.map(c).join(', ')} → ${now.map(c).join(', ')}`);
+          }
           for (const a of f.added) {
             if (compared.has(a)) continue;
             const other = f.removed.find((r) => bare(r) === bare(a));
@@ -496,6 +524,12 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           const afterSet = constraintSet(t, f.field, after, 'after', renameMap);
           if (t.kind === 'datatypeProperty' && f.field === 'range') {
             emit('datatype-range-changed', t.iri, `range of ${name}: ${list(beforeSet) || '∅'} → ${list(afterSet) || '∅'}`);
+            break;
+          }
+          if (t.kind === 'eitherProperty' && f.field === 'range') {
+            // Any one of these, where the range of another property is all of them.
+            const lost = beforeSet.some((x) => !afterSet.some((y) => kindWithin(x, y, sub)));
+            emit(lost ? 'value-kinds-narrowed' : 'value-kinds-widened', t.iri, `the kinds of value ${name} takes: ${list(beforeSet)} → ${list(afterSet)}`);
             break;
           }
           const verdict = compareConstraint(beforeSet, afterSet, sub);

@@ -26,7 +26,7 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
   };
   const mint = (local: string) => (namespace ? c(namespace + local) : `:${local}`);
   const restriction = (cls: string, r: Restriction, verb: 'create' | 'delete'): string => {
-    const filler = r.filler ? c(r.filler) : r.oneOf ? `{${r.oneOf.map(c).join(', ')}}` : r.literal !== undefined ? JSON.stringify(r.literal) : '?';
+    const filler = r.filler ? c(r.filler) : r.oneOf ? `{${r.oneOf.map(c).join(', ')}}` : r.anyOf ? `(${r.anyOf.map(c).join(' or ')})` : r.literal !== undefined ? JSON.stringify(r.literal) : '?';
     // KGCL edges between classes denote existential restrictions (X SubClassOf p some Y).
     if (r.kind === 'some' && !r.strength) return `${verb} edge ${cls} ${c(r.property)} ${filler}`;
     const card = r.cardinality !== undefined ? ` ${r.cardinality}` : '';
@@ -78,9 +78,10 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       case 'addClass':
       case 'addObjectProperty':
       case 'addDatatypeProperty':
+      case 'addEitherProperty':
       case 'addIndividual': {
         const id = mint(op.localName);
-        const what = { addClass: 'class', addObjectProperty: 'object property', addDatatypeProperty: 'data property', addIndividual: 'individual' }[op.op];
+        const what = { addClass: 'class', addObjectProperty: 'object property', addDatatypeProperty: 'data property', addEitherProperty: 'annotation property', addIndividual: 'individual' }[op.op];
         out.push(`create ${what} ${id} ${q(op.label)}`);
         if (op.definition) out.push(`add definition ${q(op.definition)} to ${id}`);
         for (const a of op.altLabels ?? []) out.push(`create exact synonym ${q(a)} for ${id}`);
@@ -91,6 +92,9 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
           for (const r of op.restrictions ?? []) out.push(restriction(id, r, 'create'), ...notes(id, r, r));
         } else if (op.op === 'addIndividual') {
           for (const t of op.types) out.push(`create edge ${id} rdf:type ${c(t)}`);
+        } else if (op.op === 'addEitherProperty') {
+          for (const d of op.domain ?? []) out.push(`create edge ${id} rdfs:domain ${c(d)}`);
+          out.push(`# values of ${id} can be links or text: ${op.range.map(c).join(', ')}`);
         } else {
           for (const d of op.domain ?? []) out.push(`create edge ${id} rdfs:domain ${c(d)}`);
           for (const r of op.range ?? []) out.push(`create edge ${id} rdfs:range ${c(r)}`);
@@ -120,6 +124,9 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       case 'setDomainRange':
         for (const d of op.domain ?? []) out.push(`create edge ${c(op.iri)} rdfs:domain ${c(d)}`);
         for (const r of op.range ?? []) out.push(`create edge ${c(op.iri)} rdfs:range ${c(r)}`);
+        break;
+      case 'setPropertyKind':
+        out.push(`# make ${c(op.iri)} ${{ eitherProperty: 'an annotation property whose values can be links or text', objectProperty: 'an object property', datatypeProperty: 'a data property' }[op.kind]}${op.range ? `: ${op.range.map(c).join(', ')}` : ''}`);
         break;
       case 'addRestriction': out.push(restriction(c(op.classIri), op.restriction, 'create'), ...notes(c(op.classIri), op.restriction, op.restriction)); break;
       case 'updateRestriction': out.push(...notes(c(op.classIri), op.restriction, op.set)); break;

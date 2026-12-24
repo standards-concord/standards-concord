@@ -7,6 +7,7 @@
 import type { Term } from 'n3';
 import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLocalName, isWellKnown, localName } from './ns.js';
+import { RANGE_INCLUDES } from './eitherRules.js';
 import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 import { unusableCodes } from './changes.js';
@@ -80,7 +81,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
 
   const local = (t: TermView) => !!ns && t.iri.startsWith(ns);
   const classes = v.classes;
-  const props = [...v.objectProperties, ...v.datatypeProperties];
+  const props = [...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? [])];
   const datatypes = v.datatypes ?? [];
   const coreTerms: TermView[] = [...classes, ...props, ...datatypes].filter(local);
   const deprecated = new Set([...classes, ...props, ...datatypes, ...v.individuals, ...v.annotationProperties, ...v.concepts, ...v.conceptSchemes].filter((t) => t.deprecated).map((t) => t.iri));
@@ -201,6 +202,11 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     const hasRng = p.codeList || p.range.length || p.rangeExpressions?.length;
     if (isLocal && !hasDom) push('warning', 'missing-domain', `${c(p.iri)} has no rdfs:domain`, p.iri, LINT_REFERENCES.domainRange);
     if (isLocal && !hasRng) push('warning', 'missing-range', `${c(p.iri)} has no rdfs:range`, p.iri, LINT_REFERENCES.domainRange);
+    if (p.kind === 'eitherProperty') {
+      // Its range lists kinds of which a value has any one, and a union can't be its domain.
+      if (p.domain.length > 1) push('warning', 'multiple-domains', `${c(p.iri)} has several rdfs:domain axioms, which say that whatever has it is in all of those classes at once. If any one is meant, leave the domain out and give each class a rule`, p.iri, LINT_REFERENCES.multipleDomainRange);
+      continue;
+    }
     if (p.domain.length + (p.domainExpressions?.length ?? 0) > 1) {
       push('warning', 'multiple-domains', `${c(p.iri)} has several rdfs:domain axioms; their intersection is the domain. Use a union if either is meant`, p.iri, LINT_REFERENCES.multipleDomainRange);
     }
@@ -225,7 +231,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   }
   const objIris = new Set(v.objectProperties.map((p) => p.iri));
   for (const p of v.datatypeProperties) {
-    if (objIris.has(p.iri)) push('error', 'property-kind-conflict', `${c(p.iri)} is declared as both an object and a datatype property`, p.iri, LINT_REFERENCES.propertyKind);
+    if (objIris.has(p.iri)) push('error', 'property-kind-conflict', `${c(p.iri)} is declared as both an object and a datatype property, and OWL allows only one. If its values can be links in one place and text in another, make it a property that takes links or text`, p.iri, LINT_REFERENCES.propertyKind);
   }
 
   /* --- deprecation ------------------------------------------------------- */
@@ -252,7 +258,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       const p = q.predicate.value;
       if (p === P.replacedBy || p === P.iaoReplacedBy || MAPPING_PROPERTIES.includes(p)) continue;
       if (deprecated.has(p)) note(p, subj);
-      if (q.object.termType === 'NamedNode' && deprecated.has(q.object.value) && (AXIOM_PREDICATES.includes(p) || p === RDF_TYPE)) note(q.object.value, subj);
+      if (q.object.termType === 'NamedNode' && deprecated.has(q.object.value) && (AXIOM_PREDICATES.includes(p) || p === RDF_TYPE || EITHER_USES.has(p))) note(q.object.value, subj);
       // The codes a rule lists keep their retired ones, as a code list does, so that data already written stays valid.
       if (p === NS.owl + 'oneOf' && s.countQuads(null, nn(NS.owl + 'allValuesFrom'), q.subject, null)) continue;
       if (LIST_AXIOMS.includes(p)) for (const m of readList(s, q.object as Term) ?? []) if (deprecated.has(m.value)) note(m.value, subj);
@@ -389,6 +395,9 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
 }
 
 /* ------------------------------------------------------------------------ */
+
+/** Where a property that takes links or text, or a rule about one, names the terms it uses. */
+const EITHER_USES = new Set([RANGE_INCLUDES, NS.sh + 'path', NS.sh + 'class', NS.sh + 'datatype']);
 
 /** The named subject an (possibly nested blank) node belongs to. */
 function rootSubject(graph: OntologyGraph, t: Term, depth = 0): string | undefined {

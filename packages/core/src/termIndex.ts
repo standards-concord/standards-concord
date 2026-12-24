@@ -9,7 +9,7 @@ import type { DatatypeDefinition, OntologyView, TermView } from './types.js';
 
 /** Every term in the view, in the order OntologyGraph.term() prefers a kind for a punned IRI. */
 export function allTerms(v: OntologyView): TermView[] {
-  return [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...(v.conceptSchemes ?? []), ...(v.concepts ?? [])];
+  return [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...(v.conceptSchemes ?? []), ...(v.concepts ?? [])];
 }
 
 /** The term with this IRI, as OntologyGraph.term() would give it (a class before a property before an individual). */
@@ -49,7 +49,7 @@ export function usedBy(all: TermView[], iri: string, compact: (i: string) => str
     if (t.kind === 'class') {
       if (t.superClasses.includes(iri)) out.push({ iri: t.iri, label: t.label, via: 'subclass of' });
       if (t.disjointWith.includes(iri)) out.push({ iri: t.iri, label: t.label, via: 'disjoint with' });
-      for (const r of t.restrictions) if (r.property === iri || r.filler === iri || r.oneOf?.includes(iri)) out.push({ iri: t.iri, label: t.label, via: `restriction ${compact(r.property)} ${r.kind}` });
+      for (const r of t.restrictions) if (r.property === iri || r.filler === iri || r.oneOf?.includes(iri) || r.anyOf?.includes(iri)) out.push({ iri: t.iri, label: t.label, via: `restriction ${compact(r.property)} ${r.kind}` });
     } else if (t.kind === 'individual') {
       if (t.types.includes(iri)) out.push({ iri: t.iri, label: t.label, via: 'instance of' });
     } else if (t.kind === 'concept') {

@@ -67,6 +67,8 @@ export function toManchester(graph: OntologyGraph): string {
 
 
   for (const p of v.annotationProperties) frames.push([`AnnotationProperty: ${name(p.iri)}`, ...section('Annotations', annotationsOf(p.iri))].join('\n'));
+  // Takes links or text (docs/either-properties.md): the rules about it are left out, as the syntax has no place for them.
+  for (const p of v.eitherProperties ?? []) frames.push([`AnnotationProperty: ${name(p.iri)}`, ...section('Annotations', annotationsOf(p.iri)), ...section('Domain', p.domain.map(name))].join('\n'));
   const datatypes = subjects(s, RDF_TYPE, T.Datatype).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort();
   for (const d of datatypes) {
     const eq = objects(s, d, P.equivalentClass).map(expr);
