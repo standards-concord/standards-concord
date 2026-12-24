@@ -193,7 +193,8 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const refs = (iris: string[]) => iris.map(ref).join('<span class="sep">, </span>');
   const restriction = (r: Restriction) => {
     const filler = r.filler ? ref(r.filler) : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
-    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}`;
+    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${(r.messages ?? [])
+      .map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('')}`;
   };
 
   /* ------------------------ inverse relations ------------------------ */

@@ -1,5 +1,5 @@
 import { datatypeText, expandIRI, localName as localNameOf, NS, restrictionKey, type OntologyGraph } from '@concord/core';
-import type { ChangeOp, Restriction } from '@concord/core/types';
+import type { ChangeOp, Restriction, RuleMessage } from '@concord/core/types';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import type { ProposedTerm } from '../llm/schemas.js';
 
@@ -77,14 +77,22 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       filler: x.filler ? r(x.filler) : undefined,
       cardinality: x.cardinality,
       ...(x.strength && x.strength !== 'must' && { strength: x.strength }),
+      ...(x.message?.trim() && { messages: [{ text: x.message, language: 'en' }] }),
+      ...(x.webAddress && { nodeKind: 'iri' as const }),
     }));
-  /** Adds a class's rules. One that is there already at another strength is swapped for the new one. */
+  /** Adds a class's rules. One that is there already at another strength is swapped for the new one, and keeps its message unless given another. */
   const ruleOps = (classIri: string, t: ProposedTerm): ChangeOp[] =>
-    restrictions(t).flatMap((restriction): ChangeOp[] => {
+    restrictions(t).flatMap((restriction, i): ChangeOp[] => {
       const key = (x: Restriction) => restrictionKey({ ...x, strength: undefined, property: expandIRI(x.property, graph.prefixes), filler: x.filler && expandIRI(x.filler, graph.prefixes) });
       const cls = graph.term(expandIRI(classIri, graph.prefixes));
       const same = cls?.kind === 'class' ? cls.restrictions.find((x) => key(x) === key(restriction)) : undefined;
-      return [...(same && same.strength !== restriction.strength ? [{ op: 'removeRestriction' as const, classIri, restriction: same }] : []), { op: 'addRestriction', classIri, restriction }];
+      const { message, webAddress } = t.restrictions![i];
+      const messages = message?.trim() ? [...(same?.messages ?? []).filter((m) => m.language !== 'en'), ...restriction.messages!] : same?.messages;
+      if (same && same.strength === restriction.strength && (message?.trim() || webAddress !== undefined))
+        return [{ op: 'updateRestriction', classIri, restriction: same, set: { ...(message?.trim() && { messages }), ...(webAddress !== undefined && { nodeKind: webAddress ? 'iri' as const : null }) } }];
+      if (!same || same.strength === restriction.strength) return [{ op: 'addRestriction', classIri, restriction }];
+      const nodeKind = webAddress === undefined ? same.nodeKind : restriction.nodeKind;
+      return [{ op: 'removeRestriction', classIri, restriction: same }, { op: 'addRestriction', classIri, restriction: { ...restriction, ...(messages && { messages }), ...(nodeKind && { nodeKind }) } }];
     });
   const src = source === undefined ? undefined : Array.isArray(source) ? source : [source];
 
@@ -158,6 +166,10 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
 
 const strengthText = (r: Restriction) => (r.strength ? ` (advice: ${r.strength})` : '');
 
+/** What a rule says to people and asks of its values' names, where it does. */
+const notesText = (r: { messages?: RuleMessage[]; nodeKind?: 'iri' | null }) =>
+  `${r.nodeKind ? '; each value needs a web address' : ''}${r.messages?.length ? `; message: ${r.messages.map((m) => `“${m.text}”${m.language && m.language !== 'en' ? ` (${m.language})` : ''}`).join(', ')}` : ''}`;
+
 /** Human-readable one-liners for a ChangeOp, used in prompts, timelines and agent responses. */
 export function describeOp(op: ChangeOp, compact: (iri: string) => string): string {
   switch (op.op) {
@@ -198,9 +210,17 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
     case 'setDomainRange':
       return `Set ${compact(op.iri)} ${op.domain ? `domain ${op.domain.map(compact).join(', ')}` : ''} ${op.range ? `range ${op.range.map(compact).join(', ')}` : ''}`.trim();
     case 'addRestriction':
-      return `Add restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind} ${op.restriction.cardinality ?? ''} ${op.restriction.filler ? compact(op.restriction.filler) : op.restriction.literal ?? ''}`.replace(/\s+/g, ' ').trimEnd() + strengthText(op.restriction);
+      return `Add restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind} ${op.restriction.cardinality ?? ''} ${op.restriction.filler ? compact(op.restriction.filler) : op.restriction.literal ?? ''}`.replace(/\s+/g, ' ').trimEnd() + strengthText(op.restriction) + notesText(op.restriction);
     case 'removeRestriction':
       return `Remove restriction on ${compact(op.classIri)}: ${compact(op.restriction.property)} ${op.restriction.kind}${strengthText(op.restriction)}`;
+    case 'updateRestriction': {
+      const { messages, nodeKind } = op.set ?? {};
+      const parts = [
+        ...(messages ? [messages.length ? notesText({ messages }).slice(2) : 'remove its message'] : []),
+        ...(nodeKind !== undefined ? [nodeKind ? 'each value needs a web address' : 'values no longer need a web address'] : []),
+      ];
+      return `Change the restriction on ${compact(op.classIri)}, ${compact(op.restriction.property)} ${op.restriction.kind}${strengthText(op.restriction)}: ${parts.join('; ')}`;
+    }
     case 'addDisjointness':
       return `Declare ${op.classes.map(compact).join(', ')} disjoint`;
     case 'removeDisjointness':
