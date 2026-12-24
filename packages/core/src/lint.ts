@@ -378,6 +378,10 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   } else {
     for (const [field, code, prop, strictSev] of header) {
       const val = m[field];
+      if (field === 'license' && m.licenseStatus) {
+        push('warning', 'header-license-not-stated', `${m.licenseStatus === 'none' ? 'the ontology states no licence' : 'the ontology’s licence isn’t known'}, so nobody else can be sure that they may copy, change or build on it. Add one once whoever owns the ontology has agreed to it`, graph.ontologyIRI, LINT_REFERENCES.header);
+        continue;
+      }
       if (val === undefined || (Array.isArray(val) && !val.length)) {
         push(sev(strictSev, 'warning'), `header-missing-${code}`, `ontology header has no ${prop}`, graph.ontologyIRI, LINT_REFERENCES.header);
       }

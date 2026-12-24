@@ -252,7 +252,7 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
     case 'renameTerm':
       return `Rename ${compact(op.iri)} to ${op.newLocalName} (old IRI deprecated)`;
     case 'setMetadata':
-      return `Update ontology metadata: ${Object.keys(op.set).join(', ')}`;
+      return `Update ontology metadata: ${Object.entries(op.set).map(([k, v]) => k === 'licenseStatus' ? (v === 'none' ? 'no licence is stated' : v ? 'the licence isn’t known' : k) : k).join(', ')}`;
     case 'setProfile':
       return op.profile ? 'Make the ontology a profile: rules about other vocabularies’ classes hold only for data that follows it' : 'Stop the ontology being a profile: rules about other vocabularies’ classes are claimed of everything in them';
     case 'addImport':

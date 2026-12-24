@@ -133,7 +133,7 @@ function describe(fields: FieldChange[], prefixes: Record<string, string>): stri
 
 const METADATA_FIELDS: (keyof OntologyMetadata)[] = [
   'iri', 'versionIRI', 'versionInfo', 'priorVersion', 'backwardCompatibleWith', 'incompatibleWith', 'title',
-  'description', 'license', 'creators', 'contributors', 'publisher', 'created', 'modified', 'issued',
+  'description', 'license', 'licenseStatus', 'creators', 'contributors', 'publisher', 'created', 'modified', 'issued',
   'preferredPrefix', 'preferredNamespace', 'profile', 'imports',
 ];
 

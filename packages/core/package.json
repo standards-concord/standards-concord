@@ -15,6 +15,7 @@
     "./data-check": "./src/dataCheck.ts",
     "./cq-expected": "./src/cqExpected.ts",
     "./patterns": "./src/patterns.ts",
+    "./licence": "./src/licence.ts",
     "./xsd-types": "./src/xsdTypes.ts"
   },
   "scripts": {

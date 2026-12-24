@@ -170,7 +170,7 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
         verb: 'Update ontology metadata',
         tone: 'modify',
         title: '',
-        lines: Object.entries(op.set).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`),
+        lines: Object.entries(op.set).map(([k, v]) => k === 'license' ? `Licence: ${String(v)}` : k === 'licenseStatus' ? `Licence: ${v === 'none' ? 'none stated' : v ? 'not known' : '—'}` : `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`),
       };
     case 'setProfile':
       return op.profile

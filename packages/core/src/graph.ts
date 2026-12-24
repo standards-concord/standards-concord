@@ -14,6 +14,7 @@ import {
   cloneStore, firstObject, hasType, langLit, manchesterExpr, namedNode, nn, objects, readList,
   subjects, typedLit, quad, defaultGraph,
 } from './rdf.js';
+import { licenseStatusOf } from './licence.js';
 import { ANNOTATED_SOURCE, readRuleNotes } from './ruleNotes.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
@@ -370,6 +371,8 @@ export class OntologyGraph {
     const iri = this.ontologyIRI;
     const lit = (p: string) => this.literalOf(iri, p);
     const all = (p: string) => (iri ? objects(this.store, iri, p).map((t) => this.agentName(t)) : []).sort();
+    const rights = iri ? [NS.dcterms + 'license', NS.dc + 'rights', NS.dcterms + 'rights'].map((p) => objects(this.store, iri, p)) : [];
+    const license = rights.map((values) => pickPreferred(values.filter((t) => !licenseStatusOf(t.value)))).find((x) => x !== undefined);
     return clean({
       iri,
       versionIRI: lit(NS.owl + 'versionIRI'),
@@ -379,7 +382,8 @@ export class OntologyGraph {
       incompatibleWith: iri ? objects(this.store, iri, NS.owl + 'incompatibleWith').map((t) => t.value).sort() : [],
       title: lit(NS.dcterms + 'title') ?? lit(NS.dc + 'title') ?? lit(P.label),
       description: lit(NS.dcterms + 'description') ?? lit(NS.dc + 'description') ?? lit(P.comment),
-      license: lit(NS.dcterms + 'license') ?? lit(NS.dc + 'rights') ?? lit(NS.dcterms + 'rights'),
+      license,
+      licenseStatus: license === undefined ? rights.flat().map((t) => licenseStatusOf(t.value)).find((x) => x) : undefined,
       creators: [...all(NS.dcterms + 'creator'), ...all(NS.dc + 'creator')],
       contributors: [...all(NS.dcterms + 'contributor'), ...all(NS.dc + 'contributor')],
       publisher: lit(NS.dcterms + 'publisher') ?? lit(NS.dc + 'publisher'),

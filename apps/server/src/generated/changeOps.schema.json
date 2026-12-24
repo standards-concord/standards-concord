@@ -1719,6 +1719,14 @@
       "license": {
        "type": "string"
       },
+      "licenseStatus": {
+       "type": "string",
+       "enum": [
+        "none",
+        "unknown"
+       ],
+       "description": "With no licence: the ontology states none (\"none\"), or nobody involved knows what it is (\"unknown\"). Naming a licence ends it."
+      },
       "creators": {
        "type": "array",
        "items": {

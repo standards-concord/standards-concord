@@ -7,6 +7,7 @@ import { useOntologies } from '../lib/ontologies';
 import { useSession } from '../lib/session';
 import { PROFILE_HINT } from '../lib/profile';
 import { DemoAccountNotice } from './DemoAccountNotice';
+import { LicenceFields, type LicenceAnswer } from './LicenceSetting';
 import { OntologyDetailsFields } from './OntologyDetails';
 import { Button, Dialog, Field, InlineError, Input, Select, Textarea } from './ui';
 
@@ -15,7 +16,7 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
   const ontologies = useOntologies();
   const templates = useAsync(() => api.governanceTemplates(), []);
   const user = useSession().session?.user;
-  const [form, setForm] = useState({ title: '', prefix: '', description: '', domain: '', governanceTemplate: '' as GovernanceTemplateId | '', creditCreator: false, profile: false, turtle: '', namespace: '', license: '' });
+  const [form, setForm] = useState({ title: '', prefix: '', description: '', domain: '', governanceTemplate: '' as GovernanceTemplateId | '', creditCreator: false, profile: false, turtle: '', namespace: '', license: '', licence: 'address' as LicenceAnswer });
   const [fromFile, setFromFile] = useState(false);
   const [fileError, setFileError] = useState<string>();
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -29,7 +30,7 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
       creditCreator: form.creditCreator,
       profile: form.profile,
       namespace: form.namespace.trim() || undefined,
-      ...(fromFile && { turtle: form.turtle, license: form.license.trim() || undefined }),
+      ...(fromFile && { turtle: form.turtle, ...(form.licence === 'address' ? { license: form.license.trim() || undefined } : { licenseStatus: form.licence }) }),
     });
     onClose();
     nav(`/o/${o.id}`);
@@ -107,14 +108,16 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
             <Field label="Or paste it here" hint="OWL in Turtle or RDF/XML. Leave SHACL shapes out: Concord writes those from the ontology.">
               <Textarea rows={6} className="font-mono text-xs" value={form.turtle} onChange={set('turtle')} spellCheck={false} />
             </Field>
-            <Field label="Licence, if the file has none" hint="The address of the licence people may use the ontology under.">
-              <Input value={form.license} onChange={set('license')} list={`${hintId}-licences`} placeholder="https://creativecommons.org/licenses/by/4.0/" />
-            </Field>
-            <datalist id={`${hintId}-licences`}>
-              <option value="https://creativecommons.org/licenses/by/4.0/">Creative Commons Attribution 4.0</option>
-              <option value="https://creativecommons.org/publicdomain/zero/1.0/">Creative Commons Zero</option>
-              <option value="https://opensource.org/license/mit">MIT</option>
-            </datalist>
+            <LicenceFields
+              answer={form.licence}
+              address={form.license}
+              onAnswer={(licence) => setForm((f) => ({ ...f, licence }))}
+              onAddress={(license) => setForm((f) => ({ ...f, license }))}
+              question="If the file names no licence, do you know what it is?"
+              addressLabel="Licence, if the file has none"
+              addressHint="The address of the licence people may use the ontology under."
+              noneLabel="It has no licence"
+            />
             <Field label="Namespace (optional)" hint="Only needed if Concord can’t tell which terms are the ontology’s own.">
               <Input value={form.namespace} onChange={set('namespace')} placeholder="https://example.org/vol#" />
             </Field>

@@ -105,6 +105,7 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `header-missing-title` | error (warning) | No `dcterms:title`. | Garijo & Poveda-Villalón (2020); ROBOT report `missing_ontology_title` |
 | `header-missing-description` | error (warning) | No `dcterms:description`. | Garijo & Poveda-Villalón (2020); ROBOT report `missing_ontology_description` |
 | `header-missing-license` | error (warning) | No `dcterms:license`. | Garijo & Poveda-Villalón (2020); ROBOT report `missing_ontology_license`; OOPS! P41 (no licence declared) |
+| `header-license-not-stated` | warning | The header says that the ontology has no licence, or that nobody knows it (`dcterms:rights` with SPDX's `none` or `noassertion`). | Garijo & Poveda-Villalón (2020); FAIR R1.1; OOPS! P41 |
 | `header-missing-creator` | warning | No `dcterms:creator`. | Garijo & Poveda-Villalón (2020) |
 | `header-missing-versionIRI` | warning | No `owl:versionIRI`. Concord adds one at release. | Garijo & Poveda-Villalón (2020) |
 | `header-missing-versionInfo` | warning | No `owl:versionInfo`. Concord adds one at release. | Garijo & Poveda-Villalón (2020) |

@@ -232,6 +232,8 @@ export type NewOntologyInput = {
   turtle?: string;
   /** Licence address, for a file that names none. */
   license?: string;
+  /** For such a file, instead: it has no licence, or nobody knows what it is. */
+  licenseStatus?: 'none' | 'unknown';
   /** Start it as a profile (docs/profiles.md). */
   profile?: boolean;
 };

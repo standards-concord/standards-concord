@@ -10,6 +10,7 @@ import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
+import { LICENSE_STATUS_IRI, isLicenseStatus, licenseStatusOf } from './licence.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
 import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_MESSAGE, RULE_NODE_KIND, checkedMessages, messageText, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
@@ -1293,6 +1294,23 @@ export function isXsdDateOrDateTime(v: string): boolean {
   return true;
 }
 
+function clearLicenseStatus(g: OntologyGraph): void {
+  const said = ['license', 'rights'].flatMap((p) => g.store.getQuads(nn(g.ontologyIRI), nn(NS.dcterms + p), null, null)).filter((q) => licenseStatusOf(q.object.value));
+  g.store.removeQuads(said);
+  if (said.length) undeclareUnused(g, NS.dcterms + 'rights');
+}
+
+/** Says that the ontology has no licence, or that nobody knows it, in place of any it named; '' stops saying so. */
+function setLicenseStatus(g: OntologyGraph, status: string): void {
+  if (status && !isLicenseStatus(status)) fail(`unknown licenseStatus "${status.slice(0, 40)}": use "none" if the ontology states no licence, or "unknown"`);
+  clearLicenseStatus(g);
+  if (!isLicenseStatus(status)) return;
+  for (const p of [NS.dcterms + 'license', NS.dc + 'rights']) for (const q of g.store.getQuads(nn(g.ontologyIRI), nn(p), null, null)) g.store.removeQuad(q);
+  if (g.metadata().license !== undefined) fail('the ontology’s header has a rights statement (dcterms:rights), which says what may be done with it');
+  g.store.addQuad(nn(g.ontologyIRI), nn(NS.dcterms + 'rights'), nn(LICENSE_STATUS_IRI[status]));
+  declareAnnotationProperties(g.store, [NS.dcterms + 'rights']);
+}
+
 export function setMetadata(g: OntologyGraph, set: Record<string, unknown>): void {
   const s = g.store;
   const o = g.ontologyIRI;
@@ -1309,7 +1327,12 @@ export function setMetadata(g: OntologyGraph, set: Record<string, unknown>): voi
       if (field === 'preferredNamespace' && !isSafeNamespace(v)) fail(`preferredNamespace must be an absolute IRI such as https://w3id.org/odi/vol#, not "${v.slice(0, 60)}"`);
     }
   }
+  if (set.licenseStatus && set.license) fail('give a licence, or say that there is none or that it isn’t known, not both');
   for (const [field, value] of Object.entries(set)) {
+    if (field === 'licenseStatus') {
+      if (value !== undefined) setLicenseStatus(g, String(value ?? ''));
+      continue;
+    }
     const spec = METADATA_PREDICATES[field];
     if (!spec) fail(`unknown metadata field "${field}"`);
     if (value === undefined) continue;
@@ -1319,6 +1342,7 @@ export function setMetadata(g: OntologyGraph, set: Record<string, unknown>): voi
       removeBlankSubtree(s, q.object as Term);
     }
     const values = given.filter((v) => v !== '');
+    if (field === 'license' && values.length) clearLicenseStatus(g);
     for (const v of values) {
       let term: Term;
       switch (spec.kind) {

@@ -80,7 +80,7 @@ export function fairCheck(graph: OntologyGraph, ctx: FairContext = {}): FairRepo
 
   const licenseOk = !!m.license;
   add('R1.1-license', 'R', 'License declared', licenseOk,
-    licenseOk ? `${m.license}${KNOWN_LICENSES.test(m.license!) ? '' : ' (not a well-known license IRI)'}` : 'no dcterms:license',
+    licenseOk ? `${m.license}${KNOWN_LICENSES.test(m.license!) ? '' : ' (not a well-known license IRI)'}` : m.licenseStatus === 'none' ? 'the ontology says it has no licence: add one so that others may reuse it' : m.licenseStatus ? 'the ontology says its licence isn’t known: find out and add it, so that others may reuse it' : 'no dcterms:license',
     'FOOPS! OM4.1/OM4.2; FAIR R1.1; OOPS! P41');
 
   add('R1.2-provenance-agents', 'R', 'Creators (and contributors) declared', m.creators.length > 0,

@@ -199,6 +199,8 @@ export interface OntologyMetadata {
   title?: string;
   description?: string;
   license?: string;
+  /** With no licence: the ontology states none ("none"), or nobody involved knows what it is ("unknown"). Naming a licence ends it. */
+  licenseStatus?: 'none' | 'unknown';
   creators: string[];
   contributors: string[];
   publisher?: string;

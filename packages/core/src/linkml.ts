@@ -11,7 +11,7 @@
  *    max 1 / exactly 1 / functional → multivalued: false; `only` → slot_usage range
  *  - a must with a message of its own, or that asks for a web address → also in full in the `owl_rules` annotation;
  *  - advice → `recommended: true` where it says a value should be there, and in full in the `owl_advice` annotation;
- *    a profile → the schema's `owl_profile` annotation
+ *    a profile → the schema's `owl_profile` annotation; no licence, or one nobody knows → `owl_license_status`
  *  - `only` with a set of codes → slot_usage enum_range, an enum of just those codes
  *  - classes equivalent to owl:oneOf → enums
  *  - datatypes listing their values → enums; datatypes with bounds, lengths or a pattern → types
@@ -25,7 +25,8 @@ import { TEXT_ANNOTATIONS } from './termRules.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, removeAxiom, typedLit, writeList } from './rdf.js';
 import { DATATYPE_FACETS, OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
-import { applyChangeOps, writeDatatype, writeRestriction } from './changes.js';
+import { isLicenseStatus } from './licence.js';
+import { applyChangeOps, setMetadata, writeDatatype, writeRestriction } from './changes.js';
 import { setProfile } from './profile.js';
 
 const XSD_TO_LINKML: Record<string, string> = {
@@ -295,7 +296,7 @@ export function toLinkML(graph: OntologyGraph): string {
     prefixes,
     default_prefix: pref,
     default_range: 'string',
-    annotations: m.profile ? { owl_profile: true } : undefined,
+    annotations: m.profile || m.licenseStatus ? clean({ owl_profile: m.profile ? true : undefined, owl_license_status: m.licenseStatus }) : undefined,
     imports: ['linkml:types'],
     classes: sortObj(classes),
     slots: sortObj(slots),
@@ -536,6 +537,8 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     return { op: 'addRestriction', classIri: cls, restriction: r };
   }));
   const out = applyChangeOps(g, [...musts, ...advice]).graph;
+  const licenseStatus = annotationOf(doc, 'owl_license_status');
+  if (isLicenseStatus(licenseStatus)) setMetadata(out, { licenseStatus });
   if (annotationOf(doc, 'owl_profile') === 'true') setProfile(out, true);
   return out;
 }

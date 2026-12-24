@@ -224,6 +224,7 @@ function stamp(graph: OntologyGraph, p: OntologyProject, f: OntologyFork): Ontol
  */
 function describe(g: OntologyGraph, key: string): string {
   if (key.startsWith('import:')) return g.metadata().imports.includes(key.slice(7)) ? 'imported' : '';
+  if (key === 'meta:licenseStatus') return 'whether the ontology says it has no licence';
   if (key.startsWith('meta:')) return JSON.stringify((g.metadata() as unknown as Record<string, unknown>)[key.slice(5)] ?? null);
   return termDescription(g, key);
 }

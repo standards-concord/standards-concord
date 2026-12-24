@@ -1,4 +1,4 @@
-import { compactIRI, datatypeText, localName } from '@concord/core';
+import { LICENSE_STATUS_TEXT, compactIRI, datatypeText, localName } from '@concord/core';
 import type { ClassView, ConceptView, PropertyView, Restriction, TermView } from '@concord/core/types';
 import { ownTermsView } from './anchors.js';
 import type { OntologyPageInput } from './render.js';
@@ -146,7 +146,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     ...(release && meta.versionIRI ? [`- This version: ${code(meta.versionIRI)}`] : []),
     `- Turtle: ${input.links.versionBase}/${input.version}.ttl (JSON-LD: ${input.links.versionBase}/${input.version}.jsonld)`,
     `- SHACL shapes that data is checked against: ${shapes}`,
-    ...(meta.license && /^[a-z][a-z0-9+.-]*:\S+$/i.test(meta.license) ? [`- Licence of the standard: ${meta.license}`] : []),
+    ...(meta.license && /^[a-z][a-z0-9+.-]*:\S+$/i.test(meta.license) ? [`- Licence of the standard: ${meta.license}`] : meta.licenseStatus ? [`- Licence of the standard: ${LICENSE_STATUS_TEXT[meta.licenseStatus]}`] : []),
     '',
   );
 
