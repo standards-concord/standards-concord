@@ -250,9 +250,6 @@ importers:
       n3:
         specifier: ^2.13.12
         version: 2.13.12
-      oxigraph:
-        specifier: ^0.5.11
-        version: 0.5.11
       rdfxml-streaming-parser:
         specifier: ^3.3.0
         version: 3.3.0
@@ -2994,9 +2991,6 @@ packages:
   os-paths@4.4.0:
     resolution: {integrity: sha512-wrAwOeXp1RRMFfQY8Sy7VaGVmPocaLwSFOYCGKSyo8qmJ+/yaafCl5BCA1IQZWqFSRBrKDYFeR9d/VyQzfH/jg==}
     engines: {node: '>= 6.0'}
-
-  oxigraph@0.5.11:
-    resolution: {integrity: sha512-zKdgmp1tsrutGzC1lCCywwZRPpLJKaJnKSDWoY2hIhMiwiCRRXNN1DU7WUyTInBvgPKT8Y5N+RgwTL8qKXpLng==}
 
   parseurl@1.3.3:
     resolution: {integrity: sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==}
@@ -6021,8 +6015,6 @@ snapshots:
       mimic-fn: 2.1.0
 
   os-paths@4.4.0: {}
-
-  oxigraph@0.5.11: {}
 
   parseurl@1.3.3: {}
 

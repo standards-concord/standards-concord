@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { OntologyGraph, applyChangeOps, serialize } from '../src/index.js';
 import { setMetadata } from '../src/changes.js';
 import { compactJsonLd } from '../src/serialize.js';
-import { OxigraphNotInNode, isSafeNamespace, isSafePrefix, namespaceCacheForTests, setOxigraphLoaderForTests } from '../src/ns.js';
+import { SparqNotInNode, isSafeNamespace, isSafePrefix, namespaceCacheForTests, setSparqLoaderForTests } from '../src/ns.js';
 import { createRequire } from 'node:module';
 import v8 from 'node:v8';
 import vm from 'node:vm';
@@ -82,7 +82,10 @@ describe('editable metadata can’t put JSON-LD keywords in a context', () => {
       'urn:x\ud800y', 'urn:x\udc00y', 'urn:x﷐y', 'urn:x\u{1fffe}y', 'urn:x#', 'urn:x￰#',
       // Component rules: one fragment, real IP-literal hosts, one @, a numeric port.
       'https://example.org/[x]#', 'urn:[x]', 'https://example.org/a#b#c', 'https://a@b@host/ns#', 'ftp://host:not-a-port/ns#', 'http://[::1/ns#',
-      'http://[bad]/ns#', 'http://[::::]/ns#', 'http://host:foo:80/ns#'];
+      'http://[bad]/ns#', 'http://[::::]/ns#', 'http://host:foo:80/ns#',
+      // Valid on their own, but a term minted under them is not an IRI (https://example.org:8443Volunteer). When this
+      // check moved from Oxigraph to sparq they were accepted at first: sparq doesn't check what a prefixed name expands to.
+      'http://localhost:8080', 'https://example.org:8443', 'https://ex:', 'http://[::1]'];
     for (const iri of bad) expect(isSafeNamespace(iri), JSON.stringify(iri)).toBe(false);
     const ok = ['https://w3id.org/odi/vol#', 'http://example.org/ns/', 'urn:example:vol:', 'https://例え.jp/語彙#', 'https://example.org/\u{1F600}#',
       'http://[::1]/ns#', 'ftp://[::1]/ns#', 'http://[V1.fe]/ns#', 'https://user:pw@example.org:8443/a/b?c=d#', 'https://example.org/caf%C3%A9/',
@@ -94,7 +97,7 @@ describe('editable metadata can’t put JSON-LD keywords in a context', () => {
   it('writes every namespace it accepts, under any prefix, as Turtle and JSON-LD that read back', async () => {
     // Property check: random namespaces built from safe and unsafe characters, under random prefixes (some equal to
     // the namespace's scheme). Whatever the predicate accepts must be written as Turtle and JSON-LD and read back
-    // to the same triples by our readers, and by Oxigraph for Turtle.
+    // to the same triples by our readers, and by sparq for Turtle.
     let seed = 7;
     const rand = (n: number) => {
       // mulberry32: a small seeded generator, so the cases are the same on every run.
@@ -117,7 +120,7 @@ describe('editable metadata can’t put JSON-LD keywords in a context', () => {
       for (let j = rand(5); j > 0; j--) ns += pick(alphabet);
       candidates.push([pick(prefixes), ns + (rand(2) ? '#' : '/')]);
     }
-    const oxigraph = (await import('oxigraph')) as any;
+    const { SparqStore } = await import('@sparq-org/sparq');
     let accepted = 0;
     for (const [prefix, ns] of candidates) {
       if (!isSafeNamespace(ns)) continue;
@@ -132,7 +135,9 @@ describe('editable metadata can’t put JSON-LD keywords in a context', () => {
       const want = triples(graph.store.getQuads(null, null, null, null));
       const turtle = await serialize(graph, 'turtle');
       expect(triples((await OntologyGraph.fromTurtle(turtle)).store.getQuads(null, null, null, null)), label).toEqual(want);
-      expect(triples(oxigraph.parse(turtle, { format: 'text/turtle' })), label).toEqual(want);
+      const read = await SparqStore.fromString(turtle, 'turtle');
+      expect(triples(read.match()), label).toEqual(want);
+      read.free();
       const jsonld = await serialize(graph, 'jsonld');
       expect(triples((await OntologyGraph.parse(jsonld, 'jsonld')).store.getQuads(null, null, null, null)), label).toEqual(want);
     }
@@ -165,34 +170,34 @@ describe('editable metadata can’t put JSON-LD keywords in a context', () => {
     expect(process.memoryUsage().heapUsed - before).toBeLessThan(10_000_000);
   });
 
-  it('fails closed without caching when Oxigraph can’t be loaded', () => {
+  it('fails closed without caching when sparq can’t be loaded', () => {
     // A load failure used to be cached as an invalid namespace, so the namespace stayed refused after recovery.
     const ns = `https://example.org/load-failure-${Date.now()}#`;
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      setOxigraphLoaderForTests(() => { throw new Error('simulated load failure'); });
+      setSparqLoaderForTests(() => { throw new Error('simulated load failure'); });
       expect(isSafeNamespace(ns)).toBe(false);
       expect(isSafeNamespace(ns)).toBe(false);
       expect(errors).toHaveBeenCalledTimes(1);
-      setOxigraphLoaderForTests(() => createRequire(import.meta.url)('oxigraph'));
+      setSparqLoaderForTests(() => createRequire(import.meta.url)('@sparq-org/sparq/wasm-node'));
       expect(isSafeNamespace(ns)).toBe(true);
     } finally {
       errors.mockRestore();
     }
   });
 
-  // Used to go wrong: in a browser (no Oxigraph by design) the first new namespace logged a console
+  // Used to go wrong: in a browser (no synchronous parser by design) the first new namespace logged a console
   // error, which pages that build an OntologyGraph for an ontology just created showed as a failure.
   it('outside Node, refuses an unchecked namespace without reporting an error', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const ns = `https://browser.example/${Date.now()}#`;
     try {
-      setOxigraphLoaderForTests(() => {
-        throw new OxigraphNotInNode();
+      setSparqLoaderForTests(() => {
+        throw new SparqNotInNode();
       });
       expect(isSafeNamespace(ns)).toBe(false);
       expect(errors).not.toHaveBeenCalled();
-      setOxigraphLoaderForTests(() => createRequire(import.meta.url)('oxigraph'));
+      setSparqLoaderForTests(() => createRequire(import.meta.url)('@sparq-org/sparq/wasm-node'));
       expect(isSafeNamespace(ns)).toBe(true);
     } finally {
       errors.mockRestore();

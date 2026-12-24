@@ -1,22 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import * as ox from 'oxigraph';
+import { SparqStore } from '@sparq-org/sparq';
 import { activeFilter, buildSparql, isRequired, newStep, pathLabels, updateStep, type BuilderModel } from '../src/sparql-builder.js';
 import { fixtureText } from './helpers.js';
 
-/** An in-memory Oxigraph store with the same small API the tests used with sparq in the browser. */
-const Store = ((ox as any).Store ?? (ox as any).default?.Store) as new () => { load(text: string, opts: { format: string }): void; query(q: string): unknown };
-async function storeFrom(turtle: string) {
-  const store = new Store();
-  store.load(turtle, { format: 'text/turtle' });
-  return {
-    queryJson(q: string) {
-      const solutions = store.query(q) as Map<string, { value: string }>[];
-      const bindings = solutions.map((m) => Object.fromEntries([...m.entries()].map(([k, v]) => [k, { value: v.value }])));
-      return JSON.stringify({ results: { bindings } });
-    },
-    free() {},
-  };
-}
+/** The engine the browser's Query tab runs the built queries on. */
+const storeFrom = (turtle: string) => SparqStore.fromString(turtle, 'turtle');
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 

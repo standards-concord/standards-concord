@@ -46,23 +46,24 @@ export const isSafePrefix = (p: string): boolean =>
   // A term named like an Object method (hasOwnProperty, constructor) breaks the JSON-LD processor.
   !(p in Object.prototype);
 
-// Node's require, looked up only when Oxigraph is first needed. No static import of node:module,
+// Node's require, looked up only when sparq's Node build is first needed. No static import of node:module,
 // so the module also loads in a browser (the in-browser reasoner imports it through graph.ts).
 type NodeModule = { createRequire(url: string): (id: string) => unknown };
-/** Thrown outside Node (in a browser), where there is no Oxigraph by design: namespaces fail closed, quietly. */
-export class OxigraphNotInNode extends Error {
+/** Thrown outside Node (in a browser), where the synchronous check has no parser by design: namespaces fail closed, quietly. */
+export class SparqNotInNode extends Error {
   constructor() {
-    super('Oxigraph is only available in Node');
+    super('The namespace check’s parser is only available in Node');
   }
 }
 const nodeRequire = (id: string): unknown => {
   const mod = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process?.getBuiltinModule?.('node:module') as NodeModule | undefined;
-  if (!mod) throw new OxigraphNotInNode();
+  if (!mod) throw new SparqNotInNode();
   return mod.createRequire(import.meta.url)(id);
 };
-type Oxigraph = { parse(input: string, options: { format: string }): Array<{ subject: { value: string }; object: { value: string } }> };
-let oxigraph: Oxigraph | undefined;
-let loadOxigraph = (): Oxigraph => nodeRequire('oxigraph') as Oxigraph;
+/** The part of sparq's synchronous Node build (`@sparq-org/sparq/wasm-node`) the check uses. */
+export type SparqNode = { Store: { load(text: string, format: string): { query(sparql: string): string; free(): void } } };
+let sparq: SparqNode | undefined;
+let loadSparq = (): SparqNode => nodeRequire('@sparq-org/sparq/wasm-node') as SparqNode;
 let loadFailureReported = false;
 
 /** For tests: how many namespace verdicts are cached, and their total length. */
@@ -70,10 +71,10 @@ export function namespaceCacheForTests(): { entries: number; chars: number } {
   return { entries: verdicts.size, chars: verdictChars };
 }
 
-/** For tests: replaces how Oxigraph is loaded, and forgets the loaded copy (cached verdicts are kept). */
-export function setOxigraphLoaderForTests(load: () => Oxigraph): void {
-  loadOxigraph = load;
-  oxigraph = undefined;
+/** For tests: replaces how sparq is loaded, and forgets the loaded copy (cached verdicts are kept). */
+export function setSparqLoaderForTests(load: () => SparqNode): void {
+  loadSparq = load;
+  sparq = undefined;
 }
 
 /** Characters that could break out of the IRI in the Turtle check itself, or that JSON-LD refuses (any Unicode space). */
@@ -91,13 +92,13 @@ const MAX_CACHED_CHARS = 1_000_000;
  * entry. Rather than restate the IRI grammar, it asks the parsers that read
  * our output: a one-triple Turtle document declaring the namespace as a
  * prefix and using it must be read back, to the same IRIs, by both N3 and
- * Oxigraph (which checks RFC 3987 strictly, hosts and code points included).
+ * sparq (which checks RFC 3987 strictly, hosts and code points included).
  * A cheap filter first refuses spaces (Unicode ones too, which JSON-LD
  * refuses), controls and the characters that end an IRI in Turtle. Starting
  * with a scheme, it can never be a JSON-LD keyword such as `@import`.
  *
  * Verdicts are cached, within a bound on the characters held; namespaces over
- * 4,096 characters are refused before the cache. If Oxigraph can't be loaded
+ * 4,096 characters are refused before the cache. If sparq can't be loaded
  * the namespace is refused (failing closed) but not cached, and the failure
  * is reported once, so a later call can succeed.
  */
@@ -123,29 +124,36 @@ function remember(iri: string, ok: boolean): boolean {
 }
 
 function parsersAgree(iri: string): boolean | 'unavailable' {
-  const doc = `@prefix ns: <${iri}> .\nns:Thing <urn:concord:check> <${iri}> .\n`;
+  // The term is written out in full as well as prefixed: sparq checks IRIs written in full, but not
+  // the IRI a prefixed name expands to (https://example.org:8443 + Thing is no IRI).
+  const doc = `<${iri}Thing> <urn:concord:check> <${iri}> .\n@prefix ns: <${iri}> .\nns:Thing <urn:concord:check> <${iri}> .\n`;
   const same = (quads: Array<{ subject: { value: string }; object: { value: string } }>) =>
-    quads.length === 1 && quads[0].subject.value === iri + 'Thing' && quads[0].object.value === iri;
+    quads.length > 0 && quads.every((q) => q.subject.value === iri + 'Thing' && q.object.value === iri);
   try {
     if (!same(new Parser({ format: 'text/turtle' }).parse(doc))) return false;
   } catch {
     return false;
   }
-  if (!oxigraph) {
+  if (!sparq) {
     try {
-      oxigraph = loadOxigraph();
+      sparq = loadSparq();
     } catch (err) {
       // In a browser this is expected (nothing there writes Turtle or JSON-LD for others to read), so
       // it isn't reported as an error; on the server it means the check is broken.
-      if (!loadFailureReported && !(err instanceof OxigraphNotInNode)) console.error(`Namespace checks are refusing every namespace: Oxigraph could not be loaded (${(err as Error).message}).`);
+      if (!loadFailureReported && !(err instanceof SparqNotInNode)) console.error(`Namespace checks are refusing every namespace: sparq could not be loaded (${(err as Error).message}).`);
       loadFailureReported = true;
       return 'unavailable';
     }
   }
+  let store: ReturnType<SparqNode['Store']['load']> | undefined;
   try {
-    return same(oxigraph.parse(doc, { format: 'text/turtle' }));
+    store = sparq.Store.load(doc, 'turtle');
+    const rows = (JSON.parse(store.query('SELECT ?s ?o WHERE { ?s ?p ?o }')) as { results: { bindings: Array<{ s: { value: string }; o: { value: string } }> } }).results.bindings;
+    return same(rows.map((r) => ({ subject: r.s, object: r.o })));
   } catch {
     return false;
+  } finally {
+    store?.free();
   }
 }
 
