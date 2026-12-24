@@ -56,6 +56,7 @@ export const APP_RELEASES: AppRelease[] = [
     version: '0.72.0',
     date: '2026-12-24',
     title: 'Vocabularies written in RDFS and SKOS',
+    pr: 54,
     changes: [
       {
         id: 'skos-rdfs-vocabularies',
