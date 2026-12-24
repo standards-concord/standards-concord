@@ -220,6 +220,7 @@ function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onU
 
   // Whoever holds a veto rejects the change by objecting, so that is what the button says.
   const veto = !wroteEdits && cr.governance.rule.vetoRoles.some((r) => myRoles.includes(r));
+  // A member of the group reviews; proposing a first change makes someone one, which this page may not have loaded yet.
   const reviewing = ['review', 'triage', 'needs-work'].includes(cr.status) && !cr.awaitingPublication;
   const empty = !cr.ops.length;
 
@@ -264,7 +265,7 @@ function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onU
         </Button>
       </div>
       {/* Reviewers can still act while it needs work, e.g. approve once their concern is answered. */}
-      {reviewing && !empty && myRoles.length > 0 && (
+      {reviewing && !empty && (myRoles.length > 0 || isAuthor) && (
         <>
           <div className="space-y-2">
             <Choice
