@@ -13,7 +13,7 @@ GitHub Actions ([ci.yml](../.github/workflows/ci.yml)) typechecks and tests ever
 
 Vercel's free Hobby plan and Neon's free plan are enough for an alpha. Claude API usage is billed separately, within the budgets below.
 
-**Neon's free plan has 100 compute hours a month per database**, and once they are used the database refuses every connection until the next month (the site answers 503, and the logs say "exceeded the quota"). It only stops counting while it sleeps, which it does after 5 minutes without a request, so anything that reaches the database every few minutes, all day, uses the month's hours in under three weeks. That happened in December 2026: a crawler asked for discovery files every 6 seconds. So the function answers what bots ask for most without opening the database ([below](#the-api-as-a-vercel-function)), and a bot that still hammers the API is blocked by user agent in the project's Firewall tab (RankSharkBot is). To bring a stopped database back before the month ends, move it to Neon's Launch plan (from the project's Storage tab: billed per compute hour); it can go back to Free afterwards.
+**Neon's free plan has 100 compute hours a month per database**, and once they are used the database refuses every connection until the next month (the site answers 503, and the logs say "exceeded the quota"). It only stops counting while it sleeps, which it does after 5 minutes without a request, so anything that reaches the database every few minutes, all day, uses the month's hours in under three weeks. That happened in December 2026: a crawler asked for discovery files every 6 seconds. So the function answers what bots ask for most without opening the database ([below](#the-api-as-a-vercel-function)), and a bot that still hammers the API is blocked by user agent in the project's Firewall tab (RankSharkBot is). To bring a stopped database back before the month ends, move it to Neon's Launch plan (from the project's Storage tab: billed per compute hour); it can go back to Free afterwards. [database-move.md](database-move.md) compares free plans without an hourly meter and how to move to one.
 
 ## Steps
 
@@ -55,6 +55,7 @@ Keys are Vercel environment variables. Add or change one in the project's Settin
 | `CONCORD_SCHEDULE`, `CRON_SECRET` | How scheduled work starts (see [Scheduled work](#scheduled-work)): `timer` (the default on a server) or `requests` (the default on Vercel). `CRON_SECRET` is the secret Vercel Cron sends to `GET /api/cron/daily`. Without it, that endpoint refuses every call. |
 | `DEMO_MODE`, `ALLOW_PUBLIC_RESET` | Demo sign-in and the simulated working group (on by default); whether anyone signed in, not only administrators, can reset the demo ontology (off). A reset leaves other ontologies and accounts alone. |
 | `CONCORD_READ_ONLY` | `true` answers reads and refuses every change with 503, for moving data (see [cutover.md](cutover.md)). |
+| `CONCORD_DATABASE_VAR`, `DATABASE_CA_CERT` | The variable holding the database URL, when it isn't `DATABASE_URL` (a second database connected with a prefix); and the PEM of the authority the database's certificate comes from, when it isn't a public one (Supabase). See [database-move.md](database-move.md). |
 
 ## Running it
 
