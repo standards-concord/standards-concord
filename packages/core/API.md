@@ -26,6 +26,8 @@ export const FORMAT_INFO: Record<OutputFormat, { label: string; mediaType: strin
 // Changes
 export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx?: { author?: string; date?: string; source?: string }):
   { graph: OntologyGraph; warnings: string[]; touched: string[] };     // returns a NEW graph, never mutates input. Throws ChangeOpError on invalid op (unknown IRI etc.)
+export function replayOps(graph: OntologyGraph, ops: ChangeOp[], ctx?, after?): { graph: OntologyGraph; steps: { touched: string[]; error?: string }[] };
+  // applies the edits one after another, leaving out those that fail (forks); `after` sees the graph after each
 export class ChangeOpError extends Error { opIndex: number }
 export function diffOntologies(before: OntologyGraph, after: OntologyGraph): OntologyDiff;
 export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after?: OntologyGraph): ChangeClassification;
