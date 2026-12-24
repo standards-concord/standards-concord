@@ -34,8 +34,8 @@ it('keeps default role names and nonzero quorum for policies without labels', ()
 it('says who publishes a release that has no vote, whatever else its rule sets', () => {
   // The server publishes these as soon as a steward or owner asks, so sign-offs and a comment period would be untrue.
   const { vote: _, ...unvoted } = change;
-  expect(ruleSummary(unvoted, 'minor', policy, 'release')).toBe('Chair or Team Contact publishes it when it is ready, with no vote or waiting period');
-  expect(ruleSummary({ ...unvoted, lazyConsensus: false }, 'patch', { odiPrivilege: 'veto' }, 'release')).toBe('Steward or Owner publishes it when it is ready, with no vote or waiting period · Oversight can block it');
+  expect(ruleSummary(unvoted, 'minor', policy, 'release')).toBe('a Chair or Team Contact publishes it when it is ready, with no vote or waiting period');
+  expect(ruleSummary({ ...unvoted, lazyConsensus: false }, 'patch', { odiPrivilege: 'veto' }, 'release')).toBe('a Steward or Owner publishes it when it is ready, with no vote or waiting period · Oversight can block it');
   expect(ruleSummary(unvoted, 'major', { odiPrivilege: 'final-say' }, 'release')).toBe('Oversight must approve · Oversight can block it');
   // A release passed on silence does wait for comments.
   expect(ruleSummary(change, 'minor', policy, 'release')).toContain('7 days open for comment · accepted if nobody objects');

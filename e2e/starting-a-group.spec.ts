@@ -76,7 +76,7 @@ test('release rules without a vote say a steward or owner publishes, as the rele
   expect((await page.request.put(`/api/ontologies/${o.id}/governance`, { data: { policy } })).ok()).toBeTruthy();
   await page.goto(`/o/${o.id}/governance`);
   const rules = page.getByRole('list', { name: 'What each kind of release needs' }).getByRole('listitem');
-  await expect(rules.nth(1)).toContainText('Steward or Owner publishes it when it is ready, with no vote or waiting period');
+  await expect(rules.nth(1)).toContainText('a Steward or Owner publishes it when it is ready, with no vote or waiting period');
   await expect(rules.nth(1)).not.toContainText(/sign-off|open for comment|automatically|nobody objects/);
   // A tie passes at 50%, and the rule used to leave that to be discovered.
   await expect(rules.nth(2)).toContainText('a vote (at least half in favour, so a tie passes, 50% turnout)');

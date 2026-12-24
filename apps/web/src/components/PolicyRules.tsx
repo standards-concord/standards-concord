@@ -26,7 +26,7 @@ export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', polic
   const lazySkips = acceptedOnSilence(r, level);
   const signOffs = r.approverRoles.length ? `${plural(r.minApprovals, 'sign-off')} from ${r.approverRoles.map(roleLabel).join(' or ')}` : `${plural(r.minApprovals, 'sign-off')}, but no role is allowed to give them`;
   const parts: string[] = [];
-  if (unvoted && !finalSay) parts.push(`${roleLabel('steward')} or ${roleLabel('owner')} publishes it when it is ready, with no vote or waiting period`);
+  if (unvoted && !finalSay) parts.push(`a ${roleLabel('steward')} or ${roleLabel('owner')} publishes it when it is ready, with no vote or waiting period`);
   else if (ballotOnly) {
     // Nobody can sign off a release, and nothing waits for the comment period.
   } else if (r.minApprovals > 0) parts.push(lazySkips ? `no sign-off unless someone objects (then ${signOffs})` : signOffs);
