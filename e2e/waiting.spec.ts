@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Page } from '@playwright/test';
-import type { GovernancePolicy, Role } from '@concord/shared';
+import type { GovernancePolicy, Role, WaitingItem } from '@concord/shared';
 import { test, expect, expectNoCrash, settle, signIn, signInAsPersona, uniq } from './fixtures';
 
 /**
@@ -155,6 +155,41 @@ test('someone who can decide on a new owner is told, and the link goes to the pr
   await item.getByRole('link', { name: `Vote on making ${author.name} an owner` }).click();
   await expect(page.getByRole('region', { name: 'Proposed new owner' })).toBeVisible();
   await expectNoCrash(page);
+});
+
+test('Overview names the owner a member is asked about when nothing else is waiting', async ({ page }) => {
+  // It said "0 changes are waiting for you" above an empty list: only changes and releases were shown.
+  const { id, author, member, owner } = await group(page);
+  await back(page, owner);
+  const { governance } = await (await page.request.get(`/api/ontologies/${id}`)).json();
+  expect((await page.request.put(`/api/ontologies/${id}/governance`, { data: { policy: { ...governance, ownership: { model: 'group', transfer: 'member-vote' } } } })).ok()).toBeTruthy();
+  await post(page, `/api/ontologies/${id}/ownership-transfer`, { toUserId: author.id });
+  await back(page, member);
+  await page.goto(`/o/${id}`);
+  const asks = page.getByRole('region', { name: 'One item is waiting for you' });
+  await asks.getByRole('link', { name: `Vote on making ${author.name} an owner` }).click();
+  await expect(page.getByRole('region', { name: 'Proposed new owner' })).toBeVisible();
+});
+
+test('a steward is told of a version held from the public, on the home page and Overview, until it is approved', async ({ page }) => {
+  // Only Governance used to say so. This server's API can't make a held version (see privacy-review.spec.ts), so its
+  // replies are stubbed here; who is asked, and when, is tested through HTTP in apps/server/test/waiting.test.ts.
+  const { id, title, owner } = await group(page);
+  await back(page, owner);
+  let approved = false;
+  const item: WaitingItem = { id: `${id}:held:1`, ontologyId: id, ontologyTitle: title, kind: 'publication', action: 'Approve', subject: 'what v1.0.0 publishes', why: 'It is not public until an owner or steward approves exactly what it publishes', link: `/o/${id}/governance`, since: '2026-12-01T00:00:00.000Z' };
+  await page.route('**/api/me/waiting*', (route) => route.fulfill({ json: approved ? [] : [item] }));
+  await page.route(`**/api/ontologies/${id}/public-holds`, (route) => route.fulfill({ json: approved ? [] : [{ version: '1.0.0', fingerprint: 'fp', statements: 3, hints: [], turtle: '', notes: '', snapshot: '' }] }));
+  await page.route(`**/api/ontologies/${id}/public-holds/1.0.0/approve`, (route) => {
+    approved = true;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('waiting').getByRole('listitem')).toContainText(`${title}. It is not public until`);
+  await page.goto(`/o/${id}`);
+  await page.getByRole('region', { name: 'One item is waiting for you' }).getByRole('link', { name: 'Approve what v1.0.0 publishes' }).click();
+  await page.getByRole('region', { name: /^Waiting for approval before they are public/ }).getByRole('button', { name: 'Approve exactly this for publishing' }).click();
+  await expect(page.getByTestId('waiting-count')).toHaveCount(0);
 });
 
 test('switching role in the guide leaves nothing of the last person on the page', async ({ page }) => {

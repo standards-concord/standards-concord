@@ -73,7 +73,7 @@ export function OverviewTab() {
     .sort((a, b) => IN_PROGRESS.indexOf(a.status) - IN_PROGRESS.indexOf(b.status) || b.updatedAt.localeCompare(a.updatedAt));
   const waiting = waitingHere.data ?? [];
   const asks = waiting.filter((w) => w.kind === 'change');
-  const waitingReleases = waiting.filter((w) => w.kind === 'release');
+  const otherAsks = waiting.filter((w) => w.kind !== 'change');
   const questionCount = useCases.data?.filter((u) => !u.withdrawnAt && u.status !== 'archived').reduce((n, u) => n + u.competencyQuestions.length, 0);
 
   return (
@@ -172,10 +172,10 @@ export function OverviewTab() {
         {waiting.length > 0 && (
           <section className="overview-asks bg-accent p-6 text-accent-fg" aria-labelledby="asks-title" data-testid="overview-asks">
             <h2 id="asks-title" className="text-xl font-bold">
-              {waitingReleases.length ? (waiting.length === 1 ? 'One item is waiting for you' : `${waiting.length} items are waiting for you`) : asks.length === 1 ? 'One change is waiting for you' : `${asks.length} changes are waiting for you`}
+              {otherAsks.length ? (waiting.length === 1 ? 'One item is waiting for you' : `${waiting.length} items are waiting for you`) : asks.length === 1 ? 'One change is waiting for you' : `${asks.length} changes are waiting for you`}
             </h2>
             <ul className="mt-3 space-y-2">
-              {[...asks.slice(0, 5), ...waitingReleases].map((item) => (
+              {[...asks.slice(0, 5), ...otherAsks].map((item) => (
                 <li key={item.id}>
                   <Link to={item.link} className="underline decoration-1 underline-offset-[0.2em] hover:decoration-2">
                     {item.action} {item.subject}

@@ -424,6 +424,47 @@ describe('the private feed', () => {
   });
 });
 
+describe('versions held from the public', () => {
+  const held = async (id: string, versions: string[], approved: string[] = []) =>
+    db.put('kv', { id: `public-hold:${id}`, ontologyId: id, versions, since: '2026-12-01T00:00:00.000Z', approved: approved.map((version) => ({ version, by: 'x', at: '2026-12-02T00:00:00.000Z', fingerprint: 'f' })) });
+  const asks = async (p: Person, id: string) => (await waiting(p, id)).filter((w) => w.kind === 'publication');
+
+  // They used to show only on Governance, so public pages could stay closed with nobody told.
+  it('ask whoever can approve them, once for all of them, until the last is approved', async () => {
+    const t = await setUp();
+    expect(await asks(t.owner, t.id)).toEqual([]);
+    await held(t.id, ['draft', '1.0.0']);
+    const [ask, ...more] = await asks(t.owner, t.id);
+    expect(more).toEqual([]);
+    expect(ask).toMatchObject({ action: 'Approve', subject: 'what 2 versions publish', link: `/o/${t.id}/governance`, since: '2026-12-01T00:00:00.000Z' });
+    await t.owner.agent.put(`/api/ontologies/${t.id}/members/${t.reviewer.id}`).send({ roles: ['steward'] }).expect(200);
+    expect(said(await asks(t.reviewer, t.id))).toEqual(['Approve what 2 versions publish']);
+    // The server refuses anyone else's approval, so they aren't asked.
+    for (const p of [t.author, t.voter]) expect(await asks(p, t.id)).toEqual([]);
+
+    // What is left is still the same ask, so a feed doesn't repeat it.
+    await held(t.id, ['draft'], ['1.0.0']);
+    const [left] = await asks(t.owner, t.id);
+    expect(left).toMatchObject({ id: ask.id, subject: 'what the working draft publishes' });
+    const [review] = (await t.owner.agent.get(`/api/ontologies/${t.id}/public-holds`).expect(200)).body;
+    await t.owner.agent.post(`/api/ontologies/${t.id}/public-holds/draft/approve`).send({ fingerprint: review.fingerprint }).expect(200);
+    expect(await asks(t.owner, t.id)).toEqual([]);
+
+    // A release made later from a held draft is something new to approve.
+    await held(t.id, ['1.1.0'], ['1.0.0', 'draft']);
+    const [again] = await asks(t.owner, t.id);
+    expect(again.subject).toBe('what v1.1.0 publishes');
+    expect(again.id).not.toBe(ask.id);
+  });
+
+  it('ask nobody once the ontology is archived, when nothing can be approved', async () => {
+    const t = await setUp();
+    await held(t.id, ['draft']);
+    await t.owner.agent.post(`/api/ontologies/${t.id}/archive`).expect(200);
+    expect(await waiting(t.owner, t.id)).toEqual([]);
+  });
+});
+
 describe('reminders', () => {
   it('fall due a day before the end, or in the last quarter of a shorter period', () => {
     const start = '2026-12-01T00:00:00.000Z';
