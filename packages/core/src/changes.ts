@@ -70,6 +70,8 @@ function failRuleClass(r: RuleClass): never {
   return fail(`<${r.iri}> only holds rules about <${r.target}>; change the rules of <${r.target}>, or link to that class, instead`);
 }
 
+const FIELD_RULE_OPS = new Set<ChangeOp['op']>(['addFieldRule', 'removeFieldRule', 'updateFieldRule']);
+
 /** `after` sees what each edit touched, and the graph as it left it (replay.ts). */
 export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: ChangeContext = {}, after?: (i: number, touched: string[], graph: OntologyGraph) => void): ApplyResult {
   const g = graph.clone();
@@ -81,6 +83,8 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
     try {
       // A new rule leaves the codes of those before it as they are; any other edit may change them.
       g.choices = op.op === 'addRestriction' ? g.choices ?? new Map() : undefined;
+      // Nor does an edit to one rule between properties change another.
+      g.fieldRuleKeys = FIELD_RULE_OPS.has(op.op) ? g.fieldRuleKeys ?? new Map() : undefined;
       const before = aboutRecorded(g);
       const wasProfile = g.isProfile;
       // A recorded property that data uses too (ALSO_DATA) can go back to being only a record.
@@ -127,7 +131,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
     }
     after?.(i, [...touched].sort(), g);
   });
-  g.choices = undefined;
+  g.choices = g.fieldRuleKeys = undefined;
   return { graph: g, warnings, touched: [...all].sort() };
 }
 

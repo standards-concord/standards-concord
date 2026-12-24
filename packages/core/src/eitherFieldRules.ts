@@ -109,7 +109,7 @@ function factOf(s: Store, node: Term): Fact | undefined {
 }
 
 /** Reads a rule back; undefined if the shape says anything Concord wouldn't write, which makes it someone's own note. */
-function readEitherFieldRule(s: Store, node: Term): FieldRule | undefined {
+export function readEitherFieldRule(s: Store, node: Term): FieldRule | undefined {
   const said = saidOf(s, node);
   const messages = messagesOf(said.get('message') ?? []);
   const severity = said.get('severity');

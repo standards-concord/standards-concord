@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Plus, X } from 'lucide-react';
 import { DATATYPE_NAMES } from '../lib/format';
 import { ANY_LINK, ANY_TEXT, isTextKind, kindWords } from '../lib/valueKinds';
@@ -32,8 +33,9 @@ export function KindOptions({ only, lists }: { only?: 'links' | 'text'; lists?: 
 /** Picks the kinds that a value can be any one of, one list for each. */
 export function KindPicker({ legend, value, onChange, lists }: { legend: string; value: string[]; onChange: (v: string[]) => void; lists?: boolean }) {
   const { label } = useOntology();
+  const box = useRef<HTMLFieldSetElement>(null);
   return (
-    <fieldset className="space-y-2">
+    <fieldset ref={box} className="space-y-2">
       <legend className="mb-1 text-sm font-medium">{legend}</legend>
       {value.map((kind, i) => (
         <div key={i} className="flex items-center gap-2">
@@ -41,7 +43,11 @@ export function KindPicker({ legend, value, onChange, lists }: { legend: string;
           <Select aria-label={`Kind of value ${i + 1}`} value={kind} onChange={(e) => onChange(value.map((k, j) => (j === i ? e.target.value : k)))}>
             <KindOptions lists={lists} />
           </Select>
-          {value.length > 2 && <Button type="button" size="sm" variant="ghost" icon={X} aria-label={`Remove ${kindWords(kind, label)}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>Remove</Button>}
+          {value.length > 2 && <Button type="button" size="sm" variant="ghost" icon={X} aria-label={`Remove ${kindWords(kind, label)}`} onClick={() => {
+            onChange(value.filter((_, j) => j !== i));
+            // Its own button goes with it.
+            box.current?.querySelectorAll('select')[Math.max(0, i - 1)]?.focus();
+          }}>Remove</Button>}
         </div>
       ))}
       {value.length < MAX_KINDS && <Button type="button" size="sm" variant="ghost" icon={Plus} onClick={() => onChange([...value, 'http://www.w3.org/2001/XMLSchema#date'])}>Add another kind</Button>}

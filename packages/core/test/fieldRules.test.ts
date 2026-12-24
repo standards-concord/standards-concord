@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { Store } from 'n3';
+import { describe, expect, it, vi } from 'vitest';
 import {
   NS, OntologyGraph, applyChangeOps, canonicalTriples, checkData, classifyChange, compareGraphs, diffOntologies, fromLinkML, importOntology, lint,
   prepareOntology, serialize, structuralReasoner, owlReasoner, toKGCL, toLinkML, toManchester, toShacl, toShaclc, toWrapperClasses, usedBy, allTerms, fieldRuleText, fieldRuleWords,
@@ -292,3 +293,36 @@ describe('importing', () => {
     }
   });
 });
+
+describe('many rules at once', () => {
+  // Every rule added used to read all those before it again, so a request of 1,000 held the server up for minutes.
+  it.each(['v:post', 'v:venue'])('does not read the rules that are there again for each one added (with %s)', (last) => {
+    // A rule that names a property that takes links or text is kept another way.
+    const g = apply(base(), { op: 'addEitherProperty', localName: 'venue', label: 'venue', definition: 'Where it was signed.', range: [`${NS.owl}Thing`, `${X}string`] });
+    const props = ['startDate', 'endDate', 'signedAt', 'amount', 'limit', 'email', 'phone'].map((p) => `v:${p}`);
+    const rules = Array.from({ length: 128 }, (_, m) => props.filter((_, i) => (m >> i) & 1)).filter((ps) => ps.length > 1).map((ps) => [...ps, last]).map((properties) => add({ kind: 'group', count: 'atMostOne', properties }));
+    const reads = (n: number) => {
+      const spies = (['getQuads', 'getObjects', 'countQuads'] as const).map((m) => vi.spyOn(Store.prototype, m));
+      applyChangeOps(g, rules.slice(-n));
+      const calls = spies.reduce((sum, x) => sum + x.mock.calls.length, 0);
+      for (const x of spies) x.mockRestore();
+      return calls;
+    };
+    expect(reads(100) / reads(25)).toBeLessThan(6);
+  });
+
+  it('still finds a rule that was added, changed or removed earlier in the same request', () => {
+    const g = base();
+    expect(() => apply(g, add(reach), add(before), add(reach))).toThrow('already has this rule');
+    expect(() => apply(g, add(reach), off(reach), off(reach))).toThrow('no such rule');
+    expect(() => apply(g, add(reach), off(reach), add(reach))).not.toThrow();
+    expect(() => apply(g, add(closed), { op: 'removeTerm', iri: 'v:lapsed' }, off(closed))).toThrow('no such rule');
+  });
+
+  it('keeps a value with several lines on the one KGCL line of its rule', () => {
+    const [line, ...more] = toKGCL([add({ kind: 'condition', when: { property: 'v:email', is: 'oneOf', values: ['a\ncreate class v:Other'] }, then: { property: 'v:phone', is: 'given' } })], g0prefixes);
+    expect(more).toEqual([]);
+    expect(line).not.toContain('\n');
+  });
+});
+const g0prefixes = { v: E };

@@ -21,6 +21,7 @@ const WHEN = [['given', 'is given'], ['notGiven', 'is not given'], ['oneOf', 'is
 const THEN = [['given', 'must be given'], ['notGiven', 'must not be given'], ['oneOf', 'must be one of these']] as const;
 
 const [LABEL, COMMENT] = [...TEXT_ANNOTATIONS];
+const ANY_TEXT_NAMES: Record<string, string> = { [LABEL]: 'Label (rdfs:label)', [COMMENT]: 'Comment (rdfs:comment)' };
 
 /** Tick boxes, with a box to filter them when there are many. */
 function Choices({ legend, hint, choices, chosen, max, onChange }: { legend: string; hint?: string; choices: Choice[]; chosen: string[]; max: number; onChange: (values: string[]) => void }) {
@@ -57,7 +58,7 @@ function PropertySelect({ name, value, groups, text, allow, onChange }: { name: 
         <option value="">Choose a property</option>
         {groups.own.length > 0 && <optgroup label="Its own properties">{groups.own.map(option)}</optgroup>}
         {groups.other.length > 0 && <optgroup label="Other properties">{groups.other.map(option)}</optgroup>}
-        {text && <optgroup label="Text any thing can have"><option value={LABEL}>Label (rdfs:label)</option><option value={COMMENT}>Comment (rdfs:comment)</option></optgroup>}
+        {text && <optgroup label="Text any thing can have">{[LABEL, COMMENT].map((iri) => <option key={iri} value={iri}>{ANY_TEXT_NAMES[iri]}</option>)}</optgroup>}
         {value && ![...groups.own, ...groups.other, ...(text ? [LABEL, COMMENT] : [])].includes(value) && option(value)}
       </Select>
     </Field>
@@ -185,7 +186,7 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
         <>
           <Field label="How many must be given"><Select value={count} onChange={(e) => setCount(e.target.value as typeof count)}>{COUNT.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></Field>
           <Choices legend="Of these properties" hint={`Choose 2 to ${MAX_GROUP}.`} max={MAX_GROUP} chosen={members} onChange={setMembers}
-            choices={[...new Set([...groups.own, ...groups.other, LABEL, COMMENT, ...members])].map((iri) => ({ value: iri, text: label(iri) }))} />
+            choices={[...new Set([...groups.own, ...groups.other, LABEL, COMMENT, ...members])].map((iri) => ({ value: iri, text: ANY_TEXT_NAMES[iri] ?? label(iri) }))} />
         </>
       )}
       {kind === 'condition' && (

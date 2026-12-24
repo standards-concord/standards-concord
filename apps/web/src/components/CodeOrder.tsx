@@ -34,18 +34,19 @@ export default function CodeOrder({ scheme, codes, onCancel, onProposed }: { sch
   const [said, setSaid] = useState('');
   const [reason, setReason] = useState('');
   const focus = useRef<string[]>([]);
-  // Moving a row can take the focus off its button, and the button of the last place is off.
+  // Moving a row can take the focus off its button or its place, and the button of the last place is off.
   useEffect(() => {
     for (const name of focus.current.splice(0)) {
-      const button = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button[data-move]') ?? [])].find((b) => b.dataset.move === name);
+      const button = [...(ref.current?.querySelectorAll<HTMLButtonElement | HTMLInputElement>('[data-move]') ?? [])].find((b) => b.dataset.move === name);
       if (button && !button.disabled) return button.focus();
     }
   }, [levels, ref]);
-  const move = (parent: string, code: string, to: number, by?: 'up' | 'down') => {
+  const move = (parent: string, code: string, to: number, by?: 'up' | 'down' | 'place') => {
     const row = levels[parent].filter((c) => c !== code);
     const place = Math.max(0, Math.min(row.length, to));
     row.splice(place, 0, code);
-    if (by) focus.current = [`${by} ${code}`, `${by === 'up' ? 'down' : 'up'} ${code}`];
+    if (by === 'place') focus.current = [`place ${code}`];
+    else if (by) focus.current = [`${by} ${code}`, `${by === 'up' ? 'down' : 'up'} ${code}`];
     setLevels({ ...levels, [parent]: row });
     setSaid(`${label(code)} is now ${place + 1} of ${row.length}${parent ? ` under ${label(parent)}` : ''}.`);
   };
@@ -58,11 +59,12 @@ export default function CodeOrder({ scheme, codes, onCancel, onProposed }: { sch
   const rows = (parent: string) => <ol className={parent ? 'ml-5 border-l border-line pl-3' : 'divide-y divide-line'}>
     {(levels[parent] ?? []).map((code, i, all) => {
       const name = label(code);
+      const put = (input: HTMLInputElement, by?: 'place') => { const to = input.valueAsNumber; if (Number.isInteger(to) && to !== i + 1) move(parent, code, to - 1, by); else input.value = String(i + 1); };
       return <li key={code} className="py-1.5">
         <div className="flex items-center gap-2 text-sm">
-          <div className="w-16 shrink-0"><Input key={i} type="number" min={1} max={all.length} defaultValue={i + 1} disabled={all.length < 2} aria-label={`Place of ${name}`}
-            onBlur={(e) => { const to = e.target.valueAsNumber; if (Number.isInteger(to) && to !== i + 1) move(parent, code, to - 1); else e.target.value = String(i + 1); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }} /></div>
+          <div className="w-16 shrink-0"><Input key={i} type="number" min={1} max={all.length} defaultValue={i + 1} disabled={all.length < 2} aria-label={`Place of ${name}`} data-move={`place ${code}`}
+            onBlur={(e) => put(e.target)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); put(e.currentTarget, 'place'); } }} /></div>
           <span className="min-w-0 flex-1 break-words">{name}</span>
           <Button type="button" size="sm" variant="ghost" icon={ArrowUp} data-move={`up ${code}`} aria-label={`Move ${name} up`} title={`Move ${name} up`} disabled={i === 0} onClick={() => move(parent, code, i - 1, 'up')} />
           <Button type="button" size="sm" variant="ghost" icon={ArrowDown} data-move={`down ${code}`} aria-label={`Move ${name} down`} title={`Move ${name} down`} disabled={i === all.length - 1} onClick={() => move(parent, code, i + 1, 'down')} />
