@@ -80,6 +80,7 @@ export const APP_RELEASES: AppRelease[] = [
         title: 'Agents can propose the exact edits they want',
         detail: 'Connected agents can now propose the exact edits they want, try them out first without saving anything, and build up a large model as a draft over several steps. A change request can hold up to 1,000 edits instead of 500.',
         roles: ['agent', 'steward'],
+        to: '/connect',
       },
     ],
   },

@@ -1,4 +1,5 @@
 import { useId, useRef, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { TERM_EDIT_FIELDS, type TermEditField, type TermEditValues } from '@concord/shared';
 import { Plus, X } from 'lucide-react';
 import { useAction } from '../lib/hooks';
@@ -44,7 +45,6 @@ export function ChangedMark({ on }: { on: boolean; }) {
 
 export function ListEditor({ field, items, onChange, changed, multiline, noun }: { field: ListField; items: string[]; onChange: (v: string[]) => void; changed: boolean; multiline?: boolean; noun: string; }) {
   const listRef = useRef<HTMLDivElement>(null);
-  const focusLast = () => requestAnimationFrame(() => [...(listRef.current?.querySelectorAll<HTMLElement>('input,textarea') ?? [])].at(-1)?.focus());
   return (
     <fieldset>
       <legend className="mb-1 block text-sm font-medium">
@@ -70,8 +70,9 @@ export function ListEditor({ field, items, onChange, changed, multiline, noun }:
         icon={Plus}
         className={cx(items.length > 0 && 'mt-1')}
         onClick={() => {
-          onChange([...items, '']);
-          focusLast();
+          // Focus the new field at once: a frame later, it could take the focus, and the text, from the next field.
+          flushSync(() => onChange([...items, '']));
+          [...(listRef.current?.querySelectorAll<HTMLElement>('input,textarea') ?? [])].at(-1)?.focus();
         }}
       >
         Add {items.length ? 'another ' : ''}
