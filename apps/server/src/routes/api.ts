@@ -10,7 +10,7 @@ import * as ownership from '../services/ownership.js';
 import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT_INFO, serialize, usedBy, validate } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
 import type { ChangeRequestKind, DemoAccountInfo, GovernancePolicy, Meeting, Membership, OntologyClock, OntologyProject, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
-import { PUBLIC_NOTICE_VERSION, ROLE_INFO } from '@concord/shared';
+import { PUBLIC_NOTICE_VERSION, ROLE_INFO, shownStatus } from '@concord/shared';
 import { adminLoginFor, adminLoginsKept, endAdminLogin, providers, requireUser, SESSION_COOKIE, sessionHandle, setSessionCookie } from '../auth.js';
 import { clock, nowFor, ontologyOffset } from '../clock.js';
 import { config } from '../config.js';
@@ -65,6 +65,7 @@ import {
   updateProject,
   workingValidation,
   ensureContributor,
+  getProject,
 } from '../services/ontologies.js';
 import { ontologyStore } from '../services/ontologyStore.js';
 import { admitQueryChat, boundedQueryChatRequest, queryChat } from '../services/queryChat.js';
@@ -857,7 +858,7 @@ export function apiRouter(): Router {
   /* ---------------------------- change requests ---------------------- */
   r.get('/ontologies/:id/change-requests', async (req, res) => {
     const status = optStr(req.query.status);
-    res.json((await Promise.all((await crs.listCRs((await project(req)).id)).filter((c) => !status || c.status === status).map(async (c) => ({ ...(await useCases.crForViewer(c, req.user)), approval: undefined })))));
+    res.json((await Promise.all((await crs.listCRs((await project(req)).id)).filter((c) => !status || shownStatus(c) === status).map(async (c) => ({ ...(await useCases.crForViewer(c, req.user)), approval: undefined })))));
   });
 
   // A request drafted from use cases is published only as an editor approved it: what it would publish, then the approval of exactly that.
@@ -970,6 +971,16 @@ export function apiRouter(): Router {
   });
   r.post('/change-requests/:id/merge', async (req, res) => res.json(await crOut(await crs.merge(await cr(req), requireUser(req)), req)));
   r.post('/change-requests/:id/withdraw', async (req, res) => res.json(await crOut(await crs.withdraw(await cr(req), requireUser(req)), req)));
+  r.post('/change-requests/:id/propose-again', async (req, res) => {
+    const user = requireUser(req);
+    const old = await cr(req);
+    await ensureContributor(await getProject(old.ontologyId), user);
+    res.status(201).json(await crOut(await crs.getCR((await crs.proposeAgain(old, user)).id), req));
+  });
+  r.post('/change-requests/:id/close', async (req, res) => {
+    const user = requireUser(req);
+    res.json(await crOut(await crs.closeWithAnswer(await cr(req), user, str(req.body?.answer, 'answer', 4000)), req));
+  });
   r.post('/change-requests/:id/revise', async (req, res) => res.json(await crOut(await crs.revise(await cr(req), requireUser(req), str(req.body?.instruction, 'instruction', 4000)), req)));
   r.post('/change-requests/:id/retriage', async (req, res) => {
     const user = requireUser(req);

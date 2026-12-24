@@ -193,3 +193,12 @@ export async function fakeSpeech(page: Page, heard: string) {
     w.SpeechRecognition = w.webkitSpeechRecognition = FakeRecognition;
   }, heard);
 }
+
+/** Objects to, vetoes or sends back the change on screen, giving the reason its dialog asks for. */
+export async function decideAgainst(page: Page, what: 'Request changes' | 'Object' | 'Veto', why: string) {
+  await page.getByRole('group', { name: 'Your actions' }).getByRole('button', { name: what, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: { 'Request changes': 'Request changes?', Object: 'Object to this change?', Veto: 'Veto this change?' }[what] });
+  await dialog.getByLabel('Why?').fill(why);
+  await dialog.getByRole('button', { name: what === 'Veto' ? 'Veto the change' : what, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}

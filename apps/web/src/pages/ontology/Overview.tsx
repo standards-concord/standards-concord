@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import type { ChangeRequestStatus } from '@concord/shared';
+import { shownStatus, type ChangeRequestStatus } from '@concord/shared';
 import { Circle, CircleCheck } from 'lucide-react';
 import { scrollBehavior } from '../../lib/motion';
 import { api } from '../../api';
@@ -247,7 +247,7 @@ export function OverviewTab() {
                         </Link>
                       </td>
                       <td className="py-2.5 pr-3 whitespace-nowrap">
-                        {cr.status === 'draft' ? <span className="text-muted">Your draft</span> : <StatusPill status={cr.status} />}
+                        {cr.status === 'draft' ? <span className="text-muted">Your draft</span> : <StatusPill status={shownStatus(cr)} />}
                       </td>
                       <td className="hidden py-2.5 pr-3 sm:table-cell">
                         <LevelBadge level={cr.classification?.level} />

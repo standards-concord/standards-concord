@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import type { ChangeRequestKind, ChangeRequestStatus } from '@concord/shared';
+import { shownStatus, type ChangeRequestKind, type ChangeRequestStatus } from '@concord/shared';
 import { Bug, GitPullRequest, Globe, Plus } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
@@ -293,7 +293,7 @@ export function ChangeRequestsTab() {
                       #{cr.number} · {userById(cr.authorId)?.name ?? 'someone'} · {cr.ops.length} change{cr.ops.length === 1 ? '' : 's'} · updated {relativeTime(cr.updatedAt, now())}
                     </div>
                   </div>
-                  <StatusPill status={cr.status} />
+                  <StatusPill status={shownStatus(cr)} closed={!!cr.closedWith} />
                 </Link>
               </li>
             ))}

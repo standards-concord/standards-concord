@@ -9,6 +9,7 @@ export function changeOutcome(cr: ChangeRequestDetail, name: (id?: string) => st
   const at = event?.at ?? cr.statusSince;
   const date = formatDate(at);
   const who = (id?: string) => name(id) ?? 'a former member';
+  if (cr.closedWith) return `Closed with an answer by ${who(cr.closedWith.by)} on ${formatDate(cr.closedWith.at)}.`;
   if (cr.status === 'withdrawn') return `Withdrawn${event?.actorId ? ` by ${who(event.actorId)}` : ''} on ${date}.`;
 
   // Whether it was a veto is in the recorded decision. Today's roles only stand in for a record without one:

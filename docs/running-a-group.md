@@ -58,12 +58,19 @@ Every change is checked: that the edits apply, that the ontology is still consis
 
 ## 4. Review and vote
 
-Open a change to **Approve**, **Request changes** or **Object**, or to comment. The change says what it still needs. An objection from a role with a veto stops it.
+Open a change to **Approve**, **Request changes** or **Object**. Each button says what it does under your group's rules, and the change says who it is waiting for. You can comment at any stage, even during a vote or after the decision.
+
+- **Request changes** sends the change back to its author. Any member can do it, and must say what should change.
+- **Object** records your reason for everyone to see. Whether it also leads to a vote or a sign-off depends on your rules.
+- **Veto** replaces Object for a role with a veto. It rejects the change, whatever anyone else says, and needs a reason.
 
 - New edits start a new round. Earlier approvals stop counting, and objections stand.
 - A vote closes once the remaining votes can't alter the result, or on its closing date.
 - A rejected change says why, and what was decided stays as it was recorded, whoever leaves later.
 - Approved changes merge into the working draft by themselves, unless the policy says otherwise.
+- A change drafted from use cases has one more step, because use cases can be private: an editor approves exactly what it publishes, then it merges. The button is in the change's Decision panel once the change is approved.
+- A rejected or withdrawn change can be proposed again by its author or an editor. **Propose again** copies its edits into a new draft.
+- A request with no edits, or a report that needs no change, can be closed with an answer by its author or an editor.
 - By default a change that fails its checks can't be approved. An owner can switch that off. A change that can't be applied, or couldn't be checked, never merges.
 
 ## 5. Release

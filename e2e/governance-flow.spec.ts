@@ -1,4 +1,4 @@
-import { test, expect, expectNoCrash, settle, signIn, signInAsPersona, uniq, type Page } from './fixtures';
+import { decideAgainst, test, expect, expectNoCrash, settle, signIn, signInAsPersona, uniq, type Page } from './fixtures';
 
 /**
  * A steward sets up a new standard from scratch and takes a change all the way to a release:
@@ -438,8 +438,9 @@ test('an objection from a veto role rejects a change outright', async ({ page })
   await asSteward(page);
   await page.goto(url);
   const actions = page.getByRole('group', { name: 'Your actions' });
-  await actions.getByRole('textbox').fill('Out of scope for this standard.');
-  await actions.getByRole('button', { name: 'Object' }).click();
+  // It used to say "Object", so one owner's click ended the change without a word of warning.
+  await expect(actions.getByRole('button', { name: 'Object' })).toHaveCount(0);
+  await decideAgainst(page, 'Veto', 'Out of scope for this standard.');
   await expect(page.getByRole('button', { name: /^Status: Rejected/ })).toBeVisible();
   await expect(page.getByTestId('decision-outcome')).toContainText(`Rejected by ${steward.name} (owner veto) on`);
 });

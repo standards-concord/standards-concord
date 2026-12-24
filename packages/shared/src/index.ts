@@ -1405,7 +1405,13 @@ export interface ChangeRequest {
    */
   privacyFindings?: PrivacyFinding[];
   /** An editor approved exactly what merging this request publishes (see needsPublicationApproval). */
-  privacyCleared?: { by: string; at: string; fingerprint: string; title: string; kgcl: string[] };
+  privacyCleared?: { by: string; at: string; fingerprint: string; title: string; kgcl: string[]; /** The working draft it was approved against. Absent on older approvals. */ base?: string };
+  /** The change that merged first and stopped this one from passing its checks, and the terms both touch (their names). */
+  overtakenBy?: { id: string; number: number; terms: string[] };
+  /** The rejected or withdrawn change whose edits this one proposes again. */
+  proposesAgain?: { id: string; number: number };
+  /** Closed without a change, with an answer for whoever asked. Its status is withdrawn. */
+  closedWith?: { by: string; at: string; answer: string };
   /** Merging stopped until an editor approves what it publishes. */
   heldForPublication?: boolean;
   releaseId?: string;
@@ -1571,6 +1577,10 @@ export type FormerMember = Pick<User, 'name' | 'avatarUrl' | 'simulated'>;
 export interface ChangeRequestDetail extends ChangeRequest {
   /** Why a release vote is holding an approved request, evaluated when read. */
   mergeHold?: string;
+  /** The open or decided change that proposes this one's edits again, if someone has. */
+  proposedAgainAs?: { id: string; number: number };
+  /** Approved, and only waiting for an editor to approve exactly what it publishes. */
+  awaitingPublication?: boolean;
   /** The use cases it addresses that the viewer can see. */
   useCases?: UseCaseRef[];
   reviews: Review[];
@@ -1586,6 +1596,12 @@ export interface ChangeRequestDetail extends ChangeRequest {
   /** Fingerprint of the ontology this change would produce (working draft head plus the edits). */
   revision?: string;
 }
+
+/** The status people see: a change held until an editor approves what it publishes is approved, though stored as "needs work". */
+export const shownStatus = (cr: Pick<ChangeRequest, 'status' | 'heldForPublication'>): ChangeRequestStatus => (cr.status === 'needs-work' && cr.heldForPublication ? 'approved' : cr.status);
+
+/** Whether a change request reports a problem rather than proposing a particular change: it may need only an answer. */
+export const isReport = (cr: Pick<ChangeRequest, 'kind' | 'origin'>) => cr.kind === 'bug' || cr.origin.type === 'bug-report' || cr.origin.type === 'public-report' || (cr.origin.type === 'agent' && !!cr.origin.reportId);
 
 /** The release drafting would make now (GET /api/ontologies/:id/releases/next). */
 export interface ReleasePlan {

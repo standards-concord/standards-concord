@@ -803,7 +803,7 @@ export async function crForViewer<T extends ChangeRequest>(cr: T, viewer?: User)
     const d = cr as unknown as Partial<ChangeRequestDetail>;
     return { ...shown, ...('reviews' in d ? {
       reviews: [], votes: [],
-      governance: d.governance ? { ...d.governance, approvedBy: [], vetoedBy: [], ...(d.governance.vote && { vote: { ...d.governance.vote, voters: undefined } }) } : undefined,
+      governance: d.governance ? { ...d.governance, approvedBy: [], vetoedBy: [], unmet: [], next: 'Its details are not shown to you, so what it waits for isn’t either.', ...(d.governance.vote && { vote: { ...d.governance.vote, voters: undefined } }) } : undefined,
       approvalSource: d.approvalSource,
       author: d.author,
     } : {}) } as unknown as T;

@@ -1,6 +1,6 @@
 import type { ChangeRequestDetail, OntologyProject, Role } from '@concord/shared';
 import type { Page } from '@playwright/test';
-import { test, expect, demoOntology, settle, signIn, uniq } from './fixtures';
+import { decideAgainst, test, expect, demoOntology, settle, signIn, uniq } from './fixtures';
 
 async function person(page: Page, label: string, role: Role) {
   const { user } = await signIn(page, { name: `${label} ${uniq()}`, role });
@@ -114,11 +114,11 @@ test('a request for changes does not claim another owner’s veto', async ({ pag
   expect((await page.request.post(`/api/change-requests/${cr.id}/submit`)).ok()).toBeTruthy();
   await requester.restore();
   await page.goto(`/o/${o.id}/changes/${cr.id}`);
-  await page.getByRole('group', { name: 'Your actions' }).getByRole('button', { name: 'Request changes', exact: true }).click();
+  await decideAgainst(page, 'Request changes', 'Say what it covers.');
   await expect(page.getByRole('button', { name: /^Status: Needs work/ })).toBeVisible();
   await vetoer.restore();
   await page.reload();
-  await page.getByRole('group', { name: 'Your actions' }).getByRole('button', { name: 'Object', exact: true }).click();
+  await decideAgainst(page, 'Veto', 'Out of scope.');
   await expect(page.getByTestId('decision-outcome')).toContainText(`Rejected by ${vetoer.name} (owner veto) on`);
   await reader.restore();
   await page.reload();
@@ -252,11 +252,11 @@ test('a veto stays with the person who made it when another objector later gains
   expect((await page.request.post(`/api/change-requests/${cr.id}/submit`)).ok()).toBeTruthy();
   await objector.restore();
   await page.goto(`/o/${o.id}/changes/${cr.id}`);
-  await page.getByRole('group', { name: 'Your actions' }).getByRole('button', { name: 'Object', exact: true }).click();
+  await decideAgainst(page, 'Object', 'Not needed.');
   await expect(page.getByText('You previously chose “object”.')).toBeVisible();
   await vetoer.restore();
   await page.reload();
-  await page.getByRole('group', { name: 'Your actions' }).getByRole('button', { name: 'Object', exact: true }).click();
+  await decideAgainst(page, 'Veto', 'Out of scope.');
   await expect(page.getByTestId('decision-outcome')).toContainText(`Rejected by ${vetoer.name} (owner veto) on`);
   await author.restore();
   await addMember(page, o.id, objector.id, ['owner']);

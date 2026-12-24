@@ -7,6 +7,7 @@ import {
   diffOntologies,
   entailmentReasons,
   entailmentsCanRaise,
+  expandIRI,
   keepEarlierEntailments,
   toKGCL,
   validate,
@@ -38,7 +39,7 @@ import type {
   FormerMember,
   GovernanceEvaluation,
 } from '@concord/shared';
-import { canCastVote, policyForChange, policyRoleWord, rejectionText, releaseVoteHoldMessage, voteRulesOf } from '@concord/shared';
+import { canCastVote, isReport, policyForChange, policyRoleWord, rejectionText, releaseVoteHoldMessage, voteRulesOf } from '@concord/shared';
 import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, putFenced, transaction } from '../db.js';
 import { newId } from '../ids.js';
@@ -49,11 +50,11 @@ import { llm } from '../llm/provider.js';
 import { AnalysisSchema, ProposalSchema, type Proposal } from '../llm/schemas.js';
 import { applyAutopilot, autopilotStands, checksFor, onStatusChanged, revisionOf } from './appChecks.js';
 import { nudgeRunsSoon } from './appGithub.js';
-import { decisionOrder, evaluate, reviewsInRound, votesOnEdits } from './governance.js';
+import { decisionOrder, effectiveRule, evaluate, reviewsInRound, votesOnEdits } from './governance.js';
 import { triageBudgetAvailable, withTriageBudget } from './budget.js';
 import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
 import { competencyTests, getProject, mayTakePart, members, refuseArchived, requireRole, rolesFor, updateProject } from './ontologies.js';
-import { OWN_TEST, SOURCE_GONE, sourcesPublic, withConsentLock } from './useCases.js';
+import { crWithheld, linkChangeRequest, OWN_TEST, SOURCE_GONE, sourcesPublic, withConsentLock } from './useCases.js';
 import { ontologyStore } from './ontologyStore.js';
 import { describeOp, proposalToOps, toLocalName } from './proposals.js';
 import { CONCORD_DRAFTER_ID, getUser, logActivity, publicUser } from './users.js';
@@ -201,6 +202,8 @@ export interface CreateInput {
   aiDrafting?: ChangeRequest['aiDrafting'];
   /** A minimum level someone declared, e.g. a definition edit its author says changes the meaning. */
   declaredLevel?: ChangeRequest['declaredLevel'];
+  /** The rejected or withdrawn change it proposes again, and who wrote its edits: they can't sign them off here either. */
+  again?: { of: NonNullable<ChangeRequest['proposesAgain']>; writers: string[] };
   /**
    * Wraps the moment the request is first stored: it must call `store()`, and may check first
    * (and refuse by throwing, in which case nothing is ever stored) and add to it after.
@@ -292,10 +295,12 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
     declaredLevel: input.declaredLevel,
     ...(aiDrafting ? { aiDrafting } : {}),
     authorId: author.id,
+    ...(input.again && { proposesAgain: input.again.of }),
+    ...(input.again?.writers.length ? { revisedBy: input.again.writers } : {}),
     ops,
     status: 'draft',
     analysis,
-    timeline: [ev('created', `opened this ${input.kind === 'bug' ? 'bug report' : 'change request'}`, author.id)],
+    timeline: [ev('created', `opened this ${input.kind === 'bug' ? 'bug report' : 'change request'}${input.again ? `, proposing the edits of #${input.again.of.number} again` : ''}`, author.id)],
     createdAt: now,
     updatedAt: now,
     statusSince: now,
@@ -322,8 +327,8 @@ async function createNow(project: OntologyProject, author: User, input: CreateIn
   else await store();
   // `cr` follows the stored request, so a caller that goes on to change it starts from the latest copy.
   Object.assign(cr, await triage(cr));
-  // Just triaged against the current draft, so no need to do it again.
-  if (input.submit) {
+  // Just triaged against the current draft, so no need to do it again. With no edits there is nothing to review yet.
+  if (input.submit && cr.ops.length) {
     Object.assign(cr, await locked(cr, async (c) => {
       if (c.status !== 'draft') return c; // withdrawn meanwhile
       await refuseArchived(c.ontologyId);
@@ -528,14 +533,16 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
   const project = await getProject(cr.ontologyId);
   const author = await getUser(cr.authorId);
   const opsKey = JSON.stringify(cr.ops);
-  let result: Pick<ChangeRequest, 'diff' | 'classification' | 'validation' | 'warnings' | 'kgcl' | 'analysis'> = {};
+  let result: Pick<ChangeRequest, 'diff' | 'classification' | 'validation' | 'warnings' | 'kgcl' | 'analysis' | 'overtakenBy'> = {};
   let event: TimelineEvent;
   // The draft this check ran against, read together with it, so a check that then fails still says which draft it
   // failed on. Unknown only if the draft couldn't be read at all.
   let checkedHead: string | undefined;
+  let draft: OntologyGraph | undefined;
   try {
     const base = await readDraft(project);
     checkedHead = base.head;
+    draft = base.graph;
     const p = await preview(project, cr.ops, cr.tests, author, base.graph);
     result.diff = trimDiff(p.diff);
     // The same edits checked before: differences the reasoner found then stand if it gives no verdict now.
@@ -544,6 +551,7 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
     result.validation = p.validation;
     result.warnings = [...new Set([...(cr.warnings ?? []), ...p.warnings])];
     result.kgcl = toKGCL(cr.ops, p.after.prefixes);
+    result.overtakenBy = p.validation.passed ? undefined : await failedSinceMerge(stored, opsKey, p.validation, base.graph);
     event = ev(
       'triaged',
       `Classified as ${result.classification.level.toUpperCase()} (${result.classification.reasons
@@ -554,11 +562,12 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
     );
     if (opts.analyse !== false && project.governance.automation.autoTriage) result.analysis = await analyse(project, { ...cr, ...result }, p.after);
   } catch (err) {
-    const message = err instanceof ChangeOpError ? `Edit ${err.opIndex + 1} cannot be applied: ${err.message}` : (err as Error).message;
+    const message = err instanceof ChangeOpError ? `Edit ${err.opIndex + 1} cannot be applied: ${err.message.replace(/^op #\d+: /, '')}` : (err as Error).message;
     // Replace both the previous check and any partial results from this attempt.
     result = {
       validation: uncheckedValidation(err instanceof ChangeOpError ? 'change-not-applicable' : 'triage-failed', message),
       diff: undefined, classification: undefined, kgcl: undefined, analysis: undefined,
+      overtakenBy: err instanceof ChangeOpError && draft ? await alreadyChanged(stored, cr.ops[err.opIndex], draft) : undefined,
     };
     event = ev('validated', message);
   }
@@ -585,6 +594,56 @@ async function checkAndWrite(cr: ChangeRequest, opts: { analyse?: boolean }, las
     return await save(latest);
   });
   return { cr: out, again };
+}
+
+const mergedAt = (c: ChangeRequest) => c.timeline.findLast((e) => e.type === 'status' && e.message.startsWith('merged'))?.at ?? '';
+/** Changes merged into this one's ontology since a time, the latest first. */
+const mergedSince = async (cr: ChangeRequest, since: string) =>
+  (await listCRs(cr.ontologyId)).filter((c) => c.id !== cr.id && ['merged', 'released'].includes(c.status) && mergedAt(c) >= since).sort((a, b) => mergedAt(b).localeCompare(mergedAt(a)));
+
+/** Every term an edit names: the one it is about first, then any other. */
+function termsNamed(op: ChangeOp, g: OntologyGraph): Set<string> {
+  const out = new Set<string>();
+  const visit = (x: unknown) => {
+    if (typeof x === 'string') {
+      if (/^\S+:\S+$/.test(x)) out.add(expandIRI(x, g.prefixes));
+    } else if (x && typeof x === 'object') Object.values(x).forEach(visit);
+  };
+  const { localName, newLocalName, iri, ...rest } = op as unknown as Record<string, unknown>;
+  for (const name of [localName, newLocalName]) if (typeof name === 'string') out.add(`${g.namespace}${name}`);
+  visit(iri);
+  visit(rest);
+  return out;
+}
+
+/** The latest of these changes to have touched one of the terms, and which ones (by name). */
+function touching(changes: ChangeRequest[], terms: Set<string>): ChangeRequest['overtakenBy'] {
+  for (const iri of terms)
+    for (const c of changes) {
+      const t = c.diff?.terms.find((x) => x.iri === iri);
+      if (t) return { id: c.id, number: c.number, terms: [t.label ?? iri.replace(/^.*[#/]/, '')] };
+    }
+  return undefined;
+}
+
+/** Whether an edit can't be applied because of a change that merged since this one was written. */
+async function alreadyChanged(cr: ChangeRequest, op: ChangeOp, draft: OntologyGraph): Promise<ChangeRequest['overtakenBy']> {
+  // Its edits date from the change it proposes again, if it does.
+  const wrote = cr.proposesAgain ? await get<ChangeRequest>('changeRequests', cr.proposesAgain.id) : undefined;
+  return touching(await mergedSince(cr, (wrote ?? cr).createdAt), termsNamed(op, draft));
+}
+
+/** When checks that passed fail on the same edits, the change that merged in between: one on the same terms, or the only one. */
+async function failedSinceMerge(stored: ChangeRequest, opsKey: string, now: ValidationReport, draft: OntologyGraph): Promise<ChangeRequest['overtakenBy']> {
+  if (JSON.stringify(stored.ops) !== opsKey) return undefined;
+  if (!stored.validation?.passed) return stored.overtakenBy;
+  const since = stored.timeline.findLast((e) => e.type === 'triaged')?.at;
+  if (!since) return undefined;
+  const merged = await mergedSince(stored, since);
+  const same = touching(merged, new Set(stored.ops.flatMap((op) => [...termsNamed(op, draft)])));
+  // A question or a federation can start to fail for reasons of its own, so only a fault in the ontology is put down to a lone merge.
+  const fault = now.lint.some((i) => i.severity === 'error') || !now.reasoner.consistent || now.reasoner.unsatisfiable.length > 0;
+  return same ?? (merged.length === 1 && fault ? { id: merged[0].id, number: merged[0].number, terms: [] } : undefined);
 }
 
 function trimDiff(d: ChangeRequest['diff']) {
@@ -712,7 +771,7 @@ async function effectiveSay<T extends Review | Vote>(cr: ChangeRequest, items: T
   return out;
 }
 
-export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRequest['status']; voteClosed?: boolean } = {}) {
+export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRequest['status']; voteClosed?: boolean; nameOf?: (userId: string) => string | undefined } = {}) {
   const project = await getProject(cr.ontologyId);
   const { round, reviews, votes } = await roundState(cr);
   // Only autopilot's says depend on the change's revision, so it is worked out only if there are any.
@@ -736,6 +795,9 @@ export async function governanceFor(cr: ChangeRequest, opts: { status?: ChangeRe
     validationProblems: validationUnderPolicy(cr, project.governance)?.processFailures,
     checksPassed: validationUnderPolicy(cr, project.governance)?.checksPassed,
     couldNotCheck: couldNotCheck(cr),
+    noEdits: !cr.ops.length,
+    overtakenBy: cr.overtakenBy,
+    nameOf: opts.nameOf,
     now: nowFor(cr.ontologyId),
     voteClosed: opts.voteClosed,
     // A "no" standing from earlier edits, or autopilot's vote, can't settle the vote early: the voter hasn't been asked about these edits, or autopilot may take it back.
@@ -778,6 +840,21 @@ export async function approvalHolds(cr: ChangeRequest): Promise<{ ok: boolean; r
   return g.outcome === 'approved' ? { ok: true } : { ok: false, reason: g.unmet[0] ?? g.next };
 }
 
+type Governed = Awaited<ReturnType<typeof governanceFor>>;
+
+/**
+ * A change held before merging, until an editor approves what it publishes, is still an approved change: this is its
+ * evaluation at the stage that approved it. Its status says "needs work", which is only how it is stored.
+ */
+async function whileHeld(cr: ChangeRequest, nameOf?: (userId: string) => string | undefined): Promise<Governed | undefined> {
+  if (cr.status !== 'needs-work' || !cr.heldForPublication) return undefined;
+  const from = cr.approvedFrom ?? (cr.approvedAs?.voted ? 'voting' : 'review');
+  return governanceFor(cr, { status: from, voteClosed: from === 'voting', nameOf });
+}
+
+/** Whether only that approval is missing: whatever else could stop it still can (a request for changes, a veto, failing checks). */
+const heldAndApproved = async (cr: ChangeRequest) => (await whileHeld(cr))?.outcome === 'approved' && (await sourcesPublic(cr));
+
 /**
  * Send an approved request back to the stage that approved it because the approval no longer
  * holds. A review keeps its original review period; a vote reopens for a new voting period.
@@ -792,8 +869,36 @@ async function revokeApproval(cr: ChangeRequest, reason?: string) {
   await logActivity({ ontologyId: cr.ontologyId, type: `cr.${back}`, message: `#${cr.number} ${cr.title} → ${back} again (the approval no longer holds)`, link: `/o/${cr.ontologyId}/changes/${cr.id}` });
 }
 
+const PUBLISH_STEP = 'It was drafted from use cases, so an editor approves exactly what it publishes before it merges.';
+
+/** What a change waits for, for its page: who is awaited by name, and the steps governance's rules don't know about. */
+async function awaited(cr: ChangeRequest, hold: string | undefined): Promise<Pick<ChangeRequestDetail, 'governance' | 'approvalSource' | 'awaitingPublication'>> {
+  if (DECIDED.includes(cr.status)) return decisionOn(cr);
+  const approvalSource = 'live';
+  const people = await members(cr.ontologyId);
+  const names = new Map(await Promise.all(people.map(async (m) => [m.userId, (await getUser(m.userId))?.name] as const)));
+  const nameOf = (id: string) => names.get(id);
+  const { governance: policy } = await getProject(cr.ontologyId);
+  /** Whoever can edit, by name when they are few. */
+  const editors = () => {
+    const held = people.filter((m) => m.roles.some((x) => ['editor', 'steward', 'owner'].includes(x))).map((m) => nameOf(m.userId));
+    const who = held.length && held.length <= 3 && held.every(Boolean) ? (held as string[]) : (['editor', 'steward', 'owner'] as const).map((x) => policyRoleWord(policy, x));
+    return new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(who);
+  };
+  const held = await whileHeld(cr, nameOf);
+  if (held?.outcome === 'approved' && (await sourcesPublic(cr)))
+    return { approvalSource, governance: { ...held, unmet: [PUBLISH_STEP], next: `Approved. Waiting for ${editors()} to approve exactly what it publishes.` }, awaitingPublication: true };
+  const g = await governanceFor(cr, { nameOf });
+  if (cr.status === 'approved') return { approvalSource, governance: { ...g, next: hold ? 'Approved. It can merge once the release vote is over.' : g.rule.autoMerge ? 'Approved. It will merge by itself.' : `Approved. Waiting for ${editors()} to merge it.` } };
+  // Every merge checks open changes again, so an approval of what it publishes on an older draft is no longer good.
+  const cleared = !!cr.privacyCleared && (!cr.privacyCleared.base || cr.privacyCleared.base === cr.triagedHead);
+  return { approvalSource, governance: needsPublicationApproval(cr) && !cleared && cr.ops.length ? { ...g, unmet: [...g.unmet, PUBLISH_STEP] } : g };
+}
+
 export async function detail(cr: ChangeRequest, viewer?: User): Promise<ChangeRequestDetail> {
   const { round, reviews, stale, votes, staleVotes } = await roundState(cr);
+  const hold = cr.status === 'approved' ? await mergeHold(cr.ontologyId) : undefined;
+  const again = await proposedAgain(cr);
   return {
     ...cr,
     // Shown as `governance` once it counts.
@@ -802,13 +907,78 @@ export async function detail(cr: ChangeRequest, viewer?: User): Promise<ChangeRe
     editsVersion: editsVersionOf(cr),
     reviews: reviews.map((r) => ({ ...r, round: reviewRound(cr, r), stale: stale.has(r.id) })),
     votes: votes.map((v) => ({ ...v, editsVersion: voteVersion(cr, v), stale: staleVotes.has(v.id) })),
-    ...(await decisionOn(cr)),
     people: await formerMembers(cr.ontologyId, [...reviews, ...votes].map((x) => x.userId).concat(cr.timeline.flatMap((e) => e.actorId ?? [])), viewer),
-    mergeHold: cr.status === 'approved' ? await mergeHold(cr.ontologyId) : undefined,
+    ...(await awaited(cr, hold)),
+    mergeHold: hold,
+    ...(again && { proposedAgainAs: { id: again.id, number: again.number } }),
     author: publicUser(await getUser(cr.authorId)),
     appChecks: await checksFor(cr),
     revision: await revisionOf(cr),
   };
+}
+
+/** The change that proposes a rejected or withdrawn one again, unless that was withdrawn too. */
+const proposedAgain = async (cr: ChangeRequest) =>
+  ['rejected', 'withdrawn'].includes(cr.status) ? (await listCRs(cr.ontologyId)).find((c) => c.proposesAgain?.id === cr.id && c.status !== 'withdrawn') : undefined;
+
+/**
+ * Copies a rejected or withdrawn change's edits into a new draft that names it. Nothing said about the old one counts on
+ * the new one, and whoever wrote the edits still can't sign them off. Edits that no longer apply are kept, and the draft
+ * says which (its check runs as for any new request), so they can be changed rather than lost.
+ */
+export async function proposeAgain(cr: ChangeRequest, actor: User): Promise<ChangeRequest> {
+  if (cr.authorId !== actor.id) await requireRole(cr.ontologyId, actor, ['editor', 'steward', 'owner'], 'propose someone else’s change again');
+  if (await crWithheld(cr, actor)) throw new HttpError(404, 'No such change request');
+  if (!['rejected', 'withdrawn'].includes(cr.status)) throw new HttpError(409, 'Only a rejected or withdrawn change can be proposed again');
+  if (!cr.ops.length) throw new HttpError(409, 'It has no edits to propose again');
+  const cited = cr.useCaseIds ?? [];
+  // Where it came from still decides who may see it and whether what it publishes needs approving. A fork makes its own
+  // proposals, and a report from the public page is only opened once, so neither is claimed again.
+  const origin: ChangeRequestOrigin = cr.origin.type === 'fork' ? { type: 'direct' } : cr.origin.type === 'public-report' ? { type: 'public-report', termIri: cr.origin.termIri, version: cr.origin.version } : cr.origin;
+  return createChangeRequest(await getProject(cr.ontologyId), actor, {
+    title: cr.title,
+    description: cr.description,
+    kind: cr.kind,
+    origin,
+    ops: cr.ops,
+    tests: cr.tests,
+    warnings: cr.warnings,
+    aiDrafting: cr.aiDrafting,
+    declaredLevel: cr.declaredLevel,
+    again: { of: { id: cr.id, number: cr.number }, writers: [...new Set([cr.authorId, ...(cr.revisedBy ?? [])])].filter((id) => id !== actor.id) },
+    commit: (draft, store) =>
+      withConsentLock(cr.ontologyId, async () => {
+        if (!(await sourcesPublic(cr))) throw new HttpError(409, SOURCE_GONE);
+        await store();
+        if (cited.length) await linkChangeRequest(draft, cited, actor);
+      }),
+    atSave: async () => {
+      const already = await proposedAgain(cr);
+      if (already) throw new HttpError(409, `#${already.number} already proposes these edits again.`);
+    },
+  });
+}
+
+/** Closes a report, or a request nobody has added edits to, with an answer: there is nothing to approve or merge. */
+export function closeWithAnswer(cr: ChangeRequest, actor: User, answer: string) {
+  return locked(cr, async (c) => {
+    if (c.authorId !== actor.id) await requireRole(c.ontologyId, actor, ['editor', 'steward', 'owner'], 'close this with an answer');
+    await mayTakePart(await getProject(c.ontologyId), actor);
+    if (DECIDED.includes(c.status)) throw new HttpError(409, `This request is already ${c.status}`);
+    if (c.ops.length && !isReport(c)) throw new HttpError(409, 'It proposes edits, so it is approved, rejected or withdrawn. Only a report, or a request with no edits, can be closed with an answer.');
+    const at = clock.iso();
+    c.closedWith = { by: actor.id, at, answer };
+    // Kept as a comment, so it reads as part of the discussion, and its author is told someone answered.
+    const said: Review = { id: newId('rev'), changeRequestId: c.id, userId: actor.id, roles: await rolesFor(c.ontologyId, actor.id), decision: 'comment', comment: answer, at, round: roundOf(c), seq: nextSeq(c) };
+    c.timeline.push(ev('comment', `answered and closed it: “${answer}”`, actor.id));
+    await setStatus(c, 'withdrawn', 'closed this with an answer', actor.id);
+    await transaction(async () => {
+      await put('reviews', said, c.id);
+      await save(c);
+    });
+    await logActivity({ ontologyId: c.ontologyId, actorId: actor.id, type: 'cr.closed', message: `answered and closed #${c.number} ${c.title}`, link: `/o/${c.ontologyId}/changes/${c.id}` });
+    return c;
+  });
 }
 
 export async function submit(cr: ChangeRequest, actor: User) {
@@ -818,6 +988,9 @@ export async function submit(cr: ChangeRequest, actor: User) {
     await refuseArchived(c.ontologyId);
     await mayTakePart(await getProject(c.ontologyId), actor);
     if (!['draft', 'needs-work'].includes(c.status)) throw new HttpError(409, `Cannot submit a request that is ${c.status}`);
+    if (!c.ops.length) throw new HttpError(409, 'It has no edits, so there is nothing to approve. Add edits first, or close it with an answer.');
+    // Submitting it again would throw away the approvals it already has.
+    if (await heldAndApproved(c)) throw new HttpError(409, 'It is already approved. An editor needs to approve exactly what it publishes, and then it merges.');
     if (!await sourcesPublic(c)) throw new HttpError(409, SOURCE_GONE);
   };
   await check(cr);
@@ -928,7 +1101,7 @@ async function updateOpsNow(
       c.aiDrafting = 'aiSet' in patch ? patch.aiSet ?? undefined : patch.ai ? addPass(c.aiDrafting, patch.ai) : editedByPerson(c.aiDrafting, actor.id);
       if (!c.aiDrafting) delete c.aiDrafting;
       c.timeline.push(ev('ops-updated', 'updated the proposed edits (earlier approvals and votes for no longer count; votes against and objections stand)', actor.id));
-      if (c.status === 'voting' || c.status === 'approved') await setStatus(c, 'review', 'returned to review after the edits changed', actor.id);
+      if (c.status === 'voting' || c.status === 'approved' || c.heldForPublication) await setStatus(c, 'review', 'returned to review after the edits changed', actor.id);
       c.approvedAs = undefined;
     }
     await save(c);
@@ -959,10 +1132,15 @@ export async function addReview(
     if (!OPEN.includes(c.status) && decision !== 'comment') throw new HttpError(409, `This request is ${c.status}`);
     const roles = await rolesFor(c.ontologyId, actor.id);
     if (decision !== 'comment' && !roles.length) throw new HttpError(403, 'Only members of this ontology can review it');
+    const { governance: policy } = await getProject(c.ontologyId);
     // Whoever wrote the edits can't send them back or object to them (which would let them reset others' reviews): they edit or withdraw instead.
     if ((decision === 'request-changes' || decision === 'object') && [c.authorId, ...(c.revisedBy ?? [])].includes(actor.id))
       throw new HttpError(403, 'You wrote these edits, so you can’t request changes to them or object to them. Edit them, or withdraw the request.');
     if (decision !== 'comment') checkRound(c, expectedRound);
+    if (decision === 'approve' && !c.ops.length) throw new HttpError(409, 'It has no edits, so there is nothing to approve. Add edits first, or close it with an answer.');
+    // One person's veto ends it for everyone, so the author has to be told why. (A release's veto asks the same.)
+    if (decision === 'object' && !comment?.trim() && roles.some((role) => effectiveRule(policy, c.classification?.level ?? 'minor', 'change').vetoRoles.includes(role)))
+      throw new HttpError(400, 'Your role has a veto here, so your objection rejects this change. Say why: send the reason as "comment".');
     const review: Review = { id: newId('rev'), changeRequestId: c.id, userId: actor.id, roles, decision, comment, at: clock.iso(), round: roundOf(c), seq: nextSeq(c), ...(autopilot && { autopilot }) };
     const verb = { approve: 'approved', 'request-changes': 'requested changes', object: 'objected', comment: 'commented' }[decision];
     c.timeline.push(ev(decision === 'comment' ? 'comment' : 'review', `${verb}${comment ? `: “${comment}”` : ''}`, actor.id));
@@ -1046,6 +1224,17 @@ async function advanceNow(cr: ChangeRequest, by?: User): Promise<ChangeRequest> 
       await save(cr);
     }
     return cr;
+  }
+  // Approved, and held until an editor approves what it publishes: it stays there unless the approval has gone. Any
+  // comment used to send it back through review, which could open its vote a second time.
+  const held = await whileHeld(cr);
+  if (held?.outcome === 'approved') return await save(cr);
+  if (held) {
+    if (held.outcome === 'needs-work') {
+      cr.heldForPublication = undefined;
+      cr.approvedAs = undefined;
+      cr.timeline.push(ev('status', `needs work — ${held.unmet[0] ?? ''}`));
+    } else if (held.outcome !== 'rejected') await revokeApproval(cr, held.unmet[0] ?? held.next);
   }
   for (let i = 0; i < 4; i++) {
     if (!OPEN.includes(cr.status)) break;
@@ -1200,7 +1389,7 @@ export async function approvePublication(cr: ChangeRequest, actor: User, fingerp
     if (!await sourcesPublic(c)) throw new HttpError(409, SOURCE_GONE);
     const p = await publicationOf(c);
     if (p.fingerprint !== fingerprint) throw new HttpError(409, 'This request changed after you reviewed it. Review what it publishes again.');
-    c.privacyCleared = { by: actor.id, at: clock.iso(), fingerprint, title: p.title, kgcl: p.kgcl };
+    c.privacyCleared = { by: actor.id, at: clock.iso(), fingerprint, title: p.title, kgcl: p.kgcl, base: p.base };
     c.timeline.push(ev('comment', 'approved exactly what this request publishes', actor.id));
     const held = c.heldForPublication;
     c.heldForPublication = undefined;
@@ -1392,7 +1581,7 @@ async function draftMovedOn(cr: ChangeRequest, why: string) {
   // A new round, so the approvals really stop counting (votes stay with the edits, which haven't changed).
   cr.round = roundOf(cr) + 1;
   cr.approvedAs = undefined;
-  await setStatus(cr, 'needs-work', `could not be merged on the latest draft: ${why}. Earlier approvals no longer count`);
+  await setStatus(cr, 'needs-work', `could not be merged on the latest draft: ${cr.overtakenBy ? `#${cr.overtakenBy.number} merged first and already changes ${cr.overtakenBy.terms.map((t) => `“${t}”`).join(', ') || 'the same terms'}` : why}. Earlier approvals no longer count`);
   return await save(cr);
 }
 
