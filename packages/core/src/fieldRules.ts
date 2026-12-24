@@ -152,6 +152,8 @@ export function comparisonProblem(compare: Comparison, a: ComparedProperty, b: C
   if (!a.datatype || !b.datatype) return undefined;
   const kind = (d: string) => orderOf(d) ?? primitiveOf(d);
   if (kind(a.datatype) !== kind(b.datatype)) return `<${a.iri}> and <${b.iri}> hold different kinds of value, so they can't be compared`;
+  // SHACL compares these as they are written, datatype and all: 1.5 as an xsd:decimal is never an xsd:double.
+  if (!ordered && !derives(a.datatype, b.datatype) && !derives(b.datatype, a.datatype)) return `<${a.iri}> and <${b.iri}> have different datatypes (<${a.datatype}> and <${b.datatype}>), so no two of their values count as the same: give both the same datatype first`;
   return undefined;
 }
 

@@ -113,7 +113,9 @@ export function PropertyKindForm({ term, onCancel, onProposed }: FormProps & { t
       )}
       {kind !== was && (
         <p role="status" className="text-sm text-muted">
-          {either ? 'The rules that classes have about it are kept. Software that expects only one kind of value may need to change' : 'Data with the other kind of value will no longer be valid. A class rule that needs the other kind has to be changed or removed first'}, so the next release will have a new major version.
+          {either
+            ? 'The rules that classes have about it are kept. Software that expects only one kind of value may need to change, so the next release will have a new major version.'
+            : `If a class has a rule that needs ${kind === 'objectProperty' ? 'text' : 'a link'}, change or remove that rule first. Data with ${kind === 'objectProperty' ? 'text' : 'links'} here will no longer be valid, so the next release will have a new major version.`}
         </p>
       )}
       <Reason value={reason} onChange={setReason} />

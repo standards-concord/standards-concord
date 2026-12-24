@@ -22,7 +22,7 @@ import { heldRuleKey, orderCodes } from './fieldRules.js';
 import { eitherRules, isEither, valueKinds } from './eitherRules.js';
 import { datatypesOf } from './datatypeChoices.js';
 import { literalSaid } from './ruleValues.js';
-import { inCodeOrder, isOrdered } from './codeSort.js';
+import { inCodeOrder } from './codeSort.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
 import { REMOTE_REFUSED, noRemoteDocuments } from './jsonld-loader.js';
@@ -152,6 +152,8 @@ export class OntologyGraph {
   readonly prefixes: Record<string, string>;
   /** The codes rules list, once read, by the rule's node. Set only while nothing can change those that are there. */
   choices?: Map<string, IRI[] | undefined>;
+  /** What the rules between properties say (`fieldRuleKey`) and how strictly, once read, by the rule's node. Set only while nothing can change those that are there. */
+  fieldRuleKeys?: Map<string, { key: string; strength?: RuleStrength } | undefined>;
 
   constructor(store: Store, prefixes: Record<string, string> = {}) {
     this.store = store;
@@ -662,8 +664,16 @@ export class OntologyGraph {
 
   conceptSchemeView(iri: string): ConceptSchemeView {
     const named = (p: string) => subjects(this.store, p, iri).filter((t) => t.termType === 'NamedNode').map((t) => t.value).sort();
-    const placed = named(P.inScheme).map((code) => ({ iri: code, order: this.placeOf(code) }));
-    const codeOrder = isOrdered(placed) ? inCodeOrder(placed).map((c) => c.iri) : undefined;
+    // Edits look at lists often, and most have no order: the first code without a place says so.
+    const placed: { iri: string; order: number }[] = [];
+    let ordered = true;
+    for (const t of subjects(this.store, P.inScheme, iri)) {
+      if (t.termType !== 'NamedNode') continue;
+      const order = this.placeOf(t.value);
+      if (!(ordered = order !== undefined)) break;
+      placed.push({ iri: t.value, order: order! });
+    }
+    const codeOrder = ordered && placed.length ? inCodeOrder(placed).map((c) => c.iri) : undefined;
     const top = new Set(named(P.topConceptOf));
     return { iri, kind: 'conceptScheme', ...this.annotations(iri), topConcepts: codeOrder && [...top].every((c) => codeOrder.includes(c)) ? codeOrder.filter((c) => top.has(c)) : [...top], ...(codeOrder && { codeOrder }) };
   }

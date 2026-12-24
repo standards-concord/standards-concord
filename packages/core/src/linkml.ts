@@ -353,7 +353,8 @@ export function toLinkML(graph: OntologyGraph): string {
     enums: Object.keys(enums).length ? sortObj(enums) : undefined,
     types: Object.keys(types).length ? sortObj(types) : undefined,
   });
-  return YAML.stringify(schema, { lineWidth: 0 });
+  // In full each time: past a hundred aliases (&a1), readers refuse the file as an attack, this one's own among them.
+  return YAML.stringify(schema, { lineWidth: 0, aliasDuplicateObjects: false });
 }
 
 /* ------------------------------------------------------------------------ */

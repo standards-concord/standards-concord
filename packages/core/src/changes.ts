@@ -72,6 +72,8 @@ function failRuleClass(r: RuleClass): never {
   return fail(`<${r.iri}> only holds rules about <${r.target}>; change the rules of <${r.target}>, or link to that class, instead`);
 }
 
+const FIELD_RULE_OPS = new Set<ChangeOp['op']>(['addFieldRule', 'removeFieldRule', 'updateFieldRule']);
+
 /** `after` sees what each edit touched, and the graph as it left it (replay.ts). */
 export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: ChangeContext = {}, after?: (i: number, touched: string[], graph: OntologyGraph) => void): ApplyResult {
   const g = graph.clone();
@@ -83,6 +85,8 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
     try {
       // A new rule leaves the codes of those before it as they are; any other edit may change them.
       g.choices = op.op === 'addRestriction' ? g.choices ?? new Map() : undefined;
+      // Nor does an edit to one rule between properties change another.
+      g.fieldRuleKeys = FIELD_RULE_OPS.has(op.op) ? g.fieldRuleKeys ?? new Map() : undefined;
       const before = aboutRecorded(g);
       const wasProfile = g.isProfile;
       // A recorded property that data uses too (ALSO_DATA) can go back to being only a record.
@@ -129,7 +133,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
     }
     after?.(i, [...touched].sort(), g);
   });
-  g.choices = undefined;
+  g.choices = g.fieldRuleKeys = undefined;
   return { graph: g, warnings, touched: [...all].sort() };
 }
 
@@ -726,6 +730,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (iri === P.contributor && op.kind !== 'eitherProperty' && !contributorIsData(g)) moveCredits(g, op.kind === 'objectProperty' ? 'links' : 'text');
       const kinds = g.kindsOf(iri);
       if (iri === RULE_DATATYPE && s.getSubjects(nn(iri), null, null).some((a) => isRuleNote(s, a as Term))) fail(`Concord keeps the datatypes that a rule here lists with <${iri}>, so its data can't use it`);
+      if (iri === RANGE_INCLUDES && op.kind !== 'eitherProperty') fail(`Concord says with <${iri}> what properties that take links or text can hold, so data can't use it as ${KIND_WORDS[op.kind as 'objectProperty'] ?? 'a class'}`);
       if (op.kind === 'eitherProperty' && isRecordDate(iri)) fail(`<${iri}> holds a date: reuse it as a datatype property`);
       if (kinds.size === 1 && kinds.has('annotationProperty') && op.kind === 'eitherProperty' && !iri.startsWith(NS.skos)) {
         // An annotation property already, so whatever the ontology's own description says with it stays right.

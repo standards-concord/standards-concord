@@ -108,15 +108,25 @@ async function* podFilesIn(podsDir: string): AsyncGenerator<PrivateSourceFile> {
 }
 
 /**
+ * In place of a pods directory: the data directory is an export of another Concord database (`cli.ts copy
+ * --from-database`). Production's records still name the pods of the VM's Solid server, but the 21 November cutover
+ * already put what they held among the private files, which the export carries.
+ */
+export const FROM_DATABASE = { fromDatabase: true } as const;
+/** Where what Concord kept in the VM's pods comes from: that server's data directory, or nowhere (FROM_DATABASE). */
+export type PodsSource = string | typeof FROM_DATABASE | undefined;
+
+/**
  * Every private file to import: the data directory's, and with `podsDir` what the pods held, which wins over a
  * file kept for the same path on disk (the server read the pod first). Refuses when the database names pods this
- * server made and `podsDir` isn't given: their data would be left behind.
+ * server made and `podsDir` isn't given: their data would be left behind. FROM_DATABASE says the directory is another
+ * database's export instead, whose private files already hold what the pods had.
  */
-async function privateSources(dataDir: string, podsDir: string | undefined): Promise<Map<string, PrivateSourceFile>> {
+async function privateSources(dataDir: string, podsDir: PodsSource): Promise<Map<string, PrivateSourceFile>> {
   const all = new Map<string, PrivateSourceFile>();
   for (const f of privateFilesIn(dataDir)) all.set(privateRowId(f.userId, f.relPath), f);
-  if (podsDir) for await (const f of podFilesIn(podsDir)) all.set(privateRowId(f.userId, f.relPath), f);
-  else {
+  if (typeof podsDir === 'string') for await (const f of podFilesIn(podsDir)) all.set(privateRowId(f.userId, f.relPath), f);
+  else if (podsDir !== FROM_DATABASE) {
     const pods = (await (await rawStore()).rows()).filter((r) => r.collection === 'kv' && r.id.startsWith('pod:')).length;
     if (pods) throw new Error(`${pods} account(s) have pods on the VM's Solid server: give its data directory (--pods) so what Concord kept there comes too`);
   }
@@ -126,7 +136,7 @@ async function privateSources(dataDir: string, podsDir: string | undefined): Pro
 const privateRowId = (userId: string, relPath: string) => `${userId}/${relPath}`;
 
 /** Stores every private file (see privateSources) as a `privateFiles` row (replacing the rows there). */
-export async function importPrivateFiles(dataDir: string, podsDir?: string): Promise<{ files: number }> {
+export async function importPrivateFiles(dataDir: string, podsDir?: PodsSource): Promise<{ files: number }> {
   await unverify();
   const target = await rawStore();
   const now = new Date().toISOString();
@@ -349,7 +359,7 @@ function writeRepository(dir: string, objects: Map<string, { type: ObjectType; b
   for (const [name, sha] of refs) execFileSync('git', ['--git-dir', dir, 'update-ref', name, sha]);
 }
 
-export async function verifyImport(source: DocStore | undefined, dataDir: string | undefined, podsDir?: string): Promise<ImportMarker> {
+export async function verifyImport(source: DocStore | undefined, dataDir: string | undefined, podsDir?: PodsSource): Promise<ImportMarker> {
   const notes: string[] = [];
   // Whatever was verified before no longer counts: only a verification that finishes leaves a marker.
   await unverify();

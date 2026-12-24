@@ -1,0 +1,79 @@
+name: Move the database
+
+# Copies Concord's data from the production database to another Postgres database connected to the same Vercel
+# project, and checks the copy (docs/database-move.md). Run by hand only: Actions → Move the database → Run workflow.
+#
+#   check  counts in both databases, the target's certificate chain, whether the site is read-only. Changes no data.
+#   copy   the copy itself: only into an empty target, and only while the site is read-only (CONCORD_READ_ONLY).
+#
+# The database URLs come from the project's Production variables, pulled with VERCEL_TOKEN as the deploy workflow
+# does, and are masked. This repository is public, so the log shows only counts, variable names and certificate
+# names, and the exported data stays on the runner (no artifact) and is deleted at the end.
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: check (changes nothing) or copy
+        type: choice
+        options: [check, copy]
+        default: check
+      source_var:
+        description: Production variable holding the database to copy from
+        default: DATABASE_URL_UNPOOLED
+      target_var:
+        description: Production variable holding the database to copy into
+        default: CONCORD_DB_POSTGRES_URL
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-move
+  cancel-in-progress: false
+
+env:
+  VERCEL_ORG_ID: team_Xa1bKtkWpjRv1TahgZAXMuub
+  VERCEL_PROJECT_ID: prj_yLRfsVnMssWRgXjL0Vigv6Ki18Yh
+  VERCEL_CLI: vercel@65.0.0
+  SITE: https://standards-concord.vercel.app
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Database URLs from Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          SOURCE_VAR: ${{ inputs.source_var }}
+          TARGET_VAR: ${{ inputs.target_var }}
+        run: |
+          set +x
+          umask 077
+          [ -n "$VERCEL_TOKEN" ] || { echo "::error::No VERCEL_TOKEN secret."; exit 1; }
+          envfile="$RUNNER_TEMP/production.env"
+          trap 'rm -f "$envfile"' EXIT
+          # The CLI's own messages name no values; its output is still kept out of the log, apart from a failure.
+          if ! npx --yes "$VERCEL_CLI" env pull "$envfile" --environment=production --yes --token="$VERCEL_TOKEN" >"$RUNNER_TEMP/pull.log" 2>&1; then
+            echo "::error::Couldn't pull the Production variables: $(grep -iE 'error' "$RUNNER_TEMP/pull.log" | head -2 | cut -c1-200)"; exit 1
+          fi
+          # One variable from the pulled file (KEY="value"), printing nothing else, not even a parse error.
+          val() { node -e 'const [f, k] = process.argv.slice(1); for (const l of require("fs").readFileSync(f, "utf8").split("\n")) { const m = l.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/); if (m && m[1] === k) { let v = m[2]; if (v.startsWith("\"")) v = JSON.parse(v); process.stdout.write(v); } }' "$envfile" "$1" 2>/dev/null || { echo "::error::Couldn't read $1 from the pulled variables." >&2; exit 1; }; }
+          echo "Database variables in Production: $(grep -oE '^[A-Z0-9_]*(DATABASE_URL|POSTGRES_URL)[A-Z0-9_]*' "$envfile" | sort | tr '\n' ' ')"
+          src=$(val "$SOURCE_VAR") || exit 1
+          tgt=$(val "$TARGET_VAR") || exit 1
+          ca=$(val DATABASE_CA_CERT) || exit 1
+          [ -n "$src" ] || { echo "::error::$SOURCE_VAR is empty or not in Production (a Sensitive variable can't be pulled)."; exit 1; }
+          [ -n "$tgt" ] || { echo "::error::$TARGET_VAR is empty or not in Production (a Sensitive variable can't be pulled)."; exit 1; }
+          # Masked whole and in parts: connection errors can print the user and host on their own.
+          for url in "$src" "$tgt"; do
+            echo "::add-mask::$url"
+            parts=$(node -e 'const u = new URL(process.argv[1]); const d = (x) => { try { return decodeURIComponent(x); } catch { return x; } }; for (const p of [u.password, u.username, u.hostname, d(u.password), d(u.username)]) if (p.length >= 4) console.log(p)' "$url" 2>/dev/null) || { echo "::error::A database URL doesn't parse as a URL."; exit 1; }
+            while read -r part; do [ -z "$part" ] || echo "::add-mask::$part"; done <<<"$parts"
+          done
+          { echo "SOURCE_URL=$src"; echo "TARGET_URL=$tgt"; } >> "$GITHUB_ENV"
+          if [ -n "$ca" ]; then { echo "DATABASE_CA_CERT<<CA_EOF"; printf '%b\n' "$ca"; echo "CA_EOF"; } >> "$GITHUB_ENV"; fi
+      - name: ${{ inputs.step }}
+        run: bash scripts/database-move.sh "${{ inputs.step }}"

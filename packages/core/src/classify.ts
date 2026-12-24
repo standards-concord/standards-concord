@@ -384,9 +384,11 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
       continue;
     }
     if (t.change === 'removed') {
-      if (!added.has(t.iri)) {
+      // One that only the ontology's own description still uses (dcterms:title) has gone from its model all the same.
+      const now = added.get(t.iri);
+      if (!now || (now.kind === 'annotationProperty' && isWellKnown(t.iri))) {
         const wasDeprecated = t.fields.some((f) => f.field === 'deprecated' && f.removed.includes('true'));
-        const bare = before && (t.kind === 'class' || t.kind === 'objectProperty' || t.kind === 'datatypeProperty') && isReused(before, t.iri) && !usesOfReused(before, t.iri).some((u) => u.iri === t.iri || !u.iri);
+        const bare = before && (t.kind === 'class' || t.kind === 'objectProperty' || t.kind === 'datatypeProperty' || t.kind === 'eitherProperty') && isReused(before, t.iri) && !usesOfReused(before, t.iri).some((u) => u.iri === t.iri || !u.iri);
         if (bare) emit('reused-term-dropped', t.iri, `${name} is no longer reused here; the vocabulary that defines it still has it`);
         else emit(t.kind === 'concept' ? 'code-removed' : t.kind === 'conceptScheme' ? 'code-list-removed' : 'term-removed', t.iri, `${kind} ${name} was removed${wasDeprecated ? ' (it was deprecated; final removal is still breaking)' : ''}`);
       }

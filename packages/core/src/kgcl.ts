@@ -43,7 +43,8 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       ...(set.addressPattern !== undefined ? [set.addressPattern === null ? `# any web address will do: ${rule}` : `# each web address must ${addressPatternText(set.addressPattern)}: ${rule}`] : []),
     ];
   };
-  const between = (r: FieldRule) => fieldRuleText(r, { label: c, isTime: () => undefined });
+  // A value may have several lines, and each line here is an edit of its own.
+  const between = (r: FieldRule) => fieldRuleText(r, { label: c, isTime: () => undefined }).replace(/\s+/g, ' ');
   const out: string[] = [];
   for (const op of ops) {
     switch (op.op) {
