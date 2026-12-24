@@ -4,6 +4,7 @@ import type { MemberProfile, OntologySummary, OntologyView, Role } from '@concor
 import { api, type OntologyDetail } from '../../api';
 import { useAsync, type AsyncState } from '../../lib/hooks';
 import { prefetchKept } from '../../lib/kept';
+import { detailName, usePageTitle } from '../../lib/pageTitle';
 import { prefetchOntologyPage } from '../../lib/routeChunks';
 import { RouteBoundary } from '../../components/RouteBoundary';
 import { ADVANCED_TABS, useAdvancedFeatures } from '../../lib/advanced';
@@ -195,6 +196,9 @@ export function OntologyLayout() {
   // section, since a change may have been merged there, and when you come back to the tab.
   const { pathname } = useLocation();
   const section = pathname.split('/')[3] ?? '';
+  const tab = SECTIONS.flatMap((s) => s.tabs).find(([path]) => path === section)?.[1];
+  usePageTitle('page', section ? detailName(pathname) ?? tab : undefined);
+  usePageTitle('group', state.data?.id === id || state.data?.slug === id ? state.data.title : undefined);
   const reloadView = view.reload;
   const reloadSummary = state.reload;
   const seenSection = useRef(section);
@@ -274,7 +278,7 @@ export function OntologyLayout() {
   if (state.error && !state.loading && !ctx)
     return (
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-        <ErrorCard error={state.error} onRetry={state.reload} />
+        <ErrorCard error={state.error} onRetry={state.reload} back="/" />
       </div>
     );
   if (!ctx) return <Loading className="py-24" />;
