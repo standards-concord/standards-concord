@@ -31,6 +31,7 @@ import { needsOdiApproval, odiApproved } from '../../lib/asks';
 import { ChangeDecision } from '../../components/ChangeDecision';
 import { approveEffect, objectEffect, requestChangesEffect, vetoEffect, voteEffect } from '../../lib/decisionEffects';
 import { restoreFocus } from '../../lib/focus';
+import { usePageTitle } from '../../lib/pageTitle';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { AfterDecision, CommentBox, Concerns } from './ChangeVoices';
 
@@ -528,6 +529,7 @@ export function ChangeRequestPage() {
   const { id, ontology, view, userById, hasRole } = useOntology();
   const { now, session } = useSession();
   const state = useAsync(() => api.changeRequest(crId), [crId], { keep: `changeRequest|${crId}` });
+  usePageTitle('item', state.data && `#${state.data.number}: ${state.data.title}`);
   // The author has now seen what others said here, so it stops being news to them (lib/waiting.tsx).
   const seen = state.data && !state.data.withheld && state.data.authorId === session?.user?.id ? state.data.timeline.length : 0;
   useEffect(() => {

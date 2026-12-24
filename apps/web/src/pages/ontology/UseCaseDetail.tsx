@@ -6,6 +6,7 @@ import { Archive, ArrowLeft, ExternalLink, FileText, GitPullRequest, Link2, Lock
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { formatDate } from '../../lib/format';
+import { usePageTitle } from '../../lib/pageTitle';
 import { SourceBadge, StatusPill } from '../../components/badges';
 import { CompletenessMeter, UseCaseDocument } from '../../components/UseCaseDocument';
 import { ExpectedAnswer } from '../../components/ExpectedAnswer';
@@ -27,6 +28,7 @@ export function UseCaseDetailPage() {
   const { id, userById, hasRole } = useOntology();
   const nav = useNavigate();
   const uc = useAsync(() => api.useCase(useCaseId), [useCaseId], { keep: `useCase|${useCaseId}` });
+  usePageTitle('item', uc.data && `${useCaseLabel(uc.data)}${uc.data.sections.name ? `: ${uc.data.sections.name}` : ''}`);
   const start = useStartInterview(id);
   const [editing, setEditing] = useState(false);
   const archive = useAction(async () => uc.setData(await api.updateUseCase(useCaseId, { status: 'archived' })));

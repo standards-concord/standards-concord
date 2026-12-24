@@ -53,6 +53,9 @@ test('every page names its browser tab', async ({ page }) => {
   const [release] = await (await page.request.get(`/api/ontologies/${id}/releases`)).json();
   await page.goto(`/o/${id}/releases/${release.id}`);
   await expect(page).toHaveTitle(`Release ${release.version} · ${title} · Concord`);
+  const [change] = await (await page.request.get(`/api/ontologies/${id}/change-requests`)).json();
+  await page.goto(`/o/${id}/changes/${change.id}`);
+  await expect(page).toHaveTitle(`#${change.number}: ${change.title} · ${title} · Concord`);
   await page.getByRole('link', { name: 'Concord: home' }).click();
   await expect(page).toHaveTitle('Concord');
   await settle(page);

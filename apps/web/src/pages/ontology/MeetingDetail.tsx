@@ -12,6 +12,7 @@ import { Markdown } from '../../components/Markdown';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { useSession } from '../../lib/session';
+import { usePageTitle } from '../../lib/pageTitle';
 import { DeleteMeetingDialog, EditMeetingDialog, TranscriptEditor } from '../../components/MeetingEdit';
 import { ChatToggle, MeetingStatus, useCanFacilitate, whenHeld } from './Meetings';
 
@@ -42,6 +43,7 @@ export function MeetingDetailPage() {
   const [dialog, setDialog] = useState<'edit' | 'delete'>();
   const [editing, setEditing] = useState(false);
   const m = useAsync(() => api.meeting(meetingId), [meetingId], { keep: `meeting|${meetingId}` });
+  usePageTitle('item', m.data?.title);
   const [view, setView] = useState<View>('summary');
   const [proposed, setProposed] = useState<{ useCases: UseCase[] }>();
   const scrollRef = useRef<HTMLDivElement>(null);
