@@ -316,7 +316,7 @@ export function OverviewTab() {
                     <Link to={`/o/${id}/changes`} className={proseLink}>
                       change request
                     </Link>
-                    , and errors block approval.
+                    . A change that adds an error can’t be approved. Errors that are already here don’t stop other changes or a release, so you can fix them bit by bit.
                   </>
                 }
               />

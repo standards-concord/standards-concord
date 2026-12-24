@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import type { ChangeRequestDetail, Review } from '@concord/shared';
+import { policyRoleLabel, type ChangeRequestDetail, type Review } from '@concord/shared';
 import { MessageSquare, RotateCcw } from 'lucide-react';
 import { api } from '../../api';
 import { useAction } from '../../lib/hooks';
+import { standingConcerns, standingObjections } from '../../lib/objections';
 import { restoreFocus } from '../../lib/focus';
 import { useSession } from '../../lib/session';
 import { Markdown } from '../../components/Markdown';
@@ -12,16 +13,10 @@ import { useOntology } from './Layout';
 
 const DECIDED = ['merged', 'released', 'rejected', 'withdrawn'];
 
-/** Objections and requests for changes that stand: each person's latest say, if it is one and still counts. */
-export function standingConcerns(cr: Pick<ChangeRequestDetail, 'reviews'>): Review[] {
-  const latest = new Map<string, Review>();
-  // What people say themselves wins over what autopilot says for them, as on the server.
-  for (const r of cr.reviews.filter((x) => x.decision !== 'comment' && !x.autopilot && !x.withdrawnAt).sort((a, b) => (a.round ?? 1) - (b.round ?? 1) || (a.seq ?? 0) - (b.seq ?? 0) || a.at.localeCompare(b.at))) latest.set(r.userId, r);
-  return [...latest.values()].filter((r) => !r.stale && (r.decision === 'object' || r.decision === 'request-changes'));
-}
-
 /** Who objects or asks for changes, and why, next to the decision: in Discussion alone they were easy to miss. */
 export function Concerns({ cr, nameOf }: { cr: ChangeRequestDetail; nameOf: (id: string) => string | undefined }) {
+  const { ontology } = useOntology();
+  const { session } = useSession();
   const over = DECIDED.includes(cr.status);
   const said = standingConcerns(cr).filter((r) =>
     // The outcome above already quotes the veto that decided it.
@@ -30,7 +25,12 @@ export function Concerns({ cr, nameOf }: { cr: ChangeRequestDetail; nameOf: (id:
     : r.decision === 'object' || !cr.people?.[r.userId]);
   if (!said.length) return null;
   const verb = (r: Review) => (r.decision === 'object' ? (over ? 'objected' : 'objects') : 'asked for changes');
+  const { lazyConsensus, vetoRoles } = cr.governance.rule;
+  // An objection without a veto stops nothing, unless silence was all the change needed. People expect it to.
+  const ignored = !over && !lazyConsensus && said.every((r) => r.decision === 'object') ? standingObjections(cr) : [];
+  const vetoes = vetoRoles.map((r) => policyRoleLabel(ontology.governance, r)).join(' or ');
   return (
+    <div className="space-y-2">
     <ul aria-label="Objections and requests for changes" className="space-y-3">
       {said.map((r) => (
         <li key={r.id} className="border-l-2 border-warn pl-3 text-sm">
@@ -42,6 +42,13 @@ export function Concerns({ cr, nameOf }: { cr: ChangeRequestDetail; nameOf: (id:
         </li>
       ))}
     </ul>
+    {ignored.length > 0 && (
+      <p className="text-xs text-muted">
+        The rules here let it go ahead all the same{vetoes ? `: only an objection from ${vetoes} stops it` : ''}.{' '}
+        {ignored.some((r) => r.userId === session?.user?.id) ? 'To hold it until it is changed, choose Request changes.' : 'Anyone reviewing it can choose Request changes to hold it until this is settled.'}
+      </p>
+    )}
+    </div>
   );
 }
 

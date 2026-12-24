@@ -42,7 +42,7 @@ export function ruleSummary(r: ApprovalRule, level: ChangeLevel = 'minor', polic
   if (finalSay) parts.push('Oversight must approve');
   const veto = [...r.vetoRoles, ...(odi && !r.vetoRoles.includes('odi') ? (['odi'] as Role[]) : [])];
   if (veto.length) parts.push(`${veto.map(roleLabel).join(' or ')} can block it`);
-  if (r.autoMerge && !unvoted) parts.push(kind === 'release' ? 'published automatically' : 'merged automatically');
+  if (r.autoMerge && (!unvoted || finalSay)) parts.push(kind === 'release' ? 'published automatically' : 'merged automatically');
   return parts.join(' · ');
 }
 

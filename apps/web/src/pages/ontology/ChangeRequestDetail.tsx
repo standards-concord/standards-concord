@@ -189,8 +189,13 @@ function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onU
     // Clear only what was sent with it: text typed while the request was on its way is kept, not wiped.
     setComment((now) => (sent !== undefined && now.trim() === sent ? '' : now));
   });
+  /** The last instruction that no edit came of, so it isn't mistaken for one that worked. */
+  const [notUnderstood, setNotUnderstood] = useState<string>();
   const revise = useAction(async () => {
-    onUpdate(await api.revise(cr.id, instruction.trim()));
+    setNotUnderstood(undefined);
+    const revised = await api.revise(cr.id, instruction.trim());
+    onUpdate(revised);
+    if (JSON.stringify(revised.ops) === JSON.stringify(cr.ops)) return setNotUnderstood(instruction);
     setReviseOpen(false);
     setInstruction('');
   });
@@ -419,6 +424,11 @@ function ActionBar({ cr, onUpdate, publication }: { cr: ChangeRequestDetail; onU
                   </button>
                 ))}
             </div>
+          )}
+          {notUnderstood !== undefined && notUnderstood === instruction && (
+            <p role="alert" className="rounded-md bg-warn-soft px-3 py-2 text-sm">
+              Nothing was changed: no edit could be drafted from that. Name each term to add and what it is, for example “Add a class Shed as a subclass of Building”.
+            </p>
           )}
           <InlineError error={revise.error} />
         </div>

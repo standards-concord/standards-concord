@@ -306,10 +306,15 @@ test.describe('progressive disclosure', () => {
     await page.goto(`/o/${demo.id}/governance`);
     await settle(page);
     // Separate summaries for changes and releases.
-    for (const name of ['What each kind of change needs', 'What each kind of release needs']) {
+    // A release has no reviews, so its list says who publishes it or that it goes to a vote, and never promises a sign-off.
+    for (const [name, needs] of [
+      ['What each kind of change needs', [/sign-off/]],
+      ['What each kind of release needs', [/Owner or Steward publishes it when it is ready, with no vote/, /a vote \(\d+% in favour/]],
+    ] as [string, RegExp[]][]) {
       const summary = page.getByRole('list', { name });
       await expect(summary.getByRole('listitem')).toHaveCount(3);
       for (const level of ['Patch', 'Minor', 'Major']) await expect(summary.getByText(level, { exact: true })).toBeVisible();
+      for (const need of needs) await expect(summary).toContainText(need);
     }
     await expect(page.getByRole('list', { name: 'What each kind of change needs' })).toContainText(/sign-off/);
     // Nobody signs off a release, though this used to say so.

@@ -95,7 +95,7 @@ export function describeChange(p: PendingChange, label: Labeler, superClasses?: 
   const count = p.kind === 'relationship' || p.kind === 'attribute' ? p.howMany === 'any' ? '' : `, ${HOW_MANY[p.howMany].toLowerCase()}` : '';
   switch (p.kind) {
     case 'class': return `Add class “${p.label}”${p.parent ? `, subclass of ${q(p.parent)}` : ''}`;
-    case 'attribute': return `Add attribute “${p.label}” (${proposalDatatypeName(p.range)}) to ${q(p.classIri)}${count}`;
+    case 'attribute': return `Add attribute “${p.label}” (${PROPOSAL_DATATYPES.some(([iri]) => iri === p.range) ? proposalDatatypeName(p.range) : `a code from ${q(p.range)}`}) to ${q(p.classIri)}${count}`;
     case 'relationship': return `Add relationship “${p.label}” from ${q(p.from)} to ${q(p.to)}${count}`;
     case 'superclass': return `Make ${q(p.classIri)} a subclass of ${(superClasses ?? [p.parent]).map(q).join(' and ')}`;
   }
@@ -121,6 +121,9 @@ export function replaySuperClasses(view: OntologyView, items: PendingChange[], n
   return { parents, byId };
 }
 
+/** Whether an attribute takes its values from a code list: in OWL that is a property of its own kind, which people adding one needn't know. */
+const isCodeList = (view: OntologyView, iri: string) => !!view.conceptSchemes?.some((s) => s.iri === iri);
+
 /** Keep invalid proposals visible; callers block submission until they are fixed or undone. */
 export function proposalError(view: OntologyView, items: PendingChange[], namespace: string): string | undefined {
   if (!items.length) return;
@@ -137,7 +140,7 @@ export function proposalError(view: OntologyView, items: PendingChange[], namesp
     }
     if (references(p).some((iri) => !classes.has(iri) && !externalParents.has(iri)) ||
         p.kind === 'superclass' && !classes.has(p.classIri)) return 'A proposed change references a class that is no longer available. Undo that change to continue.';
-    if (p.kind === 'attribute' && !PROPOSAL_DATATYPES.some(([iri]) => iri === p.range)) return 'A proposed attribute references a type that is no longer available. Undo that change to continue.';
+    if (p.kind === 'attribute' && !isCodeList(view, p.range) && !PROPOSAL_DATATYPES.some(([iri]) => iri === p.range)) return 'A proposed attribute references a type that is no longer available. Undo that change to continue.';
   }
   const initialParents = new Map(items.filter((p) => p.kind === 'class').map((p) => [namespace + p.localName, p.parent]));
   for (const start of initialParents.keys()) {
@@ -177,6 +180,11 @@ function projectOps(items: PendingChange[], namespace: string, view: OntologyVie
     if (p.kind === 'class') { classes.push({ op: 'addClass', ...term, subClassOf: p.parent ? [p.parent] : [] }); continue; }
     const from = p.kind === 'attribute' ? p.classIri : p.from;
     const range = p.kind === 'attribute' ? p.range : p.to;
+    if (p.kind === 'attribute' && isCodeList(view, range)) {
+      properties.push({ op: 'addObjectProperty', ...term, domain: [from], codeList: range });
+      if (p.howMany !== 'any') restrictions.push({ op: 'addRestriction', classIri: from, restriction: { property: namespace + p.localName, kind: p.howMany, cardinality: 1 } });
+      continue;
+    }
     properties.push({ op: p.kind === 'attribute' ? 'addDatatypeProperty' : 'addObjectProperty', ...term, domain: [from], range: [range] });
     if (p.howMany !== 'any') restrictions.push({ op: 'addRestriction', classIri: from, restriction: { property: namespace + p.localName, kind: p.howMany, filler: range, cardinality: 1 } });
   }
@@ -215,7 +223,7 @@ export function buildProposalPreview(view: OntologyView, items: PendingChange[],
       next.classes.push({ iri, kind: 'class', label: op.label, definition: op.definition, superClasses: op.subClassOf ?? [], restrictions: [], equivalentClasses: [], disjointWith: [] });
       for (const parent of op.subClassOf ?? []) subclassEdges.add(subclassEdgeKey(iri, parent));
     } else if (op.op === 'addDatatypeProperty' || op.op === 'addObjectProperty') {
-      (op.op === 'addDatatypeProperty' ? next.datatypeProperties : next.objectProperties).push({ iri: namespace + op.localName, kind: op.op === 'addDatatypeProperty' ? 'datatypeProperty' : 'objectProperty', label: op.label, definition: op.definition, domain: op.domain ?? [], range: op.range ?? [], characteristics: [], superProperties: [] });
+      (op.op === 'addDatatypeProperty' ? next.datatypeProperties : next.objectProperties).push({ iri: namespace + op.localName, kind: op.op === 'addDatatypeProperty' ? 'datatypeProperty' : 'objectProperty', label: op.label, definition: op.definition, domain: op.domain ?? [], range: op.range ?? [], characteristics: [], superProperties: [], ...(op.op === 'addObjectProperty' && op.codeList && { codeList: op.codeList }) });
     } else if (op.op === 'addRestriction') next.classes.find((c) => c.iri === op.classIri)?.restrictions.push(op.restriction);
     else if (op.op === 'setSuperClasses') {
       const cls = next.classes.find((c) => c.iri === op.iri);

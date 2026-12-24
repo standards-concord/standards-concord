@@ -39,8 +39,7 @@ export const EMPTY_DATA = (ns: string, prefix: string) => `@prefix ${prefix}: <$
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix ex: <https://example.org/data/> .
 
-# Add example records that use this ontology, for example:
-# ex:thing1 a ${prefix}:SomeClass ; rdfs:label "Thing one" .
+# Add records that use this ontology here.
 `;
 
 export const defaultSampleData = (o: Pick<OntologySummary, 'demo' | 'namespace' | 'prefix'>) => (o.demo ? DEMO_DATA : EMPTY_DATA)(o.namespace, o.prefix);

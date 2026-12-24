@@ -229,6 +229,8 @@ export interface EvalInput {
   checksPassed?: boolean;
   /** Why the change's check couldn't be made (its edits don't apply, or it stopped): whatever the policy says, such a change is never approved. */
   couldNotCheck?: string;
+  /** The change has no edits, so there is nothing to approve yet: whatever the policy says, it is never approved. */
+  noEdits?: boolean;
   now: Date;
   /** Treat an open vote as closed (re-checking an approval that came from a vote). */
   voteClosed?: boolean;
@@ -244,8 +246,6 @@ export interface EvalInput {
    * be confirmed unchanged): lazy consensus or zero-approval rules then need one.
    */
   independentConfirmation?: string;
-  /** The change has no edits: there is nothing to approve, whatever anyone says. */
-  noEdits?: boolean;
   /** The change that merged first and stopped this one from passing its checks, when that is known. */
   overtakenBy?: ChangeRequest['overtakenBy'];
   /** People's names, to say who is awaited. Without it only roles are named: what is stored should not carry names. */
@@ -501,7 +501,9 @@ export function evaluate(input: EvalInput): GovernanceEvaluation {
   } else if (!validationOk && (input.overtakenBy || input.couldNotCheck)) {
     outcome = 'needs-work';
     unmet.push(input.couldNotCheck ? cannotApply(input) : `#${input.overtakenBy!.number} merged first, and with it this change no longer passes its checks.`);
-    next = input.overtakenBy ? `Edit this change so that it fits with #${input.overtakenBy.number}, or withdraw it.` : 'Edit this change so that it fits the working draft, or withdraw it.';
+    next = /has changed since this edit was proposed/.test(input.couldNotCheck ?? '')
+      ? 'Someone else’s change to the same text was merged first. Open Edit on yours to see what the draft says now, and save the wording you want.'
+      : input.overtakenBy ? `Edit this change so that it fits with #${input.overtakenBy.number}, or withdraw it.` : 'Edit this change so that it fits the working draft, or withdraw it.';
   } else if (!validationOk) {
     outcome = 'needs-work';
     // When the process's import rules fail, say which, after the usual sentence if the change's own checks fail too.
