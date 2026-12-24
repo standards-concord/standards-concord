@@ -19,6 +19,7 @@ import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { MergePolicyNotice } from './MergePolicyNotice';
 import { ReleaseStatus } from './Releases';
+import { usePageTitle } from '../../lib/pageTitle';
 import { canPublishRelease, releaseBallotPassed, voteOnlyIfOpposed } from '../../lib/governanceRules';
 
 export function ReleaseDetailPage() {
@@ -26,6 +27,7 @@ export function ReleaseDetailPage() {
   const { id, ontology, userById: memberById, hasRole, myRoles, reload } = useOntology();
   const { session } = useSession();
   const state = useAsync(() => api.release(releaseId), [releaseId], { keep: `release|${releaseId}` });
+  usePageTitle('item', state.data && `Release ${state.data.version}`);
   const act = useAction(async (fn: () => Promise<ReleaseDetail>) => {
     try {
       state.setData(await fn());

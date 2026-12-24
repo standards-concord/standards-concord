@@ -214,10 +214,10 @@ export function apiRouter(): Router {
   });
   // Public lookup comes before the signed-in read gate. Neither route may be cached.
   r.get('/invites/:secret', inviteLimiter, async (req, res) => {
-    const { info, status } = await invites.lookupInvite(String(req.params.secret));
+    const { info, status } = await invites.lookupInvite(String(req.params.secret), req.user);
     // A link that no longer works says only which standard it was for, so the page can point there: not who
-    // sent it or what it granted.
-    res.status(status).json(status === 200 ? info : { ontology: info.ontology, state: info.state, error: invites.inactiveMessage(info.state) });
+    // sent it or what it granted. Someone who joined with it learns that they are already in.
+    res.status(status).json(status === 200 ? info : { ontology: info.ontology, state: info.state, error: invites.inactiveMessage(info.state), ...(info.already && { already: true }) });
   });
   r.post('/invites/:secret/accept', inviteLimiter, async (req, res) => {
     requireJson(req, 'the invitation acceptance');
@@ -1361,7 +1361,13 @@ export function apiRouter(): Router {
     const id = optStr(req.query.ontologyId);
     res.json(id ? await waiting.waitingIn(await mustFindProject(id), user) : await waiting.waitingFor(user));
   });
-  // The author has seen their change's history up to this many entries, so replies up to there aren't news.
+  // They have opened the page this news is about, so it stops being news.
+  r.post('/me/waiting/seen', async (req, res) => {
+    const user = requireUser(req);
+    await waiting.markNewsSeen(await mustFindProject(String(req.body?.ontologyId)), user, String(req.body?.id));
+    res.status(204).end();
+  });
+  // The author (or someone who took part) has seen a change's history up to this many entries, so replies up to there aren't news.
   r.post('/change-requests/:id/seen', async (req, res) => {
     await waiting.markSeen(await crs.getCR(String(req.params.id)), requireUser(req), Number(req.body?.entries));
     res.status(204).end();

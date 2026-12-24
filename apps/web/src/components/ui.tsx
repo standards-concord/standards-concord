@@ -124,8 +124,29 @@ export function Loading({ label = 'Loading…', className }: { label?: string; c
   );
 }
 
-export function ErrorCard({ error, onRetry, title, className }: { error: unknown; onRetry?: () => void; title?: string; className?: string }) {
+/**
+ * Something that was removed, never existed, or isn't shared with this person. The server doesn't say which, so
+ * neither does this, and trying again wouldn't help.
+ */
+function NotHere({ back, className }: { back?: string; className?: string }) {
+  const ontology = window.location.pathname.match(/^\/o\/[^/]+(?=\/.)/)?.[0];
+  const to = back ?? ontology ?? '/';
+  return (
+    <div role="alert" className={cx('rounded-xl border border-line bg-surface-2 px-5 py-4 text-sm', className)}>
+      <p className="font-semibold">This isn’t here, or isn’t shared with you.</p>
+      <p className="mt-0.5">
+        If someone sent you the link, ask them to check it.{' '}
+        <Link to={to} className="font-medium text-accent hover:underline">
+          {to === '/' ? 'Back to the home page' : 'Back to the ontology'}
+        </Link>
+      </p>
+    </div>
+  );
+}
+
+export function ErrorCard({ error, onRetry, title, className, back }: { error: unknown; onRetry?: () => void; title?: string; className?: string; /** Where someone goes from something that isn't there: the ontology it was in, unless this says otherwise. */ back?: string }) {
   const offline = error instanceof ApiError && error.offline;
+  if (!title && error instanceof ApiError && error.status === 404) return <NotHere className={className} back={back} />;
   return (
     <div role="alert" className={cx('rounded-xl border border-danger/30 bg-danger-soft px-5 py-4', className)}>
       <div className="flex items-start gap-3">

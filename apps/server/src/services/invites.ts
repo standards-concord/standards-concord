@@ -76,14 +76,17 @@ async function findInvite(secret: string) {
   if (!doc || !await get('ontologies', doc.ontologyId)) throw new HttpError(404, 'This invitation link is not valid.');
   return doc;
 }
-async function lookup(doc: InviteDoc): Promise<InviteLookup> {
-  const { id, title, slug } = await getProject(doc.ontologyId);
-  return { ontology: { id, title, slug }, roles: doc.roles, invitedBy: await creatorName(doc), expiresAt: doc.expiresAt, state: stateOf(doc) };
+async function lookup(doc: InviteDoc, viewer?: User): Promise<InviteLookup> {
+  const { id, title, slug, description } = await getProject(doc.ontologyId);
+  const held = viewer ? await rolesFor(id, viewer.id) : [];
+  // The same test as acceptInvite, which also has nothing to do for someone who holds them all.
+  const already = !!viewer && doc.roles.every((role) => held.includes(role));
+  return { ontology: { id, title, slug, description }, roles: doc.roles, invitedBy: await creatorName(doc), expiresAt: doc.expiresAt, state: stateOf(doc), ...(already && { already }) };
 }
 /** Public details on a known inactive link let the page still link to the standard. */
-export async function lookupInvite(secret: string) {
+export async function lookupInvite(secret: string, viewer?: User) {
   const doc = await findInvite(secret);
-  const info = await onOntologyClock(doc.ontologyId, () => lookup(doc));
+  const info = await onOntologyClock(doc.ontologyId, () => lookup(doc, viewer));
   return { info, status: info.state === 'active' ? 200 : 410 };
 }
 export const inactiveMessage = (state: InviteState) => `This invitation link has ${state === 'used up' ? 'been used up' : state === 'revoked' ? 'been revoked' : 'expired'}.`;

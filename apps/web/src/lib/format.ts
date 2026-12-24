@@ -44,6 +44,11 @@ export function pct(x: number | undefined): string {
   return `${Math.round(x * 100)}%`;
 }
 
+/** What a vote needs. A tie passes at a half, which "50% in favour" leaves open. */
+export function inFavour(threshold: number): string {
+  return threshold === 0.5 ? 'at least half in favour, so a tie passes' : `${pct(threshold)} in favour`;
+}
+
 export function localName(iri: string): string {
   const m = iri.match(/[#/:]([^#/:]+)$/);
   return m ? m[1] : iri;

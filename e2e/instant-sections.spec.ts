@@ -1,4 +1,4 @@
-import { expect, signIn, test, type Page } from './fixtures';
+import { expect, signIn, test, uniq, type Page } from './fixtures';
 
 /**
  * Going back to a section you have already opened shows what it showed last time at once, while
@@ -41,6 +41,28 @@ test.describe('Sections you have opened', () => {
     await expect.poll(() => seen.count).toBeGreaterThan(0);
     release();
     await expect(page.getByRole('main').getByRole('listitem').first()).toBeVisible();
+  });
+
+  test('do not say there is nothing while the current list loads', async ({ page }) => {
+    // The empty list kept from the first visit said "No use cases yet" for as long as the server took, when one had been added.
+    await signIn(page, { name: 'E2E instant empty', role: 'steward' });
+    const o = await (await page.request.post('/api/ontologies', { data: { title: `Empty ${uniq()}`, prefix: `em${uniq()}`, description: 'Nothing here yet.' } })).json();
+    await page.goto(`/o/${o.id}/changes`);
+    const empty = page.getByText(/No open change requests/).first();
+    await expect(empty).toBeVisible();
+    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+    await expect(page.getByText('Nothing is in progress.')).toBeVisible();
+    await page.request.post(`/api/ontologies/${o.id}/change-requests`, { data: { title: 'Added meanwhile', description: 'Why.' } });
+    const { release } = await holdChangeRequests(page);
+    await page.getByRole('navigation', { name: 'Ontology sections' }).getByRole('link', { name: 'Governance', exact: true }).click();
+    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Changes in progress' })).toBeVisible();
+    await expect(page.getByText('Nothing is in progress.')).toHaveCount(0);
+    await page.getByRole('link', { name: 'Changes', exact: true }).click();
+    await expect(page.getByRole('main').getByRole('status').filter({ hasText: 'Loading…' })).toBeVisible();
+    await expect(empty).toHaveCount(0);
+    release();
+    await expect(page.getByText('Added meanwhile')).toBeVisible();
   });
 
   test('are not shown from the last account after signing out', async ({ page }) => {

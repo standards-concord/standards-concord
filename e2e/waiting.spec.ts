@@ -126,6 +126,121 @@ test('the Overview asks members to vote on an open release, and stops once they 
   await expect(asks).toHaveCount(0);
 });
 
+test('an author hears that their change merged and was published, each until they open it; a reviewer hears of a later comment', async ({ page }) => {
+  // Neither was told: an author only ever heard of replies and rejections, and a reviewer of nothing.
+  const g = await group(page);
+  await back(page, g.author);
+  const c = await g.propose();
+  await back(page, g.member);
+  await post(page, `/api/change-requests/${c.id}/reviews`, { decision: 'comment', comment: 'What is it for?' });
+  await back(page, g.author);
+  await post(page, `/api/change-requests/${c.id}/reviews`, { decision: 'comment', comment: 'For the rota.' });
+
+  const row = page.getByTestId('waiting').getByRole('listitem').filter({ hasText: g.title });
+  /** Reads the one item about this group on the home page, opens it, and finds it gone on the way back. */
+  const readOnce = async (who: Who, link: string, why: string) => {
+    await back(page, who);
+    await page.goto('/');
+    await showAll(page);
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText(why);
+    const seen = page.waitForResponse((r) => r.url().endsWith('/seen'));
+    await row.getByRole('link', { name: link }).click();
+    await seen;
+    await settle(page);
+    await page.getByRole('link', { name: 'Concord: home' }).click();
+    await expect(page.getByRole('heading', { name: 'Your ontologies' })).toBeVisible();
+    await showAll(page);
+    await expect(row).toHaveCount(0);
+  };
+  await readOnce(g.member, `Look at #${c.number}: ${c.title}`, `${g.author.name} commented`);
+  await back(page, g.owner);
+  await post(page, `/api/change-requests/${c.id}/reviews`, { decision: 'approve', round: 1 });
+  await readOnce(g.author, `Look at #${c.number}: ${c.title}`, 'It was merged.');
+  await back(page, g.owner);
+  const r = await post(page, `/api/ontologies/${g.id}/releases`);
+  await post(page, `/api/releases/${r.id}/publish`);
+  await readOnce(g.author, `Look at release v${r.version}`, `It was published, with your change #${c.number} in it.`);
+});
+
+test('use cases to decide on and reports from the public page wait for those who can act, and authors hear the outcome', async ({ page }) => {
+  // Both only showed on their own pages, so experts' use cases and the public's reports went unanswered.
+  const g = await group(page);
+  await back(page, g.author);
+  const s = await post(page, `/api/ontologies/${g.id}/interviews`);
+  const name = `Plan a rota ${uniq()}`;
+  expect((await page.request.patch(`/api/use-cases/${s.useCaseId}`, { data: { sections: { name, goal: 'Know who works when.' } } })).ok()).toBeTruthy();
+  await post(page, `/api/use-cases/${s.useCaseId}/visibility`, { visibility: 'group' });
+  await post(page, `/api/use-cases/${s.useCaseId}/submit`);
+  await back(page, g.owner);
+  const c = await g.propose();
+  await post(page, `/api/change-requests/${c.id}/reviews`, { decision: 'approve', round: 1 });
+  const { slug, namespace } = await (await page.request.get(`/api/ontologies/${g.id}`)).json();
+  await page.goto(`/def/${slug}/-/report?version=draft&term=${encodeURIComponent(namespace + c.ops[0].localName)}`);
+  await page.getByLabel('What’s the problem?').fill('The page does not say who looks after this.');
+  await page.waitForTimeout(3_100); // A form sent faster than a person could is taken for a robot.
+  await page.getByRole('button', { name: 'Send report' }).click();
+  await expect(page.getByRole('heading', { name: 'Thanks for your report' })).toBeVisible();
+
+  await page.goto(`/o/${g.id}`);
+  const asks = page.getByTestId('overview-asks');
+  await expect(asks.getByRole('heading', { name: '2 items are waiting for you' })).toBeVisible();
+  await expect(asks).not.toContainText('who looks after this');
+  await asks.getByRole('link', { name: 'Check a problem reported from the public page' }).click();
+  await expect(page.locator('[data-public-report]')).toContainText('who looks after this');
+  // Reading a report doesn't answer it.
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await asks.getByRole('link', { name: /^Decide on use case WG-\d+/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/use-cases/${s.useCaseId}$`));
+  await post(page, `/api/use-cases/${s.useCaseId}/triage`, { status: 'accepted' });
+  await page.goto(`/o/${g.id}`);
+  await expect(asks.getByRole('listitem')).toHaveCount(1);
+
+  await back(page, g.author);
+  await page.goto('/');
+  await showAll(page);
+  const row = page.getByTestId('waiting').getByRole('listitem').filter({ hasText: g.title });
+  await expect(row).toContainText('It was accepted.');
+  await row.getByRole('link', { name: /^Look at use case WG-\d+/ }).click();
+  await settle(page);
+  await page.getByRole('link', { name: 'Concord: home' }).click();
+  await expect(page.getByRole('heading', { name: 'Your ontologies' })).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
+test('what was waiting last time is not asked for again while the current list loads', async ({ page }) => {
+  // After merging, both pages still said "Approve #1" until the server had answered.
+  const g = await group(page);
+  await back(page, g.author);
+  const c = await g.propose();
+  await back(page, g.member);
+  await page.goto(`/o/${g.id}`);
+  const ask = page.getByRole('link', { name: `Review #${c.number}: ${c.title}` });
+  await expect(ask).toBeVisible();
+  await page.getByRole('link', { name: 'Concord: home' }).click();
+  await expect(page.getByTestId('waiting')).toBeVisible();
+  await ask.or(page.getByRole('button', { name: /^Show all/ })).first().waitFor();
+  await page.goto(`/o/${g.id}/changes/${c.id}`);
+  await settle(page);
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route('**/api/me/waiting*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Object', exact: true }).click();
+  await expect(page.getByText('You previously chose “object”.')).toBeVisible();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Changes in progress' })).toBeVisible();
+  await expect(page.getByTestId('overview-asks')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Concord: home' }).click();
+  await expect(page.getByText('Checking what is waiting for you…')).toBeVisible();
+  await expect(ask).toHaveCount(0);
+  release();
+  await expect(page.getByText('Checking what is waiting for you…')).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+});
+
 test('the home page says when it could not check what is waiting, and tries again', async ({ page }) => {
   // A failed request used to look the same as nothing waiting.
   const { member, propose } = await group(page);

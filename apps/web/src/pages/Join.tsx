@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { ROLE_INFO, type InviteLookup, type Role } from '@concord/shared';
 import { api, ApiError } from '../api';
 import { DemoAccountNotice } from '../components/DemoAccountNotice';
@@ -23,9 +23,10 @@ export function JoinPage() {
   const info = error?.status === 410 ? error.body as InviteLookup : invite.data;
   const join = useAction(async () => {
     const result = await api.acceptInvite(secret);
-    nav(`/o/${result.ontologyId}`, { replace: true, state: { notice: `You've joined ${info!.ontology.title} as ${rolesInWords(info!.roles)}.` } });
+    nav(`/o/${result.ontologyId}`, { replace: true, state: { notice: `You've joined ${info!.ontology.title} as ${rolesInWords(info!.roles)}. ${info!.roles.map((role) => `${ROLE_INFO[role].label}: ${ROLE_INFO[role].description}`).join(' ')}` } });
   });
   const inactive = error?.status === 404 || error?.status === 410 || join.error instanceof ApiError && join.error.status === 410;
+  if (!loading && session?.user && info?.already && !join.pending) return <Navigate to={`/o/${info.ontology.id}`} replace state={{ notice: 'You’re already in this group.' }} />;
   return (
     <div className="mx-auto max-w-2xl break-words px-4 py-10 sm:px-6">
       {invite.loading || loading ? <Loading label="Checking invitation…" /> : inactive ? <>
@@ -36,7 +37,13 @@ export function JoinPage() {
           : <Link className="mt-4 inline-block text-accent underline" to="/">Browse standards</Link>}
       </> : invite.error ? <ErrorCard error={invite.error} onRetry={() => void invite.reload()} /> : info ? <>
         <h1 className="page-title">You've been invited to join {info.ontology.title}</h1>
-        <p className="mt-4">as {rolesInWords(info.roles)}</p>
+        {info.ontology.description && <p className="mt-4">{info.ontology.description}</p>}
+        <p className="mt-4 font-semibold">as {rolesInWords(info.roles)}</p>
+        <ul className="mt-1 space-y-1">
+          {info.roles.map((role) => (
+            <li key={role}>{ROLE_INFO[role].label}: {ROLE_INFO[role].description}</li>
+          ))}
+        </ul>
         <p className="mt-3 text-sm text-muted">Invited by {info.invitedBy}. This link expires on {formatDate(info.expiresAt, true)}.</p>
         <DemoAccountNotice className="mt-6" returnTo={`/join/${encodeURIComponent(secret)}`}>
           If you join with it, you lose your place in this group when you sign out or clear this browser’s data.

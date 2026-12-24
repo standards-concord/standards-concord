@@ -78,6 +78,11 @@ function RulesTable({
   );
   return (
     <div className="overflow-x-auto">
+      {kind === 'release' && (
+        <p className="mb-3 text-sm text-muted">
+          Releases have no sign-offs. Without a vote, only the veto roles below count: a {policyRoleLabel(policy, 'steward')} or {policyRoleLabel(policy, 'owner')} publishes when it is ready.
+        </p>
+      )}
       <table className="w-full text-sm">
         <thead>
           <tr>
@@ -95,7 +100,7 @@ function RulesTable({
           {kind === 'change' && row('Own changes', 'An approver can approve what they wrote', (l, r) => <Toggle checked={!!r.selfApproval} onChange={(v) => set(l, { selfApproval: v || undefined })} disabled={disabled} ariaLabel={`Own changes (${l})`} />)}
           {row('Review period', 'Open for comment before approval', (l, r) => <NumberInput value={r.reviewPeriodDays} onChange={(n) => set(l, { reviewPeriodDays: n })} suffix="days" disabled={disabled} />)}
           {row('Lazy consensus', 'Approved automatically if no objections by the end of the review period', (l, r) => <Toggle checked={r.lazyConsensus} onChange={(v) => set(l, { lazyConsensus: v })} disabled={disabled} ariaLabel={`Lazy consensus (${l})`} />)}
-          {row('Vote', 'Also require a vote', (l, r) => (
+          {row('Vote', 'Also require a vote. At a threshold of 50%, a tie passes', (l, r) => (
             <div className="space-y-2">
               <Toggle checked={!!r.vote} onChange={(v) => (v ? setVote(l, {}) : set(l, { vote: undefined }))} label={r.vote ? 'On' : 'Off'} disabled={disabled} ariaLabel={`Vote (${l})`} />
               {r.vote && (

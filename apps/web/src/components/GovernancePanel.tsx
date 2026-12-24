@@ -53,6 +53,8 @@ export function GovernancePanel({
   const reviewEnds = Date.parse(g.reviewPeriodEndsAt);
   const rule = g.rule;
   const v = g.vote;
+  // Without a vote, a release waits for nobody's sign-off and no comment period, whatever the policy sets.
+  const unvoted = subject === 'release' && !rule.vote;
   const ballotPassed = subject === 'release' && g.outcome === 'approved';
   const decided = v ? v.yes + v.no : 0;
   const yesShare = decided ? v!.yes / decided : 0;
@@ -75,7 +77,7 @@ export function GovernancePanel({
             <span>
               In favour {pct(yesShare)} {v.thresholdMet ? <CircleCheck className="inline size-3 text-ok" /> : null}
             </span>
-            <span className="text-muted">{rule.vote.threshold <= 0.01 ? 'one Yes is enough' : `threshold ${pct(rule.vote.threshold)}`}</span>
+            <span className="text-muted">{rule.vote.threshold <= 0.01 ? 'one Yes is enough' : rule.vote.threshold === 0.5 ? 'threshold 50%: a tie passes' : `threshold ${pct(rule.vote.threshold)}`}</span>
           </div>
           <ProgressBar value={yesShare} marker={rule.vote.threshold} tone={v.thresholdMet ? 'ok' : 'warn'} />
         </div>
@@ -169,12 +171,14 @@ export function GovernancePanel({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
             Rules for a <LevelBadge level={g.level} /> {subject}
-            {rule.lazyConsensus && <Badge tone="accent">Lazy consensus</Badge>}
-            {rule.autoMerge && <Badge tone="outline">Auto-merge</Badge>}
+            {!unvoted && rule.lazyConsensus && <Badge tone="accent">Lazy consensus</Badge>}
+            {!unvoted && rule.autoMerge && <Badge tone="outline">Auto-merge</Badge>}
           </div>
 
+          {unvoted && <p>There is no vote or waiting period. A {policyRoleLabel({ roleLabels }, 'steward')} or {policyRoleLabel({ roleLabels }, 'owner')} publishes it when it is ready.</p>}
+
           {/* Approvals */}
-          {g.requiredApprovals > 0 && (
+          {!unvoted && g.requiredApprovals > 0 && (
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <span className="font-medium">Approvals</span>
@@ -188,7 +192,7 @@ export function GovernancePanel({
           )}
 
           {/* Review period */}
-          {rule.reviewPeriodDays > 0 && (
+          {!unvoted && rule.reviewPeriodDays > 0 && (
             <div className="flex items-start gap-2">
               {g.reviewPeriodOver ? <CircleCheck className="mt-0.5 size-4 text-ok" /> : <Hourglass className="mt-0.5 size-4 text-accent" />}
               <div>

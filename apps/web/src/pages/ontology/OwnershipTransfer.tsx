@@ -3,7 +3,7 @@ import { Check, Crown, Minus, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { api, type VoteChoice } from '../../api';
 import { Button, Card, CardHeader, InlineError } from '../../components/ui';
 import { useAction } from '../../lib/hooks';
-import { duration, formatDate, pct, plural } from '../../lib/format';
+import { duration, formatDate, inFavour, pct, plural } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { useOntology } from './Layout';
 
@@ -36,7 +36,7 @@ export function OpenOwnershipTransfer({ transfer: t, onChange }: { transfer: Own
                 . {t.tally.cast} of {plural(t.tally.eligible, 'voter')} voted.
               </p>
               <p className="text-xs text-muted">
-                It passes with {pct(t.rule.threshold)} in favour{t.rule.quorum ? ` and ${pct(t.rule.quorum)} voting` : ''}, and closes early once the result is certain. Voters: {t.rule.voterRoles.map((r) => policyRoleLabel(ontology.governance, r)).join(', ')}. Concord shows the count, not
+                It passes with {inFavour(t.rule.threshold)}{t.rule.quorum ? `, if ${pct(t.rule.quorum)} vote` : ''}. It closes early once the result is certain. Voters: {t.rule.voterRoles.map((r) => policyRoleLabel(ontology.governance, r)).join(', ')}. Concord shows the count, not
                 who voted which way.
               </p>
             </>

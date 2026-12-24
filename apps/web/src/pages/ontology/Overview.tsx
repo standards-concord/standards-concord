@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import { shownStatus, type ChangeRequestStatus } from '@concord/shared';
+import { policyGaps, policyGapText, shownStatus, type ChangeRequestStatus } from '@concord/shared';
 import { Circle, CircleCheck } from 'lucide-react';
 import { scrollBehavior } from '../../lib/motion';
 import { api } from '../../api';
@@ -71,9 +71,13 @@ export function OverviewTab() {
   const inProgress = (changes.data ?? [])
     .filter((cr) => IN_PROGRESS.includes(cr.status) && (cr.status !== 'draft' || cr.authorId === me))
     .sort((a, b) => IN_PROGRESS.indexOf(a.status) - IN_PROGRESS.indexOf(b.status) || b.updatedAt.localeCompare(a.updatedAt));
-  const waiting = waitingHere.data ?? [];
+  // Never ask for something that may have been done since this list was kept.
+  const waiting = (!waitingHere.saved && waitingHere.data) || [];
   const asks = waiting.filter((w) => w.kind === 'change');
   const otherAsks = waiting.filter((w) => w.kind !== 'change');
+  // One is enough to say what kind of person is missing; Governance lists them all. The most common kind of change first.
+  const gaps = policyGaps(o.governance, members);
+  const gap = gaps.find((g) => g.kind === 'change' && g.level === 'minor') ?? gaps[0];
   const questionCount = useCases.data?.filter((u) => !u.withdrawnAt && u.status !== 'archived').reduce((n, u) => n + u.competencyQuestions.length, 0);
 
   return (
@@ -91,8 +95,8 @@ export function OverviewTab() {
               {[
                 { title: 'Describe a use case.', text: 'Say what the data needs to do, in your own words. Concord turns it into requirements.', link: 'Describe a use case', to: 'use-cases', done: (o.stats.activeUseCases ?? 0) > 0 },
                 { title: 'Propose the first terms.', text: 'Draft classes and properties from your use cases, or describe a change in plain language.', link: 'Propose a change', to: 'changes?new=1', done: (o.stats.classes ?? 0) > 0 || (changes.data ?? []).some((c) => !c.withheld && c.status !== 'withdrawn') },
-                { title: 'Bring in your working group.', text: 'Add the people who will review and decide.', link: 'Members and roles', to: 'governance#roles', done: (o.stats.members ?? 0) > 1 },
-                { title: 'Publish version 1.', text: 'A release gives the standard a permanent address and a public page.', link: 'Releases', to: 'releases', done: false },
+                { title: 'Bring in your working group.', text: gap ? `Add the people who will review and decide. Still needed: ${policyGapText(o.governance, gap)}` : 'Enough people hold roles to follow your policy.', link: 'Members and roles', to: 'governance#roles', done: !gap },
+                { title: 'Publish the first version.', text: 'A release gives the standard a permanent address and a public page.', link: 'Releases', to: 'releases', done: false },
               ].map((step, i) => (
                 <li key={step.to} className="flex items-start gap-3">
                   {step.done ? <CircleCheck className="mt-0.5 size-5 shrink-0 text-ok" aria-hidden /> : <Circle className="mt-0.5 size-5 shrink-0 text-muted" aria-hidden />}
@@ -175,7 +179,7 @@ export function OverviewTab() {
               {otherAsks.length ? (waiting.length === 1 ? 'One item is waiting for you' : `${waiting.length} items are waiting for you`) : asks.length === 1 ? 'One change is waiting for you' : `${asks.length} changes are waiting for you`}
             </h2>
             <ul className="mt-3 space-y-2">
-              {[...asks.slice(0, 5), ...otherAsks].map((item) => (
+              {[...asks.slice(0, 5), ...otherAsks.slice(0, 5)].map((item) => (
                 <li key={item.id}>
                   <Link to={item.link} className="underline decoration-1 underline-offset-[0.2em] hover:decoration-2">
                     {item.action} {item.subject}
@@ -189,6 +193,11 @@ export function OverviewTab() {
             {asks.length > 5 && (
               <Link to={`/o/${id}/changes`} className="mt-3 inline-block text-sm underline underline-offset-[0.2em]">
                 See all {asks.length}
+              </Link>
+            )}
+            {otherAsks.length > 5 && (
+              <Link to="/#waiting" className="mt-3 block text-sm underline underline-offset-[0.2em]">
+                See everything waiting for you
               </Link>
             )}
           </section>
@@ -206,6 +215,8 @@ export function OverviewTab() {
           {changes.error && !changes.data ? (
             <ErrorCard className="mt-3" error={changes.error} onRetry={changes.reload} />
           ) : !changes.data ? (
+            <Loading className="mt-3" />
+          ) : inProgress.length === 0 && changes.saved ? (
             <Loading className="mt-3" />
           ) : inProgress.length === 0 ? (
             <p className="mt-2 text-sm text-muted">
