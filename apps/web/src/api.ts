@@ -111,7 +111,7 @@ export function onWrite(fn: () => void) {
   return () => void writeListeners.delete(fn);
 }
 
-async function request<T>(method: string, path: string, body?: Json | BodyInit, opts: { raw?: boolean; headers?: Record<string, string>; onHeaders?: (h: Headers) => void } = {}): Promise<T> {
+async function request<T>(method: string, path: string, body?: Json | BodyInit, opts: { raw?: boolean; headers?: Record<string, string>; onHeaders?: (h: Headers) => void; /** Not something the person saved. */ background?: boolean } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: opts.raw ? '*/*' : 'application/json', ...opts.headers };
   let payload: BodyInit | undefined;
   if (body !== undefined) {
@@ -157,7 +157,7 @@ async function request<T>(method: string, path: string, body?: Json | BodyInit, 
     throw new ApiError(res.status, message, parsed);
   }
   opts.onHeaders?.(res.headers);
-  if (method !== 'GET') for (const fn of writeListeners) fn();
+  if (method !== 'GET' && !opts.background) for (const fn of writeListeners) fn();
   if (opts.raw) return (await res.text()) as T;
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -577,7 +577,7 @@ export const api = {
   podFeedback: () => get<PodFeedbackReport>('/api/feedback/pods'),
   // Alpha testing: the tester's own account and the app versions they've tested
   alphaMe: () => get<AlphaMe>('/api/alpha/me'),
-  alphaVisit: (body: { version: string; commit?: string; role?: string }) => post<AlphaMe>('/api/alpha/visit', body),
+  alphaVisit: (body: { version: string; commit?: string; role?: string }) => request<AlphaMe>('POST', '/api/alpha/visit', body, { background: true }),
   transcribe: (audio: Blob) => request<{ text: string }>('POST', '/api/transcribe', audio, { headers: { 'Content-Type': audio.type || 'audio/webm' } }),
 };
 
