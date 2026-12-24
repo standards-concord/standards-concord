@@ -232,8 +232,13 @@ function TermDetailPanel({
         {t.kind === 'class' && (
           <>
             <Row k="Subclass of">
-              <IriList iris={t.superClasses} label={label} onSelect={onSelect} empty="Thing (top level)" />
+              <IriList iris={t.superClasses} label={label} onSelect={onSelect} empty={t.broader?.length ? 'None (placed by its broader terms)' : 'Thing (top level)'} />
             </Row>
+            {t.broader?.length ? (
+              <Row k="Broader (SKOS)">
+                <IriList iris={t.broader} label={label} onSelect={onSelect} />
+              </Row>
+            ) : null}
             {model.classes.has(t.iri) && (
               <Row k="Subclasses">
                 <SubclassList iri={t.iri} model={model} label={label} onSelect={onSelect} />

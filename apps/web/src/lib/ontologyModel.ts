@@ -166,7 +166,9 @@ export function buildModel(view: OntologyView): OntologyModel {
   };
   for (const c of view.classes) {
     const named = [...c.superClasses, ...(c.superClassConjuncts ?? []).flatMap((x) => x.classes)];
-    const ps = [...new Set(named.filter((s) => classes.has(s) && s !== c.iri))];
+    const own = (xs: string[]) => [...new Set(xs.filter((s) => classes.has(s) && s !== c.iri))];
+    // Vocabularies written in RDFS and SKOS (DPV) often place a class with skos:broader alone: it sits there too.
+    const ps = own(named).length ? own(named) : own(c.broader ?? []);
     parents.set(c.iri, ps);
     for (const p of ps) push(children, p, c.iri);
   }

@@ -17,7 +17,7 @@ Severity is the strict-mode severity; a value in brackets is the lenient-mode se
 
 | Code | Severity | Triggered when | Source |
 |---|---|---|---|
-| `missing-label` | error (warning) | The term has no `rdfs:label`. | OBO Foundry principle 12 (naming conventions); ROBOT report `missing_label`; OOPS! P08 (missing annotations) |
+| `missing-label` | error (warning) | The term has no `rdfs:label`. A term that is also a `skos:Concept` (the RDFS and SKOS style of vocabularies such as DPV) may have a `skos:prefLabel` instead. | OBO Foundry principle 12 (naming conventions); ROBOT report `missing_label`; OOPS! P08 (missing annotations) |
 | `multiple-labels` | error | More than one `rdfs:label` in English (or untagged), or two labels in the same language. Synonyms belong in `skos:altLabel`. | ROBOT report `multiple_labels` (an ERROR in ROBOT) |
 | `label-not-english` | warning, strict only | The term has labels, but none tagged `@en`. | OBO Foundry principle 12 |
 | `missing-definition` | error (warning) | A non-deprecated term has no `skos:definition` or IAO definition (`IAO_0000115`). | OBO Foundry principle 6 (textual definitions); ROBOT report `missing_definition`; OOPS! P08 |
@@ -32,7 +32,7 @@ Severity is the strict-mode severity; a value in brackets is the lenient-mode se
 | `definition-circular` | warning | The definition starts with "A", "An" or "The" followed by the class's own label. | OOPS! P24 (recursive definitions); Seppälä, Ruttenberg & Smith (2017): avoid circularity |
 | `definition-restates-label` | warning | The definition is only the label. | Seppälä et al. (2017): genus–differentia definitions; OBO Foundry principle 6 |
 | `definition-not-genus-differentia` | warning | The class has a named superclass (or a named conjunct in an equivalent-class intersection), but the definition mentions none of them. Definitions should read "A *genus* that *differentia*". | Seppälä et al. (2017); OBO Foundry principle 6, which recommends the "a B that Cs" form |
-| `missing-superclass` | info, strict only | The class has no named superclass. Reviewers confirm it is meant to be top-level. | Kendall & McGuinness (2019), *Ontology Engineering* |
+| `missing-superclass` | info, strict only | The class has no named superclass and no `skos:broader` term. Reviewers confirm it is meant to be top-level. | Kendall & McGuinness (2019), *Ontology Engineering* |
 
 ### Naming (local classes and properties)
 
@@ -49,8 +49,8 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | Code | Severity | Triggered when | Source |
 |---|---|---|---|
 | `undeclared-term` | error | An IRI is used in an axiom, a list (`owl:unionOf` and similar), an `rdf:type`, or as a predicate, but is not declared and is not in an imported namespace, a well-known vocabulary or the built-in datatypes. | OWL 2 DL declaration requirements; ROBOT `validate-profile` |
-| `missing-domain` | warning | A local, non-deprecated property has no `rdfs:domain`. | OOPS! P11 (missing domain or range) |
-| `missing-range` | warning | A local, non-deprecated property has no `rdfs:range` (a linked code list counts as a range). | OOPS! P11 |
+| `missing-domain` | warning | A local, non-deprecated property has no `rdfs:domain`, and no `dcam:domainIncludes` or `schema:domainIncludes`. | OOPS! P11 (missing domain or range) |
+| `missing-range` | warning | A local, non-deprecated property has no `rdfs:range`, and no `dcam:rangeIncludes` or `schema:rangeIncludes` (a linked code list counts as a range). | OOPS! P11 |
 | `multiple-domains` | warning | A property has more than one domain axiom. OWL reads them as an intersection, which is often not what was meant. | OOPS! P19 (multiple domains or ranges) |
 | `multiple-ranges` | warning | The same, for ranges. | OOPS! P19 |
 | `datatype-range-is-class` | error | A datatype property's range is not a datatype. | OWL 2 DL typing constraints; OOPS! P35 (untyped property) |
@@ -92,7 +92,7 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `code-missing-scheme` | error | A concept is in no scheme. | SKOS Reference §4 |
 | `code-invalid-scheme` | error | A concept's `skos:inScheme` value is not a concept scheme. | SKOS Reference §4 |
 | `code-duplicate-notation` | error | Two concepts in one scheme share a `skos:notation`. | SKOS Reference §6 (Notations) |
-| `code-invalid-broader` | error | A concept's `skos:broader` value is not a concept that shares a scheme with it. | SKOS Reference §8 (Semantic Relations) |
+| `code-invalid-broader` | error | A concept's `skos:broader` value is not a concept that shares a scheme with it. A concept that is also a class or property (a taxonomy term, as in DPV) may have broader terms in other schemes. | SKOS Reference §8 (Semantic Relations) |
 | `code-broader-cycle` | error | `skos:broader` forms a cycle. | SKOS Reference §8 |
 | `rule-code-not-allowed` | warning | A rule allows a code that the property's code list, or another rule about the property on the class or a broader one, leaves out, so it can never be used. | SKOS Reference §4 |
 | `property-invalid-code-list` | error | An object property is linked to a code list that is not a concept scheme. | SKOS Reference §4 |

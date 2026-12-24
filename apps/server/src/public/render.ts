@@ -181,7 +181,8 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const index = new Map<string, Indexed>();
   for (const g of groups) for (const t of g.terms) index.set(t.iri, { term: t, anchor: anchors.get(t.iri)!, name: nameOf(t) });
 
-  for (const t of view.concepts ?? []) index.set(t.iri, { term: t, anchor: anchors.get(t.iri)!, name: nameOf(t) });
+  // A class or property that is also a concept (vocabularies written in RDFS and SKOS, such as DPV) keeps its own entry.
+  for (const t of view.concepts ?? []) if (!index.has(t.iri)) index.set(t.iri, { term: t, anchor: anchors.get(t.iri)!, name: nameOf(t) });
 
   const ref = (iri: string) => {
     const hit = index.get(iri);
@@ -230,7 +231,9 @@ export function renderOntologyPage(input: OntologyPageInput): string {
 
   const classRows = (c: ClassView) =>
     [
-      row('Subclass of', list([...c.superClasses.map(ref), ...(c.superClassExpressions ?? []).map((e) => `<code>${esc(e)}</code>`)]) || '<span class="muted">owl:Thing (top level)</span>'),
+      row('Subclass of', list([...c.superClasses.map(ref), ...(c.superClassExpressions ?? []).map((e) => `<code>${esc(e)}</code>`)]) || `<span class="muted">${c.broader?.length ? 'None (placed by its broader terms)' : 'owl:Thing (top level)'}</span>`),
+      // Vocabularies written in RDFS and SKOS (DPV) place their classes this way.
+      row('Broader (SKOS)', refs(c.broader ?? [])),
       row('Equivalent to', list([...c.equivalentClasses.map(ref), ...(c.equivalentExpressions ?? []).map((e) => `<code>${esc(e)}</code>`)])),
       row('Restrictions', list(c.restrictions.map(restriction))),
       row('Disjoint with', refs(c.disjointWith)),
@@ -319,13 +322,17 @@ export function renderOntologyPage(input: OntologyPageInput): string {
 
   /* ------------------------- class hierarchy ------------------------- */
   const localClass = (iri: string) => index.get(iri)?.term.kind === 'class';
-  const roots = view.classes.filter((c) => !c.superClasses.some(localClass));
+  // Where a class sits: under its superclasses, or else (vocabularies written in RDFS and SKOS, such as DPV) its broader terms.
+  const placedUnder = (c: ClassView) => (c.superClasses.some(localClass) ? c.superClasses : (c.broader ?? [])).filter(localClass);
+  const treeKids = new Map<string, string[]>();
+  for (const c of view.classes) for (const s of placedUnder(c)) push(treeKids, s, c.iri);
+  const roots = view.classes.filter((c) => !placedUnder(c).length);
   // Classes the tree can't reach (a cycle with no root, say) are listed on their own, so every class can be found.
   const reached = new Set<string>();
   const reach = (iri: string) => {
     if (reached.has(iri)) return;
     reached.add(iri);
-    for (const k of (subClasses.get(iri) ?? []).filter(localClass)) reach(k);
+    for (const k of treeKids.get(iri) ?? []) reach(k);
   };
   roots.forEach((r) => reach(r.iri));
   const unreached = view.classes.filter((c) => !reached.has(c.iri));
@@ -340,7 +347,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       ? `<ul>${byName(iris)
           .map((iri) => {
             if (seen.has(iri)) return '';
-            const kids = seen.has(iri) ? [] : (subClasses.get(iri) ?? []).filter(localClass);
+            const kids = seen.has(iri) ? [] : treeKids.get(iri) ?? [];
             const data = ` data-term="${esc(searchText(index.get(iri)!.term))}"`;
             if (!kids.length) return `<li${data}><span class="node leaf">${navLink(iri)}</span></li>`;
             return `<li${data}><details${depth < 2 ? ' open' : ''}><summary class="node">${navLink(iri)}<span class="n">${kids.length}</span></summary>${tree(kids, new Set([...seen, iri]), depth + 1)}</details></li>`;

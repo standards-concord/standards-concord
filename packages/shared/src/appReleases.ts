@@ -53,6 +53,30 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.72.0',
+    date: '2026-12-24',
+    title: 'Vocabularies written in RDFS and SKOS',
+    changes: [
+      {
+        id: 'skos-rdfs-vocabularies',
+        type: 'feat',
+        title: 'Vocabularies written in RDFS and SKOS read as they are meant',
+        detail: 'An ontology started from a vocabulary like the Data Privacy Vocabulary (DPV), where each term is a class or property and a SKOS concept, now shows its hierarchy from skos:broader, its rdf:Property terms as properties, and its skos:prefLabel names, in Browse and on the public page.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse',
+        ask: 'Does a SKOS or RDFS vocabulary you know look right in Browse?',
+      },
+      {
+        id: 'skos-rdfs-checks',
+        type: 'fix',
+        title: 'No false errors on SKOS and RDFS vocabularies',
+        detail: 'The quality checks no longer fault a term named only by skos:prefLabel, a taxonomy term whose broader term is in another list, or a property described with domainIncludes and rangeIncludes, and asking for them on such a vocabulary no longer fails.',
+        roles: ['steward'],
+        to: '{o}',
+      },
+    ],
+  },
+  {
     version: '0.71.0',
     date: '2026-12-24',
     title: 'Say more with a rule, and propose exact edits',
