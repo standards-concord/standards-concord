@@ -1,12 +1,13 @@
 import { useId, useState } from 'react';
 import type { ChangeOp, ChangeRequestDetail } from '@concord/shared';
 import type { ClassView, FieldRule, FieldTest, OntologyView, RuleMessage, RuleStrength } from '@concord/core/types';
-import { type Comparison, MAX_GROUP, MAX_TEST_VALUES, comparisonProblem, fieldRuleKey, fieldRuleProperties, fieldRuleText, orderOf } from '@concord/core/field-rules';
+import { type Comparison, MAX_GROUP, MAX_TEST_VALUES, fieldRuleKey, fieldRuleProperties, fieldRuleText, orderOf } from '@concord/core/field-rules';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { api } from '../api';
 import { useAction } from '../lib/hooks';
 import { ruleWords } from '../lib/ontology';
 import { type Choice, cannotCompare, isComplete, kindOf, propertyGroups, valueChoices, writtenProblem } from '../lib/fieldRuleChoices';
+import { eitherProperties, kindWords } from '../lib/valueKinds';
 import { useOntology } from '../pages/ontology/Layout';
 import { Field, InlineError, Input, Select, Textarea } from './ui';
 import { Reason, SaveButtons, useFormLifetime } from './CodeLists';
@@ -64,20 +65,20 @@ function PropertySelect({ name, value, groups, text, allow, onChange }: { name: 
 }
 
 /** One half of a condition: a property, and what is so of it. `lines` holds the values as they are typed, one on each line. */
-type Half = { property: string; is: FieldTest['is']; ticked: string[]; lines: string };
-const half = (t?: FieldTest): Half => ({ property: t?.property ?? '', is: t?.is ?? 'given', ticked: t?.values ?? [], lines: (t?.values ?? []).join('\n') });
+type Half = { property: string; is: FieldTest['is']; ticked: string[]; lines: string; /** For a property that takes links or text: the datatype of the values when they are text. */ text?: string };
+const half = (t?: FieldTest): Half => ({ property: t?.property ?? '', is: t?.is ?? 'given', ticked: t?.values ?? [], lines: (t?.values ?? []).join('\n'), text: t?.datatype });
 function testOf(h: Half, v: OntologyView, label: (iri: string) => string): FieldTest {
   if (h.is !== 'oneOf') return { property: h.property, is: h.is };
-  const { link, datatype } = kindOf(v, h.property);
-  const values = valueChoices(v, h.property, label) ? h.ticked : [...new Set(h.lines.split('\n').map((x) => x.trim()).filter(Boolean))];
+  const { link, datatype } = kindOf(v, h.property, h.text);
+  const values = valueChoices(v, h.property, label, [], h.text) ? h.ticked : [...new Set(h.lines.split('\n').map((x) => x.trim()).filter(Boolean))];
   return { property: h.property, is: 'oneOf', values, ...(!link && datatype && { datatype }) };
 }
 
 function HalfFields({ first, value, test, groups, taken, kept, onChange }: { first: boolean; value: Half; test: FieldTest; groups: { own: string[]; other: string[] }; taken: string; kept?: FieldTest; onChange: (h: Half) => void }) {
   const { view, label } = useOntology();
   const v = view.data!;
-  const { datatype } = kindOf(v, value.property);
-  const choices = value.is === 'oneOf' && value.property ? valueChoices(v, value.property, label, kept?.property === value.property ? kept.values : []) : undefined;
+  const { datatype, either } = kindOf(v, value.property, value.text);
+  const choices = value.is === 'oneOf' && value.property ? valueChoices(v, value.property, label, kept?.property === value.property && (!either || kept.datatype === value.text) ? kept.values : [], value.text) : undefined;
   const problem = !choices && test.values?.map((x) => writtenProblem(x, datatype)).find((x) => x);
   const order = orderOf(datatype);
   const example = order && { date: '2026-11-04', dateTime: '2026-11-04T10:00:00', time: '09:30:00', number: '5' }[order];
@@ -85,15 +86,23 @@ function HalfFields({ first, value, test, groups, taken, kept, onChange }: { fir
     <fieldset className="space-y-3 rounded-md border border-line p-3">
       <legend className="px-1 text-sm font-medium">{first ? 'When' : 'Then'}</legend>
       <div className="grid gap-3 sm:grid-cols-2">
-        <PropertySelect name={first ? 'This property' : 'This other property'} value={value.property} groups={groups} text={value.is !== 'oneOf'} allow={(iri) => iri !== taken} onChange={(property) => onChange({ ...value, property, ticked: [], lines: '' })} />
+        <PropertySelect name={first ? 'This property' : 'This other property'} value={value.property} groups={groups} text={value.is !== 'oneOf'} allow={(iri) => iri !== taken} onChange={(property) => onChange({ ...value, property, ticked: [], lines: '', text: undefined })} />
         <Field label={first ? 'Condition' : 'What is asked'}>
           <Select value={value.is} onChange={(e) => onChange({ ...value, is: e.target.value as Half['is'] })}>
             {(first ? WHEN : THEN).map(([k, text]) => <option key={k} value={k} disabled={k === 'oneOf' && TEXT_ANNOTATIONS.has(value.property)}>{text}</option>)}
           </Select>
         </Field>
       </div>
+      {value.is === 'oneOf' && either && (
+        <Field label={`Kind of value of ${label(value.property)}`} hint="Its values can be links or text, and this rule is about one of the two.">
+          <Select value={value.text ?? ''} onChange={(e) => onChange({ ...value, text: e.target.value || undefined, ticked: [], lines: '' })}>
+            <option value="">Codes, or other things here</option>
+            {[...new Set([...either, ...(value.text ? [value.text] : [])])].map((d) => <option key={d} value={d}>{kindWords(d, label)}</option>)}
+          </Select>
+        </Field>
+      )}
       {value.is === 'oneOf' && value.property && (choices
-        ? <Choices key={value.property} legend={`Values of ${label(value.property)}`} choices={choices} chosen={value.ticked} max={MAX_TEST_VALUES} onChange={(ticked) => onChange({ ...value, ticked })} />
+        ? <Choices key={`${value.property} ${value.text ?? ''}`} legend={`Values of ${label(value.property)}`} choices={choices} chosen={value.ticked} max={MAX_TEST_VALUES} onChange={(ticked) => onChange({ ...value, ticked })} />
         : <Field label={`Values of ${label(value.property)}`} hint={`One on each line${example ? `, such as ${example}` : ', exactly as they are in the data'}.`}>
             <Textarea rows={3} dir="auto" value={value.lines} onChange={(e) => onChange({ ...value, lines: e.target.value })} />
           </Field>)}
@@ -130,7 +139,7 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
   const rule: FieldRule | undefined = kind === 'compare' ? { kind, property, compare, other, ...strength } : kind === 'group' ? { kind, count, properties: members, ...strength } : kind === 'condition' ? { kind, when: first, then: second, ...strength } : undefined;
   const complete = !!rule && isComplete(rule);
   const badValue = kind === 'condition' && [first, second].some((t) => t.datatype && t.values?.some((x) => writtenProblem(x, t.datatype)));
-  const mismatch = kind === 'compare' && complete && !!comparisonProblem(compare, kindOf(v, property), kindOf(v, other));
+  const mismatch = kind === 'compare' && complete && cannotCompare(v, compare, property, other);
   const text = complete ? fieldRuleText(rule, words) : '';
 
   // By what it says: the page reads its rules again whenever the window gets focus.
@@ -152,7 +161,7 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
     const cr = await api.createChangeRequest(id, { title, description: reason.trim() || `${label(cls.iri)}: ${text}.`, kind: 'feature', ops, submit });
     if (alive.current) onProposed(cr);
   });
-  const missing = change && fieldRuleProperties(change).filter((p) => !TEXT_ANNOTATIONS.has(p) && !v.objectProperties.some((x) => x.iri === p) && !v.datatypeProperties.some((x) => x.iri === p));
+  const missing = change && fieldRuleProperties(change).filter((p) => !TEXT_ANNOTATIONS.has(p) && !v.objectProperties.some((x) => x.iri === p) && !v.datatypeProperties.some((x) => x.iri === p) && !eitherProperties(v).some((x) => x.iri === p));
   return (
     <form ref={ref} aria-label={`${change ? 'Change a rule between properties of' : 'Add a rule between properties to'} ${label(cls.iri)}`} className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (valid) void save.run(true); }}>
       <h2 className="text-lg font-semibold">{change ? `Change a rule between properties of “${label(cls.iri)}”` : `Add a rule between properties to “${label(cls.iri)}”`}</h2>

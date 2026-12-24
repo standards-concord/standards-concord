@@ -5,13 +5,15 @@ import type { ProposedFieldRule, ProposedTerm } from '../llm/schemas.js';
 
 type Resolve = (name: string, kind: ProposedTerm['kind']) => string;
 
-/** The rule a proposal means, or undefined if it leaves out something its kind needs. `linking` says whether a property links to things. */
-export function proposedFieldRule(x: ProposedFieldRule, r: Resolve, linking: (property: string) => boolean): FieldRule | undefined {
+/** The rule a proposal means, or undefined if it leaves out something its kind needs. `codes` says whether the values given for a property are links to codes. */
+export function proposedFieldRule(x: ProposedFieldRule, r: Resolve, codes: (property: string, values: string[]) => boolean): FieldRule | undefined {
   const rest = { ...(x.strength && x.strength !== 'must' && { strength: x.strength }), ...(x.message?.trim() && { messages: [{ text: x.message, language: 'en' }] }) };
   const property = (p: string) => r(p, 'datatypeProperty');
   const test = (t: NonNullable<ProposedFieldRule['when']>): FieldTest => {
     const p = property(t.property);
-    return { property: p, is: t.is, ...(t.is === 'oneOf' && { values: linking(p) ? (t.values ?? []).map((v) => r(v, 'individual')) : t.values ?? [] }) };
+    if (t.is !== 'oneOf') return { property: p, is: t.is };
+    const values = t.values ?? [];
+    return !t.datatype && codes(p, values) ? { property: p, is: t.is, values: values.map((v) => r(v, 'individual')) } : { property: p, is: t.is, values, ...(t.datatype && { datatype: r(t.datatype, 'datatype') }) };
   };
   if (x.kind === 'compare') return x.property && x.compare && x.other ? { kind: 'compare', property: property(x.property), compare: x.compare, other: property(x.other), ...rest } : undefined;
   if (x.kind === 'group') return x.count && x.properties?.length ? { kind: 'group', count: x.count, properties: x.properties.map(property), ...rest } : undefined;

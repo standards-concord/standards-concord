@@ -113,9 +113,12 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     });
   /** Rules between a class's properties, once all that this proposal adds is there. */
   const betweenOps = (classIri: string, t: ProposedTerm): ChangeOp[] => {
-    const linking = (p: string) => {
-      const added = terms.find((x) => x.kind !== 'class' && (x.action === 'add' ? graph.namespace + toLocalName(x.localName ?? x.label ?? '', x.kind) : x.action === 'reuse' && r(x.existing ?? '', x.kind)) === p);
-      return (added?.kind ?? graph.term(p)?.kind) === 'objectProperty';
+    const named = (iri: string, not: ProposedTerm['kind']) => terms.find((x) => x.kind !== not && (x.action === 'add' ? graph.namespace + toLocalName(x.localName ?? x.label ?? '', x.kind) : ['reuse', 'update'].includes(x.action) && r(x.existing ?? '', x.kind)) === iri);
+    const linking = (p: string, values: string[]) => {
+      const kind = named(p, 'class')?.kind ?? graph.term(p)?.kind;
+      if (kind !== 'eitherProperty') return kind === 'objectProperty';
+      // Links or text: codes if any value is the name of one, and text otherwise.
+      return values.some((v) => { const iri = expandIRI(v, graph.prefixes); return iri !== v && (graph.isDeclared(iri) || !!named(iri, 'class')); });
     };
     const rules = (t.fieldRules ?? []).map((x) => proposedFieldRule(x, r, linking));
     if (rules.includes(undefined)) resolver.warnings.push(`A rule between properties of <${classIri}> was left out, because it doesn't say everything it needs to.`);

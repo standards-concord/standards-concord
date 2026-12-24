@@ -134,15 +134,20 @@ export function mapFieldRule(rule: FieldRule, iri: (i: string) => string, litera
   return { ...rule, when: test(rule.when), then: test(rule.then) };
 }
 
+/** What a comparison needs to know of a property: whether it links to things, takes links or text (`either`), and the datatype of its values. */
+export interface ComparedProperty { iri: string; link: boolean; either?: boolean; datatype?: string }
+
 /** Whether two properties' values can be compared this way, given the built-in datatype of each. Undefined says nothing against it. */
-export function comparisonProblem(compare: Comparison, a: { link: boolean; datatype?: string; iri: string }, b: { link: boolean; datatype?: string; iri: string }): string | undefined {
+export function comparisonProblem(compare: Comparison, a: ComparedProperty, b: ComparedProperty): string | undefined {
   const ordered = compare === 'lessThan' || compare === 'lessThanOrEquals';
   if (ordered) {
     for (const x of [a, b]) {
+      if (x.either) return `<${x.iri}> can hold a link or text, which can't be before or after another value`;
       if (x.link) return `<${x.iri}> links to things, which can't be before or after each other`;
       if (TEXT_ANNOTATIONS.has(x.iri) || (x.datatype && !orderOf(x.datatype))) return `only numbers, dates, dates with times, and times can be before or after each other, and <${x.iri}> holds none of these`;
     }
   }
+  if (a.either || b.either) return undefined;
   if (a.link !== b.link) return `one of <${a.iri}> and <${b.iri}> links to things and the other holds plain values, so they can't be compared`;
   if (!a.datatype || !b.datatype) return undefined;
   const kind = (d: string) => orderOf(d) ?? primitiveOf(d);

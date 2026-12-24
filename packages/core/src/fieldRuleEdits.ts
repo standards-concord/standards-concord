@@ -20,9 +20,7 @@ const TESTS = ['given', 'notGiven', 'oneOf'];
 /** Why no data can be checked against a comparison, if that is so. */
 export function fieldRuleProblem(g: OntologyGraph, rule: FieldRule): string | undefined {
   if (rule.kind !== 'compare') return undefined;
-  const either = [rule.property, rule.other].find((p) => isEither(g.store, p));
-  if (either) return rule.compare === 'equals' || rule.compare === 'disjoint' ? undefined : `<${either}> can hold a link or text, which can't be before or after another value`;
-  const about = (iri: string) => ({ iri, link: !holdsLiterals(g.store, iri), datatype: TEXT_ANNOTATIONS.has(iri) ? NS.xsd + 'string' : valueDatatype(g, iri) });
+  const about = (iri: string) => ({ iri, link: !holdsLiterals(g.store, iri), either: isEither(g.store, iri), datatype: TEXT_ANNOTATIONS.has(iri) ? NS.xsd + 'string' : valueDatatype(g, iri) });
   return comparisonProblem(rule.compare, about(rule.property), about(rule.other));
 }
 

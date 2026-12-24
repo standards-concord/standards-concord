@@ -186,7 +186,7 @@ function TermDetailPanel({
         <DatatypeForm key={`${id}|${t.iri}`} term={t} onCancel={() => setLimiting(false)} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
       </Card>
     );
-  const reused = (t.kind === 'class' || t.kind === 'objectProperty' || t.kind === 'datatypeProperty') && !!ontology.namespace && !t.iri.startsWith(ontology.namespace);
+  const reused = ['class', 'objectProperty', 'datatypeProperty', 'eitherProperty'].includes(t.kind) && !!ontology.namespace && !t.iri.startsWith(ontology.namespace);
   if (stopping && current && reused)
     return (
       <Card className="p-5">

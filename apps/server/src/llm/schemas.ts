@@ -78,6 +78,7 @@ const FieldTestSchema = z.object({
   property: str.describe('CURIE of an existing property, or localName of a property added in this proposal'),
   is: z.enum(['given', 'notGiven', 'oneOf']),
   values: opt(z.array(str)).describe('For oneOf: CURIEs of codes for a property that links to things, or else plain values as data has them ("true", "5", "2026-01-31", "closed")'),
+  datatype: opt(str).describe('Only for oneOf on an eitherProperty whose values are text, not codes: their datatype, such as xsd:string'),
 });
 
 /** Flat, as models fill in one object more reliably than a choice of three. */
