@@ -7,6 +7,7 @@
  */
 import { NS, RDF_TYPE, isSafeNamespace, isSafePrefix, isWellKnown, today } from './ns.js';
 import { langLit, nn, objects, subjects, typedLit } from './rdf.js';
+import { relinkAxiomNotes } from './ruleNotes.js';
 import { OntologyGraph, T, declareAnnotationProperties, looksLikeIRI } from './graph.js';
 import { setMetadata } from './changes.js';
 import { claimedClasses, setProfile } from './profile.js';
@@ -62,6 +63,7 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
     return fail(`The file couldn't be read as Turtle or RDF/XML: ${(err as Error).message}`);
   }
   const { store, prefixes } = parsed;
+  relinkAxiomNotes(store);
   const named = (type: string) => subjects(store, RDF_TYPE, type).filter((t) => t.termType === 'NamedNode').map((t) => t.value);
   const declared = [T.Class, T.RdfsClass, T.ObjectProperty, T.DatatypeProperty, T.AnnotationProperty, T.Datatype, T.ConceptScheme, T.Concept].flatMap(named);
   if (!declared.length) fail('The file has no classes, properties, datatypes or code lists, so there is no ontology in it to start from.');

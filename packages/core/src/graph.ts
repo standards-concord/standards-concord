@@ -14,6 +14,7 @@ import {
   cloneStore, firstObject, hasType, langLit, manchesterExpr, namedNode, nn, objects, readList,
   subjects, typedLit, quad, defaultGraph,
 } from './rdf.js';
+import { ANNOTATED_SOURCE, readRuleNotes } from './ruleNotes.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
 import { REMOTE_REFUSED, noRemoteDocuments } from './jsonld-loader.js';
@@ -270,7 +271,9 @@ export class OntologyGraph {
    */
   ruleClassOf(iri: string): RuleClass | undefined {
     const s = this.store;
-    if (!RULE_CLASS_NAME.test(iri) || s.countQuads(null, null, nn(iri), null) || s.countQuads(null, nn(iri), null, null)) return undefined;
+    if (!RULE_CLASS_NAME.test(iri) || s.countQuads(null, nn(iri), null, null)) return undefined;
+    // Its own rules' annotations may name it.
+    if (s.getQuads(null, null, nn(iri), null).some((q) => q.predicate.value !== ANNOTATED_SOURCE || q.subject.termType !== 'BlankNode')) return undefined;
     const about = s.getQuads(nn(iri), null, null, null);
     if (!about.every((q) => RULE_CLASS_SAYS.has(q.predicate.value) && (q.predicate.value !== RDF_TYPE || q.object.value === T.Class))) return undefined;
     if (!about.some((q) => q.predicate.value === P.subClassOf && q.object.termType === 'BlankNode')) return undefined;
@@ -425,9 +428,9 @@ export class OntologyGraph {
     const restrictions: Restriction[] = [];
     const superExprs: string[] = [];
     const conjuncts: NonNullable<ClassView['superClassConjuncts']> = [];
-    for (const { node, strength } of this.ruleNodes(iri)) {
+    for (const { node, holder, strength } of this.ruleNodes(iri)) {
       const r = this.restrictionOf(node);
-      if (r) restrictions.push({ ...r, ...(strength && { strength }) });
+      if (r) restrictions.push({ ...r, ...(strength && { strength }), ...readRuleNotes(s, holder, node) });
       else if (!strength) {
         const expression = manchesterExpr(s, node, this.prefixes);
         superExprs.push(expression);

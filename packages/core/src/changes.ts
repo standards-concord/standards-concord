@@ -9,9 +9,10 @@ import type { Store, Term } from 'n3';
 import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
 import { compare, valueSpace } from './valuespace.js';
-import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, TermAnnotations } from './types.js';
+import type { ChangeOp, DatatypeDefinition, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
-import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, writeMark } from './profile.js';
+import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
+import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_MESSAGE, RULE_NODE_KIND, checkedMessages, messageText, readRuleNotes, statedAxiomNotes, tidyAxiomNotes, writeRuleNotes } from './ruleNotes.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
@@ -65,9 +66,13 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       const wasProfile = g.isProfile;
       const marks = new Set(marksOf(g).map((q) => q.predicate.value));
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
+      const notes = statedAxiomNotes(g.store);
+      const noteProperties = [RULE_MESSAGE, RULE_NODE_KIND].filter((p) => g.store.countQuads(null, nn(p), null, null));
       applyOne(g, op, ctx, warnings, touched);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
+      tidyAxiomNotes(g.store, notes);
+      for (const p of noteProperties) undeclareUnused(g, p);
       // Only setProfile unmarks a profile: an edit that declares, removes or renames the mark's property leaves it marked.
       if (op.op === 'renameTerm' && wasProfile) for (const q of marksOf(g)) if (!marks.has(q.predicate.value)) g.store.removeQuad(q);
       if (op.op === 'setProfile' ? g.isProfile : wasProfile) writeMark(g);
@@ -302,6 +307,18 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     listOnly(r);
     return r;
   };
+  /** Writes a checked rule, with its message and address setting, on the class or the rule class it belongs on. */
+  const addRule = (cls: string, r: Restriction) => {
+    const holder = ruleHolder(g, cls, r.strength);
+    const node = writeRestriction(g, r);
+    add(holder, P.subClassOf, node);
+    setNotes(holder, node, r);
+  };
+  const setNotes = (holder: string, node: Term, notes: Pick<Restriction, 'messages' | 'nodeKind'>) => {
+    writeRuleNotes(s, holder, node, notes);
+    if (notes.messages?.length) usedAnnotations.add(RULE_MESSAGE);
+    if (notes.nodeKind) usedAnnotations.add(RULE_NODE_KIND);
+  };
   const listOnly = (r: Restriction) => {
     if (r.filler && r.kind !== 'only' && r.kind !== 'value' && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
   };
@@ -317,6 +334,8 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (scheme === null && !lists.length) fail(`<${onClass}> has no code list for <${property}>`);
       // Made before the old list goes, so that a rule class emptied by that keeps its name.
       const holder = scheme === null ? undefined : ruleHolder(g, onClass);
+      const said = lists.flatMap(({ holder: old, node }) => readRuleNotes(s, old, node).messages ?? []);
+      if (said.length) warnings.push(`the message of <${onClass}>'s old code list rule for <${property}> went with it: ${said.map(messageText).join(', ')}`);
       for (const { holder: old, node } of lists) {
         s.removeQuad(nn(old), nn(P.subClassOf), node as any, defaultGraph());
         removeBlankSubtree(s, node);
@@ -460,7 +479,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       for (const sc of supers) add(iri, P.subClassOf, nn(sc));
       for (const e of eqs) add(iri, P.equivalentClass, nn(e));
       for (const d of disj) add(iri, P.disjointWith, nn(d));
-      for (const r of restrictions) add(ruleHolder(g, iri, r.strength), P.subClassOf, writeRestriction(g, r));
+      for (const r of restrictions) addRule(iri, r);
       break;
     }
     case 'addObjectProperty':
@@ -600,17 +619,36 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const iri = requireTerm(ex(op.classIri));
       if (!g.isClassIri(iri)) fail(`<${iri}> is not a class`);
       const r = newRestriction(op.restriction);
-      if (findRestriction(g, iri, r)) fail('the class already has this restriction');
+      if (findRestriction(g, iri, r)) fail(`the class already has this restriction${r.messages || r.nodeKind ? '; use updateRestriction to change its message or address setting' : ''}`);
       for (const strength of [undefined, 'should', 'may'] as const) {
         if (findRestriction(g, iri, { ...r, strength })) fail(`the class already has this restriction as ${strength ? `advice ("${strength}")` : 'a must'}; remove that one first`);
       }
-      add(ruleHolder(g, iri, r.strength), P.subClassOf, writeRestriction(g, r));
+      addRule(iri, r);
+      touched.add(iri);
+      break;
+    }
+    case 'updateRestriction': {
+      const iri = requireTerm(ex(op.classIri));
+      const r = normaliseRestriction(g, ruleOnly(op.restriction), ex, (iri) => iri);
+      const found = findRestriction(g, iri, r);
+      if (!found) return void fail('restriction not found on class');
+      const { messages, nodeKind } = op.set ?? {};
+      if (messages === undefined && nodeKind === undefined) fail('set needs messages or nodeKind');
+      const now = readRuleNotes(s, found.holder, found.node);
+      const said = (m: RuleMessage[] | undefined) => checkedMessages(m ?? []).map(messageText).join(' ');
+      if (op.expect?.messages && said(op.expect.messages) !== (now.messages ?? []).map(messageText).join(' ')) fail(`the rule's message has changed since this edit was proposed`);
+      const next = {
+        messages: messages === undefined ? now.messages : checkedMessages(messages),
+        nodeKind: nodeKind === undefined ? now.nodeKind : nodeKind ?? undefined,
+      };
+      if (nodeKind) checkAddress(g, { ...r, nodeKind });
+      setNotes(found.holder, found.node, next);
       touched.add(iri);
       break;
     }
     case 'removeRestriction': {
       const iri = requireTerm(ex(op.classIri));
-      const r = normaliseRestriction(g, op.restriction, ex, (iri) => iri);
+      const r = normaliseRestriction(g, ruleOnly(op.restriction), ex, (iri) => iri);
       const found = findRestriction(g, iri, r);
       if (!found) return void fail('restriction not found on class');
       s.removeQuad(nn(found.holder), nn(P.subClassOf), found.node as any, defaultGraph());
@@ -853,6 +891,17 @@ export function writeDatatype(g: OntologyGraph, d: DatatypeDefinition): Term {
   return node;
 }
 
+/** A rule without what is said about it, which plays no part in finding it. */
+const ruleOnly = ({ messages: _m, nodeKind: _n, ...r }: Restriction): Restriction => r;
+
+/** Only something the data links to can have a web address. */
+function checkAddress(g: OntologyGraph, r: Restriction): void {
+  if (r.nodeKind !== 'iri') fail(`unknown nodeKind "${String(r.nodeKind)}": use "iri", or leave it out`);
+  const kinds = g.kindsOf(r.property);
+  const text = TEXT_ANNOTATIONS.has(r.property) || (kinds.has('datatypeProperty') && !kinds.has('objectProperty'));
+  if (text || r.literal !== undefined || (r.filler && isDatatype(g, r.filler))) fail(`<${r.property}> holds plain values here, so they can't be asked to have a web address`);
+}
+
 function normaliseRestriction(
   g: OntologyGraph, r: Restriction, ex: (i: string) => string, requireKnown: (iri: string, what: string) => string,
 ): Restriction {
@@ -879,6 +928,12 @@ function normaliseRestriction(
   }
   if (out.filler && kinds.has('objectProperty') && isDatatype(g, out.filler)) {
     fail(`object property <${out.property}> cannot have a datatype filler`);
+  }
+  const messages = r.messages && checkedMessages(r.messages);
+  if (messages?.length) out.messages = messages;
+  if (r.nodeKind) {
+    out.nodeKind = r.nodeKind;
+    checkAddress(g, out);
   }
   return out;
 }
@@ -977,6 +1032,12 @@ export function removeTerm(g: OntologyGraph, iri: string): { axioms: number } {
   for (const q of refs) {
     if (!s.has(q)) continue;
     const node = q.subject as Term;
+    // An annotation of an axiom goes with its axiom (`tidyAxiomNotes`); one that only mentions the term loses the mention.
+    if (node.termType === 'BlankNode' && s.countQuads(node as any, nn(ANNOTATED_TARGET), null, null)) {
+      s.removeQuad(q);
+      if (![ANNOTATED_SOURCE, ANNOTATED_TARGET].includes(q.predicate.value)) axioms++;
+      continue;
+    }
     if (node.termType === 'NamedNode') {
       s.removeQuad(q);
       removeBlankSubtree(s, q.object as Term);

@@ -8,9 +8,10 @@ import { DataFactory, Store } from 'n3';
 import type { Literal, Quad, Term } from 'n3';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
-import type { Restriction, RuleStrength } from './types.js';
+import type { Restriction, RuleMessage, RuleStrength } from './types.js';
 import { NS, RDF_TYPE, compactIRI, localName } from './ns.js';
 import { blankNode, canonical, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
+import { messageLiteral, messageText } from './ruleNotes.js';
 import { isDatatype } from './changes.js';
 import { SEVERITY_IRI, type OntologyGraph } from './graph.js';
 import { writeTurtle } from './turtle.js';
@@ -20,6 +21,9 @@ import { derivedTypes } from './xsdTypes.js';
 export { identifierFrom } from './codemodel.js';
 
 const SH = NS.sh;
+
+/** The checks of a property shape that can come from one rule or another. */
+type Check = 'in' | 'cls' | 'datatype' | 'values' | 'alsoTypes' | 'minCount' | 'maxCount' | 'hasValue' | 'nodeKind' | 'qualified';
 
 export interface PropShape {
   path: string;
@@ -61,6 +65,13 @@ export interface PropShape {
   /** The value type for generated code, when the shape checks values without one sh:datatype or sh:class. */
   codeType?: { cls?: string; datatype?: string };
   qualified: { shape: { cls?: string; datatype?: string }; min?: number; max?: number }[];
+  /** Every value has to have a web address (an IRI): a nameless node won't do. */
+  nodeKind?: 'iri';
+  /**
+   * Checks set by rules with a message of their own, one entry for each such rule. `index` is the place in `qualified`
+   * or `alsoTypes`. A check that isn't here shows the validator's own words.
+   */
+  said?: { check: Check; index?: number; messages: RuleMessage[] }[];
 }
 
 /** One derived node shape: the shape for a class the ontology defines, or one it reuses and constrains. */
@@ -89,6 +100,8 @@ export interface DerivedShapes {
   title?: string;
   source?: string;
   shapes: DerivedNodeShape[];
+  /** Rules whose message no shape shows, because a stricter rule (or nothing) is what the data is checked against. */
+  unshown: { classIri: string; rule: Restriction }[];
 }
 
 /**
@@ -126,6 +139,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
   const narrowerOrEqual = (a: ValueType, b: ValueType) =>
     a.datatype && b.datatype ? derivesFrom(a.datatype, b.datatype, bases) : a.cls && b.cls ? isSubClass(a.cls, b.cls) : false;
   const schemes = new Set(v.conceptSchemes.map((k) => k.iri));
+  const unshown: DerivedShapes['unshown'] = [];
   for (const k of own) {
     // One property shape per property and strength, musts first.
     const byPath = new Map<string, PropShape>();
@@ -165,10 +179,19 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
         ps.in = v.concepts.filter((c) => codeLists.every((list) => c.inScheme.includes(list))).map((c) => c.iri).sort();
         ps.codeType = { datatype: NS.xsd + 'anyURI' };
       }
+      const rules = k.restrictions.filter((r) => r.property === ps.path && r.strength === ps.strength);
+      const types = [ps, ...(ps.alsoTypes ?? [])].flatMap((t) => t.datatype ?? t.cls ?? []);
+      const had = ps.maxCount;
       combineDatatypes(k.iri, ps, defs, notes);
+      if (rules.some((r) => r.nodeKind) && !(graph.kindsOf(ps.path).has('datatypeProperty') || types.some((t) => isDatatype(graph, t)))) ps.nodeKind = 'iri';
+      for (const r of rules) if (r.messages?.length) {
+        const said = checksOf(graph, ps, r, props.get(ps.path)?.range ?? [], types, had !== ps.maxCount);
+        if (said.length) (ps.said ??= []).push(...said.map((s) => ({ ...s, messages: r.messages! })));
+        else unshown.push({ classIri: k.iri, rule: r });
+      }
       const checked = ps.cls || ps.in || ps.hasValue || ps.qualified.length;
       // Asked of the graph, as the view leaves out SKOS's own properties (skos:broader).
-      if (!checked && graph.kindsOf(ps.path).has('objectProperty')) ps.resource = true;
+      if (!checked && graph.kindsOf(ps.path).has('objectProperty') && !ps.nodeKind) ps.resource = true;
     }
     shapes.push({
       iri: shapeIri.get(k.iri)!,
@@ -192,6 +215,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
     title: v.metadata.title ?? ont,
     source: v.metadata.versionIRI ?? ont,
     shapes,
+    unshown,
   };
 }
 
@@ -239,21 +263,23 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
     const cls = model?.byShape.get(s.iri);
     if (cls) add(shape, SH + 'codeIdentifier', literal(cls.name));
 
-    for (const ps of s.properties) {
+    for (const whole of s.properties) for (const ps of splitByMessage(whole)) {
       const propertyShape = () => {
         const b = blankNode();
         add(shape, SH + 'property', b);
         add(b, SH + 'path', nn(ps.path));
         if (ps.strength) add(b, SH + 'severity', nn(SEVERITY_IRI[ps.strength]));
+        for (const m of ps.messages ?? []) add(b, SH + 'message', messageLiteral(m));
         return b;
       };
       const b = propertyShape();
       // The accessor's name goes on the property's first shape only.
-      const accessor = s.properties.find((x) => x.path === ps.path) === ps ? cls?.effective.get(ps.path)?.name : undefined;
+      const accessor = ps.first && s.properties.find((x) => x.path === ps.path) === whole ? cls?.effective.get(ps.path)?.name : undefined;
       if (accessor) add(b, SH + 'codeIdentifier', literal(accessor));
       if (ps.in) add(b, SH + 'in', writeList(out, ps.in.map(nn)));
       if (ps.datatype) add(b, SH + 'datatype', nn(ps.datatype));
       if (ps.cls) add(b, SH + 'class', nn(ps.cls));
+      if (ps.nodeKind) add(b, SH + 'nodeKind', nn(SH + 'IRI'));
       if (ps.resource) add(b, SH + 'nodeKind', nn(SH + 'BlankNodeOrIRI'));
       if (ps.values) {
         const vc = ps.values;
@@ -759,7 +785,7 @@ function addOnlyType(ps: PropShape, t: ValueType, narrowerOrEqual: (a: ValueType
 function applyRestriction(graph: OntologyGraph, ps: PropShape, r: Restriction, range: string[], narrowerOrEqual: (a: ValueType, b: ValueType) => boolean): void {
   const filler = r.filler && r.filler !== NS.owl + 'Thing' && r.filler !== NS.rdfs + 'Literal' ? r.filler : undefined;
   // A filler equal to the property's range adds no type constraint beyond the range.
-  const sameAsRange = !filler || (range.length === 1 && range[0] === filler);
+  const sameAsRange = countsAll(range, filler);
   const typed = filler ? (isDatatype(graph, filler) ? { datatype: filler } : { cls: filler }) : {};
   const n = r.cardinality ?? 0;
   switch (r.kind) {
@@ -788,6 +814,81 @@ function applyRestriction(graph: OntologyGraph, ps: PropShape, r: Restriction, r
       } else ps.qualified.push({ shape: typed, min: n, max: n });
       break;
   }
+}
+
+/** Whether a rule with this filler counts every value of the property, not only those of a narrower type. */
+function countsAll(range: string[], filler: string | undefined): boolean {
+  return !filler || filler === NS.owl + 'Thing' || filler === NS.rdfs + 'Literal' || (range.length === 1 && range[0] === filler);
+}
+
+/**
+ * Which checks of the finished property shape a rule set, so that each can show that rule's message. Where rules overlap
+ * the strictest is the one checked, so only it is shown. Two that ask the same each show their own.
+ */
+function checksOf(graph: OntologyGraph, ps: PropShape, r: Restriction, range: string[], types: string[], emptied: boolean): { check: Check; index?: number }[] {
+  const out: { check: Check; index?: number }[] = [];
+  const n = r.kind === 'some' ? 1 : r.cardinality ?? 0;
+  const [least, most] = [['some', 'min', 'exactly'].includes(r.kind), ['max', 'exactly'].includes(r.kind)];
+  if (r.kind === 'only' && r.filler) {
+    if (ps.in && graph.term(r.filler)?.kind === 'conceptScheme') out.push({ check: 'in' });
+    else if (types.includes(r.filler)) {
+      if (ps.cls === r.filler) out.push({ check: 'cls' });
+      else if (ps.datatype === r.filler) out.push({ check: 'datatype' });
+      else if (ps.alsoTypes) ps.alsoTypes.forEach((t, index) => (t.cls ?? t.datatype) === r.filler && out.push({ check: 'alsoTypes', index }));
+      // Several datatypes at once are one check, or none at all where no value is of every one.
+      else if (ps.values) out.push({ check: 'values' });
+      else if (emptied) out.push({ check: 'maxCount' });
+    }
+  } else if (r.kind === 'value') {
+    if (ps.hasValue && canonical(graph.store, ps.hasValue) === canonical(graph.store, r.literal !== undefined ? literal(r.literal) : nn(r.filler!))) out.push({ check: 'hasValue' });
+  } else if (countsAll(range, r.filler)) {
+    if (least && n > 0 && ps.minCount === n) out.push({ check: 'minCount' });
+    if (most && !emptied && ps.maxCount === n) out.push({ check: 'maxCount' });
+  } else {
+    const at = ps.qualified.findIndex((q) => (q.shape.cls ?? q.shape.datatype) === r.filler && q.min === (least ? n : undefined) && q.max === (most ? n : undefined));
+    if (at >= 0) out.push({ check: 'qualified', index: at });
+  }
+  if (r.nodeKind && ps.nodeKind) out.push({ check: 'nodeKind' });
+  return out;
+}
+
+/**
+ * A SHACL property shape has one message for all it checks, so checks that say something of their own get a property
+ * shape for each message. The first has whatever is left; with no messages it is the shape as it was.
+ */
+function splitByMessage(ps: PropShape): (PropShape & { messages?: RuleMessage[]; first?: boolean })[] {
+  if (!ps.said) return [{ ...ps, first: true }];
+  const base: PropShape = { ...ps, qualified: [...ps.qualified], ...(ps.alsoTypes && { alsoTypes: [...ps.alsoTypes] }) };
+  const parts = new Map<string, PropShape & { messages: RuleMessage[] }>();
+  const taken = { qualified: new Set<number>(), alsoTypes: new Set<number>() };
+  for (const { check, index, messages } of ps.said) {
+    // A further type can't share a property shape with the main one.
+    const key = messages.map(messageText).join(' ') + (check === 'alsoTypes' ? ` ${index}` : '');
+    if (!parts.has(key)) parts.set(key, { path: ps.path, ...(ps.strength && { strength: ps.strength }), qualified: [], messages });
+    const part = parts.get(key)!;
+    if (check === 'qualified') {
+      if (!part.qualified.includes(ps.qualified[index!])) part.qualified.push(ps.qualified[index!]);
+      taken.qualified.add(index!);
+    } else if (check === 'alsoTypes') {
+      Object.assign(part, ps.alsoTypes![index!]);
+      taken.alsoTypes.add(index!);
+    } else {
+      Object.assign(part, { [check]: ps[check] });
+      delete base[check];
+    }
+  }
+  base.qualified = ps.qualified.filter((_, i) => !taken.qualified.has(i));
+  const also = (ps.alsoTypes ?? []).filter((_, i) => !taken.alsoTypes.has(i));
+  if (also.length) base.alsoTypes = also;
+  else delete base.alsoTypes;
+  // The next type takes the main one's place, which a shape needs something in.
+  if (base.alsoTypes && !base.cls && !base.datatype) {
+    Object.assign(base, base.alsoTypes[0]);
+    base.alsoTypes = base.alsoTypes.length > 1 ? base.alsoTypes.slice(1) : undefined;
+  }
+  const checks: Check[] = ['in', 'cls', 'datatype', 'values', 'minCount', 'maxCount', 'hasValue', 'nodeKind'];
+  const left = base.resource || base.qualified.length || checks.some((x) => base[x] !== undefined);
+  return [...(left ? [base] : []), ...parts.values()].map((p, i) => ({ ...p, first: i === 0 }));
 }
 
 /** Named domain classes of a property, including members of a union domain. */

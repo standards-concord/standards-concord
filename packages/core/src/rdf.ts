@@ -120,7 +120,9 @@ export function removeAxiom(store: Store, node: Term): void {
   const seen = new Set<string>();
   for (;;) {
     seen.add(node.value);
-    const parent = store.getQuads(null, null, node, null)[0];
+    // An annotation of the axiom points at it too, but isn't what it is part of.
+    const parents = store.getQuads(null, null, node, null);
+    const parent = parents.find((q) => q.predicate.value !== NS.owl + 'annotatedTarget') ?? parents[0];
     if (!parent || seen.has(parent.subject.value)) break;
     if (parent.subject.termType === 'NamedNode') {
       store.removeQuad(parent);

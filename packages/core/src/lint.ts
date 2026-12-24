@@ -10,6 +10,7 @@ import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLoc
 import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 import { RDF_FIRST, RDF_REST, objects, readList } from './rdf.js';
+import { ANNOTATED_TARGET } from './ruleNotes.js';
 
 export const LINT_REFERENCES = {
   label: 'OBO principle 12 (naming conventions); ROBOT report missing_label; OOPS! P08 (missing annotations)',
@@ -374,7 +375,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
 function rootSubject(graph: OntologyGraph, t: Term, depth = 0): string | undefined {
   if (t.termType === 'NamedNode') return t.value;
   if (depth > 20) return undefined;
-  const parent = graph.store.getQuads(null, null, t, null)[0];
+  const parent = graph.store.getQuads(null, null, t, null).find((q) => q.predicate.value !== ANNOTATED_TARGET);
   return parent ? rootSubject(graph, parent.subject as Term, depth + 1) : undefined;
 }
 
