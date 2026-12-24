@@ -91,7 +91,7 @@ describe('reporting a problem from the public page', () => {
     const activityBefore = (await list('activity')).length;
     const res = await v.send({ title: 'Internships', description: 'The definition does not say whether unpaid internships count as volunteering. ![x](https://attacker.example/p)' });
     expect(res.status).toBe(201);
-    expect(Object.keys(res.body)).toEqual(['reference']);
+    expect(Object.keys(res.body)).toEqual(['reference', 'status']);
     expect((await publicCRs()).length).toBe(crsBefore);
     expect((await list('activity')).length).toBe(activityBefore);
     const held = (await queued()).find((r) => r.id === res.body.reference)!;
@@ -126,6 +126,48 @@ describe('reporting a problem from the public page', () => {
     const other = await v.send({ description: 'Another problem that turns out not to be one.' });
     expect((await steward.post(`/api/ontologies/${id}/public-reports/${other.body.reference}/dismiss`)).status).toBe(200);
     expect((await queued()).some((r) => r.id === other.body.reference)).toBe(false);
+  });
+
+  it('shows whoever holds the link where the report stands, and nothing that isn’t public', async () => {
+    const v = await visitor();
+    const s = request.agent(app);
+    await s.post('/api/auth/demo').send({ name: 'Status steward', role: 'steward' });
+    const id = (await findProject('volunteering'))!.id;
+    const path = (body: { status: string }) => body.status.replace(/^https?:\/\/[^/]+/, '');
+    const look = async (link: string) => await request(app).get(link);
+    const { body } = await v.send({ title: 'SECRET_TITLE', description: 'SECRET_WORDS about what is wrong.' });
+    const link = path(body);
+    const received = await look(link);
+    expect(received.status).toBe(200);
+    expect(received.headers).toMatchObject({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+    expect(received.text).toContain('<h1>Received</h1>');
+    expect(received.text).toContain('noindex');
+    expect(received.text).not.toContain('SECRET');
+    // The id alone (moderators and anyone signed in can see it), a wrong signature, or another report's: nothing.
+    const other = (await v.send({ description: 'Another problem with this term, in short.' })).body;
+    for (const bad of [body.reference, `${body.reference}.${'x'.repeat(32)}`, `${body.reference}.${link.slice(-31)}`, `${body.reference}.${path(other).slice(-32)}`])
+      expect((await look(`${URL}/${bad}`)).status, bad).toBe(404);
+    const taken = (await s.post(`/api/ontologies/${id}/public-reports/${body.reference}/accept`)).body as ChangeRequest;
+    // Not even the signed link's secret half is in what members see.
+    expect(JSON.stringify(taken)).not.toContain(link.slice(-32));
+    const opened = await look(link);
+    expect(opened.text).toContain(`<h1>Opened as change #${taken.number}</h1>`);
+    expect(opened.text).not.toMatch(/SECRET|steward/i);
+    const stored = (await get<ChangeRequest>('changeRequests', taken.id))!;
+    for (const [status, says] of [['rejected', 'closed it without changing the standard'], ['merged', 'It will be in the next version']] as const) {
+      await put('changeRequests', { ...stored, status }, stored.ontologyId);
+      const answered = (await look(link)).text;
+      expect(answered).toContain('<h1>Answered</h1>');
+      expect(answered).toContain(says);
+      expect(answered).not.toContain('SECRET');
+    }
+    await put('changeRequests', stored, stored.ontologyId);
+
+    // Dismissed: the reason, if one was given, as plain text.
+    await s.post(`/api/ontologies/${id}/public-reports/${other.reference}/dismiss`).send({ reason: 'Already fixed in the draft. <b>Thanks</b>' });
+    const dismissed = (await look(path(other))).text;
+    expect(dismissed).toContain('<h1>Dismissed</h1>');
+    expect(dismissed).toContain('Already fixed in the draft. &lt;b&gt;Thanks&lt;/b&gt;');
   });
 
   it('accepts a plain form post from the report page and thanks the reporter', async () => {

@@ -313,6 +313,26 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     tell('release', `release v${version}`, `/o/${project.id}/releases/${id}`, { id: `${id}:published`, text, at });
   }
 
+  // Problems people reported: nobody hears of one unless someone who can edit takes it up.
+  if (!project.archivedAt && roles.some((r) => r === 'editor' || r === 'steward' || r === 'owner')) {
+    const reports = await listPublicReports(project.id);
+    if (reports.length)
+      // Its text is a stranger's, so it is read on the page, never here: this also goes into feeds.
+      add({
+        id: `${project.id}:reports:${reports[0].id}`,
+        kind: 'report',
+        action: 'Look at',
+        subject: reports.length === 1 ? `a problem reported with “${reports[0].termName}”` : `${reports.length} reported problems`,
+        why: `Sent from the public page. Open ${reports.length === 1 ? 'it' : 'each one'} for the group to discuss, or dismiss it`,
+        link: `/o/${project.id}/changes`,
+        since: reports[0].createdAt,
+      });
+    for (const cr of changes) {
+      if (cr.status !== 'draft' || (cr.origin.type !== 'bug-report' && cr.origin.type !== 'public-report') || (await crWithheld(cr, user))) continue;
+      add({ id: `${cr.id}:reported`, kind: 'change', action: 'Look at', subject: `#${cr.number}: ${cr.title}`, why: 'Someone reported this problem. It needs an editor to propose a fix or close it', link: `/o/${project.id}/changes/${cr.id}`, since: cr.createdAt });
+    }
+  }
+
   const canPublish = !!user.isPlatformAdmin || roles.some((r) => r === 'steward' || r === 'owner');
   for (const r of releases) {
     if (r.status !== 'draft' && r.status !== 'voting') continue;

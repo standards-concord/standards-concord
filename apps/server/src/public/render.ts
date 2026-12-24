@@ -56,7 +56,7 @@ export interface OntologyPageInput {
   kind: 'release' | 'draft';
   /** '1.0.0', or 'draft' for the working draft. */
   version: string;
-  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string; aiUse?: ReleaseAiUse };
+  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string; aiUse?: ReleaseAiUse; /** Where its migration script is, if it has one. */ migrationHref?: string; /** Terms it removed that its notes don't name. */ removedUnsaid?: string[] };
   /** Every published release, newest first. */
   releases: PageRelease[];
   latestVersion?: string;
@@ -426,7 +426,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     ? `<dialog class="report-dialog" id="${id('report-dialog')}" aria-labelledby="${id('report-dialog-title')}">
   <div class="dialog-head"><h2 id="${id('report-dialog-title')}">Report a problem with “<span data-report-name></span>”</h2><button class="btn btn-ghost btn-icon" type="button" data-close aria-label="Close">×</button></div>
   <div data-report-body>${reportChoices({ action: input.links.report, iri: '', version: input.kind === 'draft' ? 'draft' : input.version, memberUrl: input.links.app ?? '#', id })}</div>
-  <div data-report-done hidden><h3 tabindex="-1" data-report-done-title>Thanks for your report</h3><p>Someone from the working group will review it.</p><p class="muted">Reference: <code data-report-ref></code></p><p><button class="btn" type="button" data-close>Close</button></p></div>
+  <div data-report-done hidden><h3 tabindex="-1" data-report-done-title>Thanks for your report</h3><p>The editors have been asked to look at it.</p><p>Keep this link to see where it stands: <a data-report-ref></a></p><p class="muted">Only someone with the link can see it. It can’t be sent again.</p><p><button class="btn" type="button" data-close>Close</button></p></div>
 </dialog>`
     : '';
   const spec = `
@@ -477,7 +477,9 @@ ${reportDialog}`;
   <h2>${input.kind === 'release' ? `What changed in ${esc(input.version)}` : 'Unreleased changes'}</h2>
   ${
     input.kind === 'release'
-      ? `${input.release ? `<p><span class="level level-${input.release.level}">${LEVEL_LABEL[input.release.level]} release</span></p>` : ''}<div class="prose">${renderMarkdown(input.release?.notes) || '<p class="muted">No release notes.</p>'}</div>`
+      ? `${input.release ? `<p><span class="level level-${input.release.level}">${LEVEL_LABEL[input.release.level]} release</span></p>` : ''}<div class="prose">${renderMarkdown(input.release?.notes) || '<p class="muted">No release notes.</p>'}</div>${
+          input.release?.removedUnsaid?.length ? `<p class="notice warn">This version also removes ${input.release.removedUnsaid.map((t, i, all) => `${i ? (i === all.length - 1 ? ' and ' : ', ') : ''}<strong>${esc(t)}</strong>`).join('')}, which its notes don’t mention. Data that uses ${input.release.removedUnsaid.length === 1 ? 'it' : 'them'} will no longer fit.</p>` : ''
+        }${input.release?.migrationHref ? `<p><a href="${esc(input.release.migrationHref)}">Migration script (migration.rq)</a>: a SPARQL update to run on data made for the version before.</p>` : ''}`
       : `<p>The working draft holds changes that have been approved but not yet released.${input.links.app ? ` See them as change requests <a href="${esc(input.links.app)}">in Concord</a>.` : ''}</p>`
   }
   ${input.kind === 'release' && aiUseSummary(input.release?.aiUse) ? `<h3 id="${id('sec-ai-use')}">How AI was used in this version</h3><p>${esc(aiUseSummary(input.release?.aiUse)!)}</p>` : ''}

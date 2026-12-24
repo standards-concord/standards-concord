@@ -112,9 +112,12 @@ function PublicReports() {
     const cr = await api.acceptPublicReport(id, reportId);
     nav(`/o/${id}/changes/${cr.id}`);
   });
+  const [dismissing, setDismissing] = useState<string>();
+  const [reason, setReason] = useState('');
   const dismiss = useAction(async (reportId: string) => {
     const at = reports.data?.findIndex((r) => r.id === reportId) ?? 0;
-    await api.dismissPublicReport(id, reportId);
+    await api.dismissPublicReport(id, reportId, reason.trim() || undefined);
+    setDismissing(undefined);
     await reports.reload();
     setStatus('Report dismissed.');
     setRefocus(at);
@@ -141,7 +144,7 @@ function PublicReports() {
             <Globe className="h-4 w-4 text-muted" aria-hidden="true" />
             Reports from the public page <span className="text-sm font-normal text-muted">({reports.data.length} to review)</span>
           </h3>
-          <p className="mt-0.5 text-sm text-muted">Sent without an account. Only editors, stewards and owners see these. Open one as a bug report to discuss it, or dismiss it.</p>
+          <p className="mt-0.5 text-sm text-muted">Sent without an account. Only editors, stewards and owners see these. Open one as a bug report to discuss it, or dismiss it. Whoever sent it has a private link that shows which.</p>
         </div>
         <p role="status" className="sr-only">
           {status}
@@ -164,7 +167,7 @@ function PublicReports() {
                   <Button size="sm" variant="primary" icon={Bug} loading={accept.pending} onClick={() => void accept.run(r.id)}>
                     Open as bug report
                   </Button>
-                  <Button size="sm" variant="ghost" loading={dismiss.pending} onClick={() => void dismiss.run(r.id)}>
+                  <Button size="sm" variant="ghost" onClick={() => { setReason(''); setDismissing(r.id); }}>
                     Dismiss
                   </Button>
                 </div>
@@ -182,9 +185,32 @@ function PublicReports() {
           </div>
         ) : null}
         <div className="px-5 pb-3">
-          <InlineError error={accept.error ?? dismiss.error} />
+          <InlineError error={accept.error} />
         </div>
       </Card>
+      <Dialog
+        open={!!dismissing}
+        onClose={() => setDismissing(undefined)}
+        title="Dismiss this report?"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDismissing(undefined)}>
+              Cancel
+            </Button>
+            <Button variant="primary" loading={dismiss.pending} onClick={() => void dismiss.run(dismissing!)}>
+              Dismiss report
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted">The report is deleted. Whoever sent it can see that it was dismissed.</p>
+          <Field label="Why? (optional)" hint="Whoever sent the report can read this, without signing in.">
+            <Textarea rows={3} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <InlineError error={dismiss.error} />
+        </div>
+      </Dialog>
     </section>
   );
 }

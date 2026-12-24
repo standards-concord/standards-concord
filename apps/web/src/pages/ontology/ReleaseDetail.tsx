@@ -73,6 +73,11 @@ export function ReleaseDetailPage() {
           <Card className="p-5">
             <h3 className="mb-2 text-sm font-semibold">Release notes</h3>
             {r.notes ? <Markdown text={r.notes} /> : <p className="text-sm text-muted">No notes.</p>}
+            {r.migrationScript && (
+              <p className="mt-3 text-sm">
+                <a className="font-medium text-accent hover:underline" href={`${publicPageUrl(ontology.slug, r.version)}/migration.rq`}>Migration script (migration.rq)</a>: a SPARQL update to run on data made for the version before.
+              </p>
+            )}
             <p className="mt-4 border-t border-line pt-3 text-xs text-muted">
               {/* The policy's automation drafts releases as "system"; that used to read "Drafted by someone". */}
               {r.createdBy === 'system' ? 'Drafted automatically' : `Drafted by ${userById(r.createdBy)?.name ?? 'someone'}`} on {formatDate(r.createdAt)}

@@ -196,8 +196,8 @@ export interface CreateInput {
   tests?: ChangeRequest['tests'];
   analysis?: AiAnalysis;
   warnings?: string[];
-  /** Submit straight into review (agents, synthesis) rather than leaving as a draft. */
-  submit?: boolean;
+  /** Submit straight into review (agents, synthesis) rather than leaving as a draft. `with-edits`: only if it has some to review. */
+  submit?: boolean | 'with-edits';
   /** Set by callers whose `ops` a model drafted (synthesis, agent reports). Drafting from `naturalLanguage` records it itself. */
   aiDrafting?: ChangeRequest['aiDrafting'];
   /** A minimum level someone declared, e.g. a definition edit its author says changes the meaning. */

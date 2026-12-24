@@ -100,7 +100,7 @@ export interface WaitingItem {
   ontologyId: string;
   ontologyTitle: string;
   kind: 'change' | 'release' | 'ownership' | 'publication' | 'use-case' | 'report';
-  /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news only). */
+  /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news, or a reported problem). */
   action: string;
   /** What it is asked about: "#12: Add shifts", "release v1.2.0". */
   subject: string;
@@ -1711,6 +1711,8 @@ export interface ReleaseDetail extends ReleaseListItem {
   approvalSource: ReleaseApprovalSource;
   /** As ChangeRequestDetail.people. */
   people?: Record<string, FormerMember>;
+  /** Published with a migration script, at /def/<slug>/<version>/migration.rq. */
+  migrationScript?: true;
   changeRequests: Pick<ChangeRequest, 'id' | 'number' | 'title' | 'classification'>[];
 }
 
@@ -2387,3 +2389,4 @@ export interface QueryChatResponse {
 export * from './workflowYaml.js';
 export * from './policyGaps.js';
 export * from './decisions.js';
+export * from './describeOps.js';
