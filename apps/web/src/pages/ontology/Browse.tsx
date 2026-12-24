@@ -129,7 +129,8 @@ function TermDetailPanel({
   const [proposed, setProposed] = useState<ChangeRequestDetail>();
   const editId = useId();
   const refocusEdit = useRef(false);
-  const refocusRule = useRef(false);
+  /** Which button opened a form about rules or values, to go back to when it's cancelled. */
+  const refocusRule = useRef<'rule' | 'between' | 'values'>(undefined);
   useEffect(() => {
     setEditing(false);
     setLimiting(false);
@@ -142,9 +143,9 @@ function TermDetailPanel({
     refocusEdit.current = false;
   }, [editing, stopping, editId]);
   useEffect(() => {
-    if (!ruling && refocusRule.current) document.getElementById(`${editId}-rule`)?.focus();
-    refocusRule.current = false;
-  }, [ruling, editId]);
+    if (!ruling && !limiting && refocusRule.current) document.getElementById(`${editId}-${refocusRule.current}`)?.focus();
+    refocusRule.current = undefined;
+  }, [ruling, limiting, editId]);
   // Members arriving from "Report a problem" on the public page (?report=1) land with the form open.
   const [params, setParams] = useSearchParams();
   useEffect(() => {
@@ -194,7 +195,7 @@ function TermDetailPanel({
       </Card>
     );
   if (ruling && current && t.kind === 'class') {
-    const form = { cls: t, onCancel: () => { refocusRule.current = true; setRuling(undefined); }, onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
+    const form = { cls: t, onCancel: () => { refocusRule.current = ruling !== 'add' && 'between' in ruling ? 'between' : 'rule'; setRuling(undefined); }, onProposed: (cr: ChangeRequestDetail) => { setRuling(undefined); setProposed(cr); } };
     if (ruling !== 'add' && 'between' in ruling) {
       const { between } = ruling;
       return <Card className="p-5"><RouteBoundary>{between === 'add' ? <FieldRuleForm {...form} /> : between.to === 'change' ? <FieldRuleForm change={between.rule} {...form} /> : <RemoveFieldRuleForm rule={between.rule} {...form} />}</RouteBoundary></Card>;
@@ -204,7 +205,7 @@ function TermDetailPanel({
   if (limiting && current && isProperty(t))
     return (
       <Card className="p-5">
-        <PropertyKindForm key={`${id}|${t.iri}`} term={t} onCancel={() => setLimiting(false)} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
+        <PropertyKindForm key={`${id}|${t.iri}`} term={t} onCancel={() => { refocusRule.current = 'values'; setLimiting(false); }} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
       </Card>
     );
   const isClass = t.kind === 'class' && model.classes.has(t.iri);
@@ -298,7 +299,7 @@ function TermDetailPanel({
             </Row>
             <Row k={t.kind === 'eitherProperty' ? 'A value is' : 'Range'}>
               {t.kind === 'eitherProperty' ? <KindList iris={t.range} label={label} onSelect={onSelect} /> : t.codeList ? <>Codes from <TermLink iri={t.codeList} label={label} onSelect={onSelect} /></> : <IriList iris={t.range} label={label} onSelect={onSelect} empty="Any (unconstrained)" />}
-              {session?.user && current && t.kind !== 'annotationProperty' && <Button size="sm" variant="ghost" icon={PenLine} className="ml-2" aria-label="Change what its values can be" onClick={() => setLimiting(true)}>Change</Button>}
+              {session?.user && current && t.kind !== 'annotationProperty' && <Button id={`${editId}-values`} size="sm" variant="ghost" icon={PenLine} className="ml-2" aria-label="Change what its values can be" onClick={() => setLimiting(true)}>Change</Button>}
             </Row>
           </>
         )}
@@ -326,7 +327,7 @@ function TermDetailPanel({
         <Section title="Properties" count={slotCount} defaultOpen>
           <PropertyTable iri={t.iri} model={model} label={label} onSelect={onSelect} compact={compact} />
           {session?.user && <Button id={`${editId}-rule`} size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling('add')}>Add a rule</Button>}
-          {session?.user && <Button size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling({ between: 'add' })}>Add a rule between properties</Button>}
+          {session?.user && <Button id={`${editId}-between`} size="sm" variant="ghost" icon={Plus} className="mt-2" onClick={() => setRuling({ between: 'add' })}>Add a rule between properties</Button>}
         </Section>
       )}
 

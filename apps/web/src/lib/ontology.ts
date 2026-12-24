@@ -4,6 +4,8 @@ import type { FieldRule, Restriction, RuleMessage, ClassView, PropertyView } fro
 import { compactIri, datatypeName, localName } from './format';
 import { choiceWords } from './valueKinds';
 import { allTerms, datatypeText } from '@concord/core/terms';
+import { expandIRI } from '@concord/core/names';
+import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 
 export type Labeler = ((iri: string) => string) & {
   /** Whether a property holds dates or times, where the labeller knows its ontology. */
@@ -11,7 +13,10 @@ export type Labeler = ((iri: string) => string) & {
 };
 
 /** The words for a rule between properties. */
-export const ruleWords = (label: Labeler): FieldRuleWords => ({ label, isTime: label.isTime ?? (() => undefined) });
+export const ruleWords = (label: Labeler): FieldRuleWords => ({
+  // As the shapes say it: “label”, not “rdfs:label”.
+  label: (iri) => (TEXT_ANNOTATIONS.has(expandIRI(iri, {})) ? localName(iri) : label(iri)), isTime: label.isTime ?? (() => undefined),
+});
 
 /** Build an IRI -> label resolver from an OntologyView (falls back to CURIE/local name). */
 export function makeLabeler(view?: OntologyView, extra: Record<string, string> = {}): Labeler {
@@ -22,12 +27,17 @@ export function makeLabeler(view?: OntologyView, extra: Record<string, string> =
   for (const [k, v] of Object.entries(extra)) map.set(k, v);
   const name = (iri: string) => {
     if (!iri) return '';
-    const l = map.get(iri) ?? datatypeName(iri);
+    const known = map.get(iri);
+    if (known) return known;
+    // Agents often write v:start for the whole address.
+    const full = expandIRI(iri, view?.prefixes ?? {});
+    const l = map.get(full) ?? datatypeName(full);
     if (l) return l;
     const c = compactIri(iri, view?.prefixes);
     return c === iri ? localName(iri) : c;
   };
-  return Object.assign(name, view && { isTime: fieldRuleWords(view, name).isTime });
+  const isTime = view && fieldRuleWords(view, name).isTime;
+  return Object.assign(name, isTime && { isTime: (iri: string) => isTime(expandIRI(iri, view.prefixes)) });
 }
 
 export { allTerms };
