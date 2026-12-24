@@ -51,6 +51,8 @@ export class SqliteStore implements DocStore {
       );
       CREATE INDEX IF NOT EXISTS docs_parent ON docs (collection, parent);
       CREATE INDEX IF NOT EXISTS docs_change_author ON docs (json_extract(data, '$.authorId')) WHERE collection = 'changeRequests';
+      CREATE INDEX IF NOT EXISTS docs_use_case_author ON docs (json_extract(data, '$.authorId')) WHERE collection = 'useCases';
+      CREATE INDEX IF NOT EXISTS docs_use_case_status ON docs (json_extract(data, '$.status')) WHERE collection = 'useCases';
     `);
     return new SqliteStore(db);
   }

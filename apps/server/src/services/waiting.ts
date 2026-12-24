@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, oversightMustApprove, type Release, releaseVote, type Role, type User, type Vote, type WaitingItem } from '@concord/shared';
+import { type ApprovalRule, canCastVote, canVoteOnRelease, type ChangeRequest, type GovernancePolicy, type Membership, type OntologyProject, oversightMustApprove, type Release, releaseVote, type Role, type UseCase, useCaseLabel, type User, type Vote, type WaitingItem } from '@concord/shared';
 import { addDays, clock, DAY_MS, onOntologyClock, ontologyOffset } from '../clock.js';
 import { get, list, listWhere, put, transaction } from '../db.js';
 import { holdOf } from '../public/holds.js';
+import { listPublicReports } from '../public/report.js';
 import { listCRs, roundState, sayIsCurrent } from './changeRequests.js';
 import { effectiveRule, voteOnlyIfOpposed } from './governance.js';
 import { rolesFor } from './ontologies.js';
@@ -14,7 +15,8 @@ import { getUser } from './users.js';
 /**
  * What needs a person: the one set of rules behind the home page, each ontology's Overview, the count in the
  * masthead and the private feed (waitingFeed.ts). It reads stored records only and never validates, reasons or
- * advances anything, and it looks only at ontologies the person has a role in or has proposed a change to.
+ * advances anything, and it looks only at ontologies the person has a role in, or has proposed a change or
+ * described a use case in. Every open page asks, so it makes few reads: one for each kind of record in each ontology.
  */
 
 /* ------------------------------------------------------------------------ */
@@ -72,22 +74,34 @@ export function askOf(cr: ChangeRequest, policy: GovernancePolicy, ctx: AskConte
 }
 
 /* ------------------------------------------------------------------------ */
-/* Replies to someone's own change                                           */
+/* News                                                                      */
 /* ------------------------------------------------------------------------ */
 
-/** Replies stop being news after this long, so changes from before this existed don't all turn up at once. */
+/** News stops being news after this long, so changes from before this existed don't all turn up at once. */
 const NEWS_DAYS = 30;
+/** Only replies to one's own change, and its rejection, were news before this: the rest starts here, not with a month's backlog. */
+const MORE_NEWS_FROM = '2026-12-24T00:00:00.000Z';
+const newsFrom = () => {
+  const oldest = addDays(clock.iso(), -NEWS_DAYS);
+  return { oldest, more: oldest > MORE_NEWS_FROM ? oldest : MORE_NEWS_FROM };
+};
 const seenOf = (userId: string) => `seen:${userId}`;
 interface SeenDoc {
   id: string;
-  changeRequestId: string;
-  /** How many entries of the change's history its author has seen. */
-  entries: number;
+  /** A change, and how many entries of its history the person has seen. */
+  changeRequestId?: string;
+  entries?: number;
+  /** Anything else (a release, a use case, a proposed owner), and the last news of it they have seen. */
+  subject?: string;
+  news?: string;
 }
+type Seen = Map<string, SeenDoc>;
 
-/** Remembers how much of their own change's history the author has seen. It only moves forward. */
+const tookPart = (cr: ChangeRequest, userId: string) => (cr.timeline ?? []).some((e) => e.actorId === userId && (e.type === 'review' || e.type === 'comment' || e.type === 'vote'));
+
+/** Remembers how much of a change's history its author, or someone who took part in it, has seen. It only moves forward. */
 export async function markSeen(cr: ChangeRequest, user: User, entries: number) {
-  if (cr.authorId !== user.id || !Number.isInteger(entries)) return;
+  if ((cr.authorId !== user.id && !tookPart(cr, user.id)) || !Number.isInteger(entries)) return;
   const upTo = Math.min(entries, cr.timeline.length);
   const id = `${seenOf(user.id)}:${cr.id}`;
   if (((await get<SeenDoc>('kv', id))?.entries ?? 0) >= upTo) return;
@@ -96,30 +110,58 @@ export async function markSeen(cr: ChangeRequest, user: User, entries: number) {
   });
 }
 
-/** What others said about this person's change, or its rejection, since they last opened it or did something to it. */
-async function newsOn(cr: ChangeRequest, me: string, seen: number): Promise<WaitingItem['news']> {
-  const timeline = cr.timeline ?? [];
-  const from = Math.max(seen, timeline.reduce((n, e, i) => (e.actorId === me ? i + 1 : n), 0));
-  const oldest = addDays(clock.iso(), -NEWS_DAYS);
-  const rejected = (e: ChangeRequest['timeline'][number]) => e.type === 'status' && e.message.startsWith('rejected');
-  const fresh = timeline
-    .map((e, i) => ({ ...e, i }))
-    .slice(from)
-    .filter((e) => e.at >= oldest && (rejected(e) || (!!e.actorId && (e.type === 'review' || e.type === 'comment'))));
+/** The person has opened the page some news is about. Only news they have now is recorded: one short record for each thing. */
+export async function markNewsSeen(project: OntologyProject, user: User, newsId: string) {
+  if (!(await waitingIn(project, user)).some((w) => w.news?.id === newsId)) return;
+  const [subject, , entry] = newsId.split(':');
+  const cr = await get<ChangeRequest>('changeRequests', subject);
+  if (cr) return markSeen(cr, user, Number(entry) + 1);
+  await put('kv', { id: `${seenOf(user.id)}:${subject}`, subject, news: newsId } satisfies SeenDoc, seenOf(user.id));
+}
+
+/** The first entry of a change's history that could be news to this person: after what they have seen, and after their own last act. */
+const unseenFrom = (cr: ChangeRequest, me: string, seen: Seen) =>
+  (cr.timeline ?? []).reduce((n, e, i) => (e.actorId === me ? Math.max(n, i + 1) : n), seen.get(cr.id)?.entries ?? 0);
+
+/**
+ * What happened on a change since this person last opened it or did something to it. Its author hears what others
+ * said, and that it was merged or rejected. Someone who reviewed, commented or voted hears of comments after theirs.
+ */
+async function newsOn(cr: ChangeRequest, me: string, seen: Seen): Promise<WaitingItem['news']> {
+  const mine = cr.authorId === me;
+  if (!mine && !tookPart(cr, me)) return undefined;
+  const { oldest, more } = newsFrom();
+  type Event = ChangeRequest['timeline'][number];
+  const rejected = (e: Event) => mine && e.type === 'status' && e.message.startsWith('rejected');
+  // Once it is released, the release is the news (see findItems).
+  const merged = (e: Event) => mine && cr.status === 'merged' && e.type === 'status' && e.message.startsWith('merged') && e.at >= more;
+  const reply = (e: Event) => !!e.actorId && (mine ? e.type === 'review' || e.type === 'comment' : e.type === 'comment' && e.message.startsWith('commented') && e.at >= more);
+  const from = unseenFrom(cr, me, seen);
+  const fresh = (cr.timeline ?? []).map((e, i) => ({ ...e, i })).filter((e) => e.i >= from && e.at >= oldest && (rejected(e) || merged(e) || reply(e)));
   const last = fresh.at(-1);
   if (!last) return undefined;
   // Who and what, without the comment itself: this also goes into feeds.
-  const said = fresh.filter((e) => !rejected(e)).at(-1);
-  const others = fresh.filter((e) => !rejected(e)).length - 1;
-  const reply = said && `${(await getUser(said.actorId!))?.name ?? 'Someone'} ${said.message.split(':')[0]}${others > 0 ? `, and ${others} more` : ''}`;
-  return { id: `${cr.id}:news:${last.i}`, text: [fresh.some(rejected) && 'It was rejected', reply].filter(Boolean).join('. '), at: last.at };
+  const replies = fresh.filter(reply);
+  const said = replies.at(-1);
+  const others = replies.length - 1;
+  const who = said && `${(await getUser(said.actorId!))?.name ?? 'Someone'} ${said.message.split(':')[0]}${others > 0 ? `, and ${others} more` : ''}`;
+  return { id: `${cr.id}:news:${last.i}`, text: [fresh.some(rejected) && 'It was rejected', fresh.some(merged) && 'It was merged', who].filter(Boolean).join('. '), at: last.at };
 }
+
+/** What was decided about someone's use case, as its author is told. In between, nothing is asked of them. */
+const OUTCOME: Partial<Record<UseCase['status'], string>> = {
+  accepted: 'It was accepted',
+  deferred: 'It is in scope, but not for now',
+  'out-of-scope': 'It is out of scope for this ontology',
+  closed: 'It was closed',
+};
 
 /* ------------------------------------------------------------------------ */
 /* One ontology                                                              */
 /* ------------------------------------------------------------------------ */
 
 const OPEN: ChangeRequest['status'][] = ['voting', 'review', 'needs-work', 'approved'];
+const useCaseSubject = (u: UseCase) => `use case ${useCaseLabel(u)}${u.visibility === 'public' && u.sections.name ? `: ${u.sections.name}` : ''}`;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** A reminder is due a day before the deadline, or in the last quarter of a shorter period. */
@@ -132,12 +174,24 @@ interface Known {
   roles: Role[];
   /** Their own changes here, when they have no role: nobody else's need reading. */
   own?: ChangeRequest[];
-  seen: Map<string, number>;
+  seen: Seen;
+  /** Use cases they described, in any ontology. */
+  described: UseCase[];
+  /** Use cases waiting for triage, in any ontology, when they can triage in one. */
+  untriaged: UseCase[];
 }
+const moderates = (roles: Role[], user: User) => !!user.isPlatformAdmin || roles.some((r) => r === 'editor' || r === 'steward' || r === 'owner');
+const describedBy = (userId: string) => listWhere<UseCase>('useCases', 'authorId', userId);
+const waitingForTriage = async (can: boolean) => (can ? await listWhere<UseCase>('useCases', 'status', 'triage') : []);
 
 /** What needs this person in one ontology, the soonest to close first. */
 export async function waitingIn(project: OntologyProject, user: User, known?: Known): Promise<WaitingItem[]> {
-  return (await itemsIn(project, user, known ?? { roles: await rolesFor(project.id, user.id), seen: await seenBy(user.id) })).sort(bySoonest).map((x) => x.item);
+  if (!known) {
+    const roles = await rolesFor(project.id, user.id);
+    const [seen, described, untriaged] = await Promise.all([seenBy(user.id), describedBy(user.id), waitingForTriage(moderates(roles, user))]);
+    known = { roles, seen, described, untriaged };
+  }
+  return (await itemsIn(project, user, known)).sort(bySoonest).map((x) => x.item);
 }
 
 interface Placed {
@@ -145,11 +199,14 @@ interface Placed {
   /** Time left on the ontology's own clock (clocks differ between ontologies in the demo). */
   left: number;
 }
-const bySoonest = (a: Placed, b: Placed) => a.left - b.left || b.item.since.localeCompare(a.item.since);
+/** Nothing is asked of them: it is there to be read. */
+const onlyNews = (x: Placed) => Number(x.item.id === x.item.news?.id);
+/** What closes soonest, then the rest of what needs them, then news. */
+const bySoonest = (a: Placed, b: Placed) => (a.left === b.left ? 0 : a.left - b.left) || onlyNews(a) - onlyNews(b) || b.item.since.localeCompare(a.item.since);
 
 const itemsIn = (project: OntologyProject, user: User, known: Known): Promise<Placed[]> => onOntologyClock(project.id, () => findItems(project, user, known));
 
-async function findItems(project: OntologyProject, user: User, { roles, own, seen }: Known): Promise<Placed[]> {
+async function findItems(project: OntologyProject, user: User, { roles, own, seen, described, untriaged }: Known): Promise<Placed[]> {
   const now = clock.iso();
   const out: Placed[] = [];
   const add = (item: Omit<WaitingItem, 'ontologyId' | 'ontologyTitle' | 'remindedAt'>) => {
@@ -167,6 +224,12 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     });
   };
 
+  const { more } = newsFrom();
+  /** News with nothing to do about it, until they open the page it is about. */
+  const tell = (kind: WaitingItem['kind'], subject: string, link: string, news: NonNullable<WaitingItem['news']>) => {
+    if (news.at >= more && seen.get(news.id.split(':')[0])?.news !== news.id) add({ id: news.id, kind, action: 'Look at', subject, why: news.text, link, since: news.at, news });
+  };
+
   const member = roles.length > 0 || !!user.isPlatformAdmin;
   // Nobody can act on what an archived ontology left unfinished.
   const changes = project.archivedAt ? [] : (own ?? (await listCRs(project.id)));
@@ -177,13 +240,17 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
 
   for (const cr of changes) {
     const mine = cr.authorId === user.id;
-    if (!mine && !OPEN.includes(cr.status)) continue;
+    let news = await newsOn(cr, user.id, seen);
+    if (!mine && !news && !OPEN.includes(cr.status)) continue;
     const base = { roles, me: user.id, isAdmin: user.isPlatformAdmin, mergesHeld };
     let action = askOf(cr, project.governance, base);
     let spokeBefore = false;
+    // Whose approval counts here. A comment is all that can be asked of anyone else, unless they object.
+    const { approverRoles } = effectiveRule(project.governance, levelOf(cr), 'change');
+    const approves = roles.some((r) => (approverRoles.length ? approverRoles : ['owner', 'steward', 'editor', 'reviewer']).includes(r));
     if (action && (cr.status === 'review' || cr.status === 'voting')) {
       const { counted, reviews, votes } = await roundState(cr);
-      const says = (cr.status === 'review' ? reviews.filter((r) => r.decision !== 'comment') : votes).filter((x) => x.userId === user.id && !x.withdrawnAt);
+      const says = (cr.status === 'review' ? reviews.filter((r) => r.decision !== 'comment' || !approves) : votes).filter((x) => x.userId === user.id && !x.withdrawnAt);
       const current = says.some((x) => sayIsCurrent(cr, x));
       spokeBefore = says.length > 0;
       members ??= project.governance.odiPrivilege === 'final-say' ? await list<Membership>('memberships', project.id) : [];
@@ -199,7 +266,6 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     }
     const reviewStarted = cr.reviewStartedAt ?? cr.statusSince;
     if (cr.status === 'review') deadline = addDays(reviewStarted, rule.reviewPeriodDays);
-    let news = mine ? await newsOn(cr, user.id, seen.get(cr.id) ?? 0) : undefined;
     if (!action && !news) continue;
     // Drafted from something this person may not see (now): as everywhere else, only its number and where it
     // stands. There is nothing for them to judge, so only an author whose change was sent back hears of it.
@@ -226,6 +292,23 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     add({ id: `${cr.id}:${cr.status}:${action === 'Vote on' ? 'vote' : 'act'}:${about}`, kind: 'change', action, subject, why: why[action], link, since: cr.status === 'review' ? reviewStarted : cr.statusSince, deadline, news });
   }
 
+  // A release tells the author once about everything of theirs in it. Numbers only, so nothing withheld is named.
+  const shipped = new Map<string, { version: string; at: string; numbers: number[] }>();
+  for (const cr of changes) {
+    if (cr.authorId !== user.id || cr.status !== 'released' || !cr.releaseId) continue;
+    const i = (cr.timeline ?? []).findLastIndex((e) => e.type === 'released');
+    if (i < 0 || i < unseenFrom(cr, user.id, seen)) continue;
+    const { at, message } = cr.timeline[i];
+    const r = shipped.get(cr.releaseId) ?? { version: message.replace('released in ', ''), at, numbers: [] };
+    r.numbers.push(cr.number);
+    shipped.set(cr.releaseId, r);
+  }
+  for (const [id, { version, at, numbers }] of shipped) {
+    const named = numbers.sort((a, b) => a - b).slice(0, 3).map((n) => `#${n}`).join(', ');
+    const text = `It was published, with your change${numbers.length > 1 ? 's' : ''} ${named}${numbers.length > 3 ? ` and ${numbers.length - 3} more` : ''} in it`;
+    tell('release', `release v${version}`, `/o/${project.id}/releases/${id}`, { id: `${id}:published`, text, at });
+  }
+
   const canPublish = !!user.isPlatformAdmin || roles.some((r) => r === 'steward' || r === 'owner');
   for (const r of releases) {
     if (r.status !== 'draft' && r.status !== 'voting') continue;
@@ -242,6 +325,51 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
     }
     // No vote counts once the merged changes differ from the ones voted on.
     if (upToDate) await releaseAsk(r, link);
+  }
+
+  // The latest one was turned down, vetoed or ran out of time, and nothing has replaced it.
+  if (canPublish && releases[0]?.status === 'rejected')
+    tell('release', `release v${releases[0].version}`, `/o/${project.id}/releases/${releases[0].id}`, { id: `${releases[0].id}:rejected`, text: 'It was not approved, so it was not published', at: releases[0].statusSince });
+
+  if (!project.archivedAt) {
+    if (moderates(roles, user)) {
+      // What canSee() allows someone with one of these roles: nothing private or withdrawn. A title goes into feeds
+      // too, so a use case shared only with the group is named by its number.
+      const triage = untriaged.filter((u) => u.ontologyId === project.id && u.visibility !== 'private' && !u.withdrawnAt).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      if (triage.length) {
+        const [latest] = triage;
+        const one = triage.length === 1;
+        add({
+          // One ask however many wait: another one makes it new.
+          id: `${latest.id}:triage`,
+          kind: 'use-case',
+          action: 'Decide on',
+          subject: one ? useCaseSubject(latest) : `${triage.length} use cases`,
+          why: `An editor or steward says whether this ontology should support ${one ? 'it' : 'them'}`,
+          link: `/o/${project.id}/use-cases${one ? `/${latest.id}` : ''}`,
+          since: latest.updatedAt,
+        });
+      }
+      const [report, ...older] = await listPublicReports(project.id);
+      if (report)
+        add({
+          id: `${report.id}:report`,
+          kind: 'report',
+          action: 'Check',
+          subject: older.length ? `${older.length + 1} problems reported from the public page` : 'a problem reported from the public page',
+          why: `Open ${older.length ? 'each one' : 'it'} as a bug report, or dismiss it`,
+          link: `/o/${project.id}/changes`,
+          // Reports are dated in real time.
+          since: new Date(Date.parse(report.createdAt) + ontologyOffset(project.id)).toISOString(),
+        });
+    }
+    for (const u of described) {
+      const text = OUTCOME[u.status];
+      // An anonymous one is left out: this list also goes into a feed others may read, which would say whose it is.
+      if (u.anonymous || u.ontologyId !== project.id || !text || !u.resolution || u.resolution.by === user.id || u.withdrawnAt) continue;
+      const { at, releaseId, version } = u.resolution;
+      tell('use-case', useCaseSubject(u), `/o/${project.id}/use-cases/${u.id}`, { id: `${u.id}:${u.status}:${at}`, text: releaseId && version ? `${text}: v${version} covers it` : text, at });
+    }
   }
 
   // With no record yet, the versions are read from the ontology's files: one that can't be read must not cost
@@ -280,6 +408,8 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
       since: transfer.at,
       deadline: transfer.closesAt,
     });
+  if (transfer?.decidedAt && (transfer.status === 'declined' || transfer.status === 'expired') && roles.includes('owner'))
+    tell('ownership', `making ${transfer.to.name} an owner`, `/o/${project.id}/governance`, { id: `${transfer.id}:ended`, text: `It did not go ahead: ${transfer.reason ?? transfer.status}`, at: transfer.decidedAt });
   return out;
 
   async function releaseAsk(r: Release, link: string) {
@@ -307,7 +437,7 @@ async function findItems(project: OntologyProject, user: User, { roles, own, see
 /* Every ontology                                                            */
 /* ------------------------------------------------------------------------ */
 
-const seenBy = async (userId: string) => new Map((await list<SeenDoc>('kv', seenOf(userId))).map((s) => [s.changeRequestId, s.entries]));
+const seenBy = async (userId: string): Promise<Seen> => new Map((await list<SeenDoc>('kv', seenOf(userId))).map((s) => [(s.changeRequestId ?? s.subject)!, s]));
 
 export const rolesByOntology = async (userId: string) =>
   new Map((await listWhere<Membership>('memberships', 'userId', userId)).filter((m) => m.roles.length).map((m) => [m.ontologyId, m.roles]));
@@ -326,15 +456,18 @@ function inRealTime(item: WaitingItem): WaitingItem {
   };
 }
 
-/** What needs this person everywhere they hold a role or have proposed a change, the soonest to close first. */
+/** What needs this person everywhere they hold a role, or have proposed a change or described a use case, the soonest to close first. */
 export async function waitingFor(user: User): Promise<WaitingItem[]> {
-  const [roles, authored, seen] = await Promise.all([rolesByOntology(user.id), listWhere<ChangeRequest>('changeRequests', 'authorId', user.id), seenBy(user.id)]);
+  const [roles, authored, seen, described] = await Promise.all([rolesByOntology(user.id), listWhere<ChangeRequest>('changeRequests', 'authorId', user.id), seenBy(user.id), describedBy(user.id)]);
+  const untriaged = await waitingForTriage([...roles.values()].some((r) => moderates(r, user)));
   const own = new Map<string, ChangeRequest[]>();
   for (const cr of authored) if (!roles.has(cr.ontologyId)) own.set(cr.ontologyId, [...(own.get(cr.ontologyId) ?? []), cr]);
+  // Nothing of anyone else's is read where they only described a use case.
+  for (const u of described) if (!roles.has(u.ontologyId) && !own.has(u.ontologyId)) own.set(u.ontologyId, []);
   const found = await Promise.all(
     [...roles.keys(), ...own.keys()].map(async (id) => {
       const project = await get<OntologyProject>('ontologies', id);
-      return project ? itemsIn(project, user, { roles: roles.get(id) ?? [], own: own.get(id), seen }) : [];
+      return project ? itemsIn(project, user, { roles: roles.get(id) ?? [], own: own.get(id), seen, described, untriaged }) : [];
     }),
   );
   return found.flat().sort(bySoonest).map((x) => inRealTime(x.item));

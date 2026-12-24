@@ -98,7 +98,7 @@ export interface WaitingItem {
   id: string;
   ontologyId: string;
   ontologyTitle: string;
-  kind: 'change' | 'release' | 'ownership' | 'publication';
+  kind: 'change' | 'release' | 'ownership' | 'publication' | 'use-case' | 'report';
   /** What is asked, first word of the link: "Vote on", "Review", "Look at" (news only). */
   action: string;
   /** What it is asked about: "#12: Add shifts", "release v1.2.0". */
@@ -112,7 +112,7 @@ export interface WaitingItem {
   deadline?: string;
   /** When its reminder fell due: set from then until the deadline, if the ontology's policy has reminders on. */
   remindedAt?: string;
-  /** What others said about the person's own change since they last opened it. */
+  /** What happened to something of theirs since they last opened it. The only reason for the item when it has the item's id. */
   news?: { id: string; text: string; at: string };
 }
 /** The person's private feed. `url` is only given once, when it is made. */
@@ -2113,6 +2113,7 @@ export interface SessionInfo {
  *
  * Ontologies
  *  GET  /api/me/waiting [?ontologyId=]             -> WaitingItem[]
+ *  POST /api/me/waiting/seen {ontologyId, id}      -> 204   (they opened the page this news is about; `id` is the news's)
  *  GET  /api/ontologies                            -> OntologySummary[]
  *  POST /api/ontologies {title, description, prefix, namespace?, domain?, governanceTemplate?} -> OntologySummary
  *  GET  /api/ontologies/:id                        -> OntologySummary & { members: (Membership & {user: User})[] }

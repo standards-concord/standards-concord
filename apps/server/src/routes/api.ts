@@ -1349,7 +1349,13 @@ export function apiRouter(): Router {
     const id = optStr(req.query.ontologyId);
     res.json(id ? await waiting.waitingIn(await mustFindProject(id), user) : await waiting.waitingFor(user));
   });
-  // The author has seen their change's history up to this many entries, so replies up to there aren't news.
+  // They have opened the page this news is about, so it stops being news.
+  r.post('/me/waiting/seen', async (req, res) => {
+    const user = requireUser(req);
+    await waiting.markNewsSeen(await mustFindProject(String(req.body?.ontologyId)), user, String(req.body?.id));
+    res.status(204).end();
+  });
+  // The author (or someone who took part) has seen a change's history up to this many entries, so replies up to there aren't news.
   r.post('/change-requests/:id/seen', async (req, res) => {
     await waiting.markSeen(await crs.getCR(String(req.params.id)), requireUser(req), Number(req.body?.entries));
     res.status(204).end();
