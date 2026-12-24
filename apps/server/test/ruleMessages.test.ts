@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { beforeAll, expect, it } from 'vitest';
-import { OntologyGraph } from '@concord/core';
+import { OntologyGraph, applyChangeOps } from '@concord/core';
 import type { ChangeOp } from '@concord/core/types';
 import { createApp } from '../src/app.js';
 import { openDb } from '../src/db.js';
@@ -102,7 +102,6 @@ it('a fork’s message follows upstream, and only the class it is on counts as c
 it('an agent’s proposal can give a rule a message, and changes to a rule keep it', async () => {
   const g = await OntologyGraph.fromTurtle(`@prefix sh: <http://www.w3.org/ns/shacl#> .\n${file('https://example.org/v#')}`);
   const terms = (rule: object) => [{ action: 'update', kind: 'class', existing: 'v:Visit', restrictions: [{ ...place, ...rule }] }] as unknown as ProposedTerm[];
-  const { applyChangeOps } = await import('@concord/core');
   const after = (from: OntologyGraph, rule: object) => { const { ops } = proposalToOps(from, terms(rule)); const { graph } = applyChangeOps(from, ops); return { ops, graph, rules: graph.classView('https://example.org/v#Visit').restrictions }; };
   const said = after(g, { message: 'Where?', webAddress: true });
   expect(said.ops).toMatchObject([{ op: 'updateRestriction' }]);
@@ -124,7 +123,7 @@ it('gives a rule on codes its message, and keeps it when the rule becomes advice
     { op: 'addObjectProperty', localName: 'status', label: 'status', definition: 'How far it got.' },
     { op: 'addRestriction', classIri: 'v:Visit', restriction: { property: 'v:status', kind: 'only', oneOf: ['v:planned', 'v:done'] } },
   ]).graph;
-  const terms = (rule: object): ProposedTerm[] => [{ action: 'modify', kind: 'class', iri: 'v:Visit', localName: 'Visit', label: 'visit', restrictions: [{ property: 'v:status', kind: 'only', oneOf: ['v:done', 'v:planned'], ...rule }] } as never];
+  const terms = (rule: object): ProposedTerm[] => [{ action: 'update', kind: 'class', existing: 'v:Visit', restrictions: [{ property: 'v:status', kind: 'only', oneOf: ['v:done', 'v:planned'], ...rule }] } as never];
   const after = (from: OntologyGraph, rule: object) => { const { ops } = proposalToOps(from, terms(rule)); const { graph } = applyChangeOps(from, ops); return { ops, graph, rules: graph.classView(E + 'Visit').restrictions }; };
   const said = after(g, { message: 'Planned or done?' });
   expect(said.ops).toMatchObject([{ op: 'updateRestriction' }]);
