@@ -24,7 +24,7 @@ The policy says who must agree before something changes. Changes and releases ea
 
 Under every policy but Solo maintainer, your own approval of your own change doesn't count. So a group of one on Steward-led can't merge anything. Working alone, start with Solo maintainer and move when others join.
 
-Owners can switch template or change any rule later under **Governance**, **Edit policy**.
+Owners can switch template or change any rule later under **Governance**, **Edit policy**. Votes already open on changes keep the rules they opened with. Changes in review follow the new rules, and so does an open release vote. Concord lists what is open, and what happens to it, before you save.
 
 ## 2. Invite people
 
@@ -39,6 +39,10 @@ Under **Governance**, open **Members and roles**, then **Invite people**. Choose
 | Voting member | Votes when the policy asks for one |
 | Contributor | Describes use cases and proposes changes |
 | Oversight | An outside view, with the powers the policy gives it |
+
+Only someone with oversight can give oversight to others, so that it stays independent of whoever runs the group. While nobody has it, an owner names the first one, under **Edit roles**.
+
+If someone leaves or is removed, their name stays on what they did. Their approvals, requests for changes and votes stop counting on anything still open. An objection they made still stops a change passing on silence, but a vote then settles it. Activity shows who changed whose roles, and what changed in the policy.
 
 People don't need an invitation to contribute. Anyone signed in who describes a use case or proposes a change becomes a contributor. Contributors' approvals and votes don't count.
 
@@ -58,6 +62,7 @@ Open a change to **Approve**, **Request changes** or **Object**, or to comment. 
 
 - New edits start a new round. Earlier approvals stop counting, and objections stand.
 - A vote closes once the remaining votes can't alter the result, or on its closing date.
+- A rejected change says why, and what was decided stays as it was recorded, whoever leaves later.
 - Approved changes merge into the working draft by themselves, unless the policy says otherwise.
 - By default a change that fails its checks can't be approved. An owner can switch that off. A change that can't be applied, or couldn't be checked, never merges.
 

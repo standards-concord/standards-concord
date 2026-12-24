@@ -278,7 +278,12 @@ async function editMinorRule(page: Page, edit: (table: import('@playwright/test'
   await page.getByRole('group', { name: 'Level to edit' }).first().getByRole('button', { name: 'Edit minor' }).click();
   await edit(page.locator('table').first());
   await page.getByRole('button', { name: 'Save policy' }).first().click();
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  // With changes still open, saving first says what happens to them.
+  const saved = page.getByText('Saved', { exact: true });
+  const confirm = page.getByRole('dialog').getByRole('button', { name: 'Save the policy' });
+  await expect(saved.or(confirm)).toBeVisible();
+  if (await confirm.isVisible()) await confirm.click();
+  await expect(saved).toBeVisible();
 }
 
 test('a policy edit made while the page is still refreshing is kept', async ({ page }) => {
