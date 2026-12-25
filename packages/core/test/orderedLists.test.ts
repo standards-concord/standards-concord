@@ -81,6 +81,20 @@ describe('saying that the order of a property’s values matters', () => {
     expect(lint(odd).find((i) => i.code === 'ordered-values-conflict')?.message).toMatch(/ex:knows are kept in order, in a list, so it can't be symmetric/);
   });
 
+  // Taking away one of two such problems was refused, as the one that was left had not been the first to be found before.
+  it('lets several such problems of a file be put right one at a time', () => {
+    const odd = apply(baseOntology(), { op: 'addIndividual', localName: 'bob', label: 'Bob', types: [X('Person')] }, { op: 'addIndividual', localName: 'ann', label: 'Ann', types: [X('Person')], facts: { [X('knows')]: [X('bob')] } });
+    const knows = DataFactory.namedNode(X('knows'));
+    odd.store.addQuad(knows, DataFactory.namedNode(ORDERED), DataFactory.literal('true', DataFactory.namedNode(XSD.boolean)));
+    for (const x of ['Functional', 'Symmetric']) odd.store.addQuad(knows, DataFactory.namedNode(NS.rdf + 'type'), DataFactory.namedNode(`${NS.owl}${x}Property`));
+    const said = (g: OntologyGraph) => lint(g).filter((i) => i.code === 'ordered-values-conflict').length;
+    expect(said(odd)).toBe(3);
+    const less = apply(odd, { op: 'setCharacteristics', iri: X('knows'), characteristics: ['symmetric'] });
+    expect(said(less)).toBe(2);
+    expect(said(apply(less, { op: 'setCharacteristics', iri: X('knows'), characteristics: [] }))).toBe(1);
+    expect(() => apply(less, { op: 'setCharacteristics', iri: X('knows'), characteristics: ['symmetric', 'transitive'] })).toThrow(/can't be transitive/);
+  });
+
   it('stays with the property when it is renamed, or its kind changes', () => {
     const g = apply(recipes(), { op: 'renameTerm', iri: X('steps'), newLocalName: 'method' }, { op: 'setPropertyKind', iri: X('tested'), kind: 'eitherProperty' });
     expect(['method', 'steps'].map((n) => g.propertyView(X(n), 'objectProperty').ordered)).toEqual([true, true]);
@@ -116,6 +130,10 @@ describe('saying that the order of a property’s values matters', () => {
     // "Exactly 1" means one list there, so nothing is made of it.
     const ruled = await importOntology(file('e:R rdfs:subClassOf [ a owl:Restriction ; owl:onProperty e:steps ; owl:cardinality 1 ] .'), opts);
     expect(ruled.graph.propertyView('https://a.example/v#steps', 'objectProperty')).toMatchObject({ range: [NS.rdf + 'List'] });
+    // Another range is said of the list as well. It used to end up as the kind of each value in it.
+    const both = await importOntology(file('e:steps rdfs:range rdf:Seq .'), opts);
+    const steps = both.graph.propertyView('https://a.example/v#steps', 'objectProperty');
+    expect([steps.ordered, [...steps.range].sort()]).toEqual([undefined, [NS.rdf + 'List', NS.rdf + 'Seq']]);
   });
 });
 
@@ -158,6 +176,14 @@ describe('checking data that has lists', () => {
     const report = await prepared.validator.validate(await parseData(many, 'turtle'), prepared.hierarchy, { batchChars: 500 });
     expect(report.results.map((r) => r.focusNode.split('#')[1])).toEqual(['r0', 'r100', 'r200', 'r300']);
     expect(prepared.validator.reportTurtle(report, { ex: X('') })).toContain('sh:resultPath ( ex:steps [ sh:zeroOrMorePath rdf:rest ] )');
+  });
+
+  // Each further statement of one place copied all those before it: seconds of work, on data within the limits.
+  it('is quick with a place that has very many values', async () => {
+    const data = await parseData(`${PRE}e:r a e:Recipe ; e:steps _:l . _:l rdf:rest () .\n${Array.from({ length: 24_000 }, (_, i) => `_:l rdf:first e:s${i} .`).join('\n')}`, 'turtle');
+    const from = performance.now();
+    expect(checkTerms(prepared.graph, data)).toEqual([]);
+    expect(performance.now() - from).toBeLessThan(1000);
   });
 
   it('gives a rule’s own message, and leaves advice as advice', async () => {

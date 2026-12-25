@@ -99,7 +99,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       const noteProperties = [...new Set([...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, ORDERED, ...EITHER_VOCABULARY])].filter((p) => g.store.countQuads(null, nn(p), null, null));
       const lists = orderProblems(g.store);
       applyOne(g, op, ctx, warnings, touched);
-      for (const [p, problem] of orderProblems(g.store)) if (lists.get(p) !== problem) fail(problem);
+      for (const [p, problems] of orderProblems(g.store)) for (const [k, problem] of problems) if (!lists.get(p)?.has(k)) fail(problem);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
       tidyAxiomNotes();

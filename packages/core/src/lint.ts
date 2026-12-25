@@ -186,7 +186,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   for (const p of v.objectProperties) if (p.codeList && !schemes.has(p.codeList)) push('error', 'property-invalid-code-list', `${c(p.iri)} names a code list that is not a scheme: ${c(p.codeList)}`, p.iri, LINT_REFERENCES.skosScheme);
 
   /* --- values kept in order ------------------------------------------------ */
-  for (const [p, problem] of orderProblems(s)) push('error', 'ordered-values-conflict', `${problem.replace(/<([^>]+)>/g, (_, iri) => c(iri))}. Remove that, or say that the order of its values doesn't matter`, p, LINT_REFERENCES.lists);
+  for (const [p, problems] of orderProblems(s)) for (const problem of problems.values()) push('error', 'ordered-values-conflict', `${problem.replace(/<([^>]+)>/g, (_, iri) => c(iri))}. Remove that, or say that the order of its values doesn't matter`, p, LINT_REFERENCES.lists);
 
   /* --- naming ------------------------------------------------------------ */
   for (const t of classes.filter(local)) {

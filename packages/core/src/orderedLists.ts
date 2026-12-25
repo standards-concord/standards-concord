@@ -34,44 +34,49 @@ const WHOLE: [string, string][] = [
 ];
 const CHARACTERISTICS = ['Functional', 'InverseFunctional', 'Transitive', 'Symmetric', 'Asymmetric', 'Reflexive', 'Irreflexive'];
 
-/** What stands in the way of keeping a property's values in a list, for each property that has something. */
-export function orderProblems(s: Store): Map<string, string> {
-  const out = new Map<string, string>();
+/**
+ * What stands in the way of keeping a property's values in a list, for each property that has something. Each thing has a
+ * key that stays the same while it does, so that taking one of several away isn't refused for those that are left.
+ */
+export function orderProblems(s: Store): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>();
   for (const p of orderedProperties(s)) {
-    const problem = problemOf(s, p);
-    if (problem) out.set(p, problem);
+    const problems = problemsOf(s, p);
+    if (problems.size) out.set(p, problems);
   }
   return out;
 }
 
-function problemOf(s: Store, p: string): string | undefined {
+function problemsOf(s: Store, p: string): Map<string, string> {
+  const out = new Map<string, string>();
   const has = (type: string) => s.countQuads(nn(p), nn(RDF_TYPE), nn(NS.owl + type), null) > 0;
-  if (has('FunctionalProperty')) return `the values of <${p}> are kept in order, so it can't be functional: one value has no order`;
-  const other = CHARACTERISTICS.find((x) => has(`${x}Property`));
-  if (other) return `the values of <${p}> are kept in order, in a list, so it can't be ${other.replace(/(?!^)[A-Z]/, (x) => ` ${x}`).toLowerCase()}: that would be about each value by itself`;
-  for (const [iri, words] of WHOLE) if (s.countQuads(nn(p), nn(iri), null, null) || s.countQuads(null, nn(iri), nn(p), null)) return `the values of <${p}> are kept in order, in a list, so it can't have ${words}, or be one: that would be about each value by itself`;
+  const other = (words: string) => `the values of <${p}> are kept in order, in a list, so it can't ${words}`;
+  for (const x of CHARACTERISTICS) if (has(`${x}Property`))
+    out.set(x, x === 'Functional' ? `the values of <${p}> are kept in order, so it can't be functional: one value has no order` : `${other(`be ${x.replace(/(?!^)[A-Z]/, (c) => ` ${c}`).toLowerCase()}`)}: that would be about each value by itself`);
+  for (const [iri, words] of WHOLE) if (s.countQuads(nn(p), nn(iri), null, null) || s.countQuads(null, nn(iri), nn(p), null)) out.set(iri, `${other(`have ${words}, or be one`)}: that would be about each value by itself`);
   for (const [iri, words] of [['propertyChainAxiom', 'a property chain'], ['hasKey', 'a key']]) for (const q of s.getQuads(null, nn(NS.owl + iri), null, null))
-    if (q.subject.value === p || readList(s, q.object as Term)?.some((m) => m.value === p)) return `the values of <${p}> are kept in order, in a list, so it can't be part of ${words}`;
+    if (q.subject.value === p || readList(s, q.object as Term)?.some((m) => m.value === p)) out.set(iri, other(`be part of ${words}`));
   const fact = s.getQuads(null, nn(p), null, null).find((q) => q.subject.termType === 'NamedNode');
-  if (fact) return `the values of <${p}> are kept in order, and OWL can't hold a list, so the ontology itself can't state any, as it does for <${fact.subject.value}>`;
-  return undefined;
+  if (fact) out.set('fact', `the values of <${p}> are kept in order, and OWL can't hold a list, so the ontology itself can't state any, as it does for <${fact.subject.value}>`);
+  return out;
 }
 
 /**
  * Properties of a file whose range is rdf:List, the usual way to say it outside OWL 2 DL, said in Concord's way instead.
  * One that a rule is about is left as it is: "exactly 1" there means one list, and would come to mean one value in it.
+ * So is one with another range as well, which is said of the list too, and would come to be said of each value in it.
  */
 export function keepListsInOrder(s: Store): string[] {
   const out: string[] = [];
   const [range, list, type, functional] = [nn(NS.rdfs + 'range'), nn(NS.rdf + 'List'), nn(RDF_TYPE), nn(NS.owl + 'FunctionalProperty')];
   for (const q of s.getQuads(null, range, list, null)) {
     const p = q.subject;
-    if (p.termType !== 'NamedNode' || !s.countQuads(p, type, nn(NS.owl + 'ObjectProperty'), null) || s.countQuads(null, nn(NS.owl + 'onProperty'), p, null)) continue;
+    if (p.termType !== 'NamedNode' || !s.countQuads(p, type, nn(NS.owl + 'ObjectProperty'), null) || s.countQuads(null, nn(NS.owl + 'onProperty'), p, null) || s.countQuads(p, range, null, null) > 1) continue;
     // Functional means one list, which goes without saying now.
     const one = s.getQuads(p, type, functional, null);
     s.removeQuads([q, ...one]);
     markOrdered(s, p.value, true);
-    if (problemOf(s, p.value)) {
+    if (problemsOf(s, p.value).size) {
       markOrdered(s, p.value, false);
       s.addQuads([q, ...one]);
     } else out.push(p.value);
@@ -200,7 +205,11 @@ export function withoutListsInData(ordered: Set<string>, data: Quad[]): Quad[] {
   if (!ordered.size || !data.some((q) => ordered.has(q.predicate.value))) return data;
   const key = (t: Term) => `${t.termType}:${t.value}`;
   const places = new Map<string, Quad[]>();
-  for (const q of data) if (q.predicate.value === RDF_FIRST || q.predicate.value === RDF_REST) places.set(key(q.subject as Term), [...(places.get(key(q.subject as Term)) ?? []), q]);
+  for (const q of data) if (q.predicate.value === RDF_FIRST || q.predicate.value === RDF_REST) {
+    const at = places.get(key(q.subject as Term));
+    if (at) at.push(q);
+    else places.set(key(q.subject as Term), [q]);
+  }
   const used = new Set<Quad>();
   const values: Quad[] = [];
   const heads = new Set<Quad>();
