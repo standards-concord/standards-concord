@@ -16,7 +16,7 @@ import { Reason, SaveButtons, useFormLifetime } from './CodeLists';
 import { MessageFields, STRENGTHS, blankMessage, drafts, messagesKey, twice, written } from './ClassRules';
 import { PROPOSED } from './DefineTerms';
 
-const KINDS = [['compare', 'Compare one property with another'], ['group', 'How many of several properties are given'], ['condition', 'When one property is given or has a value, ask something of another'], ['linked', 'Which values a linked record can have'], ['types', 'Which types a record states']] as const;
+const KINDS = [['compare', 'Compare one property with another, here or on a linked record'], ['group', 'How many of several properties are given'], ['condition', 'When one property is given or has a value, ask something of another'], ['linked', 'Which values a linked record can have'], ['types', 'Which types a record states']] as const;
 const COMPARE = [['lessThan', 'be before, or less than'], ['lessThanOrEquals', 'not be after, or more than'], ['equals', 'be the same as'], ['disjoint', 'be different from']] as const;
 const COUNT = [['atLeastOne', 'At least one'], ['exactlyOne', 'Exactly one'], ['atMostOne', 'No more than one']] as const;
 const WHEN = [['given', 'is given'], ['notGiven', 'is not given'], ['oneOf', 'is one of these']] as const;

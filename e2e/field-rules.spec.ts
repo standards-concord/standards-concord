@@ -69,7 +69,7 @@ const date = (d: string) => `"${d}"^^xsd:date`;
 
 test('someone can say that one date comes before another, and data that breaks it is told so', async ({ page }) => {
   const at = await start(page);
-  await openForm(page, at.loan, 'Compare one property with another');
+  await openForm(page, at.loan, 'Compare one property with another, here or on a linked record');
   const form = adding(page);
   await form.getByRole('combobox', { name: 'Property', exact: true }).selectOption({ label: 'start date' });
   await expect(form.getByRole('button', { name: 'Propose change' })).toBeDisabled();
@@ -195,7 +195,7 @@ test('a contributor’s rule waits for the owner, and a visitor reads the rules 
   await expect(page).toHaveURL(/#end$/);
 
   await signIn(page, { name: `Contributor ${at.u}`, role: 'contributor' });
-  await openForm(page, at.loan, 'Compare one property with another');
+  await openForm(page, at.loan, 'Compare one property with another, here or on a linked record');
   await adding(page).getByRole('combobox', { name: 'Property', exact: true }).selectOption({ label: 'email' });
   await adding(page).getByRole('combobox', { name: 'Must' }).selectOption({ label: 'be different from' });
   await adding(page).getByRole('combobox', { name: 'Other property' }).selectOption({ label: 'phone' });
@@ -213,7 +213,7 @@ test('the form for a rule between properties works on a phone', async ({ page })
   const at = await start(page, [reach]);
   await page.setViewportSize({ width: 390, height: 844 });
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
-  for (const kind of ['Compare one property with another', 'How many of several properties are given', 'When one property is given or has a value, ask something of another']) {
+  for (const kind of ['Compare one property with another, here or on a linked record', 'How many of several properties are given', 'When one property is given or has a value, ask something of another']) {
     await openForm(page, at.loan, kind);
     expect(await fits(), kind).toBe(true);
   }

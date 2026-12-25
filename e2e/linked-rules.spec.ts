@@ -58,7 +58,7 @@ async function check(page: Page, { id, ns }: { id: string; ns: string }, says: s
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.insertText(`@prefix v: <${ns}> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n@prefix ex: <https://example.org/data/> .\n\nex:one a v:Purchase ; v:closingOn "2026-03-01"^^xsd:date ; v:appraisal ex:two ; v:application ex:three .\n${says}\n`);
 }
-const COMPARE = 'Compare one property with another';
+const COMPARE = 'Compare one property with another, here or on a linked record';
 const LINKED = 'Which values a linked record can have';
 
 test('someone can compare a date of a linked record with one of this record', async ({ page }) => {

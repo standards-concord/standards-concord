@@ -61,7 +61,7 @@ export const APP_RELEASES: AppRelease[] = [
         id: 'linked-record-rules',
         type: 'feat',
         title: 'A rule can look at a linked record',
-        detail: 'A rule of a class can compare a value of a linked record with one of its own, such as an appraisal’s completion date before the closing date. It can also say which values a linked record may have, such as an approved application.',
+        detail: 'A rule of a class can compare a value of a linked record with one of its own, such as an appraisal’s completion date before the closing date. It can also say which values a linked record may have, such as an approved application. A file you import that already says so in OWL now gets this check too.',
         roles: ['steward', 'contributor'],
         to: '{o}/browse',
         ask: 'Is there a rule across two records that you still can’t write?',
