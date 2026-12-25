@@ -63,7 +63,7 @@ export const APP_RELEASES: AppRelease[] = [
         title: 'A rule can look at a linked record',
         detail: 'A rule of a class can compare a value of a linked record with one of its own, such as an appraisal’s completion date before the closing date. It can also say which values a linked record may have, such as an approved application.',
         roles: ['steward', 'contributor'],
-        to: '{o}/classes',
+        to: '{o}/browse',
         ask: 'Is there a rule across two records that you still can’t write?',
       },
       {
@@ -72,7 +72,7 @@ export const APP_RELEASES: AppRelease[] = [
         title: 'Say that the order of values matters',
         detail: 'Tick a box on a property when its values have an order, such as the steps of a recipe or the authors of a paper. The rules, downloads and data checks then expect one list, which can hold a value twice.',
         roles: ['steward', 'contributor', 'agent'],
-        to: '{o}/classes',
+        to: '{o}/browse',
         ask: 'Do any of your properties have values whose order matters?',
       },
       {
@@ -81,7 +81,7 @@ export const APP_RELEASES: AppRelease[] = [
         title: 'Rules about types that contradict a broader class are reported',
         detail: 'If a class asks for a type that a broader class forbids, no record could follow both rules. The checks now say so.',
         roles: ['steward'],
-        to: '{o}/quality',
+        to: '{o}',
       },
     ],
   },
@@ -105,7 +105,7 @@ export const APP_RELEASES: AppRelease[] = [
         title: 'Rules about what a list includes, and about a record’s types',
         detail: 'A rule can now say that when a list includes one value it must, or must not, include another. Another new rule asks records of a class to state a second type, or never to state one.',
         roles: ['steward', 'contributor'],
-        to: '{o}/classes',
+        to: '{o}/browse',
         ask: 'Is there a rule about your data that you still can’t write?',
       },
       {
