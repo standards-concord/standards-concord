@@ -1,6 +1,6 @@
 /** What the form for rules between properties offers (docs/rules-between-fields.md). */
 import type { ClassView, ConceptView, FieldRule, FieldTest, OntologyView } from '@concord/core/types';
-import { type Comparison, comparisonProblem, namesValues, orderOf, valueProblem } from '@concord/core/field-rules';
+import { type Comparison, comparisonProblem, fieldRuleKey, namesValues, orderOf, valueProblem, valuesInBoth } from '@concord/core/field-rules';
 import { inCodeOrder, isOrdered } from '@concord/core/code-sort';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { XSD } from './turtleDoc';
@@ -92,13 +92,17 @@ export const goTogether = (when: FieldTest, then: FieldTest): boolean => when.is
 
 /** The values that both parts of a condition about one property name. */
 export const inBoth = (when: FieldTest, then: FieldTest): string[] =>
-  when.property === then.property && when.datatype === then.datatype ? (when.values ?? []).filter((v) => then.values?.includes(v)) : [];
+  when.property === then.property ? valuesInBoth(when, then) : [];
 
 /** Whether a record of this class can have only one value for a property, so that no two values of it go together. */
 export function holdsOne(v: OntologyView, cls: ClassView, iri: string): boolean {
   return [...v.objectProperties, ...v.datatypeProperties].some((p) => p.iri === iri && p.characteristics.includes('functional'))
     || cls.restrictions.some((r) => r.property === iri && !r.strength && (r.kind === 'max' || r.kind === 'exactly') && (r.cardinality ?? 2) <= 1 && !r.filler && !r.oneOf && !r.anyOf);
 }
+
+/** Those of these types that another must of the class says the opposite of. `change` is the rule being changed, which goes away. */
+export const opposedTypes = (cls: ClassView, is: 'includes' | 'excludes', types: string[], change?: FieldRule): string[] =>
+  types.filter((t) => (cls.fieldRules ?? []).some((r) => r.kind === 'types' && !r.strength && r.is !== is && r.types.includes(t) && (!change || fieldRuleKey(r) !== fieldRuleKey(change))));
 
 /** The classes a record can be asked to state as its types, or asked not to. `kept` holds those a rule names already. */
 export function typeChoices(v: OntologyView, cls: string, label: (iri: string) => string, kept: string[] = []): Choice[] {

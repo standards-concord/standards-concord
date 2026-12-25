@@ -7,7 +7,7 @@ import type { FieldRule, FieldTest } from './types.js';
 import { NS, RDF_TYPE, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { blankNode, firstObject, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
-import { COMPARISONS, type Comparison, type FieldRuleWords, fieldRuleText, isTime, normaliseFieldRule } from './fieldRules.js';
+import { COMPARISONS, type Comparison, type FieldRuleWords, fieldRuleText, isTime, normaliseFieldRule, valuesInBoth } from './fieldRules.js';
 import type { OntologyGraph } from './graph.js';
 import { ANNOTATED_TARGET, RULE_NODE_KIND, axiomNotes } from './ruleNotes.js';
 
@@ -143,7 +143,7 @@ export function ruleOfParts(parts: (Fact | undefined)[][]): FieldRule | undefine
       const { property } = a;
       if (a.is === 'noneOf' && (b.is === 'noneOf' || b.is === 'includes')) {
         // The two may be about the same property, if they are about different values of it.
-        if (property === b.property && a.datatype === b.datatype && a.values.some((v) => b.values!.includes(v))) continue;
+        if (property === b.property && valuesInBoth(a, b).length) continue;
         return { kind: 'condition', when: { property, is: 'oneOf', values: a.values, ...(a.datatype && { datatype: a.datatype }) }, then: b.is === 'noneOf' ? { ...b, is: 'excludes' } : b };
       }
       if (property === b.property || b.is === 'noneOf') continue;

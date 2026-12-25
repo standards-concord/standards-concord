@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  NS, OntologyGraph, allTerms, applyChangeOps, canonicalTriples, checkData, classifyChange, compareGraphs, diffOntologies, fieldRuleText, fieldRuleWords, fromLinkML, importOntology, lint,
+  NS, OntologyGraph, allTerms, applyChangeOps, canonicalTriples, checkData, classifyChange, compareGraphs, diffOntologies, fieldRuleText, fieldRuleWords, fromLinkML, importOntology, keptAs, lint,
   owlReasoner, prepareOntology, serialize, toLinkML, toShacl, toShaclc, toWrapperClasses, usedBy, usesOfReused,
 } from '../src/index.js';
 import type { ChangeOp, FieldRule, FieldTest } from '../src/index.js';
@@ -106,6 +106,15 @@ describe('values that go together in one list, and stated types', () => {
     expect(flip('notGiven')).toMatchObject({ then: { property: E + 'tag', is: 'given' } });
   });
 
+  // Nothing said that a rule would come back with its parts swapped, so it looked like a different rule from the one asked for.
+  it('can say what other form a rule is listed in', () => {
+    const other = (r: FieldRule) => { const k = keptAs(r); return k && fieldRuleText(k, { label: (i) => i.slice(2), isTime: () => undefined }); };
+    expect(other(when(test('oneOf', 'v:type', 'v:fixed'), test('excludes', 'v:tag', 'v:b', 'v:a')))).toBe('When tag is b or a, type must not include fixed');
+    expect(other(when(test('given', 'v:tag'), test('excludes', 'v:type', 'v:fixed')))).toBe('When type is fixed, tag must not be given');
+    expect(other(when(test('given', 'v:tag'), test('notGiven', 'v:type')))).toBe('No more than one of tag and type may be given');
+    for (const r of [together, apart, when(apart.kind === 'condition' ? { ...apart.then, is: 'oneOf' } : test('given', 'v:tag'), test('excludes', 'v:type', 'v:purchase')), needsBoth, when(test('oneOf', 'v:tag', 'b', 'a'), test('given', 'v:type'))]) expect(other(r)).toBeUndefined();
+  });
+
   it('lets the reasoner see values that contradict each other', async () => {
     const value = (filler: string): ChangeOp => ({ op: 'addRestriction', classIri: 'v:Application', restriction: { property: 'v:type', kind: 'value', filler } });
     expect((await owlReasoner(apply(base(), add(apart), value('v:purchase'), value('v:cashOut')))).unsatisfiable).toEqual([E + 'Application']);
@@ -190,5 +199,46 @@ describe('the types a record states', () => {
     const text = await toShaclc(g);
     expect(text).toMatch(/hasValue=v:Credential/);
     expect(text).toMatch(/not/i);
+  });
+});
+
+describe('rules that came with a file', () => {
+  const file = (expression: string) => `@prefix v: <${E}> . @prefix owl: <${NS.owl}> . @prefix rdfs: <${NS.rdfs}> . @prefix xsd: <${X}> .
+<https://example.org/loans> a owl:Ontology ; <${NS.dcterms}license> <https://creativecommons.org/licenses/by/4.0/> . v:Application a owl:Class ; rdfs:subClassOf ${expression} .
+v:size a owl:DatatypeProperty ; rdfs:range xsd:decimal . v:type a owl:ObjectProperty . v:a a owl:NamedIndividual . v:b a owl:NamedIndividual .`;
+  const either = (...parts: string[]) => `[ a owl:Class ; owl:unionOf ( ${parts.join(' ')} ) ]`;
+  const has = (p: string, v: string) => `[ a owl:Restriction ; owl:onProperty v:${p} ; owl:hasValue ${v} ]`;
+  const not = (x: string) => `[ a owl:Class ; owl:complementOf ${x} ]`;
+  const read = async (expression: string) => (await importOntology(file(expression), {} as never)).graph;
+
+  // An expression about one number written two ways used to read as a rule between two values, which nobody could then change or take off.
+  it.each([['5', '"05"^^xsd:integer'], ['5', '5.0'], ['"+5.0"^^xsd:decimal', '5.0']])('keeps an expression about one number written as %s and %s as it is', async (a, b) => {
+    for (const x of [either(not(has('size', a)), has('size', b)), either(not(has('size', a)), not(has('size', b)))]) {
+      const g = await read(x);
+      expect(rules(g)).toEqual([]);
+      expect(g.classView(E + 'Application').superClassExpressions).toHaveLength(1);
+      expect(triples(await reload(g))).toEqual(triples(g));
+    }
+  });
+
+  it('can be given a message and taken off, whichever way round their parts are', async () => {
+    for (const x of [either(has('type', 'v:b'), not(has('type', 'v:a'))), either(not(has('type', 'v:b')), not(has('type', 'v:a'))), either(not(has('size', '5')), has('size', '6.0'))]) {
+      const g = await read(x);
+      const [rule] = rules(g);
+      expect(rule).toBeDefined();
+      const told = apply(g, { op: 'updateFieldRule', classIri: 'v:Application', rule, set: { messages: [{ text: 'No.', language: 'en' }] } });
+      expect(rules(told)).toEqual([{ ...rule, messages: [{ text: 'No.', language: 'en' }] }]);
+      expect(classifyChange(diffOntologies(g, told), g, told).level).toBe('patch');
+      expect(rules(apply(told, off(rule)))).toEqual([]);
+    }
+  });
+
+  // Both could be added, and then no record of the class could ever pass.
+  it('refuses to ask for a type and forbid it', () => {
+    const g = apply(base(), add(needsBoth));
+    expect(() => apply(g, add({ kind: 'types', is: 'excludes', types: ['v:Draft', 'v:Credential'] }))).toThrow(/already .* so no record could follow both/);
+    expect(() => apply(apply(base(), add({ ...needsBoth, is: 'excludes' })), add(needsBoth))).toThrow(/no record could follow both/);
+    expect(rules(apply(g, off(needsBoth), add({ ...needsBoth, is: 'excludes' })))).toHaveLength(1);
+    expect(rules(apply(g, add({ ...needsBoth, is: 'excludes', strength: 'may' })))).toHaveLength(2);
   });
 });

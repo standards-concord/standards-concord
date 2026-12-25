@@ -71,6 +71,9 @@ describe('what the form offers', () => {
     expect(isComplete({ kind: 'condition', when: { property: E + 'a', is: 'given' }, then: { property: E + 'b', is: 'given' } })).toBe(true);
     const pair = (is: 'oneOf' | 'includes' | 'excludes', ...values: string[]): FieldRule => ({ kind: 'condition', when: { property: E + 'a', is: 'oneOf', values: ['x'] }, then: { property: E + 'a', is, values } });
     expect([pair('includes', 'y'), pair('excludes', 'y'), pair('oneOf', 'y'), pair('includes', 'x', 'y'), pair('includes')].map(isComplete)).toEqual([true, true, false, false, false]);
+    // One number written in two ways is one value.
+    const size = (is: 'oneOf' | 'includes', v: string) => ({ property: E + 'n', is, values: [v], datatype: 'http://www.w3.org/2001/XMLSchema#integer' });
+    expect(isComplete({ kind: 'condition', when: size('oneOf', '5'), then: size('includes', '05') })).toBe(false);
     expect([['a'], []].map((types) => isComplete({ kind: 'types', is: 'includes', types }))).toEqual([true, false]);
   });
   it('offers other classes as types, and knows which properties hold only one value', () => {

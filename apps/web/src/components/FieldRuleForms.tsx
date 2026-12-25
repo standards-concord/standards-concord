@@ -1,12 +1,12 @@
 import { useId, useState } from 'react';
 import type { ChangeOp, ChangeRequestDetail } from '@concord/shared';
 import type { ClassView, FieldRule, FieldTest, OntologyView, RuleMessage, RuleStrength } from '@concord/core/types';
-import { type Comparison, MAX_GROUP, MAX_TEST_VALUES, MAX_TYPES, fieldRuleKey, fieldRuleProperties, fieldRuleText, namesValues, orderOf } from '@concord/core/field-rules';
+import { type Comparison, MAX_GROUP, MAX_TEST_VALUES, MAX_TYPES, fieldRuleKey, fieldRuleProperties, fieldRuleText, keptAs, namesValues, orderOf } from '@concord/core/field-rules';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { api } from '../api';
 import { useAction } from '../lib/hooks';
 import { ruleWords } from '../lib/ontology';
-import { type Choice, cannotCompare, goTogether, holdsOne, inBoth, isComplete, kindOf, propertyGroups, typeChoices, valueChoices, writtenProblem } from '../lib/fieldRuleChoices';
+import { type Choice, cannotCompare, goTogether, holdsOne, inBoth, isComplete, kindOf, opposedTypes, propertyGroups, typeChoices, valueChoices, writtenProblem } from '../lib/fieldRuleChoices';
 import { eitherProperties, kindWords } from '../lib/valueKinds';
 import { useOntology } from '../pages/ontology/Layout';
 import { Field, InlineError, Input, Select, Textarea } from './ui';
@@ -157,7 +157,9 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
   const alone = kind === 'condition' && complete && first.property === second.property && holdsOne(v, cls, first.property);
   const badValue = kind === 'condition' && [first, second].some((t) => t.datatype && t.values?.some((x) => writtenProblem(x, t.datatype)));
   const mismatch = kind === 'compare' && complete && cannotCompare(v, compare, property, other);
+  const against = kind === 'types' && strictness === 'must' ? opposedTypes(cls, states, types, change) : [];
   const text = complete ? fieldRuleText(rule, words) : '';
+  const listed = complete ? keptAs(rule) : undefined;
 
   // By what it says: the page reads its rules again whenever the window gets focus.
   const says = complete ? fieldRuleKey(rule) : undefined;
@@ -171,7 +173,7 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
   const ops: ChangeOp[] = !complete || already ? [] : isSame
     ? reworded ? [{ op: 'updateFieldRule', classIri: cls.iri, rule: change, set: { messages: said }, expect: { messages: change.messages ?? [] } }] : []
     : [...replaced.map((r): ChangeOp => ({ op: 'removeFieldRule', classIri: cls.iri, rule: r })), { op: 'addFieldRule', classIri: cls.iri, rule: { ...rule, ...(kept.length && { messages: kept }) } }];
-  const valid = ops.length > 0 && !badValue && !mismatch && twice(said) === undefined;
+  const valid = ops.length > 0 && !badValue && !mismatch && !against.length && twice(said) === undefined;
   const borrowed = !cls.iri.startsWith(ontology.namespace);
   const save = useAction(async (submit: boolean) => {
     const title = change ? `Change a rule between properties of “${label(cls.iri)}”` : `Add a rule between properties to “${label(cls.iri)}”`;
@@ -183,7 +185,7 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
     <form ref={ref} aria-label={`${change ? 'Change a rule between properties of' : 'Add a rule between properties to'} ${label(cls.iri)}`} className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (valid) void save.run(true); }}>
       <h2 className="text-lg font-semibold">{change ? `Change a rule between properties of “${label(cls.iri)}”` : `Add a rule between properties to “${label(cls.iri)}”`}</h2>
       <p className="text-sm text-muted">A rule about several properties or values of the same {label(cls.iri)}, such as a start date before an end date, or about the types it states. {PROPOSED}</p>
-      <Field label="Kind of rule">
+      <Field label="Kind of rule" hint={kind ? undefined : 'To say which values of one property go together, or never do, choose the kind that starts with “When”.'}>
         <Select required value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
           <option value="">Choose a kind</option>
           {KINDS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
@@ -224,9 +226,11 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
       <MessageFields value={messages} onChange={setMessages} example={kind === 'group' ? 'Give an email address or a phone number.' : kind === 'types' ? (states === 'includes' ? 'Name both types, not only the narrower one.' : 'Leave out the general type.') : 'The end date has to be after the start date.'} />
       <div role="status" className="space-y-1 text-sm text-muted">
         {complete && <p>In words: <strong className="font-medium text-fg">{text}</strong>.</p>}
+        {listed && <p>It will be listed as “{fieldRuleText(listed, words)}”, which means the same.</p>}
         {complete && (kind === 'compare' && compare === 'equals') && <p>If one of the two is given, the other has to be too.</p>}
         {clash.length > 0 && <p>Choose different values in each part: {clash.map((x) => (first.datatype ? `“${x}”` : label(x))).join(', ')} {clash.length > 1 ? 'are' : 'is'} in both.</p>}
         {alone && <p>{label(first.property)} can have only one value here, so it never has values from both parts.</p>}
+        {against.length > 0 && <p>Another rule here {states === 'includes' ? 'forbids' : 'asks for'} {against.map(label).join(', ')}, so no record could follow both.</p>}
         {mismatch && <p>These two hold different kinds of value, so data can’t be compared this way.</p>}
         {already && <p>{label(cls.iri)} has this rule already.</p>}
         {replaced.length > 0 && !already && <p>This replaces “{replaced.map((r) => fieldRuleText(r, words)).join('” and “')}”.</p>}

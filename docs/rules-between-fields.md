@@ -49,7 +49,7 @@ To ask for a cash-out status only when refinancing, add the rule the other way r
 { "kind": "types", "is": "includes", "types": ["cred:VerifiableCredential"] }
 ```
 
-"A record must also state the type verifiable credential" asks that the data itself names the type. A type that only follows from another, because one class is a subclass of the other, doesn't count, as many programs read the data without the ontology. `"is": "excludes"` asks that a record names none of the types. Each type has to be a class of the ontology, so a class of another vocabulary has to be reused first. A class can't forbid its own type, or ask for one it is disjoint with.
+"A record must also state the type verifiable credential" asks that the data itself names the type. A type that only follows from another, because one class is a subclass of the other, doesn't count, as many programs read the data without the ontology. `"is": "excludes"` asks that a record names none of the types. Each type has to be a class of the ontology, so a class of another vocabulary has to be reused first. A class can't forbid its own type, or ask for one it is disjoint with. It also can't ask for a type that another of its musts forbids, or the other way round.
 
 Values in a condition are codes or other individuals for a property that links to things. For other properties they are text, numbers, dates or yes/no, read by the property's datatype: `5` and `5.0` are the same number. Text in a language ("closed"@en) isn't recognised, so give the property the datatype `xsd:string`, or better, a code list.
 
@@ -93,7 +93,7 @@ _:rule a owl:Restriction ; owl:onProperty v:start ; owl:allValuesFrom rdfs:Liter
 
 `sh:lessThan` and the others are declared annotation properties. The published OWL says nothing false of anyone's class, and reasoners ignore the comparison, so they don't notice two that contradict each other.
 
-**Reading a file** recognises these patterns whoever wrote them, in any order, with `min 1`, `max 0` or `only owl:Nothing` in place of the forms above. Any other expression stays an expression, as before. Two rules that mean the same are written one way: "when A is given, B must not be" is "at most one of A and B", "when A is not given, B is needed" is "at least one of A and B", "when A is not given, B must not be" is "when B is given, A is needed", and "when A is x, B must not include y" is the same as "when B is y, A must not include x".
+**Reading a file** recognises these patterns whoever wrote them, in any order, with `min 1`, `max 0` or `only owl:Nothing` in place of the forms above. Any other expression stays an expression, as before. Two rules that mean the same are written one way: "when A is given, B must not be" is "at most one of A and B", "when A is not given, B is needed" is "at least one of A and B", "when A is not given, B must not be" is "when B is given, A is needed", and "when A is x, B must not include y" is the same as "when B is y, A must not include x". When the way it is kept isn't the way it was asked for, the form shows both before the change is proposed.
 
 **What types a record states is a check on data, and claims nothing in OWL.** OWL has no way to say it. To OWL a record that is an income credential *is* a credential as soon as the one class is a subclass of the other, whether or not the data says so, and `rdf:type` can't be a property in a class expression. So the rule doesn't add a superclass, and doesn't pretend to. It is a SHACL shape on the class, held as an annotation:
 
@@ -128,7 +128,7 @@ SHACL reads this as it stands. `sh:not` twice says "one of these", because SHACL
 - **Words.** The app, the public pages, change requests and the shapes all say the same sentence: "Start date must be before end date". Advice says "should".
 - **Edits.** `addFieldRule`, `removeFieldRule` and `updateFieldRule` (for messages). A class can't have the same rule twice at different strengths. To change a rule, remove it and add another in one change request; the app does this.
 - **Removing a class** takes it out of the rules about types, and is refused if it is the only type a rule names. A renamed class is renamed in the rule.
-- **Refused edits**: comparing values that can't be compared (a date with a date and time, text with a number), values the property can't have, and a condition with the same property on both sides that isn't about which of its values go together.
+- **Refused edits**: comparing values that can't be compared (a date with a date and time, text with a number), values the property can't have, and a condition with the same property on both sides that isn't about which of its values go together. `5` and `05` are the same value, so they can't be on both sides.
 - **Renaming and removing.** A renamed property is renamed in the rule. A renamed code is kept beside its new name, as in lists of allowed codes. Removing a property removes the rules that name it. Removing a code takes it out of the rule, and is refused if it is the only one.
 - **Versions.** Adding, removing or changing a must is major. Advice is minor and a message is a patch.
 - **SHACL compact syntax** has comparisons and types. It has no way to write alternatives between properties, so groups and conditions are left out and a note at the top says which.

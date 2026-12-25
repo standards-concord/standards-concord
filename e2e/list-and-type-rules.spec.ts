@@ -57,6 +57,10 @@ const CONDITION = 'When one property is given or has a value, ask something of a
 
 test('someone can say that a list with one value has to include another', async ({ page }) => {
   const at = await start(page);
+  await page.goto(at.term('Application'));
+  await page.getByRole('button', { name: 'Add a rule between properties' }).click();
+  // The kinds speak of one property and another, so nothing led to this one for two values of the same property.
+  await expect(page.getByText('To say which values of one property go together, or never do, choose the kind that starts with “When”.')).toBeVisible();
   const form = await openForm(page, at.term('Application'), 'application', CONDITION);
   const [when, then] = ['When', 'Then'].map((name) => form.getByRole('group', { name, exact: true }));
   await when.getByRole('combobox', { name: 'This property' }).selectOption({ label: 'about' });
@@ -139,5 +143,39 @@ test('a contributor’s rule about types waits for the owner, and the form fits 
   await page.getByRole('group', { name: 'Your actions' }).getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByText('You previously chose “approve”.')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Status: In review/ })).toBeVisible();
+  await expectNoCrash(page);
+});
+
+test('the form says how a rule will be listed, and that two rules about types leave no record', async ({ page }) => {
+  const at = await start(page);
+  const form = await openForm(page, at.term('Application'), 'application', CONDITION);
+  const [when, then] = ['When', 'Then'].map((name) => form.getByRole('group', { name, exact: true }));
+  await when.getByRole('combobox', { name: 'This property' }).selectOption({ label: 'note' });
+  await then.getByRole('combobox', { name: 'This other property' }).selectOption({ label: 'about' });
+  await then.getByRole('combobox', { name: 'What is asked' }).selectOption({ label: 'must not include any of these' });
+  await then.getByRole('checkbox', { name: 'purchase' }).check();
+  await expect(form.getByText('When note is given, about must not include purchase')).toBeVisible();
+  // The rule used to come back with its parts swapped, with nothing to say that it was the same one.
+  await expect(form.getByText('It will be listed as “When about is purchase, note must not be given”, which means the same.')).toBeVisible();
+  await form.getByRole('button', { name: 'Propose change' }).click();
+  await approveOwn(page);
+  await page.goto(at.term('Application'));
+  await page.locator('summary').filter({ hasText: 'Logical rules' }).click();
+  await expect(page.getByRole('listitem').filter({ hasText: 'When about is purchase, note must not be given' })).toBeVisible();
+
+  const propose = async (kind: string) => {
+    const types = await openForm(page, at.term('Application'), 'application', 'Which types a record states');
+    await types.getByRole('combobox', { name: 'What is asked' }).selectOption({ label: kind });
+    await types.getByRole('checkbox', { name: 'credential', exact: true }).check();
+    return types;
+  };
+  await (await propose('It must also state these types')).getByRole('button', { name: 'Propose change' }).click();
+  await approveOwn(page);
+  // Both could be added, and then every application was refused.
+  const opposite = await propose('It must not state these types');
+  await expect(opposite.getByText('Another rule here asks for credential, so no record could follow both.')).toBeVisible();
+  await expect(opposite.getByRole('button', { name: 'Propose change' })).toBeDisabled();
+  await opposite.getByRole('combobox', { name: 'How strict is it?' }).selectOption('may');
+  await expect(opposite.getByRole('button', { name: 'Propose change' })).toBeEnabled();
   await expectNoCrash(page);
 });
