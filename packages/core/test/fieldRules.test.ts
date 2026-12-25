@@ -330,7 +330,7 @@ describe('many rules at once', () => {
     const S = 'https://schema.org/';
     const only = (property: string, filler: string, classIri = 'v:Pass'): ChangeOp => ({ op: 'addRestriction', classIri, restriction: { property, kind: 'only', filler } });
     const g = apply(start(), { op: 'addClass', localName: 'Pass', label: 'pass', definition: 'Lets someone in.' }, { op: 'addClass', localName: 'Offer', label: 'offer', definition: 'What is for sale.' },
-      { op: 'addDatatype', localName: 'Day', label: 'day', definition: 'A day this century.', base: X + 'date', facets: { pattern: '20.*' } } as never,
+      { op: 'addDatatype', localName: 'Day', label: 'day', definition: 'A day this century.', base: X + 'date', values: ['2026-01-01'] } as never,
       ...['validFrom', 'validThrough'].map((n): ChangeOp => ({ op: 'reuseTerm', iri: S + n, kind: 'datatypeProperty', label: n === 'validFrom' ? 'valid from' : 'valid until' })),
       add({ kind: 'compare', property: S + 'validFrom', compare: 'lessThan', other: S + 'validThrough' }, 'v:Pass'));
     const words = async (h: OntologyGraph) => {

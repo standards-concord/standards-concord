@@ -206,7 +206,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     const words = fieldRuleWords(input.view, (iri) => `\uE000${named.push(iri) - 1}\uE001`);
     const html = esc(fieldRuleText(r, words)).replace(/\uE000(\d+)\uE001/g, (_, n) => {
       const link = named[n] ? ref(named[n]) : '';
-      return n === '0' && r.kind === 'compare' && index.has(named[0]) ? link.replace(/>(\p{Ll})/u, (x) => x.toUpperCase()) : link;
+      return n === '0' && r.kind === 'compare' && !r.link && index.has(named[0]) ? link.replace(/>(\p{Ll})/u, (x) => x.toUpperCase()) : link;
     });
     return `${html}${messagesHtml(r.messages)}`;
   };

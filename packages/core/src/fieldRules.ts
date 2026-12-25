@@ -5,6 +5,7 @@
  */
 import type { FieldRule, FieldTest, IRI, OntologyView } from './types.js';
 import { linkedTest, linkedText } from './linkedRules.js';
+export { type LinkedValue, linkedTest } from './linkedRules.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { derives, primitiveOf } from './xsdTypes.js';
 
