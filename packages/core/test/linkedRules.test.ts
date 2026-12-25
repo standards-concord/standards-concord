@@ -235,6 +235,12 @@ describe('rules about a linked record', () => {
     expect(graph.classView(S + 'Offer').fieldRules).toEqual(held);
   });
 
+  it('lint says when a rule names a code that the list of its property does not have', () => {
+    // Said only for conditions before.
+    const g = apply(base(), { op: 'addConceptScheme', localName: 'Colour', label: 'colour', definition: 'A colour.' }, { op: 'addConcept', scheme: E + 'Colour', localName: 'red', label: 'red', definition: 'Red.' }, add({ ...approved, values: ['v:approved', 'v:red'] }));
+    expect(lint(g).filter((i) => i.code === 'rule-code-not-allowed').map((i) => i.message)).toEqual([expect.stringContaining('names v:red, but it isn')]);
+  });
+
   it('is a difference when versions of a term are compared, and nothing for lint to say', async () => {
     const [g, h] = [base(), apply(base(), add(inTime))];
     expect(JSON.stringify(await compareGraphs(g, h))).toContain('Purchase');

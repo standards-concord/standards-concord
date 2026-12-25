@@ -152,7 +152,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
     }
     if (given.kind === 'linked') {
       const link = property(given.link, 'the property that links to the other record');
-      const asked = test({ property: given.property, is: 'oneOf', values: given.values, ...(given.datatype !== undefined && { datatype: given.datatype }) }, 'when');
+      const asked = test({ property: text(given.property, 'the property of the linked record'), is: 'oneOf', values: given.values, ...(given.datatype !== undefined && { datatype: given.datatype }) }, 'when');
       if (adding && isEither(g.store, asked.property)) fail(`<${asked.property}> takes links or text, so a rule can’t ask a linked record for a value of it: put the rule on the linked record’s own class`);
       const rule: FieldRule = { kind: 'linked', link, property: asked.property, values: asked.values!, ...(asked.datatype && { datatype: asked.datatype }) };
       const problem = adding && fieldRuleProblem(g, rule);

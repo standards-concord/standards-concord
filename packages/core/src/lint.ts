@@ -14,6 +14,7 @@ import type { OntologyGraph } from './graph.js';
 import { fieldRuleProblem, strayCodes } from './fieldRuleEdits.js';
 import { graphRuleWords } from './fieldRuleGraph.js';
 import { fieldRuleText, fieldRuleTypes } from './fieldRules.js';
+import { linkedTest } from './linkedRules.js';
 import { unusableCodes } from './changes.js';
 import { RDF_FIRST, RDF_REST, nn, objects, readList } from './rdf.js';
 import { deriveShapes } from './shacl.js';
@@ -175,7 +176,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     const text = fieldRuleText(r, graphRuleWords(graph, c));
     const problem = fieldRuleProblem(graph, r);
     if (problem) push('error', 'rule-cannot-compare', `no data can follow the rule “${text}” of ${c(k.iri)}: ${problem.replace(/<([^>]+)>/g, (_, iri) => c(iri))}`, k.iri, LINT_REFERENCES.comparison);
-    if (r.kind === 'condition') for (const t of [r.when, r.then]) {
+    for (const t of r.kind === 'condition' ? [r.when, r.then] : r.kind === 'linked' ? [linkedTest(r)] : []) {
       const stray = strayCodes(graph, t);
       for (const code of stray?.codes ?? []) push('warning', 'rule-code-not-allowed', `the rule “${text}” of ${c(k.iri)} names ${c(code)}, but it isn't in the code list ${c(stray!.list)}, which the values of ${c(t.property)} have to come from, so it can never be used`, k.iri, LINT_REFERENCES.skosScheme);
     }
