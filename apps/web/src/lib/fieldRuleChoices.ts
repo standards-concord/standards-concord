@@ -43,8 +43,34 @@ export function propertyGroups(v: OntologyView, cls: string, label: (iri: string
   return { own: names(all.filter(isOwn)), other: names(all.filter((p) => !isOwn(p))) };
 }
 
+/** The properties that lead to other records, rather than to codes, grouped in the same way. */
+export function linkGroups(v: OntologyView, cls: string, label: (iri: string) => string): { own: string[]; other: string[] } {
+  const links = new Set(v.objectProperties.filter((p) => !p.codeList && !p.ordered).map((p) => p.iri));
+  const { own, other } = propertyGroups(v, cls, label);
+  return { own: own.filter((p) => links.has(p)), other: other.filter((p) => links.has(p)) };
+}
+
+/** The classes that a link of this class leads to, by the class's own rules first and then by the property's range. */
+export function linkedClasses(v: OntologyView, cls: ClassView, link: string): string[] {
+  const known = new Set(v.classes.map((c) => c.iri));
+  const ruled = cls.restrictions.flatMap((r) => (r.property === link && r.kind === 'only' && r.filler ? [r.filler] : []));
+  return [...new Set([...ruled, ...(v.objectProperties.find((p) => p.iri === link)?.range ?? [])])].filter((c) => known.has(c));
+}
+
+/** The properties to offer for the record at the end of a link. */
+export function linkedGroups(v: OntologyView, cls: ClassView, link: string, label: (iri: string) => string): { own: string[]; other: string[] } {
+  const each = linkedClasses(v, cls, link).map((c) => propertyGroups(v, c, label));
+  const { own, other } = propertyGroups(v, '', label);
+  const theirs = new Set(each.flatMap((x) => x.own));
+  const all = [...own, ...other].filter((p) => !inOrder(v, p));
+  return { own: all.filter((p) => theirs.has(p)).sort((a, b) => label(a).localeCompare(label(b))), other: all.filter((p) => !theirs.has(p)) };
+}
+
+/** Whether the order of a property's values matters: they are in a list, which no rule compares (docs/ordered-lists.md). */
+export const inOrder = (v: OntologyView, iri: string) => [...v.objectProperties, ...v.datatypeProperties, ...eitherProperties(v)].some((p) => p.iri === iri && p.ordered);
+
 /** Why two properties can't be compared this way, in words for the form. */
-export const cannotCompare = (v: OntologyView, compare: Comparison, a: string, b: string) => !!comparisonProblem(compare, compared(v, a), compared(v, b));
+export const cannotCompare = (v: OntologyView, compare: Comparison, a: string, b: string) => inOrder(v, a) || inOrder(v, b) || !!comparisonProblem(compare, compared(v, a), compared(v, b));
 const compared = (v: OntologyView, iri: string) => { const { either, ...kind } = kindOf(v, iri); return { ...kind, either: !!either }; };
 
 export interface Choice { value: string; text: string; note?: string }
@@ -80,7 +106,8 @@ export function writtenProblem(value: string, datatype?: string): string | undef
 /** Whether every part of a rule is filled in. */
 export function isComplete(rule: FieldRule): boolean {
   const test = (t: FieldTest) => !!t.property && (!namesValues(t) || !!t.values?.length);
-  if (rule.kind === 'compare') return !!rule.property && !!rule.other && rule.property !== rule.other;
+  if (rule.kind === 'compare') return !!rule.property && !!rule.other && (!!rule.link || rule.property !== rule.other);
+  if (rule.kind === 'linked') return !!rule.link && !!rule.property && rule.values.length > 0;
   if (rule.kind === 'group') return rule.properties.length > 1;
   if (rule.kind === 'types') return rule.types.length > 0;
   const { when, then } = rule;

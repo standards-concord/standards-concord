@@ -151,6 +151,9 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
       case 'setCharacteristics':
         out.push(`# set characteristics of ${c(op.iri)}: ${op.characteristics.join(', ') || 'none'}`);
         break;
+      case 'setOrdered':
+        out.push(`# ${op.ordered ? 'keep' : 'stop keeping'} the values of ${c(op.iri)} in order, in a list`);
+        break;
       case 'deprecateConcept':
       case 'deprecateTerm':
         out.push(op.replacedBy ? `obsolete ${c(op.iri)} with replacement ${c(op.replacedBy)}` : `obsolete ${c(op.iri)}`);

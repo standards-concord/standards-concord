@@ -8,6 +8,7 @@ import { choiceWords, isTextKind } from '../lib/valueKinds';
 import { useOntology } from '../pages/ontology/Layout';
 import { LocalName, Reason, SaveButtons, localError, useFormLifetime } from './CodeLists';
 import { PROPOSED } from './DefineTerms';
+import { OrderTick } from './OrderTick';
 import { Field, InlineError, Input, Select, Textarea } from './ui';
 import { FIRST_KINDS, KindOptions, KindPicker, useKindsProblem } from './ValueKinds';
 
@@ -27,6 +28,7 @@ export function LinkOrTextForm({ onCancel, onProposed }: FormProps) {
   const [customName, setCustomName] = useState<string>();
   const [domain, setDomain] = useState('');
   const [kinds, setKinds] = useState(FIRST_KINDS);
+  const [ordered, setOrdered] = useState(false);
   const [reason, setReason] = useState('');
   const { ref, alive } = useFormLifetime();
   const local = customName ?? propertyName(name);
@@ -37,7 +39,7 @@ export function LinkOrTextForm({ onCancel, onProposed }: FormProps) {
     const title = `Add the property “${name.trim()}”`;
     const cr = await api.createChangeRequest(id, {
       title, description: reason.trim() || `${title}. Its values can be ${choiceWords(kinds, label)}.`, kind: 'feature', submit,
-      ops: [{ op: 'addEitherProperty', localName: local, label: name.trim(), definition: definition.trim(), ...(domain && { domain: [domain] }), range: kinds }],
+      ops: [{ op: 'addEitherProperty', localName: local, label: name.trim(), definition: definition.trim(), ...(domain && { domain: [domain] }), range: kinds, ...(ordered && { ordered }) }],
     });
     if (alive.current) onProposed(cr);
   });
@@ -56,6 +58,7 @@ export function LinkOrTextForm({ onCancel, onProposed }: FormProps) {
       </Field>
       <KindPicker legend="A value can be" value={kinds} onChange={setKinds} />
       {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
+      <OrderTick checked={ordered} onChange={setOrdered} />
       <Reason value={reason} onChange={setReason} />
       <InlineError error={save.error} />
       <SaveButtons cancel={onCancel} save={() => void save.run(false)} pending={save.pending} disabled={!valid} />

@@ -50,7 +50,7 @@ An ontology that uses neither has the same files as before.
 
 ## Rules between fields
 
-Rules about two or more properties of a record (start before end, an email or a phone, a closing date when the status is closed) are held in the same places and take the same strengths and messages. [Rules between fields](rules-between-fields.md) says how each is written.
+Rules about two or more properties of a record (start before end, an email or a phone, a closing date when the status is closed), and rules about a value of a linked record, are held in the same places and take the same strengths and messages. [Rules between fields](rules-between-fields.md) says how each is written.
 
 A rule can also say how those addresses have to look, such as starting with https:// ([rules-about-values.md](rules-about-values.md)).
 

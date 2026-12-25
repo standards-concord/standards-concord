@@ -26,7 +26,7 @@ Both are on the Source page under *More formats*, on the public page, in each re
 
 The names and the counts are those of the generated TypeScript classes, so all three agree.
 
-- A property that can have only one value is written as that value. Any other property is always a list, even with one value in it.
+- A property that can have only one value is written as that value. Any other property is always a list, even with one value in it. So is a property whose values are [kept in order](ordered-lists.md), whose list can hold a value twice.
 - A link is the full address of a record, or the record itself, nested. On a property that takes [links or text](either-properties.md), text is text, so an address there is `{ "@id": "https://…" }`, and a value that is neither text, a whole number nor true or false has its datatype beside it: `{ "@value": "2026-12-24", "@type": "http://www.w3.org/2001/XMLSchema#date" }`. Data sent to the full check has to hold every record it links to, because nothing is looked up on the web.
 - A code is the full address of the code. The schema lists the codes with their names.
 - Whole numbers, floating point numbers and booleans are JSON values. A decimal is text, such as `"12.50"`, because JSON-LD reads a JSON number with a fraction as floating point and `xsd:decimal` data must stay exact.
@@ -52,7 +52,8 @@ The document is one record, or several in `@graph`. `#/$defs/<Class>` in the sch
 | Any other condition | `if` and `then`, with `contains` for what a list includes |
 | Types a record has to state, or not | `contains` on `@type`, or `not` |
 | Kinds of a class | `Any<Class>`: the record is checked by the rules of the type it says it has |
-| One value compared with another (before, the same as) | The description only, and the `$comment` at the top. JSON Schema can't compare two values |
+| [Values of a linked record](rules-between-fields.md#a-value-of-a-linked-record) | The property's values in a record that is written in place. An address passes, as it says nothing of the record |
+| One value compared with another (before, the same as), in this record or a linked one | The description only, and the `$comment` at the top. JSON Schema can't compare two values |
 | Advice ("should" and "may") | The description only. It never fails data. |
 
 An empty list says the same as leaving the property out, in the schema as in RDF. A rule between properties can name one that nothing else says the class has. The schema and the context have a name for it, which the TypeScript classes don't.

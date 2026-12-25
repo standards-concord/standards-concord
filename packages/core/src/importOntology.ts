@@ -13,6 +13,7 @@ import { OntologyGraph, T, declareAnnotationProperties, looksLikeIRI } from './g
 import { setMetadata } from './changes.js';
 import { eitherFieldRules } from './eitherFieldRules.js';
 import { declareEitherVocabulary } from './eitherRules.js';
+import { ORDERED, keepListsInOrder, orderedProperties } from './orderedLists.js';
 import { mergeDoubleKinds } from './propertyKind.js';
 import { isLicenseStatus, type LicenseStatus } from './licence.js';
 import { claimedClasses, setProfile } from './profile.js';
@@ -137,6 +138,8 @@ export async function importOntology(text: string, opts: ImportOntologyOptions):
   g.prefixes[prefix] = namespace;
   if (g.view().eitherProperties || eitherFieldRules(store).length) declareEitherVocabulary(store);
   const { graph, notes } = mergeDoubleKinds(new OntologyGraph(g.store, g.prefixes));
+  notes.push(...keepListsInOrder(graph.store).map((p) => `<${p}> was said to hold an RDF list (rdfs:range rdf:List), which OWL 2 DL has no place for. It now says that the order of its values matters, which asks the same of data. Its range is what each value in the list is, and is still to be filled in.`));
+  if (orderedProperties(graph.store).size) declareAnnotationProperties(graph.store, [ORDERED]);
   // Also for a file that says it is a profile but states some of its rules as plain claims.
   const asProfile = opts.profile || graph.isProfile;
   const retracts = asProfile && claimedClasses(graph).length > 0;

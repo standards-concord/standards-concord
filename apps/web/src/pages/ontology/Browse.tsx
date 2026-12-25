@@ -22,6 +22,7 @@ import { useOntology } from './Layout';
 import { DiagramProposals, type ProposalRenderState } from '../../components/ontology-viz/DiagramProposals';
 import { datatypeText } from '@concord/core/terms';
 import { formCovers } from '../../lib/datatypes';
+import { OrderForm } from '../../components/OrderedValues';
 import { PropertyKindForm } from '../../components/PropertyKind';
 import { ANY_LINK, ANY_TEXT, eitherProperties, kindWords } from '../../lib/valueKinds';
 import { DatatypeForm, DefineTermPanel } from '../../components/DefineTerms';
@@ -122,7 +123,7 @@ function TermDetailPanel({
   const term = local ? { data: { for: `${id}|${iri}`, detail: local }, loading: false, error: undefined, reload: remote.reload } : remote;
   const [bugOpen, setBugOpen] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [limiting, setLimiting] = useState(false);
+  const [limiting, setLimiting] = useState<boolean | 'order'>(false);
   const [stopping, setStopping] = useState(false);
   const [ruling, setRuling] = useState<'add' | FieldRuling | { rule: Restriction; to: 'change' | 'remove' | 'reword' }>();
   const { session } = useSession();
@@ -130,7 +131,7 @@ function TermDetailPanel({
   const editId = useId();
   const refocusEdit = useRef(false);
   /** Which button opened a form about rules or values, to go back to when it's cancelled. */
-  const refocusRule = useRef<'rule' | 'between' | 'values'>(undefined);
+  const refocusRule = useRef<'rule' | 'between' | 'values' | 'order'>(undefined);
   useEffect(() => {
     setEditing(false);
     setLimiting(false);
@@ -202,6 +203,12 @@ function TermDetailPanel({
     }
     return <Card className="p-5">{ruling === 'add' ? <RuleForm {...form} /> : ruling.to === 'change' ? <RuleForm change={ruling.rule} {...form} /> : ruling.to === 'reword' ? <RuleNotesForm rule={ruling.rule} {...form} /> : <RemoveRuleForm rule={ruling.rule} {...form} />}</Card>;
   }
+  if (limiting === 'order' && current && isProperty(t))
+    return (
+      <Card className="p-5">
+        <OrderForm key={`${id}|${t.iri}`} term={t} onCancel={() => { refocusRule.current = 'order'; setLimiting(false); }} onProposed={(cr) => { setLimiting(false); setProposed(cr); }} />
+      </Card>
+    );
   if (limiting && current && isProperty(t))
     return (
       <Card className="p-5">
@@ -301,6 +308,12 @@ function TermDetailPanel({
               {t.kind === 'eitherProperty' ? <KindList iris={t.range} label={label} onSelect={onSelect} /> : t.codeList ? <>Codes from <TermLink iri={t.codeList} label={label} onSelect={onSelect} /></> : <IriList iris={t.range} label={label} onSelect={onSelect} empty="Any (unconstrained)" />}
               {session?.user && current && t.kind !== 'annotationProperty' && <Button id={`${editId}-values`} size="sm" variant="ghost" icon={PenLine} className="ml-2" aria-label="Change what its values can be" onClick={() => setLimiting(true)}>Change</Button>}
             </Row>
+            {(t.ordered || (session?.user && t.kind !== 'annotationProperty')) && (
+              <Row k="Order">
+                {t.ordered ? 'The order of its values matters. Data gives them in one list.' : <span className="text-muted">The order of its values doesn’t matter</span>}
+                {session?.user && current && <Button id={`${editId}-order`} size="sm" variant="ghost" icon={PenLine} className="ml-2" aria-label="Change whether the order matters" onClick={() => setLimiting('order')}>Change</Button>}
+              </Row>
+            )}
           </>
         )}
         {t.kind === 'concept' && <>

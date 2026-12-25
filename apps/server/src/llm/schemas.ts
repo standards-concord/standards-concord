@@ -85,8 +85,10 @@ const FieldTestSchema = z.object({
 
 /** Flat, as models fill in one object more reliably than a choice of four. */
 export const FieldRuleSchema = z.object({
-  kind: z.enum(['compare', 'group', 'condition', 'types']).describe('compare: one value against another. group: how many of several properties are given. condition: when one property is so, another has to be, or when a list includes one value, it has to include another, or not. types: which types a record states for itself'),
-  property: opt(str).describe('For compare: CURIE or localName of the property whose value is compared'),
+  kind: z.enum(['compare', 'group', 'condition', 'types', 'linked']).describe('compare: one value against another. group: how many of several properties are given. condition: when one property is so, another has to be, or when a list includes one value, it has to include another, or not. types: which types a record states for itself. linked: which values a record that this one links to may have'),
+  property: opt(str).describe('For compare: CURIE or localName of the property whose value is compared. For linked: the property of the linked record'),
+  link: opt(str).describe('For linked, and for compare when property is not of this record but of one it links to: the object property that leads there. The appraisal has to be completed before the closing date: link appraisal, property completedOn, compare lessThan, other closingOn. Only one link can be followed, and the value of the linked record always comes first'),
+  values: opt(z.array(str)).describe('For linked: the values the property may have, as in a condition'),
   compare: opt(z.enum(['lessThan', 'lessThanOrEquals', 'equals', 'disjoint'])).describe('For compare: before or less than, not after or not more than, the same as, different from'),
   other: opt(str).describe('For compare: the property it is compared with, which holds the same kind of value'),
   count: opt(z.enum(['atLeastOne', 'exactlyOne', 'atMostOne'])).describe('For group'),
@@ -127,6 +129,7 @@ export const ProposedTermSchema = z.object({
   domain: opt(z.array(str)),
   range: opt(z.array(str)),
   characteristics: opt(z.array(z.enum(['functional', 'inverseFunctional', 'transitive', 'symmetric', 'asymmetric', 'reflexive', 'irreflexive']))),
+  ordered: opt(z.boolean()).describe('For properties: true when the order of its values matters, such as the steps of a recipe or the authors of a paper. Data then gives them in one list, which may hold a value twice. Such a property has no characteristics, and no rule compares it with another. false on an update takes it back'),
   base: opt(str).describe('For datatypes: the built-in datatype it narrows, such as xsd:string or xsd:decimal'),
   values: opt(z.array(str)).describe('For datatypes: the only values allowed. Give values or facets, not both'),
   facets: opt(FacetsSchema).describe('For datatypes: bounds for numbers, or lengths and a pattern for text'),

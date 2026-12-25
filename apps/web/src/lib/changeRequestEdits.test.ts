@@ -34,6 +34,7 @@ const cases: ChangeOp[] = [
   { op: 'addDisjointness', classes: [old] },
   { op: 'removeDisjointness', classes: [old] },
   { op: 'setCharacteristics', iri: old, characteristics: ['transitive'] },
+  { op: 'setOrdered', iri: old, ordered: true },
   { op: 'deprecateTerm', iri: old, reason: old, replacedBy: old },
   { op: 'deprecateConcept', iri: old, reason: old, replacedBy: old },
   { op: 'removeTerm', iri: old }, { op: 'stopReusingTerm', iri: old }, { op: 'renameTerm', iri: old, newLocalName: 'Before' },

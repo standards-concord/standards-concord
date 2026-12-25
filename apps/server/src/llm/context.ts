@@ -21,7 +21,7 @@ export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
     if (t.kind === 'concept') return `Code ${c(t.iri)} “${t.label ?? ''}”${t.notation ? ` (${t.notation})` : ''} in ${t.inScheme.map(c).join(', ')}${t.broader.length ? ` under ${t.broader.map(c).join(', ')}` : ''}${dep}${def}`;
     if (t.kind === 'datatype') return `Datatype ${c(t.iri)} "${t.label ?? ''}" = ${t.base ? datatypeText(t, c) : (t.expressions ?? []).join(' and ') || 'undefined'}${dep}${def}`;
     const kind = t.kind === 'objectProperty' ? 'ObjectProperty' : t.kind === 'datatypeProperty' ? 'DataProperty' : t.kind === 'eitherProperty' ? 'EitherProperty (links or text)' : 'AnnotationProperty';
-    return `${kind} ${c(t.iri)} "${t.label ?? ''}" ${t.domain.map(c).join('|') || '⊤'} → ${t.codeList ? `code list ${c(t.codeList)}` : t.range.map(c).join('|') || '⊤'}${t.characteristics.length ? ` (${t.characteristics.join(',')})` : ''}${dep}${def}`;
+    return `${kind} ${c(t.iri)} "${t.label ?? ''}" ${t.domain.map(c).join('|') || '⊤'} → ${t.codeList ? `code list ${c(t.codeList)}` : t.range.map(c).join('|') || '⊤'}${t.characteristics.length ? ` (${t.characteristics.join(',')})` : ''}${t.ordered ? ' (values in order, in one RDF list, so SPARQL reads them with /rdf:rest*/rdf:first)' : ''}${dep}${def}`;
   };
   const terms: TermView[] = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes];
   const prefixes = Object.entries(v.prefixes)

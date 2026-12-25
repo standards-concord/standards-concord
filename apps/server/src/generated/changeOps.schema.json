@@ -590,6 +590,10 @@
           "type": "string",
           "format": "iri-or-curie"
          },
+         "link": {
+          "type": "string",
+          "format": "iri-or-curie"
+         },
          "strength": {
           "type": "string",
           "enum": [
@@ -851,6 +855,66 @@
          "types"
         ],
         "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "const": "linked"
+         },
+         "link": {
+          "type": "string",
+          "format": "iri-or-curie"
+         },
+         "property": {
+          "type": "string",
+          "format": "iri-or-curie"
+         },
+         "values": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "datatype": {
+          "type": "string",
+          "format": "iri-or-curie"
+         },
+         "strength": {
+          "type": "string",
+          "enum": [
+           "should",
+           "may"
+          ],
+          "description": "Missing for a must."
+         },
+         "messages": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "text": {
+             "type": "string"
+            },
+            "language": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "text"
+           ],
+           "additionalProperties": false
+          },
+          "description": "What to tell the person whose data breaks the rule, once per language."
+         }
+        },
+        "required": [
+         "kind",
+         "link",
+         "property",
+         "values"
+        ],
+        "additionalProperties": false
        }
       ]
      }
@@ -961,6 +1025,10 @@
       ]
      }
     },
+    "ordered": {
+     "type": "boolean",
+     "description": "The order of the values matters: data holds them in one list."
+    },
     "localName": {
      "type": "string",
      "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
@@ -1048,6 +1116,10 @@
     "functional": {
      "type": "boolean"
     },
+    "ordered": {
+     "type": "boolean",
+     "description": "The order of the values matters: data holds them in one list."
+    },
     "localName": {
      "type": "string",
      "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
@@ -1124,6 +1196,9 @@
       "type": "string",
       "format": "iri-or-curie"
      }
+    },
+    "ordered": {
+     "type": "boolean"
     },
     "localName": {
      "type": "string",
@@ -2157,6 +2232,10 @@
          "type": "string",
          "format": "iri-or-curie"
         },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
         "strength": {
          "type": "string",
          "enum": [
@@ -2416,6 +2495,66 @@
         "kind",
         "is",
         "types"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "linked"
+        },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "property": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "values": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "datatype": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "link",
+        "property",
+        "values"
        ],
        "additionalProperties": false
       }
@@ -2465,6 +2604,10 @@
          "type": "string",
          "format": "iri-or-curie"
         },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
         "strength": {
          "type": "string",
          "enum": [
@@ -2724,6 +2867,66 @@
         "kind",
         "is",
         "types"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "linked"
+        },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "property": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "values": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "datatype": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "link",
+        "property",
+        "values"
        ],
        "additionalProperties": false
       }
@@ -2773,6 +2976,10 @@
          "type": "string",
          "format": "iri-or-curie"
         },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
         "strength": {
          "type": "string",
          "enum": [
@@ -3032,6 +3239,66 @@
         "kind",
         "is",
         "types"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "linked"
+        },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "property": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "values": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "datatype": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "link",
+        "property",
+        "values"
        ],
        "additionalProperties": false
       }
@@ -3171,6 +3438,28 @@
     "op",
     "iri",
     "characteristics"
+   ],
+   "additionalProperties": false
+  },
+  "setOrdered": {
+   "description": "Says that the order of a property's values matters, so that data holds them in one list, or that it doesn't. Fails if that is so already.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setOrdered"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "ordered": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "ordered"
    ],
    "additionalProperties": false
   },

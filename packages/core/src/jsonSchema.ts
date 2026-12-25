@@ -15,6 +15,8 @@
  * Where a rule about one record goes (one not about a single property): `recordRules`. What a value of a property can be:
  * `valueSchema`. The set of values a rule lists: `codesSchema`.
  */
+import { linkedProperty } from './linkedData.js';
+import { linkedTest } from './linkedRules.js';
 import { compactIRI, humanize, localName, NS } from './ns.js';
 import { codeModel, identifierFrom } from './codemodel.js';
 import { contextTerms } from './dataContext.js';
@@ -232,6 +234,15 @@ class Writer {
   }
 
   private recordRule(c: DataClass, rule: Exclude<FieldRule, { kind: 'compare' }>): Schema | undefined {
+    if (rule.kind === 'linked') {
+      const there = linkedProperty(this.model, rule);
+      const is = there && this.oneOfValues(there, linkedTest(rule));
+      if (!is) return undefined;
+      // Only of a record that is written in place: an address says nothing of what it leads to.
+      const record: Schema = { if: { type: 'object' }, then: { type: 'object', properties: { [there.name]: { if: { type: 'array' }, then: { type: 'array', items: is }, else: is } } } };
+      const link = c.properties.find((p) => p.path === rule.link)!;
+      return { properties: { [link.name]: link.many ? { type: 'array', items: record } : record } };
+    }
     if (rule.kind === 'types') {
       const states = (types: Schema): Schema => ({ properties: { '@type': { anyOf: [types, { type: 'array', contains: types }] } } });
       // A class with no rules here has no name in the context, so data gives its address.
@@ -330,7 +341,7 @@ class Writer {
       ...(least > 0 && { minItems: least }),
       ...(p.max !== undefined && { maxItems: p.max }),
       // A value given twice is one value. Two nameless records that look alike are still two, so links are left alone.
-      ...(least > 1 && (p.kind === 'code' || p.kind === 'literal') && { uniqueItems: true }),
+      ...(least > 1 && !p.ordered && (p.kind === 'code' || p.kind === 'literal') && { uniqueItems: true }),
     };
     return { ...about, ...all(list, ...counted.map((q): Schema => ({ contains: q.is, minContains: q.min, ...(q.max !== undefined && { maxContains: q.max }) }))) };
   }

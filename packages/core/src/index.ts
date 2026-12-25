@@ -6,6 +6,7 @@ export * from './types.js';
 // Graph handling
 export { OntologyGraph, restrictionKey } from './graph.js';
 export * from './fieldRules.js';
+export { followsLink } from './linkedRules.js';
 export { ruleSentence } from './fieldRuleGraph.js';
 export { addressPatternText, startsWithPattern } from './addressPatterns.js';
 export { allTerms, datatypeText, findTerm, searchTerms, termDetail, usedBy, type TermDetail, type UsedBy } from './termIndex.js';
@@ -97,6 +98,7 @@ export type { GraphComparison, TermComparison, TermRelation } from './compare.js
 export { upstreamOps } from './upstream.js';
 export type { UpstreamPlan } from './upstream.js';
 
+export { isOrderedProperty } from './orderedLists.js';
 export { termNamespace } from './termRules.js';
 export { workedExamples, exampleData, exampleFiles, queryShape } from './examples.js';
 export type { WorkedExample } from './examples.js';

@@ -19,7 +19,12 @@ export function proposedFieldRule(x: ProposedFieldRule, r: Resolve, holds: (prop
     const datatype = t.datatype ? r(t.datatype, 'datatype') : kind.datatype;
     return { property: p, is: t.is, values, ...(datatype && { datatype }) };
   };
-  if (x.kind === 'compare') return x.property && x.compare && x.other ? { kind: 'compare', property: property(x.property), compare: x.compare, other: property(x.other), ...rest } : undefined;
+  if (x.kind === 'compare') return x.property && x.compare && x.other ? { kind: 'compare', property: property(x.property), compare: x.compare, other: property(x.other), ...(x.link && { link: r(x.link, 'objectProperty') }), ...rest } : undefined;
+  if (x.kind === 'linked') {
+    if (!x.link || !x.property || !x.values?.length) return undefined;
+    const asked = test({ property: x.property, is: 'oneOf', values: x.values, datatype: undefined });
+    return { kind: 'linked', link: r(x.link, 'objectProperty'), property: asked.property, values: asked.values!, ...(asked.datatype && { datatype: asked.datatype }), ...rest };
+  }
   if (x.kind === 'group') return x.count && x.properties?.length ? { kind: 'group', count: x.count, properties: x.properties.map(property), ...rest } : undefined;
   if (x.kind === 'types') return x.states && x.types?.length ? { kind: 'types', is: x.states, types: x.types.map((t) => r(t, 'class')), ...rest } : undefined;
   return x.when && x.then ? { kind: 'condition', when: test(x.when), then: test(x.then), ...rest } : undefined;

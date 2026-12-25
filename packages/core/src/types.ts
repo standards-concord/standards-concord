@@ -100,13 +100,15 @@ export interface FieldTest {
 /** A rule between two or more properties of the same record (docs/rules-between-fields.md). */
 export type FieldRule = (
   /** The value of `property` is before or less than (lessThan), not after or not more than (lessThanOrEquals), the same as (equals) or different from (disjoint) the value of `other`. */
-  | { kind: 'compare'; property: IRI; compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint'; other: IRI }
+  | { kind: 'compare'; property: IRI; compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint'; other: IRI; /** The property that leads to other records, when `property` is about those and not about this one. */ link?: IRI }
   /** How many of these 2 to 10 properties have a value. */
   | { kind: 'group'; count: 'atLeastOne' | 'exactlyOne' | 'atMostOne'; properties: IRI[] }
   /** Whenever `when` is so, `then` has to be. They are about the same property only for "when it has one of these, it also includes, or excludes, one of those". */
   | { kind: 'condition'; when: FieldTest; then: FieldTest }
   /** The types a record gives for itself: it has to state all of these (includes) or none of them (excludes). What follows from a stated type doesn't count. */
   | { kind: 'types'; is: 'includes' | 'excludes'; types: IRI[] }
+  /** Each value that the records `link` leads to have for `property` is one of these. Missing values, and records that aren't in the data, break nothing. */
+  | { kind: 'linked'; link: IRI; property: IRI; values: string[]; /** Of the values. Missing for codes. */ datatype?: IRI }
 ) & {
   /** Missing for a must. */
   strength?: RuleStrength;
@@ -173,6 +175,8 @@ export interface PropertyView extends TermBase {
   rangeExpressions?: string[];
   /** Controlled values from this SKOS concept scheme; replaces the property range. */
   codeList?: IRI;
+  /** The order of the values matters, so data holds them in one list (docs/ordered-lists.md). Absent when it doesn't. */
+  ordered?: boolean;
 }
 
 export interface IndividualView extends TermBase {
@@ -321,6 +325,8 @@ export type ChangeOp =
       subPropertyOf?: IRI[];
       inverseOf?: IRI;
       characteristics?: PropertyCharacteristic[];
+      /** The order of the values matters: data holds them in one list. */
+      ordered?: boolean;
     } & NewTermFields)
   | ({
       op: 'addDatatypeProperty';
@@ -329,9 +335,11 @@ export type ChangeOp =
       range?: IRI[];
       subPropertyOf?: IRI[];
       functional?: boolean;
+      /** The order of the values matters: data holds them in one list. */
+      ordered?: boolean;
     } & NewTermFields)
   /** A property whose values may be links or text: `range` names both kinds (docs/either-properties.md). */
-  | ({ op: 'addEitherProperty'; domain?: IRI[]; range: IRI[] } & NewTermFields)
+  | ({ op: 'addEitherProperty'; domain?: IRI[]; range: IRI[]; ordered?: boolean } & NewTermFields)
   /**
    * Makes a property take links or text (`eitherProperty`), or only one of them. Its rules move with it. `range` is what the values
    * can be afterwards; without it, what they were, and any text (or a link to anything) as well.
@@ -410,6 +418,8 @@ export type ChangeOp =
   | { op: 'addDisjointness'; classes: IRI[] }
   | { op: 'removeDisjointness'; classes: IRI[] }
   | { op: 'setCharacteristics'; iri: IRI; characteristics: PropertyCharacteristic[] }
+  /** Says that the order of a property's values matters, so that data holds them in one list, or that it doesn't. Fails if that is so already. */
+  | { op: 'setOrdered'; iri: IRI; ordered: boolean }
   | { op: 'deprecateTerm'; iri: IRI; reason: string; replacedBy?: IRI }
   | { op: 'removeTerm'; iri: IRI }
   | { op: 'renameTerm'; iri: IRI; newLocalName: string }
@@ -461,6 +471,8 @@ export interface FieldChange {
     | 'superProperties'
     | 'inverseOf'
     | 'characteristics'
+    /** Whether the order of a property's values matters. */
+    | 'ordered'
     | 'types'
     | 'facts'
     | 'deprecated'

@@ -3,7 +3,8 @@ import {
   NS, OntologyGraph, allTerms, applyChangeOps, canonicalTriples, checkData, classifyChange, compareGraphs, diffOntologies, fieldRuleText, fieldRuleWords, fromLinkML, importOntology, keptAs, lint,
   owlReasoner, prepareOntology, serialize, toLinkML, toShacl, toShaclc, toWrapperClasses, usedBy, usesOfReused,
 } from '../src/index.js';
-import type { ChangeOp, FieldRule, FieldTest } from '../src/index.js';
+import type { ChangeOp, ClassView, FieldRule, FieldTest } from '../src/index.js';
+import { typeRuleClashes } from '../src/typeRuleClashes.js';
 import { checkOwlDl } from '@sparq-org/sparq';
 import { checksOf } from './jsonData.js';
 
@@ -240,5 +241,36 @@ v:size a owl:DatatypeProperty ; rdfs:range xsd:decimal . v:type a owl:ObjectProp
     expect(() => apply(apply(base(), add({ ...needsBoth, is: 'excludes' })), add(needsBoth))).toThrow(/no record could follow both/);
     expect(rules(apply(g, off(needsBoth), add({ ...needsBoth, is: 'excludes' })))).toHaveLength(1);
     expect(rules(apply(g, add({ ...needsBoth, is: 'excludes', strength: 'may' })))).toHaveLength(2);
+  });
+
+  // Used to pass without a word: only two rules on one class were refused, so no record of the narrower class could be right.
+  it('tells of a rule about types that contradicts one from a broader class', () => {
+    const asks: FieldRule = { kind: 'types', is: 'includes', types: ['v:Draft', 'v:Application'] };
+    const forbids: FieldRule = { kind: 'types', is: 'excludes', types: ['v:Draft'] };
+    const told = (g: OntologyGraph) => lint(g).filter((i) => i.code === 'rule-types-contradict').map((i) => `${i.iri!.slice(E.length)}: ${i.message}`);
+    const g = apply(base(), cls('Payslip', { subClassOf: [E + 'IncomeCredential'] }));
+    for (const [above, below] of [[asks, forbids], [forbids, asks]]) {
+      const both = apply(g, add(above, 'v:Credential'), add(below, 'v:IncomeCredential'));
+      expect(told(both)).toEqual([expect.stringMatching(/^IncomeCredential: no record of v:IncomeCredential can follow all its rules: (its own rule asks .*v:Draft, and the rule of v:Credential forbids it|the rule of v:Credential asks .*v:Draft, and its own rule forbids it)$/)]);
+      expect(told(apply(g, add(above, 'v:Credential'), add({ ...below, strength: 'should' }, 'v:IncomeCredential')))).toEqual([]);
+      expect(told(apply(g, add(above, 'v:Credential'), add(below, 'v:Application')))).toEqual([]);
+    }
+    // Two broader classes that don't know of each other.
+    const two = apply(g, cls('Mixed', { subClassOf: [E + 'Application', E + 'Credential'] }), cls('Narrow', { subClassOf: [E + 'Mixed'] }), add(asks, 'v:Credential'), add(forbids));
+    expect(told(two)).toEqual([expect.stringMatching(/^Mixed: .*the rule of v:Credential asks.*the rule of v:Application forbids/)]);
+  });
+
+  // Every class was checked against all those above it, and each of them against all above that: a file with 500 classes in a row took lint 3 seconds, and 2,000 took minutes.
+  it('compares the types rules of a long row of classes in little time', () => {
+    const row = Array.from({ length: 1500 }, (_, i) => ({ iri: `c${i}`, superClasses: i ? [`c${i - 1}`] : [], fieldRules: i === 0 ? [{ kind: 'types', is: 'excludes', types: ['t'] }] : i === 5 ? [{ kind: 'types', is: 'includes', types: ['t'] }] : [] })) as unknown as ClassView[];
+    expect(typeRuleClashes(row)).toEqual([{ cls: 'c5', type: 't', asks: 'c5', forbids: 'c0' }]);
+  });
+
+  it('counts a renamed class as a small change in a rule about types, as in every other rule that names a class', () => {
+    const g = apply(base(), add({ kind: 'types', is: 'includes', types: ['v:Draft'] }), { op: 'addObjectProperty', localName: 'draft', label: 'draft', definition: 'A draft of it.', domain: [E + 'Credential'], range: [E + 'Draft'] },
+      { op: 'addRestriction', classIri: 'v:Credential', restriction: { property: 'v:draft', kind: 'only', filler: 'v:Draft' } });
+    const h = apply(g, { op: 'renameTerm', iri: 'v:Draft', newLocalName: 'Sketch' });
+    expect(rules(h)).toEqual([{ kind: 'types', is: 'includes', types: [E + 'Sketch'] }]);
+    expect(classifyChange(diffOntologies(g, h), g, h)).toMatchObject({ level: 'minor', reasons: [{ rule: 'term-renamed' }, { rule: 'annotation-changed' }] });
   });
 });

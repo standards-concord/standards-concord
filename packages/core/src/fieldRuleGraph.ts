@@ -6,8 +6,9 @@ import type { Literal, Store, Term } from 'n3';
 import type { FieldRule, FieldTest } from './types.js';
 import { NS, RDF_TYPE, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
-import { blankNode, firstObject, literal, nn, objects, readList, typedLit, writeList } from './rdf.js';
-import { COMPARISONS, type Comparison, type FieldRuleWords, fieldRuleText, isTime, normaliseFieldRule, valuesInBoth } from './fieldRules.js';
+import { blankNode, firstObject, literal, nn, objects, readList, subjects, typedLit, writeList } from './rdf.js';
+import { linkedTest } from './linkedRules.js';
+import { COMPARISONS, type Comparison, type FieldRuleWords, fieldRuleText, isTime, isTimeByRules, normaliseFieldRule, valuesInBoth } from './fieldRules.js';
 import type { OntologyGraph } from './graph.js';
 import { ANNOTATED_TARGET, RULE_NODE_KIND, axiomNotes } from './ruleNotes.js';
 
@@ -15,6 +16,8 @@ const OWL = NS.owl;
 const THING = OWL + 'Thing';
 const NOTHING = OWL + 'Nothing';
 const LITERAL = NS.rdfs + 'Literal';
+/** On the annotation of a comparison: the property of the linked record that is compared. */
+export const PATH = NS.sh + 'path';
 const compareIri = (c: Comparison) => NS.sh + c;
 
 /** Whether a property's values are plain (text, numbers, dates), going by its declaration. */
@@ -43,8 +46,12 @@ export function builtInOf(g: OntologyGraph, datatype: string): string | undefine
 
 /** The words for a graph's rules between fields: by default each term's label, or its name in words. */
 export function graphRuleWords(g: OntologyGraph, label = (iri: string) => g.literalOf(iri, NS.skos + 'prefLabel') ?? g.literalOf(iri, NS.rdfs + 'label') ?? humanize(localName(iri))): FieldRuleWords {
-  return { label, isTime: (p) => isTime([valueDatatype(g, p)]) };
+  return { label, isTime: (p) => isTime([valueDatatype(g, p)]) ?? isTimeByRules(datatypesByRules(g, p)) };
 }
+
+/** The datatypes that the rules on classes give a property's values. */
+const datatypesByRules = (g: OntologyGraph, property: string): string[] =>
+  subjects(g.store, OWL + 'onProperty', property).flatMap((r) => ['allValuesFrom', 'someValuesFrom', 'onDataRange'].flatMap((p) => objects(g.store, r, OWL + p))).flatMap((d) => (d.termType === 'NamedNode' ? [builtInOf(g, d.value) ?? d.value] : []));
 
 /** A rule as the sentence that shapes and generated code give for it. */
 export const ruleSentence = (g: OntologyGraph, rule: FieldRule) => fieldRuleText(rule, graphRuleWords(g));
@@ -177,14 +184,26 @@ function comparisonOf(s: Store, holder: string, node: Term): FieldRule | undefin
   const notes = axiomNotes(s, holder, node);
   if (notes.some((a) => s.countQuads(a as never, nn(RULE_NODE_KIND), null, null))) return undefined;
   const found = notes.flatMap((a) => COMPARISONS.flatMap((compare) => objects(s, a, compareIri(compare)).map((other) => ({ compare, other }))));
-  if (found.length !== 1 || found[0].other.termType !== 'NamedNode' || found[0].other.value === property) return undefined;
+  if (found.length !== 1 || found[0].other.termType !== 'NamedNode') return undefined;
+  // The rule is on the link when what is compared is a property of the record it leads to.
+  const inside = notes.flatMap((a) => objects(s, a, PATH));
+  if (inside.length) return inside.length === 1 && inside[0].termType === 'NamedNode' ? { kind: 'compare', property: inside[0].value, compare: found[0].compare, other: found[0].other.value, link: property } : undefined;
+  if (found[0].other.value === property) return undefined;
   return { kind: 'compare', property, compare: found[0].compare, other: found[0].other.value };
+}
+
+/** `link only (property only {these})`. */
+function linkedValueOf(s: Store, node: Term): FieldRule | undefined {
+  const link = one(s, node, 'onProperty');
+  const inside = one(s, node, 'allValuesFrom');
+  const asked = link?.termType === 'NamedNode' && inside?.termType === 'BlankNode' ? valuesOf(s, inside, true) : undefined;
+  return asked && { kind: 'linked', link: link!.value, property: asked.property, values: asked.values!, ...(asked.datatype && { datatype: asked.datatype }) };
 }
 
 /** The rule between fields that an anonymous superclass of `holder` is, without its strength or messages. */
 export function fieldRuleOf(s: Store, holder: string, node: Term): FieldRule | undefined {
   if (node.termType !== 'BlankNode') return undefined;
-  const found = comparisonOf(s, holder, node) ?? expressionRule(s, node);
+  const found = comparisonOf(s, holder, node) ?? linkedValueOf(s, node) ?? expressionRule(s, node);
   return found && normaliseFieldRule(found);
 }
 
@@ -221,7 +240,8 @@ const hasOne = (s: Store, t: FieldTest) => (t.values!.length === 1 ? restriction
 
 /** Writes a normalised, checked rule. The comparison itself goes on with `writeComparison`, once the rule has a holder. */
 export function writeFieldRule(s: Store, rule: FieldRule): Term {
-  if (rule.kind === 'compare') return restriction(s, rule.property, 'allValuesFrom', anyValue(s, rule.property));
+  if (rule.kind === 'compare') return restriction(s, rule.link ?? rule.property, 'allValuesFrom', anyValue(s, rule.link ?? rule.property));
+  if (rule.kind === 'linked') return restriction(s, rule.link, 'allValuesFrom', restriction(s, rule.property, 'allValuesFrom', valueSet(s, linkedTest(rule))));
   if (rule.kind === 'group') {
     const { count, properties: ps } = rule;
     if (count === 'atLeastOne') return expression(s, 'unionOf', ps.map((p) => given(s, p)));
@@ -237,9 +257,9 @@ export function writeFieldRule(s: Store, rule: FieldRule): Term {
   return expression(s, 'unionOf', [first, second]);
 }
 
-/** Says what a comparison compares, on the annotation of its axiom. Returns the annotation property used. */
-export function writeComparison(s: Store, holder: string, node: Term, rule: FieldRule): string | undefined {
-  if (rule.kind !== 'compare') return undefined;
+/** Says what a comparison compares, on the annotation of its axiom. Returns the annotation properties used. */
+export function writeComparison(s: Store, holder: string, node: Term, rule: FieldRule): string[] {
+  if (rule.kind !== 'compare') return [];
   const [first] = axiomNotes(s, holder, node);
   const a = first ?? blankNode();
   add(s, a, RDF_TYPE, nn(OWL + 'Axiom'));
@@ -247,7 +267,8 @@ export function writeComparison(s: Store, holder: string, node: Term, rule: Fiel
   add(s, a, OWL + 'annotatedProperty', nn(NS.rdfs + 'subClassOf'));
   add(s, a, ANNOTATED_TARGET, node);
   add(s, a, compareIri(rule.compare), nn(rule.other));
-  return compareIri(rule.compare);
+  if (rule.link) add(s, a, PATH, nn(rule.property));
+  return [compareIri(rule.compare), ...(rule.link ? [PATH] : [])];
 }
 
 /** Puts one rule in another's place, with whatever is said about it. */
