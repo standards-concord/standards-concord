@@ -6,7 +6,7 @@
  * on every one, and a good record has to come out of Rust as it went in. Where only a rule that JSON Schema can't ask
  * finds something, the SHACL shapes decide. It needs cargo and crates.io, so CI does not run it.
  *
- *   RECORDS=2000 (for each ontology) SEED=1 KEEP=<directory to work in> EDITION=2024 SHOW=1 (what Rust found, and how often)
+ *   RECORDS=2000 (random ones for each ontology, after one record for each value to try of each property) SEED=1 KEEP=<directory to work in> EDITION=2024 SHOW=1 (what Rust found, and how often)
  */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -115,10 +115,9 @@ async function cases(graph: OntologyGraph): Promise<Case[]> {
     }
     return pools.get(key)!;
   };
-  return Array.from({ length: RECORDS }, (): Case => {
-    const c = pick(model.classes);
+  const random = (c: DataClass, most = 0.06): Case => {
     const doc: Json = { ...(next() < 0.9 && { '@id': `${AT}${Math.floor(next() * 1e6)}` }), '@type': next() < 0.9 ? c.name : next() < 0.5 ? [c.name] : [c.name, pick(model.classes).name].filter((x, i, a) => a.indexOf(x) === i) };
-    const spoil = next() < 0.5 ? 0.06 : 0;
+    const spoil = next() < 0.5 ? most : 0;
     const sent: Json = {};
     const full = next();
     for (const p of c.properties) {
@@ -137,9 +136,24 @@ async function cases(graph: OntologyGraph): Promise<Case[]> {
       // One value on its own is read as a list of one, which the schema has no word for.
       if (list.length === 1 && !Array.isArray(doc['@type']) && next() < 0.3) sent[p.name] = list[0];
     }
-    if (next() < 0.1) doc[pick(['https://example.org/other#x', 'nonsense', c.properties[0]?.path ?? 'x', '@context'])] = pick(['a', 4, ['b']]);
+    if (most && next() < 0.1) doc[pick(['https://example.org/other#x', 'nonsense', c.properties[0]?.path ?? 'x', '@context'])] = pick(['a', 4, ['b']]);
     return { doc, sent: { ...doc, ...sent }, good: whole(doc) as boolean };
-  });
+  };
+  // Every value of every property in turn, in a record with nothing else wrong, so that no other mistake hides what is said of it.
+  const sweep = model.classes.flatMap((c) => c.properties.flatMap((p): Case[] => {
+    const { good, bad } = poolOf(c, p);
+    return [...good, ...bad].flatMap((v): Case[] => {
+      let rest: Case | undefined;
+      for (let i = 0; i < 40 && !rest?.good; i++) rest = random(c, 0);
+      if (!rest?.good) return [];
+      const others = p.many ? [[v], ...(good.length ? [[pick(good), v], [v, pick(good), pick(good), pick(good)]] : [])] : [v];
+      return others.map((x) => {
+        const doc = { ...rest.doc, [p.name]: x };
+        return { doc, sent: doc, good: whole(doc) as boolean };
+      });
+    });
+  }));
+  return [...sweep, ...Array.from({ length: RECORDS }, () => random(pick(model.classes)))];
 }
 
 const examples: [string, OntologyGraph][] = [
@@ -210,7 +224,7 @@ for (const [name, graph] of examples) {
   });
   // The schema takes these and Rust does not: right only if the shapes don't take them either.
   const shapes = stricter.length ? await checksOf(graph) : undefined;
-  for (const s of stricter.slice(0, 200)) if (!(await shapes!.shacl(s.doc)).length) report('Rust refuses it, and neither the schema nor the shapes do', { doc: s.doc, sent: s.doc, good: true }, s.said);
+  for (const s of stricter) if (!(await shapes!.shacl(s.doc)).length) report('Rust refuses it, and neither the schema nor the shapes do', { doc: s.doc, sent: s.doc, good: true }, s.said);
   if (process.env.SHOW) {
     const kinds = new Map<string, number>();
     for (const a of answers) for (const p of a.problems ?? [a.error!]) kinds.set(p.replace(/\/\S*/, '/…'), (kinds.get(p.replace(/\/\S*/, '/…')) ?? 0) + 1);

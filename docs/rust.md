@@ -69,6 +69,6 @@ It can't check that a linked record exists or what an address is the address of,
 
 ## Proof
 
-`pnpm --filter @concord/core rust-proof` writes the types of the example ontologies, compiles them with the local `cargo` and warnings as errors, and gives thousands of random records, good and bad, to both `check()` and the JSON Schema. They have to agree, and each record has to come out as it went in. Where only Rust refuses a record, the SHACL shapes have to refuse it too. It needs `cargo` and crates.io, so it is for developers and does not run in CI. Run it after a change to the code below. `packages/core/test/rust.test.ts` keeps a golden file and runs in CI.
+`pnpm --filter @concord/core rust-proof` writes the types of the example ontologies, compiles them with the local `cargo` and warnings as errors, and gives thousands of records, good and bad, to both `check()` and the JSON Schema: one for each value to try of each property, with nothing else wrong in it, and random ones. They have to agree, and each record has to come out as it went in. Where only Rust refuses a record, the SHACL shapes have to refuse it too. It needs `cargo` and crates.io, so it is for developers and does not run in CI. Run it after a change to the code below. `packages/core/test/rust.test.ts` keeps a golden file and runs in CI.
 
 The code is `packages/core/src/rust.ts` (the types and checks), `rustSupport.ts` (the part that is the same in every file) and `rustPattern.ts` (patterns).
