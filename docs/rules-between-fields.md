@@ -141,7 +141,7 @@ SHACL reads this as it stands. `sh:not` twice says "one of these", because SHACL
 - Only properties of the record itself. A rule can't look inside a linked record, follow a path, or count the values that meet a condition.
 - A condition about one property can't say that the list includes a value when it does *not* include another. "At least one of these codes" is [a rule about how many](rules-about-values.md#how-many-values-come-from-one-code-list).
 - A rule about types can't say "at least one of these types", or "these types and no others". It also can't be a part of a condition.
-- SHACL finds the records of a class by its type, and follows a subclass only if the data being checked says it is one. A record that states only a narrower type is checked by the rules of the broader class only then.
+- Another SHACL validator checks a record that states only a narrower type by the rules of the broader class only if it's given the class hierarchy. Concord's data check adds it.
 - One property on each side. Several can be required with several rules.
 - Only numbers, dates, dates with times, and times can be before or after each other. A time with a time zone can't always be put in order with one without, and then the check fails, as SHACL says.
 - Concord doesn't read SHACL shapes as rules. It refuses a file of shapes on import, and `sh:lessThan` in someone's shapes graph stays there.

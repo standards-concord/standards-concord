@@ -221,7 +221,7 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
           {STRENGTHS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
         </Select>
       </Field>
-      <MessageFields value={messages} onChange={setMessages} example={kind === 'group' ? 'Give an email address or a phone number.' : kind === 'types' ? `Name both types, not only “${label(cls.iri)}”.` : 'The end date has to be after the start date.'} />
+      <MessageFields value={messages} onChange={setMessages} example={kind === 'group' ? 'Give an email address or a phone number.' : kind === 'types' ? (states === 'includes' ? 'Name both types, not only the narrower one.' : 'Leave out the general type.') : 'The end date has to be after the start date.'} />
       <div role="status" className="space-y-1 text-sm text-muted">
         {complete && <p>In words: <strong className="font-medium text-fg">{text}</strong>.</p>}
         {complete && (kind === 'compare' && compare === 'equals') && <p>If one of the two is given, the other has to be too.</p>}
