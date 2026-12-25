@@ -20,6 +20,16 @@ export const LEXICAL: Record<string, string> = {
 };
 LEXICAL.dateTimeStamp = LEXICAL.dateTime.replace(/\)\?\$$/, ')$');
 
+/**
+ * A date and time on a day that the calendar has. JSON Schema has a format for one with a time zone only, so the pattern has to say
+ * how long each month is, and which years have a 29 February.
+ */
+export const DATE_TIME_IN_CALENDAR = LEXICAL.dateTime.replace(
+  '([1-9][0-9]{3,}|0[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])',
+  '(([1-9][0-9]{3,}|0[0-9]{3})-((0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-8])|(0[13-9]|1[0-2])-(29|30)|(0[13578]|1[02])-31)' +
+    '|(([1-9][0-9]+|0[0-9])(0[48]|[2468][048]|[13579][26])|([1-9][0-9]*)?([02468][048]|[13579][26])00)-02-29)',
+);
+
 /** An address in full, and the same or a nameless record's `_:` label. */
 export const WEB_ADDRESS = '^[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>"{}|\\\\^`]*$';
 export const ADDRESS = '^(_:\\S+|[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>"{}|\\\\^`]*)$';

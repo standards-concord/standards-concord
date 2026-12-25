@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldRule, OntologyView } from '@concord/core/types';
-import { cannotCompare, isComplete, kindOf, propertyGroups, valueChoices, writtenProblem } from './fieldRuleChoices';
+import { cannotCompare, holdsOne, isComplete, kindOf, propertyGroups, typeChoices, valueChoices, writtenProblem } from './fieldRuleChoices';
 import { describeOp, makeLabeler } from './ontology';
 import { ShapesIndex, describeFindings, displayPrefixes } from './shaclFindings';
 import { parseTurtle } from './turtleDoc';
@@ -69,6 +69,18 @@ describe('what the form offers', () => {
     expect(isComplete({ kind: 'group', count: 'atLeastOne', properties: [E + 'a'] })).toBe(false);
     expect(isComplete({ kind: 'condition', when: { property: E + 'a', is: 'oneOf', values: [] }, then: { property: E + 'b', is: 'given' } })).toBe(false);
     expect(isComplete({ kind: 'condition', when: { property: E + 'a', is: 'given' }, then: { property: E + 'b', is: 'given' } })).toBe(true);
+    const pair = (is: 'oneOf' | 'includes' | 'excludes', ...values: string[]): FieldRule => ({ kind: 'condition', when: { property: E + 'a', is: 'oneOf', values: ['x'] }, then: { property: E + 'a', is, values } });
+    expect([pair('includes', 'y'), pair('excludes', 'y'), pair('oneOf', 'y'), pair('includes', 'x', 'y'), pair('includes')].map(isComplete)).toEqual([true, true, false, false, false]);
+    // One number written in two ways is one value.
+    const size = (is: 'oneOf' | 'includes', v: string) => ({ property: E + 'n', is, values: [v], datatype: 'http://www.w3.org/2001/XMLSchema#integer' });
+    expect(isComplete({ kind: 'condition', when: size('oneOf', '5'), then: size('includes', '05') })).toBe(false);
+    expect([['a'], []].map((types) => isComplete({ kind: 'types', is: 'includes', types }))).toEqual([true, false]);
+  });
+  it('offers other classes as types, and knows which properties hold only one value', () => {
+    expect(typeChoices(view, E + 'Loan', label, [E + 'Gone']).map((c) => c.value).sort()).toEqual([E + 'Agreement', E + 'Gone', E + 'Shop']);
+    const loan = view.classes[1];
+    const once = { ...loan, restrictions: [{ property: E + 'status', kind: 'max' as const, cardinality: 1 }] };
+    expect([holdsOne(view, loan, E + 'status'), holdsOne(view, once, E + 'status'), holdsOne(view, once, E + 'about')]).toEqual([false, true, false]);
   });
 });
 

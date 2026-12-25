@@ -22,7 +22,7 @@ import { type DataClass, type DataModel, type DataProperty, dataModel } from './
 import type { Literal, Term } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { addressPatternText } from './addressPatterns.js';
-import { ADDRESS, decimalBound, ecmaPattern, LEXICAL, WEB_ADDRESS } from './jsonPatterns.js';
+import { ADDRESS, DATE_TIME_IN_CALENDAR, decimalBound, ecmaPattern, LEXICAL, WEB_ADDRESS } from './jsonPatterns.js';
 import type { ValueChoice, ValueKind } from './eitherShapes.js';
 import { inCodeOrder } from './codeSort.js';
 import { orderOf } from './fieldRules.js';
@@ -232,6 +232,13 @@ class Writer {
   }
 
   private recordRule(c: DataClass, rule: Exclude<FieldRule, { kind: 'compare' }>): Schema | undefined {
+    if (rule.kind === 'types') {
+      const states = (types: Schema): Schema => ({ properties: { '@type': { anyOf: [types, { type: 'array', contains: types }] } } });
+      // A class with no rules here has no name in the context, so data gives its address.
+      const names = rule.types.map((t) => this.model.byIri.get(t)?.name ?? t);
+      if (rule.is === 'excludes') return { not: states({ enum: names }) };
+      return names.length === 1 ? states({ const: names[0] }) : { allOf: names.map((n) => states({ const: n })) };
+    }
     const property = (path: string) => c.properties.find((p) => p.path === path)!;
     const given = (...paths: string[]): Schema => {
       const lists = paths.map(property).filter((p) => p.many);
@@ -255,9 +262,10 @@ class Writer {
       if (t.is === 'notGiven') return { not: given(t.property) };
       const is = this.oneOfValues(p, t);
       if (!is) return undefined;
+      if (t.is === 'excludes') return { not: test({ ...t, is: 'includes' }, p, false)! };
       return { required: [p.name], properties: { [p.name]: !p.many ? is : { type: 'array', ...(all ? { minItems: 1, items: is } : { contains: is }) } } };
     };
-    const [first, second] = [test(when, a, false), test(then, b, true)];
+    const [first, second] = [test(when, a, false), test(then, b, then.is === 'oneOf')];
     return first && second && { if: first, then: second };
   }
 
@@ -540,9 +548,9 @@ class Writer {
 
 const isText = (k: ValueKind) => k.any === 'text' || k.datatype !== undefined || k.values !== undefined;
 /** What to tell people, in English if it is said in English. */
-const messageOf = (messages: RuleMessage[] | undefined) => (messages?.find((m) => !m.language || /^en\b/i.test(m.language)) ?? messages?.[0])?.text;
+export const messageOf = (messages: RuleMessage[] | undefined) => (messages?.find((m) => !m.language || /^en\b/i.test(m.language)) ?? messages?.[0])?.text;
 
-const PLAIN = new Set([XSD + 'string', XSD + 'integer', XSD + 'boolean']);
+export const PLAIN = new Set([XSD + 'string', XSD + 'integer', XSD + 'boolean']);
 
 const graphTitle = (g: OntologyGraph) => g.ontologyIRI || 'Ontology';
 const describe = (...parts: (string | undefined)[]): Schema => {
@@ -551,7 +559,7 @@ const describe = (...parts: (string | undefined)[]): Schema => {
 };
 
 /** How a value of a datatype is written as JSON, as JSON-LD reads it back. */
-function datatypeSchema(dt: string): Schema {
+export function datatypeSchema(dt: string): Schema {
   if (dt === XSD + 'boolean') return { type: 'boolean' };
   if (derives(dt, XSD + 'integer')) {
     const { min, max } = valueSpace(dt, new Map());
@@ -568,6 +576,7 @@ function datatypeSchema(dt: string): Schema {
   const local = dt.startsWith(XSD) ? dt.slice(XSD.length) : '';
   if (local === 'date') return { type: 'string', format: 'date', pattern: LEXICAL.date };
   // XML Schema lets a date and time go without a time zone, which the format "date-time" refuses, so only the pattern asks.
+  if (local === 'dateTime') return { type: 'string', pattern: DATE_TIME_IN_CALENDAR };
   if (local === 'dateTimeStamp') return { type: 'string', format: 'date-time', pattern: LEXICAL.dateTimeStamp };
   if (local === 'yearMonthDuration' || local === 'dayTimeDuration') return { type: 'string', pattern: LEXICAL.duration };
   if (local === 'base64Binary') return { type: 'string', contentEncoding: 'base64' };

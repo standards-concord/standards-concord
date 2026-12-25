@@ -108,7 +108,7 @@ test('signed out, the public page says how to use the data as JSON and links to 
   await page.getByRole('tab', { name: /Download and cite/ }).click();
   const section = page.locator('section.block').filter({ has: page.getByRole('heading', { name: 'Use with JSON' }) });
   await expect(section).toContainText(`${PAGE}.context.jsonld`);
-  const href = await section.getByRole('link').getAttribute('href');
+  const href = await section.getByRole('link', { name: /\.schema\.json$/ }).getAttribute('href');
   const schema = await page.request.get(href!);
   expect(schema.headers()['content-type']).toMatch(/schema\+json/);
   expect((await schema.json()).title).toMatch(/Volunteering/);

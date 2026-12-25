@@ -4,6 +4,7 @@ import { json } from '@codemirror/lang-json';
 import { xml } from '@codemirror/lang-xml';
 import { yaml } from '@codemirror/lang-yaml';
 import { javascript, typescript } from '@codemirror/legacy-modes/mode/javascript';
+import { rust } from '@codemirror/legacy-modes/mode/rust';
 
 /**
  * Syntax highlighting for every format Concord shows. Turtle, N-Triples,
@@ -15,7 +16,7 @@ import { javascript, typescript } from '@codemirror/legacy-modes/mode/javascript
  * examples, with URLs in the same colour as IRIs.
  */
 
-export type CodeLanguage = 'turtle' | 'ntriples' | 'sparql' | 'manchester' | 'shaclc' | 'xml' | 'json' | 'yaml' | 'javascript' | 'typescript' | 'shell' | 'text';
+export type CodeLanguage = 'turtle' | 'ntriples' | 'sparql' | 'manchester' | 'shaclc' | 'xml' | 'json' | 'yaml' | 'javascript' | 'typescript' | 'rust' | 'shell' | 'text';
 
 /** Token names the tokenizers return, mapped to highlight tags (and so to colours). */
 const tokenTable: Record<string, Tag | readonly Tag[]> = {
@@ -320,6 +321,7 @@ const streamLanguages = {
   shaclc: StreamLanguage.define(rdfParser('shaclc')),
   javascript: StreamLanguage.define(javascript),
   typescript: StreamLanguage.define(typescript),
+  rust: StreamLanguage.define(rust),
   shell: StreamLanguage.define(shellParser),
 };
 
@@ -332,6 +334,7 @@ export function languageSupport(lang: CodeLanguage): LanguageSupport | null {
     case 'shaclc':
     case 'javascript':
     case 'typescript':
+    case 'rust':
     case 'shell':
       return new LanguageSupport(streamLanguages[lang]);
     case 'xml':
@@ -359,4 +362,5 @@ export const FORMAT_LANGUAGE: Record<string, CodeLanguage> = {
   typescript: 'typescript',
   jsonschema: 'json',
   context: 'json',
+  rust: 'rust',
 };

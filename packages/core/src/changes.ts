@@ -22,7 +22,7 @@ import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, 
 import { RULE_DATATYPE, choicesOfDatatype, datatypesOf, isDatatypeValue, isKnownDatatype } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, RULE_NODE_KIND, RULE_NOTE_PROPERTIES, RULE_PATTERN, checkedMessages, messageText, isRuleNote, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
 import { ruleValue } from './ruleValues.js';
-import { checkRuleValue, checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, fieldRuleMessages, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule, removeFieldRule, setFieldRuleMessages } from './fieldRuleEdits.js';
+import { checkRuleValue, checkTypesOf, checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, dropTypeFromFieldRules, fieldRuleMessages, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule, removeFieldRule, setFieldRuleMessages } from './fieldRuleEdits.js';
 import { fieldRuleOf } from './fieldRuleGraph.js';
 import {
   ANY_LINK, ANY_TEXT, EITHER_VOCABULARY, allowBeside, codesAllowed, declareEitherVocabulary, disallow, eitherRules, eitherRulesNaming, isEither, isTextKind, removeEitherRule,
@@ -641,7 +641,10 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       for (const e of eqs) add(iri, P.equivalentClass, nn(e));
       for (const d of disj) add(iri, P.disjointWith, nn(d));
       for (const r of restrictions) addRule(iri, r);
-      for (const r of fieldRules) placeFieldRule(g, iri, r);
+      for (const r of fieldRules) {
+        checkTypesOf(g, iri, r);
+        placeFieldRule(g, iri, r);
+      }
       break;
     }
     case 'addObjectProperty':
@@ -893,6 +896,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const r = newFieldRule(op.rule);
       const there = findFieldRules(g, iri, r)[0];
       if (there) fail(there.strength === r.strength ? 'the class already has this rule; use updateFieldRule to change its message' : `the class already has this rule as ${there.strength ? `advice ("${there.strength}")` : 'a must'}; remove that one first`);
+      checkTypesOf(g, iri, r);
       placeFieldRule(g, iri, r);
       touched.add(iri);
       break;
@@ -998,6 +1002,10 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       // A rule that allows this code among others goes on allowing the others.
       for (const owner of dropFromChoices(g, iri)) {
         warnings.push(`removing <${iri}> also took it out of the ${g.kindsOf(iri).has('datatype') ? 'datatypes' : 'codes'} a rule on <${owner}> allows`);
+        touched.add(owner);
+      }
+      for (const owner of dropTypeFromFieldRules(g, iri)) {
+        warnings.push(`removing <${iri}> also took it out of the types a rule on <${owner}> names`);
         touched.add(owner);
       }
       for (const owner of dropCodeFromFieldRules(g, iri)) {

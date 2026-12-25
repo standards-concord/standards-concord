@@ -1,12 +1,12 @@
 import { useId, useState } from 'react';
 import type { ChangeOp, ChangeRequestDetail } from '@concord/shared';
 import type { ClassView, FieldRule, FieldTest, OntologyView, RuleMessage, RuleStrength } from '@concord/core/types';
-import { type Comparison, MAX_GROUP, MAX_TEST_VALUES, fieldRuleKey, fieldRuleProperties, fieldRuleText, orderOf } from '@concord/core/field-rules';
+import { type Comparison, MAX_GROUP, MAX_TEST_VALUES, MAX_TYPES, fieldRuleKey, fieldRuleProperties, fieldRuleText, keptAs, namesValues, orderOf } from '@concord/core/field-rules';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { api } from '../api';
 import { useAction } from '../lib/hooks';
 import { ruleWords } from '../lib/ontology';
-import { type Choice, cannotCompare, isComplete, kindOf, propertyGroups, valueChoices, writtenProblem } from '../lib/fieldRuleChoices';
+import { type Choice, cannotCompare, goTogether, holdsOne, inBoth, isComplete, kindOf, opposedTypes, propertyGroups, typeChoices, valueChoices, writtenProblem } from '../lib/fieldRuleChoices';
 import { eitherProperties, kindWords } from '../lib/valueKinds';
 import { useOntology } from '../pages/ontology/Layout';
 import { Field, InlineError, Input, Select, Textarea } from './ui';
@@ -14,11 +14,12 @@ import { Reason, SaveButtons, useFormLifetime } from './CodeLists';
 import { MessageFields, STRENGTHS, blankMessage, drafts, messagesKey, twice, written } from './ClassRules';
 import { PROPOSED } from './DefineTerms';
 
-const KINDS = [['compare', 'Compare one property with another'], ['group', 'How many of several properties are given'], ['condition', 'When one property is given or has a value, ask something of another']] as const;
+const KINDS = [['compare', 'Compare one property with another'], ['group', 'How many of several properties are given'], ['condition', 'When one property is given or has a value, ask something of another'], ['types', 'Which types a record states']] as const;
 const COMPARE = [['lessThan', 'be before, or less than'], ['lessThanOrEquals', 'not be after, or more than'], ['equals', 'be the same as'], ['disjoint', 'be different from']] as const;
 const COUNT = [['atLeastOne', 'At least one'], ['exactlyOne', 'Exactly one'], ['atMostOne', 'No more than one']] as const;
 const WHEN = [['given', 'is given'], ['notGiven', 'is not given'], ['oneOf', 'is one of these']] as const;
-const THEN = [['given', 'must be given'], ['notGiven', 'must not be given'], ['oneOf', 'must be one of these']] as const;
+const THEN = [['given', 'must be given'], ['notGiven', 'must not be given'], ['oneOf', 'must be one of these'], ['includes', 'must include one of these'], ['excludes', 'must not include any of these']] as const;
+const TYPES = [['includes', 'It must also state these types'], ['excludes', 'It must not state these types']] as const;
 
 const [LABEL, COMMENT] = [...TEXT_ANNOTATIONS];
 const ANY_TEXT_NAMES: Record<string, string> = { [LABEL]: 'Label (rdfs:label)', [COMMENT]: 'Comment (rdfs:comment)' };
@@ -69,34 +70,42 @@ function PropertySelect({ name, value, groups, text, allow, onChange }: { name: 
 type Half = { property: string; is: FieldTest['is']; ticked: string[]; lines: string; /** For a property that takes links or text: the datatype of the values when they are text. */ text?: string };
 const half = (t?: FieldTest): Half => ({ property: t?.property ?? '', is: t?.is ?? 'given', ticked: t?.values ?? [], lines: (t?.values ?? []).join('\n'), text: t?.datatype });
 function testOf(h: Half, v: OntologyView, label: (iri: string) => string): FieldTest {
-  if (h.is !== 'oneOf') return { property: h.property, is: h.is };
+  if (!namesValues(h)) return { property: h.property, is: h.is };
   const { link, datatype } = kindOf(v, h.property, h.text);
   // Ticked values are said in the order they are offered in, which for codes is their list's own.
   const choices = valueChoices(v, h.property, label, h.ticked, h.text);
   const values = choices ? choices.map((c) => c.value).filter((x) => h.ticked.includes(x)) : [...new Set(h.lines.split('\n').map((x) => x.trim()).filter(Boolean))];
-  return { property: h.property, is: 'oneOf', values, ...(!link && datatype && { datatype }) };
+  return { property: h.property, is: h.is, values, ...(!link && datatype && { datatype }) };
 }
 
-function HalfFields({ first, value, test, groups, taken, kept, onChange }: { first: boolean; value: Half; test: FieldTest; groups: { own: string[]; other: string[] }; taken: string; kept?: FieldTest; onChange: (h: Half) => void }) {
+/** `other` is the other half. Both can be about one property when they say which of its values go together. */
+function HalfFields({ first, value, test, groups, other, kept, onChange }: { first: boolean; value: Half; test: FieldTest; groups: { own: string[]; other: string[] }; other: Half; kept?: FieldTest; onChange: (h: Half) => void }) {
   const { view, label } = useOntology();
   const v = view.data!;
   const { datatype, either } = kindOf(v, value.property, value.text);
-  const choices = value.is === 'oneOf' && value.property ? valueChoices(v, value.property, label, kept?.property === value.property && (!either || kept.datatype === value.text) ? kept.values : [], value.text) : undefined;
+  const names = namesValues(value);
+  const same = !!value.property && value.property === other.property;
+  const together = first ? goTogether(value, other) : other.is === 'oneOf';
+  /** What can be asked: of the values of a text any thing can have, nothing, and of one property only which of its values go together. */
+  const can = (is: Half['is']) => !(namesValues({ property: '', is }) && TEXT_ANNOTATIONS.has(value.property)) && (!same || (first ? is === 'oneOf' : is === 'includes' || is === 'excludes'));
+  const choices = names && value.property ? valueChoices(v, value.property, label, kept?.property === value.property && (!either || kept.datatype === value.text) ? kept.values : [], value.text) : undefined;
   const problem = !choices && test.values?.map((x) => writtenProblem(x, datatype)).find((x) => x);
   const order = orderOf(datatype);
   const example = order && { date: '2026-11-04', dateTime: '2026-11-04T10:00:00', time: '09:30:00', number: '5' }[order];
   return (
     <fieldset className="space-y-3 rounded-md border border-line p-3">
       <legend className="px-1 text-sm font-medium">{first ? 'When' : 'Then'}</legend>
+      {!first && together && <p className="text-xs text-muted">This can be the same property, to say which of its values go together.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <PropertySelect name={first ? 'This property' : 'This other property'} value={value.property} groups={groups} text={value.is !== 'oneOf'} allow={(iri) => iri !== taken} onChange={(property) => onChange({ ...value, property, ticked: [], lines: '', text: undefined })} />
+        <PropertySelect name={first ? 'This property' : 'This other property'} value={value.property} groups={groups} text={!names} allow={(iri) => iri !== other.property || together}
+          onChange={(property) => onChange({ ...value, property, is: !first && property === other.property && value.is !== 'excludes' ? 'includes' : value.is, ticked: [], lines: '', text: undefined })} />
         <Field label={first ? 'Condition' : 'What is asked'}>
           <Select value={value.is} onChange={(e) => onChange({ ...value, is: e.target.value as Half['is'] })}>
-            {(first ? WHEN : THEN).map(([k, text]) => <option key={k} value={k} disabled={k === 'oneOf' && TEXT_ANNOTATIONS.has(value.property)}>{text}</option>)}
+            {(first ? WHEN : THEN).map(([k, text]) => <option key={k} value={k} disabled={!can(k)}>{text}</option>)}
           </Select>
         </Field>
       </div>
-      {value.is === 'oneOf' && either && (
+      {names && either && (
         <Field label={`Kind of value of ${label(value.property)}`} hint="Its values can be links or text, and this rule is about one of the two.">
           <Select value={value.text ?? ''} onChange={(e) => onChange({ ...value, text: e.target.value || undefined, ticked: [], lines: '' })}>
             <option value="">Codes, or other things here</option>
@@ -104,7 +113,7 @@ function HalfFields({ first, value, test, groups, taken, kept, onChange }: { fir
           </Select>
         </Field>
       )}
-      {value.is === 'oneOf' && value.property && (choices
+      {names && value.property && (choices
         ? <Choices key={`${value.property} ${value.text ?? ''}`} legend={`Values of ${label(value.property)}`} choices={choices} chosen={value.ticked} max={MAX_TEST_VALUES} onChange={(ticked) => onChange({ ...value, ticked })} />
         : <Field label={`Values of ${label(value.property)}`} hint={`One on each line${example ? `, such as ${example}` : ', exactly as they are in the data'}.`}>
             <Textarea rows={3} dir="auto" value={value.lines} onChange={(e) => onChange({ ...value, lines: e.target.value })} />
@@ -130,6 +139,9 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
   const condition = change?.kind === 'condition' ? change : undefined;
   const [when, setWhen] = useState(() => half(condition?.when));
   const [then, setThen] = useState(() => half(condition?.then));
+  const typed = change?.kind === 'types' ? change : undefined;
+  const [states, setStates] = useState<(typeof TYPES)[number][0]>(typed?.is ?? 'includes');
+  const [types, setTypes] = useState<string[]>(typed?.types ?? []);
   const [strictness, setStrictness] = useState<'must' | RuleStrength>(change?.strength ?? 'must');
   const [messages, setMessages] = useState(() => (change?.messages ? drafts(change.messages) : [blankMessage]));
   const [reason, setReason] = useState('');
@@ -139,11 +151,15 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
   const said = written(messages);
   const strength = strictness === 'must' ? {} : { strength: strictness };
   const [first, second] = [testOf(when, v, label), testOf(then, v, label)];
-  const rule: FieldRule | undefined = kind === 'compare' ? { kind, property, compare, other, ...strength } : kind === 'group' ? { kind, count, properties: members, ...strength } : kind === 'condition' ? { kind, when: first, then: second, ...strength } : undefined;
+  const rule: FieldRule | undefined = kind === 'compare' ? { kind, property, compare, other, ...strength } : kind === 'group' ? { kind, count, properties: members, ...strength } : kind === 'condition' ? { kind, when: first, then: second, ...strength } : kind === 'types' ? { kind, is: states, types, ...strength } : undefined;
   const complete = !!rule && isComplete(rule);
+  const clash = kind === 'condition' ? inBoth(first, second) : [];
+  const alone = kind === 'condition' && complete && first.property === second.property && holdsOne(v, cls, first.property);
   const badValue = kind === 'condition' && [first, second].some((t) => t.datatype && t.values?.some((x) => writtenProblem(x, t.datatype)));
   const mismatch = kind === 'compare' && complete && cannotCompare(v, compare, property, other);
+  const against = kind === 'types' && strictness === 'must' ? opposedTypes(cls, states, types, change) : [];
   const text = complete ? fieldRuleText(rule, words) : '';
+  const listed = complete ? keptAs(rule) : undefined;
 
   // By what it says: the page reads its rules again whenever the window gets focus.
   const says = complete ? fieldRuleKey(rule) : undefined;
@@ -157,7 +173,7 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
   const ops: ChangeOp[] = !complete || already ? [] : isSame
     ? reworded ? [{ op: 'updateFieldRule', classIri: cls.iri, rule: change, set: { messages: said }, expect: { messages: change.messages ?? [] } }] : []
     : [...replaced.map((r): ChangeOp => ({ op: 'removeFieldRule', classIri: cls.iri, rule: r })), { op: 'addFieldRule', classIri: cls.iri, rule: { ...rule, ...(kept.length && { messages: kept }) } }];
-  const valid = ops.length > 0 && !badValue && !mismatch && twice(said) === undefined;
+  const valid = ops.length > 0 && !badValue && !mismatch && !against.length && twice(said) === undefined;
   const borrowed = !cls.iri.startsWith(ontology.namespace);
   const save = useAction(async (submit: boolean) => {
     const title = change ? `Change a rule between properties of “${label(cls.iri)}”` : `Add a rule between properties to “${label(cls.iri)}”`;
@@ -168,8 +184,8 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
   return (
     <form ref={ref} aria-label={`${change ? 'Change a rule between properties of' : 'Add a rule between properties to'} ${label(cls.iri)}`} className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (valid) void save.run(true); }}>
       <h2 className="text-lg font-semibold">{change ? `Change a rule between properties of “${label(cls.iri)}”` : `Add a rule between properties to “${label(cls.iri)}”`}</h2>
-      <p className="text-sm text-muted">A rule about two or more properties of the same {label(cls.iri)}, such as a start date before an end date. {PROPOSED}</p>
-      <Field label="Kind of rule">
+      <p className="text-sm text-muted">A rule about several properties or values of the same {label(cls.iri)}, such as a start date before an end date, or about the types it states. {PROPOSED}</p>
+      <Field label="Kind of rule" hint={kind ? undefined : 'To say which values of one property go together, or never do, choose the kind that starts with “When”.'}>
         <Select required value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
           <option value="">Choose a kind</option>
           {KINDS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
@@ -191,8 +207,15 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
       )}
       {kind === 'condition' && (
         <>
-          <HalfFields first value={when} test={first} groups={groups} taken={then.property} kept={condition?.when} onChange={setWhen} />
-          <HalfFields first={false} value={then} test={second} groups={groups} taken={when.property} kept={condition?.then} onChange={setThen} />
+          <HalfFields first value={when} test={first} groups={groups} other={then} kept={condition?.when} onChange={setWhen} />
+          <HalfFields first={false} value={then} test={second} groups={groups} other={when} kept={condition?.then} onChange={setThen} />
+        </>
+      )}
+      {kind === 'types' && (
+        <>
+          <p className="text-sm text-muted">Data gives the types of each {label(cls.iri)} by name. A type counts only if it’s named: one that follows from a narrower type doesn’t.</p>
+          <Field label="What is asked"><Select value={states} onChange={(e) => setStates(e.target.value as typeof states)}>{TYPES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></Field>
+          <Choices legend="Types" hint={`Choose 1 to ${MAX_TYPES}. A class of another vocabulary has to be reused here first.`} max={MAX_TYPES} chosen={types} onChange={setTypes} choices={typeChoices(v, cls.iri, label, typed?.types)} />
         </>
       )}
       <Field label="How strict is it?">
@@ -200,10 +223,14 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
           {STRENGTHS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
         </Select>
       </Field>
-      <MessageFields value={messages} onChange={setMessages} example={kind === 'group' ? 'Give an email address or a phone number.' : 'The end date has to be after the start date.'} />
+      <MessageFields value={messages} onChange={setMessages} example={kind === 'group' ? 'Give an email address or a phone number.' : kind === 'types' ? (states === 'includes' ? 'Name both types, not only the narrower one.' : 'Leave out the general type.') : 'The end date has to be after the start date.'} />
       <div role="status" className="space-y-1 text-sm text-muted">
         {complete && <p>In words: <strong className="font-medium text-fg">{text}</strong>.</p>}
+        {listed && <p>It will be listed as “{fieldRuleText(listed, words)}”, which means the same.</p>}
         {complete && (kind === 'compare' && compare === 'equals') && <p>If one of the two is given, the other has to be too.</p>}
+        {clash.length > 0 && <p>Choose different values in each part: {clash.map((x) => (first.datatype ? `“${x}”` : label(x))).join(', ')} {clash.length > 1 ? 'are' : 'is'} in both.</p>}
+        {alone && <p>{label(first.property)} can have only one value here, so it never has values from both parts.</p>}
+        {against.length > 0 && <p>Another rule here {states === 'includes' ? 'forbids' : 'asks for'} {against.map(label).join(', ')}, so no record could follow both.</p>}
         {mismatch && <p>These two hold different kinds of value, so data can’t be compared this way.</p>}
         {already && <p>{label(cls.iri)} has this rule already.</p>}
         {replaced.length > 0 && !already && <p>This replaces “{replaced.map((r) => fieldRuleText(r, words)).join('” and “')}”.</p>}

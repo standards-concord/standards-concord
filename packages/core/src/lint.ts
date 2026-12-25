@@ -12,7 +12,7 @@ import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 import { fieldRuleProblem, strayCodes } from './fieldRuleEdits.js';
 import { graphRuleWords } from './fieldRuleGraph.js';
-import { fieldRuleText } from './fieldRules.js';
+import { fieldRuleText, fieldRuleTypes } from './fieldRules.js';
 import { unusableCodes } from './changes.js';
 import { RDF_FIRST, RDF_REST, nn, objects, readList } from './rdf.js';
 import { deriveShapes } from './shacl.js';
@@ -214,8 +214,8 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (!okRef(p) && p !== RDF_FIRST && p !== RDF_REST) reportUndeclared(p, `a triple about ${q.subject.termType === 'NamedNode' ? c(q.subject.value) : 'an anonymous node'}`);
   }
 
-  // The other property of a comparison is named in an annotation, which the triples above don't show as a use.
-  for (const k of classes) for (const r of k.fieldRules ?? []) if (r.kind === 'compare') reportUndeclared(r.other, `a rule of ${c(k.iri)}`);
+  // The other property of a comparison, or a type a record has to state, is named in an annotation, which the triples above don't show as a use.
+  for (const k of classes) for (const r of k.fieldRules ?? []) for (const iri of r.kind === 'compare' ? [r.other] : fieldRuleTypes(r)) reportUndeclared(iri, `a rule of ${c(k.iri)}`);
 
   /* --- property domain/range ------------------------------------------- */
   for (const p of props) {

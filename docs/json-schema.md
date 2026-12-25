@@ -7,6 +7,8 @@ An app that keeps plain JSON can use an ontology without an RDF library. Every p
 | `/def/<ontology>/<version>.context.jsonld` | The JSON-LD context. It gives each plain name in the JSON its meaning. |
 | `/def/<ontology>/<version>.schema.json` | A [JSON Schema](https://json-schema.org/draft/2020-12) that checks the same JSON in any language. |
 
+A program in Rust can use [types made for the same JSON](rust.md) instead.
+
 Both are on the Source page under *More formats*, on the public page, in each release, and in the MCP tool `get_ontology`. A release published before they existed gets them when the server next refreshes its pages.
 
 ```json
@@ -47,7 +49,8 @@ The document is one record, or several in `@graph`. `#/$defs/<Class>` in the sch
 | Exactly one of them | `oneOf` of `required` |
 | At most one of them | `not` for each two of them |
 | When one is given, another is needed | `dependentRequired`, or `if` and `then` where either is a list |
-| Any other condition | `if` and `then` |
+| Any other condition | `if` and `then`, with `contains` for what a list includes |
+| Types a record has to state, or not | `contains` on `@type`, or `not` |
 | Kinds of a class | `Any<Class>`: the record is checked by the rules of the type it says it has |
 | One value compared with another (before, the same as) | The description only, and the `$comment` at the top. JSON Schema can't compare two values |
 | Advice ("should" and "may") | The description only. It never fails data. |
@@ -56,6 +59,6 @@ An empty list says the same as leaving the property out, in the schema as in RDF
 
 ## What it can't check
 
-JSON Schema looks at one JSON value at a time. It can't check that a linked record exists or is of the right type, or add up what two places say about one record. A few datatypes and patterns have no equal in it either. A date is written without a time zone (`2026-12-24`, not `2026-12-24Z`), which is stricter than the shapes. The `$comment` at the top of each schema lists what that schema leaves out. Use it for a quick check while writing, and the SHACL shapes for the full one: paste the data on *Validate data*, or POST it to the version's address with `Content-Type: application/ld+json`. Concord never fetches a context, but it knows the one that belongs to the version you check against, so the document above works as it is.
+JSON Schema looks at one JSON value at a time. It can't check that a linked record exists or is of the right type, or add up what two places say about one record. A few datatypes and patterns have no equal in it either. A date is written without a time zone (`2026-12-24`, not `2026-12-24Z`), which is stricter than the shapes. A date with a time has to be on a day that the calendar has. The `$comment` at the top of each schema lists what that schema leaves out. Use it for a quick check while writing, and the SHACL shapes for the full one: paste the data on *Validate data*, or POST it to the version's address with `Content-Type: application/ld+json`. Concord never fetches a context, but it knows the one that belongs to the version you check against, so the document above works as it is.
 
 The code is `packages/core/src/jsonSchema.ts` (the schema), `dataContext.ts` (the context) and `dataModel.ts` (what both are written from). `packages/core/test/jsonSchema.test.ts` checks the same documents with the schema and with the shapes, and `jsonSchemaRules.test.ts` does so with random records for each kind of rule between properties.

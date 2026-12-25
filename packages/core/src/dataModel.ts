@@ -74,6 +74,11 @@ export function dataModel(graph: OntologyGraph): DataModel {
     if (!above.has(a)) above.set(a, new Set(reach(a, up)));
     return above.get(a)!.has(b);
   };
+  const below = new Map<string, string[]>();
+  const kindsOf = (iri: string) => {
+    if (!below.has(iri)) below.set(iri, reach(iri, down));
+    return below.get(iri)!;
+  };
   const shapeOf = new Map(derived.shapes.map((s) => [s.targetClass, s]));
 
   const classes = model.classes.map((c): DataClass => {
@@ -118,5 +123,5 @@ export function dataModel(graph: OntologyGraph): DataModel {
       }),
     };
   });
-  return { derived, classes, byIri: new Map(classes.map((c) => [c.iri, c])), kindsOf: (iri) => reach(iri, down), isKind, notes: model.notes };
+  return { derived, classes, byIri: new Map(classes.map((c) => [c.iri, c])), kindsOf, isKind, notes: model.notes };
 }

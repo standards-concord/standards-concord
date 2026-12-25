@@ -147,6 +147,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     `- Turtle: ${input.links.versionBase}/${input.version}.ttl (JSON-LD: ${input.links.versionBase}/${input.version}.jsonld)`,
     `- SHACL shapes that data is checked against: ${shapes}`,
     `- For plain JSON: the JSON-LD context ${input.links.versionBase}/${input.version}.context.jsonld (name it in ${code('@context')}) and the JSON Schema ${input.links.versionBase}/${input.version}.schema.json, which checks a document in that context without a server`,
+    `- For Rust: types that read, write and check the same JSON, in one file: ${input.links.versionBase}/${input.version}.rs`,
     ...(meta.license && /^[a-z][a-z0-9+.-]*:\S+$/i.test(meta.license) ? [`- Licence of the standard: ${meta.license}`] : meta.licenseStatus ? [`- Licence of the standard: ${LICENSE_STATUS_TEXT[meta.licenseStatus]}`] : []),
     '',
   );

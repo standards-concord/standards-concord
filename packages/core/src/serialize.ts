@@ -14,6 +14,7 @@ import { toShacl, toShaclc } from './shacl.js';
 import { toWrapperClasses, withWrapperImport } from './codegen.js';
 import { toDataContext } from './dataContext.js';
 import { toJsonSchema } from './jsonSchema.js';
+import { toRust } from './rust.js';
 import { noRemoteDocuments } from './jsonld-loader.js';
 
 export const FORMAT_INFO: Record<OutputFormat, { label: string; mediaType: string; extension: string }> = {
@@ -29,13 +30,14 @@ export const FORMAT_INFO: Record<OutputFormat, { label: string; mediaType: strin
   javascript: { label: 'JavaScript classes', mediaType: 'text/javascript', extension: 'js' },
   jsonschema: { label: 'JSON Schema', mediaType: 'application/schema+json', extension: 'schema.json' },
   context: { label: 'JSON-LD context for data', mediaType: 'application/ld+json', extension: 'context.jsonld' },
+  rust: { label: 'Rust types', mediaType: 'text/rust', extension: 'rs' },
 };
 
 /**
  * `name` names the generated classes' dataset wrapper (the project slug, so
  * the app and the public module export the same names); without it the name
  * comes from the ontology IRI. `url` is the public address of this version without
- * an extension, which the JSON Schema has as its `$id`.
+ * an extension, which the JSON Schema has as its `$id` and the Rust types name their context from.
  */
 export async function serialize(graph: OntologyGraph, format: OutputFormat, opts: { name?: string; url?: string } = {}): Promise<string> {
   switch (format) {
@@ -52,6 +54,7 @@ export async function serialize(graph: OntologyGraph, format: OutputFormat, opts
     case 'javascript': return withWrapperImport((await toWrapperClasses(graph, { name: opts.name })).js);
     case 'jsonschema': return toJsonSchema(graph, { url: opts.url });
     case 'context': return toDataContext(graph);
+    case 'rust': return toRust(graph, { url: opts.url });
     default: throw new Error(`unsupported format ${format as string}`);
   }
 }

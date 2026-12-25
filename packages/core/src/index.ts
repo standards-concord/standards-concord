@@ -71,6 +71,8 @@ export { toManchester } from './manchester.js';
 export { toShacl } from './shacl.js';
 export { toJsonSchema } from './jsonSchema.js';
 export type { JsonSchemaOptions } from './jsonSchema.js';
+export { toRust } from './rust.js';
+export type { RustOptions } from './rust.js';
 export { toDataContext } from './dataContext.js';
 
 // Validating instance data
