@@ -395,7 +395,8 @@ export interface ValidateOptions {
  * own values for that property and those values' types; and qualified value
  * shapes and alternatives (sh:or) that only check the value itself or its class. Rules between
  * fields are node shapes with alternatives that are property shapes, or sets of them, of the same
- * focus node, and comparisons of its own values for two properties. The SHACL predicates
+ * focus node, and comparisons of its own values for two properties, or of a linked record's (a path
+ * of a link and a property, whose triples join the batch). The SHACL predicates
  * each kind of shape may use; anything else, anywhere, means one run.
  * (Lengths and patterns: a blank node breaks them in one run and may not in a
  * batch, but the datatype the derived shapes put beside them reports it.)
@@ -407,6 +408,12 @@ const ALLOWED: Record<'node' | 'part' | 'property' | 'value', Set<string>> = {
   property: new Set(['path', 'datatype', 'class', 'minCount', 'maxCount', 'hasValue', 'in', 'or', 'nodeKind', 'minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive', 'minLength', 'maxLength', 'pattern', 'qualifiedValueShape', 'qualifiedMinCount', 'qualifiedMaxCount', 'lessThan', 'lessThanOrEquals', 'equals', 'disjoint', ...SHAPE_ANNOTATIONS].map((k) => SH + k)),
   value: new Set(['class', 'datatype', 'in', 'or', 'minInclusive', 'maxInclusive'].map((k) => SH + k)),
 };
+
+/** The link and the property of a path to a value of a linked record. */
+function overLink(shapes: Store, path: Term): [string, string] | undefined {
+  const steps = path.termType === 'BlankNode' ? readList(shapes, path) : undefined;
+  return steps?.length === 2 && steps.every((x) => x.termType === 'NamedNode') ? [steps[0].value, steps[1].value] : undefined;
+}
 
 /** Whether shapes have exactly the derived shapes' structure (see ALLOWED). */
 function derivedStructure(shapes: Store): boolean {
@@ -437,7 +444,7 @@ function derivedStructure(shapes: Store): boolean {
   }
   // A batch writes blank nodes as IRIs. sh:IRI is told them apart by their prefix (see `batches`); the other kinds aren't.
   for (const q of shapes.getQuads(null, SH + 'nodeKind', null, null)) if (q.object.value !== SH + 'BlankNodeOrIRI' && q.object.value !== SH + 'IRI') return false;
-  for (const q of shapes.getQuads(null, SH + 'path', null, null)) if (q.object.termType !== 'NamedNode') return false;
+  for (const q of shapes.getQuads(null, SH + 'path', null, null)) if (q.object.termType !== 'NamedNode' && !overLink(shapes, q.object as Term)) return false;
   for (const q of shapes.getQuads(null, null, null, null)) {
     if (!q.predicate.value.startsWith(SH)) continue;
     const roles = kinds.get(`${q.subject.termType}:${q.subject.value}`);
@@ -471,7 +478,7 @@ export class ShapesValidator {
      * shapes. Undefined when the shapes use more than the derived shapes do, so that which
      * data a focus node's checks need can't be known without running them.
      */
-    private readonly batching?: { untargetedNT: string; targets: Map<string, string[]>; addressed: string[] },
+    private readonly batching?: { untargetedNT: string; targets: Map<string, string[]>; addressed: string[]; /** Each link that a path follows, and the properties read at its end. */ over: Map<string, Set<string>> },
     /** Each shape's own message, by the shape's IRI (internal or not). */
     private readonly messages: Map<string, RuleMessage[]> = new Map(),
   ) {}
@@ -512,7 +519,12 @@ export class ShapesValidator {
     const messages = new Map<string, RuleMessage[]>();
     for (const s of working.getSubjects(nn(SH + 'message'), null, null)) messages.set(s.value, messagesOf(working.getObjects(s, nn(SH + 'message'), null) as Term[]));
     const addressed = working.getSubjects(nn(SH + 'nodeKind'), nn(SH + 'IRI'), null).map((s) => s.value);
-    return new ShapesValidator(shapes, shapesNT, skolems, derivedStructure(shapes) ? { untargetedNT: writeNTriples(untargeted), targets, addressed } : undefined, messages);
+    const over = new Map<string, Set<string>>();
+    for (const q of shapes.getQuads(null, SH + 'path', null, null)) {
+      const [link, property] = overLink(shapes, q.object as Term) ?? [];
+      if (link && property) over.set(link, (over.get(link) ?? new Set()).add(property));
+    }
+    return new ShapesValidator(shapes, shapesNT, skolems, derivedStructure(shapes) ? { untargetedNT: writeNTriples(untargeted), targets, addressed, over } : undefined, messages);
   }
 
   /**
@@ -610,7 +622,7 @@ export class ShapesValidator {
    * sh:targetNode) and the shapes with those targets.
    */
   private *batches(data: Quad[], context: Quad[], blankPrefix: string, batchChars: number): Generator<{ data: string; shapes: string }> {
-    const { untargetedNT, targets, addressed } = this.batching!;
+    const { untargetedNT, targets, addressed, over } = this.batching!;
     // Blank nodes are IRIs here, so a shape that wants an IRI also has to refuse this run's prefix.
     const named = addressed.map((s) => `<${s}> <${SH}not> _:nameless .\n`).join('') + (addressed.length ? `_:nameless <${SH}pattern> "^${blankPrefix}" .\n` : '');
     const SUB = NS.rdfs + 'subClassOf';
@@ -655,6 +667,11 @@ export class ShapesValidator {
       }
     }
     const typesOf = (t: Term) => (bySubject.get(key(t)) ?? []).filter((q) => q.predicate.value === RDF_TYPE);
+    /** What a rule reads of a record that this one links to. */
+    const linkedValues = (q: Quad) => {
+      const read = over.get(q.predicate.value);
+      return read ? (bySubject.get(key(q.object as Term)) ?? []).filter((x) => read.has(x.predicate.value)) : [];
+    };
     let lines = new Set<string>();
     let targetsNT: string[] = [];
     let size = 0;
@@ -669,7 +686,7 @@ export class ShapesValidator {
       const term = nt.term(node);
       for (const shape of shapes) targetsNT.push(`<${shape}> <${SH}targetNode> ${term} .`);
       for (const q of bySubject.get(key(node)) ?? []) {
-        for (const x of [q, ...(q.object.termType === 'Literal' ? [] : typesOf(q.object as Term))]) {
+        for (const x of [q, ...(q.object.termType === 'Literal' ? [] : [...typesOf(q.object as Term), ...linkedValues(q)])]) {
           const line = nt(x);
           if (!lines.has(line)) (lines.add(line), (size += line.length));
         }

@@ -20,7 +20,7 @@
  *    `owl_either` annotation; the rules about it are in full in `owl_rules`
  *  - owl:deprecated → deprecated (history note text)
  */
-import { fieldRuleCodes, fieldRuleProperties, fieldRuleTypes, orderOf } from './fieldRules.js';
+import { fieldRuleCodes, fieldRuleProperties, ownFieldProperties, fieldRuleTypes, orderOf } from './fieldRules.js';
 import { checkedFieldRule, findFieldRules, placeFieldRule } from './fieldRuleEdits.js';
 import { graphRuleWords, valueDatatype } from './fieldRuleGraph.js';
 import { fieldRulesNote, linkmlRules } from './fieldRuleLinkml.js';
@@ -241,7 +241,7 @@ export function toLinkML(graph: OntologyGraph): string {
     if (advice.length) annotations.owl_advice = inFull(advice);
     const noted = k.restrictions.filter((r) => !r.strength && (r.oneOf || !r.fillerExpression) && (r.messages || r.nodeKind || r.kind === 'value' || k.restrictions.some((x) => !x.strength && x.property === r.property && counts(x)) || propByIri.get(r.property)?.kind === 'eitherProperty'));
     if (noted.length) annotations.owl_rules = inFull(noted);
-    for (const p of (k.fieldRules ?? []).flatMap(fieldRuleProperties)) if (propByIri.has(p)) slots.add(slotName(p));
+    for (const p of (k.fieldRules ?? []).flatMap(ownFieldProperties)) if (propByIri.has(p)) slots.add(slotName(p));
     for (const t of (k.fieldRules ?? []).flatMap(fieldRuleTypes)) rangeOf(t);
     if (k.fieldRules) annotations.owl_field_rules = fieldRulesNote(k.fieldRules, curie);
     const rules = linkmlRules(k.fieldRules ?? [], {

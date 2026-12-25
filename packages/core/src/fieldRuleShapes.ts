@@ -5,6 +5,7 @@ import type { OntologyGraph } from './graph.js';
 import { NS, RDF_TYPE, localName } from './ns.js';
 import { blankNode, literal, nn, typedLit, writeList } from './rdf.js';
 import { type Comparison, orderOf } from './fieldRules.js';
+import { linkedTest } from './linkedRules.js';
 import { graphRuleWords, testTerm } from './fieldRuleGraph.js';
 import { fieldRuleText } from './fieldRules.js';
 import { messageLiteral } from './ruleNotes.js';
@@ -18,7 +19,7 @@ export interface FieldShape {
   rule: FieldRule;
   /** The rule in words, for people whose data breaks it when it has no message of its own. */
   text: string;
-  /** For how many of several, and conditions: a node shape of its own. A comparison, and what types a record states, are property shapes of its class's. */
+  /** For how many of several, conditions, and what has to be the same as in a linked record: a node shape of its own. A comparison, and what types a record states, are property shapes of its class's. */
   iri?: string;
 }
 
@@ -28,8 +29,8 @@ export function deriveFieldShapes(g: OntologyGraph, k: ClassView, classShape: st
   const part = (iri: string) => localName(iri).replace(/[^A-Za-z0-9]+/g, '-');
   return (k.fieldRules ?? []).map((rule) => {
     const text = fieldRuleText(rule, words);
-    if (rule.kind === 'compare' || rule.kind === 'types') return { rule, text };
-    const stem = [classShape, ...(rule.kind === 'group' ? [rule.count, ...rule.properties.map(part)] : ['when', part(rule.when.property), part(rule.then.property)])].join('-');
+    if ((rule.kind === 'compare' && !(rule.link && rule.compare === 'equals')) || rule.kind === 'types' || rule.kind === 'linked') return { rule, text };
+    const stem = [classShape, ...(rule.kind === 'group' ? [rule.count, ...rule.properties.map(part)] : rule.kind === 'compare' ? [rule.compare, ...[rule.link!, rule.property, rule.other].map(part)] : ['when', part(rule.when.property), part(rule.then.property)])].join('-');
     let iri = stem;
     for (let n = 2; taken.has(iri); n++) iri = `${stem}-${n}`;
     taken.add(iri);
@@ -47,6 +48,8 @@ export function writeFieldShapes(out: Store, shape: string, targetClass: string,
     for (const [p, o] of says) add(b, SH + p, o);
     return b;
   };
+  /** From the record over a link to a property of the record there. */
+  const path = (link: string, property: string) => writeList(out, [nn(link), nn(property)]);
   const count = (property: string, p: 'minCount' | 'maxCount', n: number) => node(['path', nn(property)], [p, int(n)]);
   const given = (p: string) => count(p, 'minCount', 1);
   const notGiven = (p: string) => count(p, 'maxCount', 0);
@@ -68,8 +71,14 @@ export function writeFieldShapes(out: Store, shape: string, targetClass: string,
   };
   for (const f of fields) {
     const { rule } = f;
-    if (rule.kind === 'compare') {
-      const b = node(['path', nn(rule.property)], [rule.compare satisfies Comparison, nn(rule.other)]);
+    if (rule.kind === 'compare' && !f.iri) {
+      const b = node(['path', rule.link ? path(rule.link, rule.property) : nn(rule.property)], [rule.compare satisfies Comparison, nn(rule.other)]);
+      add(nn(shape), SH + 'property', b);
+      about(b, f);
+      continue;
+    }
+    if (rule.kind === 'linked') {
+      const b = node(['path', path(rule.link, rule.property)], ...isOneOf(linkedTest(rule)));
       add(nn(shape), SH + 'property', b);
       about(b, f);
       continue;
@@ -86,6 +95,12 @@ export function writeFieldShapes(out: Store, shape: string, targetClass: string,
     add(own, SH + 'targetClass', nn(targetClass));
     about(own, f);
     const either = (p: 'or' | 'xone', parts: Term[]) => add(own, SH + p, writeList(out, parts));
+    if (rule.kind === 'compare') {
+      // sh:equals would fail wherever the linked record isn't in the data, and what can't be seen isn't wrong.
+      const there = () => ['path', path(rule.link!, rule.property)] as [string, Term];
+      either('or', [node(there(), ['maxCount', int(0)]), node(there(), [rule.compare, nn(rule.other)])]);
+      continue;
+    }
     if (rule.kind === 'group') {
       const ps = rule.properties;
       if (rule.count !== 'atMostOne') either(rule.count === 'atLeastOne' ? 'or' : 'xone', ps.map(given));

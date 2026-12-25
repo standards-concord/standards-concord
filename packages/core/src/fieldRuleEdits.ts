@@ -8,7 +8,8 @@ import { TEXT_ANNOTATIONS } from './termRules.js';
 import { defaultGraph, nn, objects, removeBlankSubtree, subjects } from './rdf.js';
 import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, checkedMessages, readRuleNotes, writeRuleNotes } from './ruleNotes.js';
 import { COMPARISONS, GROUP_COUNTS, MAX_GROUP, MAX_TEST_VALUE, MAX_TEST_VALUES, MAX_TYPES, comparisonProblem, fieldRuleCodes, fieldRuleKey, fieldRuleProperties, fieldRuleTypes, mapFieldRule, namesValues, normaliseFieldRule, valueProblem, valuesInBoth } from './fieldRules.js';
-import { builtInOf, fieldRuleOf, holdsLiterals, replaceRuleNode, ruleSentence, valueDatatype, writeComparison, writeFieldRule } from './fieldRuleGraph.js';
+import { linkedTest } from './linkedRules.js';
+import { PATH, builtInOf, fieldRuleOf, holdsLiterals, replaceRuleNode, ruleSentence, valueDatatype, writeComparison, writeFieldRule } from './fieldRuleGraph.js';
 import { ANY_TEXT, HAS_FIELD_RULE, declareEitherVocabulary, isEither, isTextKind, valueKinds } from './eitherRules.js';
 import { eitherFieldRules, isDataCheck, readEitherFieldRule, removeEitherFieldRule, setEitherFieldMessages, writeEitherFieldRule } from './eitherFieldRules.js';
 import { isXsdDateOrDateTime } from './changes.js';
@@ -18,9 +19,14 @@ const SUBCLASS = NS.rdfs + 'subClassOf';
 const fail = (message: string): never => { throw new Error(message); };
 const TESTS = { when: ['given', 'notGiven', 'oneOf'], then: ['given', 'notGiven', 'oneOf', 'includes', 'excludes'] };
 
+/** Why a rule can't follow this property to another record, if that is so. */
+export const holdsLinks = (g: OntologyGraph, link: string): string | undefined =>
+  g.kindsOf(link).has('objectProperty') ? undefined : `<${link}> ${isEither(g.store, link) ? 'can hold text as well as links' : 'doesn’t link to other records'}, so a rule can’t follow it to one`;
+
 /** Why no data can be checked against a comparison, if that is so. */
 export function fieldRuleProblem(g: OntologyGraph, rule: FieldRule): string | undefined {
   if (rule.kind !== 'compare') return undefined;
+  if (rule.link && holdsLinks(g, rule.link)) return holdsLinks(g, rule.link);
   const about = (iri: string) => ({ iri, link: !holdsLiterals(g.store, iri), either: isEither(g.store, iri), datatype: TEXT_ANNOTATIONS.has(iri) ? NS.xsd + 'string' : valueDatatype(g, iri) });
   return comparisonProblem(rule.compare, about(rule.property), about(rule.other));
 }
@@ -132,10 +138,20 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
     if (given.kind === 'compare') {
       if (!COMPARISONS.includes(given.compare)) fail(`unknown comparison "${String(given.compare)}": use ${COMPARISONS.join(', ')}`);
       const [a, b] = [property(given.property), property(given.other, 'the other property')];
-      if (a === b) fail('a comparison needs two different properties');
-      const problem = adding && fieldRuleProblem(g, { kind: 'compare', property: a, compare: given.compare, other: b });
+      const link = given.link === undefined ? undefined : property(given.link, 'the property that links to the other record');
+      if (a === b && !link) fail('a comparison needs two different properties');
+      const rule: FieldRule = { kind: 'compare', property: a, compare: given.compare, other: b, ...(link && { link }) };
+      const problem = adding && fieldRuleProblem(g, rule);
       if (problem) fail(problem);
-      return { kind: 'compare', property: a, compare: given.compare, other: b, ...rest() };
+      return { ...rule, ...rest() };
+    }
+    if (given.kind === 'linked') {
+      const link = property(given.link, 'the property that links to the other record');
+      const problem = adding && holdsLinks(g, link);
+      if (problem) fail(problem);
+      const asked = test({ property: given.property, is: 'oneOf', values: given.values, ...(given.datatype !== undefined && { datatype: given.datatype }) }, 'when');
+      if (adding && isEither(g.store, asked.property)) fail(`<${asked.property}> takes links or text, so a rule can’t ask a linked record for a value of it: put the rule on the linked record’s own class`);
+      return { kind: 'linked', link, property: asked.property, values: asked.values!, ...(asked.datatype && { datatype: asked.datatype }), ...rest() };
     }
     if (given.kind === 'group') {
       if (!GROUP_COUNTS.includes(given.count)) fail(`unknown count "${String(given.count)}": use ${GROUP_COUNTS.join(', ')}`);
@@ -153,7 +169,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
       if (adding) for (const t of types) if (!g.isClassIri(t)) fail(`<${t}> is not a class of this ontology, so a rule can't ask for it as a type: add it, or reuse it from its vocabulary, first`);
       return { kind: 'types', is: given.is, types, ...rest() };
     }
-    if (given.kind !== 'condition') return fail(`unknown kind of rule "${String((given as { kind?: unknown }).kind)}": use compare, group, condition or types`);
+    if (given.kind !== 'condition') return fail(`unknown kind of rule "${String((given as { kind?: unknown }).kind)}": use compare, group, condition, types or linked`);
     const [when, then] = [test(given.when, 'when'), test(given.then, 'then')];
     if (when.property === then.property) {
       const p = when.property;
@@ -192,7 +208,7 @@ export function placeFieldRule(g: OntologyGraph, cls: string, rule: FieldRule): 
   g.store.addQuad(nn(holder), nn(SUBCLASS), node as never);
   const compared = writeComparison(g.store, holder, node, rule);
   if (rule.messages?.length) writeRuleNotes(g.store, holder, node, { messages: rule.messages });
-  declareAnnotationProperties(g.store, [...(compared ? [compared] : []), ...(rule.messages?.length ? [RULE_MESSAGE] : [])]);
+  declareAnnotationProperties(g.store, [...compared, ...(rule.messages?.length ? [RULE_MESSAGE] : [])]);
 }
 
 /** Where a class's rules that say the same as this one are, however strictly they are meant. */
@@ -303,8 +319,8 @@ export function fieldRulesWithCode(g: OntologyGraph, code: string): Held[] {
 
 function rewrite(g: OntologyGraph, { holder, node, rule }: Held, values: (values: string[]) => string[]): void {
   const test = (t: FieldTest): FieldTest => (t.values && !t.datatype ? { ...t, values: values(t.values) } : t);
-  if (rule.kind !== 'condition') return;
-  const next = normaliseFieldRule({ ...rule, when: test(rule.when), then: test(rule.then) });
+  if (rule.kind !== 'condition' && rule.kind !== 'linked') return;
+  const next = normaliseFieldRule(rule.kind === 'linked' ? { ...rule, ...(!rule.datatype && { values: values(rule.values) }) } : { ...rule, when: test(rule.when), then: test(rule.then) });
   if (isCheckNode(g, holder, node)) {
     removeEitherFieldRule(g.store, holder, node);
     writeEitherFieldRule(g.store, holder, next);
@@ -323,7 +339,7 @@ export function dropCodeFromFieldRules(g: OntologyGraph, code: string): string[]
   const owners = [...new Set(held.map((h) => ownerOf(g, h.holder)))];
   for (const h of held) {
     const { rule } = h;
-    if (rule.kind === 'condition' && [rule.when, rule.then].some((t) => !t.datatype && t.values?.length === 1 && t.values[0] === code)) fail(`<${code}> is the only value a rule on <${ownerOf(g, h.holder)}> names: change or remove that rule first`);
+    if ((rule.kind === 'condition' ? [rule.when, rule.then] : rule.kind === 'linked' ? [linkedTest(rule)] : []).some((t) => !t.datatype && t.values?.length === 1 && t.values[0] === code)) fail(`<${code}> is the only value a rule on <${ownerOf(g, h.holder)}> names: change or remove that rule first`);
   }
   for (const h of held) rewrite(g, h, (values) => values.filter((v) => v !== code));
   return owners;
@@ -350,7 +366,7 @@ export function keepOldCode(g: OntologyGraph, held: Held[], oldIri: string, newI
 export function dropComparisonsWith(g: OntologyGraph, property: string): number {
   const s = g.store;
   let n = 0;
-  for (const p of RULE_COMPARISONS) for (const a of subjects(s, p, property)) {
+  for (const p of [...RULE_COMPARISONS, PATH]) for (const a of subjects(s, p, property)) {
     const [node] = objects(s, a, ANNOTATED_TARGET);
     const holder = objects(s, a, ANNOTATED_SOURCE)[0]?.value;
     if (!node || !holder || fieldRuleOf(s, holder, node)?.kind !== 'compare') continue;

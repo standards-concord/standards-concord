@@ -16,6 +16,8 @@ import { ADDRESS, ecmaPattern, LEXICAL, WEB_ADDRESS } from './jsonPatterns.js';
 import { datatypeSchema, messageOf, PLAIN } from './jsonSchema.js';
 import { humanize, localName, NS } from './ns.js';
 import { rustSteps } from './rustPattern.js';
+import { RUST_LINKED, rustLinked } from './linkedData.js';
+import { type LinkedRule, followsLink } from './linkedRules.js';
 import { RUST_ANY, RUST_CODES, RUST_SUPPORT } from './rustSupport.js';
 import type { PropShape } from './shacl.js';
 import type { FieldRule, FieldTest, OntologyView, RuleStrength, TermView } from './types.js';
@@ -104,6 +106,8 @@ class Writer {
   private readonly patternNames = new Set(['ADDRESS', 'WEB_ADDRESS']);
   /** What `check()` leaves out, for the class being written. */
   private missing: string[] = [];
+  /** Whether a rule looks into linked records. */
+  private readsLinked = false;
 
   constructor(graph: OntologyGraph, private readonly model: DataModel, private readonly opts: RustOptions) {
     this.view = graph.view();
@@ -191,6 +195,7 @@ class Writer {
       '}',
       '',
       RUST_SUPPORT,
+      ...(this.readsLinked ? [RUST_LINKED] : []),
     ].join('\n');
   }
 
@@ -549,13 +554,20 @@ class Writer {
   private rules(c: DataClass, fields: Field[]): string[] {
     const by = new Map(fields.map((f) => [f.p.path, f]));
     return c.fields.flatMap(({ rule, text }) => {
-      const is = rule.kind === 'compare' ? this.compared(by.get(rule.property)!, by.get(rule.other)!, rule.compare) : this.rule(by, rule);
+      const is = followsLink(rule) ? this.linkedRule(by, rule) : rule.kind === 'compare' ? this.compared(by.get(rule.property)!, by.get(rule.other)!, rule.compare) : this.rule(by, rule);
       if (is === undefined) this.missing.push(`${text}.`);
       return is === undefined || is === YES ? [] : [`concord::check(${is}, ${LEVEL[rule.strength ?? 'must']}, place, ${rustString(messageOf(rule.messages) ?? `${text}.`)}, found);`];
     });
   }
 
-  private rule(by: Map<string, Field>, rule: Exclude<FieldRule, { kind: 'compare' }>): string | undefined {
+  private linkedRule(by: Map<string, Field>, rule: LinkedRule): string | undefined {
+    const [link, other] = [by.get(rule.link)!, rule.kind === 'compare' ? by.get(rule.other)! : undefined];
+    const is = rustLinked(this.model, rule, link.p, each(link), other && { p: other.p, values: each(other) });
+    this.readsLinked ||= !!is?.includes('linked::');
+    return is;
+  }
+
+  private rule(by: Map<string, Field>, rule: Exclude<FieldRule, { kind: 'compare' | 'linked' }>): string | undefined {
     if (rule.kind === 'types') {
       // What the record says itself. A class with no rules here has no name in the context, so data gives its address.
       const says = rule.types.map((t) => `concord::states(&self.types, ${rustString(this.model.byIri.get(t)?.name ?? t)})`);

@@ -6,6 +6,7 @@ export * from './types.js';
 // Graph handling
 export { OntologyGraph, restrictionKey } from './graph.js';
 export * from './fieldRules.js';
+export * from './linkedRules.js';
 export { ruleSentence } from './fieldRuleGraph.js';
 export { addressPatternText, startsWithPattern } from './addressPatterns.js';
 export { allTerms, datatypeText, findTerm, searchTerms, termDetail, usedBy, type TermDetail, type UsedBy } from './termIndex.js';

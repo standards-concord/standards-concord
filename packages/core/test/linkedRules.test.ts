@@ -1,0 +1,193 @@
+import { Parser } from 'n3';
+import { describe, expect, it } from 'vitest';
+import {
+  NS, OntologyGraph, applyChangeOps, canonicalTriples, checkData, classifyChange, compareGraphs, diffOntologies, fromLinkML, importOntology, lint, owlReasoner, prepareOntology, serialize,
+  toKGCL, toLinkML, toShacl, toShaclc, usedBy, allTerms, fieldRuleText, fieldRuleWords,
+} from '../src/index.js';
+import type { ChangeOp, FieldRule } from '../src/index.js';
+import { ShapesValidator } from '../src/validation.js';
+
+/** docs/rules-between-fields.md, "A value of a linked record" */
+
+const E = 'https://example.org/homes#';
+const X = NS.xsd;
+const apply = (g: OntologyGraph, ...ops: ChangeOp[]) => applyChangeOps(g, ops, { date: '2026-01-01' }).graph;
+const cls = (localName: string): ChangeOp => ({ op: 'addClass', localName, label: localName.toLowerCase(), definition: `A ${localName}.` });
+const field = (localName: string, label: string, on: string, range: string): ChangeOp => ({ op: 'addDatatypeProperty', localName, label, definition: `The ${label} of it.`, domain: [E + on], range: [X + range] });
+const link = (localName: string, on: string, range: string): ChangeOp => ({ op: 'addObjectProperty', localName, label: localName, definition: `The ${localName} of it.`, domain: [E + on], range: [E + range] });
+const base = () => apply(OntologyGraph.empty({ iri: 'https://example.org/homes', namespace: E, prefix: 'v', title: 'Homes', description: 'Buying a home.', license: 'https://creativecommons.org/licenses/by/4.0/', creators: ['A'] }),
+  ...['Purchase', 'Appraisal', 'Application', 'Person'].map(cls),
+  field('completedOn', 'completion date', 'Appraisal', 'date'), field('value', 'value', 'Appraisal', 'decimal'), field('reference', 'reference', 'Appraisal', 'string'), field('grade', 'grade', 'Application', 'integer'),
+  field('closingOn', 'closing date', 'Purchase', 'date'), field('price', 'price', 'Purchase', 'decimal'), field('caseNumber', 'case number', 'Purchase', 'string'),
+  { op: 'addConceptScheme', localName: 'Status', label: 'status', definition: 'How far it has come.' },
+  ...['approved', 'waived', 'refused'].map((c): ChangeOp => ({ op: 'addConcept', scheme: E + 'Status', localName: c, label: c, definition: `It is ${c}.` })),
+  { op: 'addObjectProperty', localName: 'status', label: 'status', definition: 'How far it has come.', domain: [E + 'Application'], codeList: E + 'Status' },
+  link('appraisal', 'Purchase', 'Appraisal'), link('application', 'Purchase', 'Application'), link('buyer', 'Purchase', 'Person'), link('appraiser', 'Appraisal', 'Person'));
+const P = E + 'Purchase';
+const add = (rule: FieldRule, classIri = P): ChangeOp => ({ op: 'addFieldRule', classIri, rule });
+const compare = (property: string, how: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint', other: string, over = 'v:appraisal'): FieldRule => ({ kind: 'compare', property, compare: how, other, link: over });
+const inTime = compare('v:completedOn', 'lessThan', 'v:closingOn');
+const enough = compare('v:value', 'lessThanOrEquals', 'v:price');
+const sameCase = compare('v:reference', 'equals', 'v:caseNumber');
+const notBuyer = compare('v:appraiser', 'disjoint', 'v:buyer');
+const approved: FieldRule = { kind: 'linked', link: 'v:application', property: 'v:status', values: ['v:approved'] };
+const graded: FieldRule = { kind: 'linked', link: 'v:application', property: 'v:grade', values: ['1', '2'], datatype: X + 'integer' };
+const ALL: [string, FieldRule, string][] = [
+  ['before', inTime, 'The appraisal’s completion date must be before closing date'],
+  ['not more than', enough, 'The appraisal’s value must not be more than price'],
+  ['the same as', sameCase, 'The appraisal’s reference must be the same as case number'],
+  ['different from', notBuyer, 'The appraisal’s appraiser must be different from buyer'],
+  ['a code', approved, 'The application’s status must be approved'],
+  ['one of some numbers', graded, 'The application’s grade must be 1 or 2'],
+];
+const rules = (g: OntologyGraph) => g.classView(P).fieldRules ?? [];
+const triples = (g: OntologyGraph) => [...canonicalTriples(g.store)].sort();
+const reload = async (g: OntologyGraph) => OntologyGraph.fromTurtle(await g.toTurtle());
+const said = (g: OntologyGraph) => rules(g).map((r) => fieldRuleText(r, fieldRuleWords(g.view(), (iri) => g.term(iri)?.label ?? iri)));
+const levels = (a: OntologyGraph, b: OntologyGraph) => classifyChange(diffOntologies(a, b), a, b);
+const PREFIX = `@prefix v: <${E}> . @prefix xsd: <${X}> . @prefix : <https://data.example/> .\n`;
+/** Which rules data breaks, by Concord's check, and by one run of its engine over all the data, which have to agree. (rdf-validate-shacl 0.6.5 gave the same answers when these were written.) */
+const broken = async (g: OntologyGraph, data: string): Promise<string[]> => {
+  const shapes = await toShacl(g);
+  const mine = (await checkData(await prepareOntology(g, shapes), PREFIX + data, 'turtle', { baseIRI: 'https://data.example/', maxTriples: 1000, turtle: true })).results.map((r) => r.message ?? '').sort();
+  const quads = new Parser().parse(PREFIX + data);
+  const whole = (await ShapesValidator.fromTurtle(shapes).validate(quads, [], { batched: false })).results.map((r) => r.message ?? '').sort();
+  expect(whole).toEqual(mine);
+  return [...new Set(mine)];
+};
+
+describe('rules about a linked record', () => {
+  it.each(ALL)('keeps "%s" through Turtle, says it in words, and takes it away without a trace', async (_, rule, text) => {
+    const g0 = base();
+    for (const strength of [undefined, 'should'] as const) {
+      const r: FieldRule = { ...rule, ...(strength && { strength }), messages: [{ text: 'Please check this.', language: 'en' }] };
+      const g = apply(g0, add(r));
+      expect(rules(g)).toHaveLength(1);
+      expect(rules(g)[0]).toMatchObject({ kind: rule.kind, link: `${E}${rule.kind === 'linked' ? 'application' : 'appraisal'}`, messages: r.messages });
+      expect(g.classView(P).restrictions).toEqual([]);
+      expect(g.classView(P).superClassExpressions ?? []).toEqual([]);
+      if (!strength) expect(said(g)).toEqual([text]);
+      const back = await reload(g);
+      expect(rules(back)).toEqual(rules(g));
+      expect(triples(back)).toEqual(triples(g));
+      const logic = await owlReasoner(g);
+      expect(logic).toMatchObject({ consistent: true, unsatisfiable: [], checked: 'complete' });
+      expect(logic.profile ?? []).toEqual([]);
+      const messages = { ...rules(g)[0] };
+      expect(rules(apply(g, { op: 'updateFieldRule', classIri: P, rule: messages, set: { messages: [] } }))[0].messages).toBeUndefined();
+      expect(triples(apply(g, { op: 'removeFieldRule', classIri: P, rule: rules(g)[0] }))).toEqual(triples(g0));
+    }
+  }, 60_000);
+
+  it('checks data that has the linked record, and says nothing of one that is not there', async () => {
+    const g = apply(base(), ...ALL.map(([, r]) => add(r)));
+    const purchase = (more: string) => `:p a v:Purchase ; v:closingOn "2026-03-01"^^xsd:date ; v:price 100.0 ; v:caseNumber "A1" ; v:buyer :ann ${more} .\n:ann a v:Person . :bob a v:Person .\n`;
+    const appraisal = (id: string, day: string, value: string, reference: string, by: string) => `:${id} a v:Appraisal ; v:completedOn "${day}"^^xsd:date ; v:value ${value} ; v:reference "${reference}" ; v:appraiser :${by} .\n`;
+    const good = appraisal('a', '2026-02-01', '90.0', 'A1', 'bob');
+    expect(await broken(g, purchase('; v:appraisal :a ; v:application :b') + good + ':b a v:Application ; v:status v:approved ; v:grade 2 .')).toEqual([]);
+    expect(await broken(g, purchase('; v:appraisal :a ; v:application :b') + appraisal('a', '2026-03-01', '100.5', 'B2', 'ann') + ':b a v:Application ; v:status v:refused ; v:grade 3 .')).toEqual(ALL.map(([, , text]) => text).sort());
+    // No link at all, and a linked record that has none of the values.
+    expect(await broken(g, purchase(''))).toEqual([]);
+    expect(await broken(g, purchase('; v:appraisal :a ; v:application :b') + ':a a v:Appraisal . :b a v:Application .')).toEqual([]);
+    // Every one of several linked records is looked at.
+    expect(await broken(g, purchase('; v:appraisal :a, :c') + good + appraisal('c', '2026-04-01', '90.0', 'A1', 'bob'))).toEqual(['The appraisal’s completion date must be before closing date']);
+    // The appraisal that another purchase links to is no concern of this one.
+    expect(await broken(g, purchase('; v:appraisal :a') + good + ':q a v:Purchase ; v:closingOn "2026-01-01"^^xsd:date ; v:price 95.0 ; v:caseNumber "A1" ; v:appraisal :a .')).toEqual(['The appraisal’s completion date must be before closing date']);
+  }, 60_000);
+
+  it('passes a linked record that is only an address in the data', async () => {
+    const g = apply(base(), ...ALL.map(([, r]) => add(r)));
+    const report = await checkData(await prepareOntology(g, await toShacl(g)), `${PREFIX}:p a v:Purchase ; v:closingOn "2026-03-01"^^xsd:date ; v:caseNumber "A1" ; v:appraisal :a ; v:application :b .`, 'turtle', { baseIRI: 'https://data.example/', maxTriples: 1000, turtle: true });
+    expect(report.results.filter((r) => ALL.some(([, , text]) => text === r.message))).toEqual([]);
+  });
+
+  it('refuses what can not be followed or compared', () => {
+    const g = apply(base(), { op: 'addEitherProperty', localName: 'place', label: 'place', definition: 'Where it is.', domain: [P], range: [E + 'Person', X + 'string'] });
+    const no = (rule: unknown, message: RegExp) => expect(() => apply(g, add(rule as FieldRule))).toThrow(message);
+    no({ ...inTime, link: 'v:price' }, /doesn’t link to other records/);
+    no({ ...inTime, link: 'v:place' }, /can hold text as well as links/);
+    no({ ...inTime, link: 'v:nowhere' }, /nowhere/);
+    no({ ...inTime, link: '' }, /required/);
+    no({ ...inTime, other: 'v:price' }, /different kinds of value/);
+    no({ ...inTime, property: 'v:reference' }, /holds none of these/);
+    no({ ...approved, values: [] }, /at least one value/);
+    no({ ...approved, values: ['v:gone'] }, /not a code/);
+    no({ ...approved, property: 'v:place' }, /own class/);
+    no({ ...graded, values: ['one'] }, /plain number/);
+    no({ ...approved, link: 'v:price' }, /doesn’t link/);
+    expect(() => apply(g, add(inTime), add(inTime))).toThrow(/already has this rule/);
+    // The same two properties compared in one record are another rule.
+    expect(rules(apply(g, add(compare('v:closingOn', 'lessThanOrEquals', 'v:closingOn', 'v:buyer'))))).toHaveLength(1);
+  });
+
+  it('follows renames and removals of each term', () => {
+    const g = apply(base(), add(inTime), add(approved));
+    const rename = (from: string, to: string) => apply(g, { op: 'renameTerm', iri: E + from, newLocalName: to });
+    for (const [from, to] of [['appraisal', 'valuation'], ['completedOn', 'doneOn'], ['closingOn', 'closesOn'], ['application', 'request'], ['status', 'state']]) {
+      const after = rename(from, to);
+      expect(rules(after)).toEqual(JSON.parse(JSON.stringify(rules(g)).replaceAll(`${E}${from}"`, `${E}${to}"`)));
+      expect(levels(g, after).level).toBe('minor');
+    }
+    expect(rules(rename('approved', 'agreed')).find((r) => r.kind === 'linked')).toMatchObject({ values: expect.arrayContaining([E + 'agreed', E + 'approved']) });
+    const left = (iri: string) => rules(apply(g, { op: 'removeTerm', iri: E + iri })).map((r) => r.kind);
+    for (const iri of ['appraisal', 'completedOn', 'closingOn']) expect(left(iri), iri).toEqual(['linked']);
+    for (const iri of ['application', 'status']) expect(left(iri), iri).toEqual(['compare']);
+    expect(() => apply(g, { op: 'removeTerm', iri: E + 'approved' })).toThrow(/only value a rule/);
+    const two = apply(base(), add({ ...approved, values: ['v:approved', 'v:waived'] }));
+    expect(rules(apply(two, { op: 'removeTerm', iri: E + 'approved' }))[0]).toMatchObject({ values: [E + 'waived'] });
+    for (const iri of ['appraisal', 'completedOn', 'closingOn', 'application', 'status', 'approved']) expect(usedBy(allTerms(g.view()), E + iri, (i) => i).some((u) => u.iri === P), iri).toBe(true);
+  });
+
+  it('is major to add, remove or change, and minor as advice', () => {
+    const [g, h] = [base(), apply(base(), add(inTime))];
+    for (const rule of [inTime, approved]) {
+      const after = apply(g, add(rule));
+      expect(levels(g, after).level).toBe('major');
+      expect(levels(after, g).level).toBe('major');
+      expect(levels(g, apply(g, add({ ...rule, strength: 'should' }))).level).toBe('minor');
+      expect(levels(after, apply(after, { op: 'removeFieldRule', classIri: P, rule }, add({ ...rule, strength: 'should' }))).level).toBe('major');
+    }
+    expect(levels(g, h).reasons.map((r) => r.message).join()).toContain('The v:appraisal’s v:completedOn must be before v:closingOn');
+  });
+
+  it('leaves the property of the linked record out of the class, and says in each format what it can', async () => {
+    const g = apply(base(), add(inTime), add(approved), add(sameCase));
+    const linkml = await toLinkML(g);
+    expect(rules(await fromLinkML(linkml))).toEqual(rules(g));
+    expect(/^ {2}Purchase:\n(?: {4}.*\n)*/m.exec(linkml)![0]).not.toMatch(/- completedOn|- status/);
+    const compact = await toShaclc(g);
+    expect(compact).toContain('is only in the Turtle shapes');
+    expect(await serialize(g, 'typescript')).toContain('The appraisal’s completion date must be before closing date.');
+    expect(toKGCL([add(inTime)], g).join('\n')).toContain('’s');
+    const schema = JSON.parse(await serialize(g, 'jsonschema'));
+    expect(schema.$comment).toContain('only SHACL checks that “The appraisal’s completion date must be before closing date”');
+    expect(schema.$defs.Purchase.description).toContain('Not checked here: The appraisal’s completion date');
+    const { default: Ajv } = await import('ajv/dist/2020.js');
+    const { default: formats } = await import('ajv-formats');
+    const ajv = new Ajv({ strict: false });
+    formats(ajv);
+    const valid = ajv.compile(schema);
+    const purchase = (application: unknown) => valid({ '@type': 'Purchase', application: [application] });
+    expect(purchase('https://data.example/b')).toBe(true);
+    expect(purchase({ '@type': 'Application' })).toBe(true);
+    expect(purchase({ '@type': 'Application', status: [E + 'approved'] })).toBe(true);
+    expect(purchase({ '@type': 'Application', status: [E + 'refused'] })).toBe(false);
+  });
+
+  it('reads the pattern from Turtle by anyone, and leaves other expressions alone', async () => {
+    const { graph } = await importOntology(`${await base().toTurtle()}
+      v:Purchase rdfs:subClassOf [ a owl:Restriction ; owl:onProperty v:application ; owl:allValuesFrom [ a owl:Restriction ; owl:onProperty v:status ; owl:allValuesFrom [ a owl:Class ; owl:oneOf ( v:approved v:waived ) ] ] ] ,
+        [ a owl:Restriction ; owl:onProperty v:application ; owl:allValuesFrom [ a owl:Restriction ; owl:onProperty v:status ; owl:someValuesFrom v:Person ] ] , _:held .
+      _:held a owl:Restriction ; owl:onProperty v:appraisal ; owl:allValuesFrom owl:Thing .
+      [] a owl:Axiom ; owl:annotatedSource v:Purchase ; owl:annotatedProperty rdfs:subClassOf ; owl:annotatedTarget _:held ; <${NS.sh}path> v:completedOn ; <${NS.sh}lessThan> v:closingOn .`, { format: 'turtle' } as never);
+    expect(said(graph).sort()).toEqual(['The application’s status must be approved or waived', 'The appraisal’s completion date must be before closing date']);
+    expect(graph.classView(P).restrictions).toHaveLength(1);
+  });
+
+  it('is a difference when versions of a term are compared, and nothing for lint to say', async () => {
+    const [g, h] = [base(), apply(base(), add(inTime))];
+    expect(JSON.stringify(await compareGraphs(g, h))).toContain('Purchase');
+    const news = (x: OntologyGraph) => lint(x).map((i) => `${i.rule} ${i.term}`);
+    expect(news(apply(h, add(approved)))).toEqual(news(g));
+  });
+});

@@ -32,7 +32,7 @@ const presence = (t: FieldTest): Obj => ({ value_presence: t.is === 'notGiven' ?
 
 /** The musts that LinkML can say, as class rules. */
 export function linkmlRules(rules: FieldRule[], n: LinkmlNames, words: FieldRuleWords): Obj[] {
-  return rules.filter((r) => !r.strength && r.kind !== 'compare' && r.kind !== 'types').map((r): Obj => {
+  return rules.filter((r) => !r.strength && r.kind !== 'compare' && r.kind !== 'types' && r.kind !== 'linked').map((r): Obj => {
     const description = fieldRuleText(r, words);
     if (r.kind === 'group') {
       const given = (...ps: string[]) => conditions(Object.fromEntries(ps.map((p) => [n.slot(p), PRESENT])));

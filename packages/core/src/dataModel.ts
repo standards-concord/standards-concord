@@ -4,7 +4,8 @@
  * TypeScript classes, with the checks of the SHACL shapes beside each property, so all four agree.
  */
 import { codeModel, identifierFrom, type CodeProperty } from './codemodel.js';
-import { fieldRuleKey, fieldRuleProperties } from './fieldRules.js';
+import { fieldRuleKey, ownFieldProperties } from './fieldRules.js';
+import { followsLink } from './linkedRules.js';
 import type { FieldShape } from './fieldRuleShapes.js';
 import type { OntologyGraph } from './graph.js';
 import { localName, NS } from './ns.js';
@@ -81,6 +82,13 @@ export function dataModel(graph: OntologyGraph): DataModel {
   };
   const shapeOf = new Map(derived.shapes.map((s) => [s.targetClass, s]));
 
+  /** What rules elsewhere ask of the records of a class that they link to. */
+  const linked = derived.shapes.flatMap((x) => (x.fields ?? []).flatMap(({ rule }) => (followsLink(rule) ? [{
+    property: rule.property,
+    of: [...(derived.propertyInfo.get(rule.link)?.range ?? []), ...x.properties.filter((p) => p.path === rule.link).flatMap((p) => p.cls ?? [])],
+  }] : [])));
+  const asked = (iri: string) => linked.filter((x) => x.of.some((k) => isKind(iri, k))).map((x) => x.property);
+
   const classes = model.classes.map((c): DataClass => {
     const shapes = [c.targetClass, ...reach(c.targetClass, up)].flatMap((iri) => shapeOf.get(iri) ?? []);
     const checksOn = new Map<string, PropShape[]>();
@@ -89,7 +97,7 @@ export function dataModel(graph: OntologyGraph): DataModel {
     const fields = said.filter((f, i) => said.findIndex((x) => x.rule.strength === f.rule.strength && fieldRuleKey(x.rule) === fieldRuleKey(f.rule)) === i);
     const properties = [...c.effective.values()];
     // A rule can name a property that nothing else says this class has. Data needs a name for it all the same.
-    for (const path of new Set(fields.flatMap((f) => fieldRuleProperties(f.rule)))) if (!c.effective.has(path)) {
+    for (const path of new Set([...fields.flatMap((f) => ownFieldProperties(f.rule)), ...asked(c.targetClass)])) if (!c.effective.has(path)) {
       const taken = new Set(properties.map((p) => p.name));
       const wanted = model.classes.flatMap((x) => x.effective.get(path)?.name ?? [])[0] ?? identifierFrom(localName(path), 'camel');
       let name = wanted;

@@ -11,6 +11,7 @@ import type { FieldRule, FieldTest, IRI, RuleMessage, RuleStrength } from './typ
 import { NS, RDF_TYPE } from './ns.js';
 import { blankNode, nn, removeBlankSubtree, typedLit } from './rdf.js';
 import { COMPARISONS, fieldRuleProperties, normaliseFieldRule } from './fieldRules.js';
+import { followsLink } from './linkedRules.js';
 import { type Fact, ruleOfParts, testTerm } from './fieldRuleGraph.js';
 import { HAS_FIELD_RULE, SEVERITY, isEither } from './eitherRules.js';
 import { messageLiteral, messagesOf } from './ruleNotes.js';
@@ -18,7 +19,7 @@ import { messageLiteral, messagesOf } from './ruleNotes.js';
 const SH = NS.sh;
 
 /** Whether a rule has to be kept as a check on data, as OWL has no words for it. */
-export const isDataCheck = (store: Store, rule: FieldRule): boolean => rule.kind === 'types' || fieldRuleProperties(rule).some((p) => isEither(store, p));
+export const isDataCheck = (store: Store, rule: FieldRule): boolean => rule.kind === 'types' || (!followsLink(rule) && fieldRuleProperties(rule).some((p) => isEither(store, p)));
 
 type Says = [string, Term][];
 const shape = (s: Store, says: Says): Term => {
@@ -40,7 +41,7 @@ const factSays = (s: Store, f: Fact): Term => shape(s, [['path', nn(f.property)]
 })()]);
 
 /** The facts of a rule: it holds when every fact of one of the parts does. */
-function partsOf(rule: Exclude<FieldRule, { kind: 'compare' | 'types' }>): Fact[][] {
+function partsOf(rule: Exclude<FieldRule, { kind: 'compare' | 'types' | 'linked' }>): Fact[][] {
   if (rule.kind === 'condition') {
     const { when, then } = rule;
     return [[{ ...when, is: when.is === 'given' ? 'notGiven' : when.is === 'notGiven' ? 'given' : 'noneOf' } as Fact], [then.is === 'excludes' ? { ...then, is: 'noneOf' } as Fact : then]];
@@ -53,6 +54,7 @@ function partsOf(rule: Exclude<FieldRule, { kind: 'compare' | 'types' }>): Fact[
 
 /** Writes a normalised, checked rule on a class. */
 export function writeEitherFieldRule(s: Store, cls: IRI, rule: FieldRule): Term {
+  if (rule.kind === 'linked') throw new Error('a value of a linked record is held as OWL (fieldRuleGraph.ts)');
   const b = shape(s, rule.kind === 'compare'
     ? [['property', shape(s, [['path', nn(rule.property)], [rule.compare, nn(rule.other)]])]]
     : rule.kind === 'types' ? [['property', shape(s, [['path', nn(RDF_TYPE)], ...rule.types.map((t): [string, Term] => (rule.is === 'includes' ? ['hasValue', nn(t)] : ['not', shape(s, [['hasValue', nn(t)]])]))])]]
