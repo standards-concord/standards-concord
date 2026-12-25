@@ -53,20 +53,6 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.74.1',
-    date: '2026-12-25',
-    title: 'Checking data right after someone else’s was too large',
-    changes: [
-      {
-        id: 'validate-after-too-large',
-        type: 'fix',
-        title: 'One person’s oversized data no longer fails the next person’s check',
-        detail: 'Now and then, data checked just after a file that needed too much memory came back as a server error. It is now checked as usual.',
-        roles: ['agent'],
-      },
-    ],
-  },
-  {
     version: '0.74.0',
     date: '2026-12-25',
     title: 'Check plain JSON, and ask for an exact value',
