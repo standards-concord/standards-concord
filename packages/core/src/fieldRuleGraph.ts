@@ -105,7 +105,8 @@ function factOf(s: Store, node: Term): Fact | undefined {
   if (isAny(one(s, node, 'someValuesFrom')) || count('minCardinality') === 1) return { property, is: 'given' };
   const only = one(s, node, 'allValuesFrom');
   if ((only?.termType === 'NamedNode' && only.value === NOTHING) || count('maxCardinality') === 0 || count('cardinality') === 0) return { property, is: 'notGiven' };
-  return undefined;
+  const has = valuesOf(s, node);
+  return has && { ...has, is: 'includes' };
 }
 
 /** The properties that a part says all are, or all are not, given. */
@@ -138,11 +139,17 @@ export function ruleOfParts(parts: (Fact | undefined)[][]): FieldRule | undefine
     if (facts.every((f) => f?.is === 'notGiven') && facts[0]!.property !== facts[1]!.property) return { kind: 'group', count: 'atMostOne', properties: facts.map((f) => f!.property) };
     // (not when) or then, whichever way round it is written.
     for (const [a, b] of [facts, [...facts].reverse()]) {
-      if (!a || !b || a.property === b.property || b.is === 'noneOf') continue;
+      if (!a || !b) continue;
       const { property } = a;
+      if (a.is === 'noneOf' && (b.is === 'noneOf' || b.is === 'includes')) {
+        // The two may be about the same property, if they are about different values of it.
+        if (property === b.property && a.datatype === b.datatype && a.values.some((v) => b.values!.includes(v))) continue;
+        return { kind: 'condition', when: { property, is: 'oneOf', values: a.values, ...(a.datatype && { datatype: a.datatype }) }, then: b.is === 'noneOf' ? { ...b, is: 'excludes' } : b };
+      }
+      if (property === b.property || b.is === 'noneOf') continue;
       if (a.is === 'noneOf') return { kind: 'condition', when: { property, is: 'oneOf', values: a.values, ...(a.datatype && { datatype: a.datatype }) }, then: b };
       if (a.is === 'notGiven') return { kind: 'condition', when: { property, is: 'given' }, then: b };
-      if (a.is === 'given' && b.is === 'oneOf') return { kind: 'condition', when: { property, is: 'notGiven' }, then: b };
+      if (a.is === 'given' && (b.is === 'oneOf' || b.is === 'includes')) return { kind: 'condition', when: { property, is: 'notGiven' }, then: b };
     }
   }
   const counts = parts.map(countOf);
@@ -221,9 +228,11 @@ export function writeFieldRule(s: Store, rule: FieldRule): Term {
     if (count === 'atMostOne' && ps.length === 2) return expression(s, 'unionOf', ps.map((p) => notGiven(s, p)));
     return expression(s, 'unionOf', ps.map((p) => expression(s, 'intersectionOf', [...(count === 'exactlyOne' ? [given(s, p)] : []), ...ps.filter((x) => x !== p).map((x) => notGiven(s, x))])));
   }
+  if (rule.kind === 'types') throw new Error('what types a record states is a check on data (eitherFieldRules.ts)');
   const { when, then } = rule;
   const first = when.is === 'given' ? notGiven(s, when.property) : when.is === 'notGiven' ? given(s, when.property) : expression(s, 'complementOf', [hasOne(s, when)]);
   const second = then.is === 'given' ? given(s, then.property) : then.is === 'notGiven' ? notGiven(s, then.property)
+    : then.is === 'includes' ? hasOne(s, then) : then.is === 'excludes' ? expression(s, 'complementOf', [hasOne(s, then)])
     : expression(s, 'intersectionOf', [hasOne(s, then), restriction(s, then.property, 'allValuesFrom', valueSet(s, then))]);
   return expression(s, 'unionOf', [first, second]);
 }

@@ -21,6 +21,7 @@ import type { Literal, Quad, Store, Term } from 'n3';
 import { writeNTriples } from './turtle.js';
 import { assumeProfile } from './profile.js';
 import { withoutEitherRules } from './eitherRules.js';
+import { fieldRuleProperties } from './fieldRules.js';
 import { contributorIsData } from './credits.js';
 import { withoutRuleNotes } from './ruleNotes.js';
 import { storeRevision } from './storeRevision.js';
@@ -284,7 +285,10 @@ const EASY_NUMBER = 10;
 async function checkCopy(given: OntologyGraph, checkOwlDl: CheckOwlDl, budget: OwlReasonerOptions['budget'], withImports = true) {
   const graph = assumeProfile(new OntologyGraph(withoutEitherRules(withoutRuleNotes(given.store)), given.prefixes));
   const either = new Set(given.view().eitherProperties?.map((p) => p.iri));
-  const checks = either.size ? [...new Set(given.view().classes.flatMap((k) => k.restrictions.filter((r) => either.has(r.property) && !r.strength).map((r) => r.property)))] : [];
+  const checks = [...new Set(given.view().classes.flatMap((k) => [
+    ...k.restrictions.filter((r) => either.has(r.property) && !r.strength).map((r) => r.property),
+    ...(k.fieldRules ?? []).filter((r) => !r.strength).flatMap((r) => (r.kind === 'types' ? [RDF_TYPE] : fieldRuleProperties(r).filter((p) => either.has(p)))),
+  ]))];
   const run = async (maxNumber: number) => {
     const copy = reasonerCopy(graph, maxNumber);
     copy.annotationRules = [...copy.annotationRules, ...checks].sort();

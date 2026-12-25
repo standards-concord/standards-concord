@@ -49,7 +49,8 @@ The document is one record, or several in `@graph`. `#/$defs/<Class>` in the sch
 | Exactly one of them | `oneOf` of `required` |
 | At most one of them | `not` for each two of them |
 | When one is given, another is needed | `dependentRequired`, or `if` and `then` where either is a list |
-| Any other condition | `if` and `then` |
+| Any other condition | `if` and `then`, with `contains` for what a list includes |
+| Types a record has to state, or not | `contains` on `@type`, or `not` |
 | Kinds of a class | `Any<Class>`: the record is checked by the rules of the type it says it has |
 | One value compared with another (before, the same as) | The description only, and the `$comment` at the top. JSON Schema can't compare two values |
 | Advice ("should" and "may") | The description only. It never fails data. |

@@ -1,6 +1,6 @@
 /**
  * Rules between fields in LinkML. How many of several, and conditions, are LinkML class rules, which its JSON Schema
- * generator reads. LinkML can't compare two slots, or say that a rule is only advice, so an `owl_field_rules`
+ * generator reads. LinkML can't compare two slots, say which types a record states, or say that a rule is only advice, so an `owl_field_rules`
  * annotation holds every rule in full, and that is what Concord reads back.
  */
 import type { FieldRule, FieldTest } from './types.js';
@@ -32,7 +32,7 @@ const presence = (t: FieldTest): Obj => ({ value_presence: t.is === 'notGiven' ?
 
 /** The musts that LinkML can say, as class rules. */
 export function linkmlRules(rules: FieldRule[], n: LinkmlNames, words: FieldRuleWords): Obj[] {
-  return rules.filter((r) => !r.strength && r.kind !== 'compare').map((r): Obj => {
+  return rules.filter((r) => !r.strength && r.kind !== 'compare' && r.kind !== 'types').map((r): Obj => {
     const description = fieldRuleText(r, words);
     if (r.kind === 'group') {
       const given = (...ps: string[]) => conditions(Object.fromEntries(ps.map((p) => [n.slot(p), PRESENT])));
@@ -44,10 +44,11 @@ export function linkmlRules(rules: FieldRule[], n: LinkmlNames, words: FieldRule
     if (r.kind !== 'condition') throw new Error('unreachable');
     const { when, then } = r;
     const [a, b] = [n.slot(when.property), n.slot(then.property)];
+    const has = (t: FieldTest): Obj => (n.many(t.property) ? { has_member: isOne(t, n) } : { ...PRESENT, ...isOne(t, n) });
     return {
       description,
-      preconditions: conditions({ [a]: when.is !== 'oneOf' ? presence(when) : n.many(when.property) ? { has_member: isOne(when, n) } : { ...PRESENT, ...isOne(when, n) } }),
-      postconditions: conditions({ [b]: { ...presence(then), ...(then.is !== 'oneOf' ? {} : n.many(then.property) ? { all_members: isOne(then, n) } : isOne(then, n)) } }),
+      preconditions: conditions({ [a]: when.is !== 'oneOf' ? presence(when) : has(when) }),
+      postconditions: then.is === 'excludes' ? { none_of: [conditions({ [b]: has(then) })] } : then.is === 'includes' ? conditions({ [b]: has(then) }) : conditions({ [b]: { ...presence(then), ...(then.is !== 'oneOf' ? {} : n.many(then.property) ? { all_members: isOne(then, n) } : isOne(then, n)) } }),
     };
   });
 }

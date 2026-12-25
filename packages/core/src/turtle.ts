@@ -118,7 +118,6 @@ export function writeTurtle(store: Store, prefixes: Record<string, string>, opts
 
   // --- Term rendering -------------------------------------------------------
   const iri = (v: string): string => {
-    if (v === RDF_TYPE) return 'a';
     const q = qname(v, prefixes);
     if (q) {
       used.add(q.slice(0, q.indexOf(':')));
@@ -126,6 +125,8 @@ export function writeTurtle(store: Store, prefixes: Record<string, string>, opts
     }
     return `<${v.replace(/[\u0000- <>"{}|^`\\]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}>`;
   };
+  /** `a` stands for rdf:type only between a subject and its types. Anywhere else the name is written out. */
+  const pred = (p: string) => (p === RDF_TYPE ? 'a' : iri(p));
   const lit = (l: Literal): string => {
     const dt = l.datatype?.value;
     const v = l.value;
@@ -191,8 +192,8 @@ export function writeTurtle(store: Store, prefixes: Record<string, string>, opts
         const rendered = sorted.map((o) => obj(o, ind + '    '));
         // Short lists of simple objects stay on one line.
         const oneLine = rendered.join(' , ');
-        if (sorted.every((o) => o.termType !== 'BlankNode') && oneLine.length <= 72) return `${iri(p)} ${oneLine}`;
-        return `${iri(p)} ${rendered.join(` ,\n${ind}    `)}`;
+        if (sorted.every((o) => o.termType !== 'BlankNode') && oneLine.length <= 72) return `${pred(p)} ${oneLine}`;
+        return `${pred(p)} ${rendered.join(` ,\n${ind}    `)}`;
       })
       .join(` ;\n${ind}`);
   }

@@ -14,6 +14,7 @@ export const GROUP_COUNTS = ['atLeastOne', 'exactlyOne', 'atMostOne'] as const;
 export type Comparison = (typeof COMPARISONS)[number];
 
 export const MAX_GROUP = 10;
+export const MAX_TYPES = 10;
 export const MAX_TEST_VALUES = 200;
 export const MAX_TEST_VALUE = 500;
 
@@ -44,6 +45,9 @@ export function fieldRuleWords(view: Pick<OntologyView, 'datatypeProperties' | '
   return { label, isTime: (p) => isTime((ranges.get(p) ?? []).map((r) => bases.get(r) ?? r)) };
 }
 
+/** Whether a test names values. */
+export const namesValues = (t: FieldTest): boolean => t.is !== 'given' && t.is !== 'notGiven';
+
 const listed = (xs: string[], last: 'and' | 'or') => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}`);
 
 /** The values of a test as people read them: a code's name, “text”, a number, yes or no. */
@@ -70,26 +74,44 @@ export function fieldRuleText(rule: FieldRule, words: FieldRuleWords): string {
       const names = listed(rule.properties.map(label), 'and');
       return rule.count === 'atMostOne' ? `No more than one of ${names} ${rule.strength ? 'should' : 'may'} be given` : `${rule.count === 'atLeastOne' ? 'At least' : 'Exactly'} one of ${names} ${must} be given`;
     }
+    if (rule.kind === 'types') {
+      const [names, all] = [rule.types.map(label), rule.is === 'includes'];
+      return all ? `A record ${must} also state the type${names.length > 1 ? 's' : ''} ${listed(names, 'and')}` : `A record ${must} not state the type ${listed(names, 'or')}`;
+    }
     const { when, then } = rule;
+    if (when.property === then.property) {
+      const [has, other] = [testValues(when, label), testValues(then, label)];
+      if (then.is === 'excludes' && has.length === 1 && other.length === 1) return `${label(when.property)} ${must} not include both ${has[0]} and ${other[0]}`;
+      return `When ${label(when.property)} includes ${listed(has, 'or')}, it ${must} ${then.is === 'excludes' ? 'not' : 'also'} include ${listed(other, 'or')}`;
+    }
     const is = when.is === 'given' ? 'is given' : when.is === 'notGiven' ? 'is not given' : `is ${listed(testValues(when, label), 'or')}`;
-    const be = then.is === 'given' ? 'be given' : then.is === 'notGiven' ? 'not be given' : `be ${listed(testValues(then, label), 'or')}`;
+    const be = then.is === 'given' ? 'be given' : then.is === 'notGiven' ? 'not be given' : `${then.is === 'includes' ? 'include' : then.is === 'excludes' ? 'not include' : 'be'} ${listed(testValues(then, label), 'or')}`;
     return `When ${label(when.property)} ${is}, ${label(then.property)} ${must} ${be}`;
   };
   const said = text();
   // A name starts the sentence, so it gets a capital, but an address or a prefixed name stays as it is.
-  const first = rule.kind === 'compare' && /^\p{Ll}[^:<>]*$/u.test(label(rule.property)) ? said[0].toUpperCase() + said.slice(1) : said;
+  const starts = rule.kind === 'compare' ? rule.property : rule.kind === 'condition' && !said.startsWith('When ') ? rule.when.property : undefined;
+  const first = starts && /^\p{Ll}[^:<>]*$/u.test(label(starts)) ? said[0].toUpperCase() + said.slice(1) : said;
   return rule.strength === 'may' ? `${first} (a suggestion)` : first;
 }
 
 const uniqueSorted = (xs: string[]) => [...new Set(xs)].sort();
-const tidyTest = (t: FieldTest): FieldTest => ({ property: t.property, is: t.is, ...(t.is === 'oneOf' && { values: uniqueSorted(t.values ?? []), ...(t.datatype && { datatype: t.datatype }) }) });
+const tidyTest = (t: FieldTest): FieldTest => ({ property: t.property, is: t.is, ...(namesValues(t) && { values: uniqueSorted(t.values ?? []), ...(t.datatype && { datatype: t.datatype }) }) });
 
 /** The one way a rule is written among those that say the same. */
 export function normaliseFieldRule(rule: FieldRule): FieldRule {
   const rest = { ...(rule.strength && { strength: rule.strength }), ...(rule.messages?.length && { messages: rule.messages }) };
   if (rule.kind === 'compare') return { kind: 'compare', property: rule.property, compare: rule.compare, other: rule.other, ...rest };
   if (rule.kind === 'group') return { kind: 'group', count: rule.count, properties: uniqueSorted(rule.properties), ...rest };
+  if (rule.kind === 'types') return { kind: 'types', is: rule.is, types: uniqueSorted(rule.types), ...rest };
   const [when, then] = [tidyTest(rule.when), tidyTest(rule.then)];
+  // "When A is x, B must not include y" says the same with its two parts the other way round.
+  if (then.is === 'excludes') {
+    const other: FieldTest = { ...then, is: 'oneOf' };
+    if (when.is !== 'oneOf') return normaliseFieldRule({ ...rule, when: other, then: { property: when.property, is: when.is === 'given' ? 'notGiven' : 'given' } });
+    const says = (t: FieldTest) => JSON.stringify([t.property, t.datatype ?? '', t.values]);
+    if (says(other) < says(when)) return { kind: 'condition', when: other, then: { ...when, is: 'excludes' }, ...rest };
+  }
   const both = uniqueSorted([when.property, then.property]);
   if (when.is === 'given' && then.is === 'notGiven') return { kind: 'group', count: 'atMostOne', properties: both, ...rest };
   if (when.is === 'notGiven' && then.is === 'given') return { kind: 'group', count: 'atLeastOne', properties: both, ...rest };
@@ -103,6 +125,7 @@ export function fieldRuleKey(rule: FieldRule): string {
   const test = (t: FieldTest) => [t.property, t.is, ...(t.values ?? [])];
   if (r.kind === 'group') return JSON.stringify([r.kind, r.count, ...r.properties]);
   if (r.kind === 'condition') return JSON.stringify([r.kind, test(r.when), test(r.then)]);
+  if (r.kind === 'types') return JSON.stringify([r.kind, r.is, ...r.types]);
   // The same as, and different from, read the same both ways round.
   const pair = [r.property, r.other];
   return JSON.stringify([r.kind, r.compare, ...(r.compare === 'equals' || r.compare === 'disjoint' ? pair.sort() : pair)]);
@@ -111,7 +134,10 @@ export function fieldRuleKey(rule: FieldRule): string {
 /** The key of a rule and how strongly it is meant: what tells the rules of a class apart. */
 export const heldRuleKey = (rule: FieldRule) => `${fieldRuleKey(rule)} ${rule.strength ?? 'must'}`;
 
-export const fieldRuleProperties = (rule: FieldRule): IRI[] => (rule.kind === 'compare' ? [rule.property, rule.other] : rule.kind === 'group' ? rule.properties : [rule.when.property, rule.then.property]);
+export const fieldRuleProperties = (rule: FieldRule): IRI[] => (rule.kind === 'compare' ? [rule.property, rule.other] : rule.kind === 'group' ? rule.properties : rule.kind === 'types' ? [] : [...new Set([rule.when.property, rule.then.property])]);
+
+/** The classes a rule names as types of a record. */
+export const fieldRuleTypes = (rule: FieldRule): IRI[] => (rule.kind === 'types' ? rule.types : []);
 
 /** The codes a rule names. */
 export const fieldRuleCodes = (rule: FieldRule): IRI[] => (rule.kind === 'condition' ? [rule.when, rule.then].flatMap((t) => (t.datatype ? [] : t.values ?? [])) : []);
@@ -131,6 +157,7 @@ export function mapFieldRule(rule: FieldRule, iri: (i: string) => string, litera
   });
   if (rule.kind === 'compare') return { ...rule, property: iri(rule.property), other: iri(rule.other) };
   if (rule.kind === 'group') return { ...rule, properties: rule.properties.map(iri) };
+  if (rule.kind === 'types') return { ...rule, types: rule.types.map(iri) };
   return { ...rule, when: test(rule.when), then: test(rule.then) };
 }
 

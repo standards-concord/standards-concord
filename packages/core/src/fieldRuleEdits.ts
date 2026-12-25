@@ -7,16 +7,16 @@ import { NS, isBuiltinDatatype } from './ns.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { defaultGraph, nn, objects, removeBlankSubtree, subjects } from './rdf.js';
 import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, checkedMessages, readRuleNotes, writeRuleNotes } from './ruleNotes.js';
-import { COMPARISONS, GROUP_COUNTS, MAX_GROUP, MAX_TEST_VALUE, MAX_TEST_VALUES, comparisonProblem, fieldRuleCodes, fieldRuleKey, fieldRuleProperties, mapFieldRule, normaliseFieldRule, valueProblem } from './fieldRules.js';
+import { COMPARISONS, GROUP_COUNTS, MAX_GROUP, MAX_TEST_VALUE, MAX_TEST_VALUES, MAX_TYPES, comparisonProblem, fieldRuleCodes, fieldRuleKey, fieldRuleProperties, fieldRuleTypes, mapFieldRule, namesValues, normaliseFieldRule, valueProblem } from './fieldRules.js';
 import { builtInOf, fieldRuleOf, holdsLiterals, replaceRuleNode, ruleSentence, valueDatatype, writeComparison, writeFieldRule } from './fieldRuleGraph.js';
-import { ANY_TEXT, HAS_FIELD_RULE, isEither, isTextKind, valueKinds } from './eitherRules.js';
+import { ANY_TEXT, HAS_FIELD_RULE, declareEitherVocabulary, isEither, isTextKind, valueKinds } from './eitherRules.js';
 import { eitherFieldRules, isDataCheck, readEitherFieldRule, removeEitherFieldRule, setEitherFieldMessages, writeEitherFieldRule } from './eitherFieldRules.js';
 import { isXsdDateOrDateTime } from './changes.js';
 import { tidyValue } from './ruleValues.js';
 
 const SUBCLASS = NS.rdfs + 'subClassOf';
 const fail = (message: string): never => { throw new Error(message); };
-const TESTS = ['given', 'notGiven', 'oneOf'];
+const TESTS = { when: ['given', 'notGiven', 'oneOf'], then: ['given', 'notGiven', 'oneOf', 'includes', 'excludes'] };
 
 /** Why no data can be checked against a comparison, if that is so. */
 export function fieldRuleProblem(g: OntologyGraph, rule: FieldRule): string | undefined {
@@ -85,12 +85,12 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
     }
     return iri;
   };
-  const test = (t: FieldTest, what: string): FieldTest => {
+  const test = (t: FieldTest, what: 'when' | 'then'): FieldTest => {
     if (!t || typeof t !== 'object') fail(`"${what}" is required`);
-    if (!TESTS.includes(t.is)) fail(`"${what}" needs is: ${TESTS.join(', ')}`);
+    if (!TESTS[what].includes(t.is)) fail(`"${what}" needs is: ${TESTS[what].join(', ')}`);
     const p = property(t.property, `the property of "${what}"`);
-    if (t.is !== 'oneOf') {
-      if (t.values?.length) fail(`only a test with is: "oneOf" has values`);
+    if (!namesValues(t)) {
+      if (t.values?.length) fail(`only a test with is: "oneOf", "includes" or "excludes" has values`);
       return { property: p, is: t.is };
     }
     if (!Array.isArray(t.values) || !t.values.length || t.values.some((v) => typeof v !== 'string' || !v.trim())) fail(`list at least one value for <${p}>, and no empty ones`);
@@ -105,7 +105,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
         const stray = strayCodes(g, { property: p, is: 'oneOf', values });
         for (const v of stray?.codes ?? []) adding.warnings.push(`<${v}> isn't in <${stray!.list}>, the code list of <${p}>, so no valid data has it`);
       }
-      return { property: p, is: 'oneOf', values };
+      return { property: p, is: t.is, values };
     }
     if (adding && TEXT_ANNOTATIONS.has(p)) fail(`<${p}> holds text in any language, so a rule can't be about its value: only about whether it is given`);
     const either = isEither(g.store, p);
@@ -121,7 +121,7 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
     // Text is taken as it is, spaces and all; any other value can't have them.
     const values = datatype === NS.xsd + 'string' ? t.values! : t.values!.map((v) => v.trim());
     if (adding) for (const v of values) checkValue(g, p, v, datatype);
-    return { property: p, is: 'oneOf', values, datatype };
+    return { property: p, is: t.is, values, datatype };
   };
   const rest = () => {
     if (given.strength !== undefined && given.strength !== 'should' && given.strength !== 'may') fail(`unknown strength "${String(given.strength)}": leave it out for a must, or use "should" or "may" for advice`);
@@ -145,17 +145,43 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
       if (adding && properties.length > MAX_GROUP) fail(`a rule can be about at most ${MAX_GROUP} properties`);
       return { kind: 'group', count: given.count, properties, ...rest() };
     }
-    if (given.kind !== 'condition') return fail(`unknown kind of rule "${String((given as { kind?: unknown }).kind)}": use compare, group or condition`);
+    if (given.kind === 'types') {
+      if (given.is !== 'includes' && given.is !== 'excludes') fail(`"${String((given as { is?: unknown }).is)}" isn't something to ask of a record's types: use includes or excludes`);
+      if (!Array.isArray(given.types) || !given.types.length) fail('name at least one type');
+      const types = [...new Set(given.types.map((t) => ex(text(t, 'a type'))))];
+      if (adding && types.length > MAX_TYPES) fail(`a rule can name at most ${MAX_TYPES} types`);
+      if (adding) for (const t of types) if (!g.isClassIri(t)) fail(`<${t}> is not a class of this ontology, so a rule can't ask for it as a type: add it, or reuse it from its vocabulary, first`);
+      return { kind: 'types', is: given.is, types, ...rest() };
+    }
+    if (given.kind !== 'condition') return fail(`unknown kind of rule "${String((given as { kind?: unknown }).kind)}": use compare, group, condition or types`);
     const [when, then] = [test(given.when, 'when'), test(given.then, 'then')];
-    if (when.property === then.property) fail('the two parts of a condition have to be about different properties');
+    if (when.property === then.property) {
+      const p = when.property;
+      if (when.is !== 'oneOf' || (then.is !== 'includes' && then.is !== 'excludes')) fail('the two parts of a condition have to be about different properties, unless the first is "oneOf" and the second is "includes" or "excludes"');
+      const tidy = (v: string) => (when.datatype ? tidyValue(v, when.datatype) : v);
+      const both = when.datatype === then.datatype && when.values!.find((v) => then.values!.some((x) => tidy(x) === tidy(v)));
+      if (both) fail(`${JSON.stringify(both.slice(0, 80))} is in both parts of the condition about <${p}>: name different values in each`);
+      if (adding && g.store.countQuads(nn(p), nn(NS.rdf + 'type'), nn(NS.owl + 'FunctionalProperty'), null)) adding.warnings.push(`<${p}> holds at most one value, so it never has values from both parts of the rule`);
+    }
     return { kind: 'condition', when, then, ...rest() };
   };
   return normaliseFieldRule(checked());
 }
 
+/** Refuses a new rule about types that no record of this class could follow. */
+export function checkTypesOf(g: OntologyGraph, cls: string, rule: FieldRule): void {
+  if (rule.kind !== 'types') return;
+  if (rule.is === 'excludes' && rule.types.includes(cls)) fail(`a record of <${cls}> states that type, so a rule can't forbid it`);
+  const apart = rule.is === 'includes' && rule.types.find((t) => g.classView(cls).disjointWith.includes(t) || g.classView(t).disjointWith.includes(cls));
+  if (apart) fail(`nothing is both a <${cls}> and a <${apart}>, as the two are said to be disjoint, so a record can't state both`);
+}
+
 /** Writes a checked rule, with its messages, on the class or the rule class it belongs on. */
 export function placeFieldRule(g: OntologyGraph, cls: string, rule: FieldRule): void {
-  if (isDataCheck(g.store, rule)) return void writeEitherFieldRule(g.store, cls, rule);
+  if (isDataCheck(g.store, rule)) {
+    writeEitherFieldRule(g.store, cls, rule);
+    return declareEitherVocabulary(g.store);
+  }
   const holder = ruleHolder(g, cls, rule.strength);
   const node = writeFieldRule(g.store, rule);
   g.store.addQuad(nn(holder), nn(SUBCLASS), node as never);
@@ -296,6 +322,18 @@ export function dropCodeFromFieldRules(g: OntologyGraph, code: string): string[]
   }
   for (const h of held) rewrite(g, h, (values) => values.filter((v) => v !== code));
   return owners;
+}
+
+/** Takes a class that is going away out of the rules about what types a record states, and returns the classes that have them. Refused where a rule names no other. */
+export function dropTypeFromFieldRules(g: OntologyGraph, type: string): string[] {
+  const held = eitherFieldRules(g.store).filter((h) => h.cls !== type && fieldRuleTypes(h.rule).includes(type));
+  for (const { cls, rule } of held) if (fieldRuleTypes(rule).length === 1) fail(`<${type}> is the only type a rule on <${cls}> names: change or remove that rule first`);
+  for (const { cls, node, rule } of held) {
+    if (rule.kind !== 'types') continue;
+    removeEitherFieldRule(g.store, cls, node);
+    writeEitherFieldRule(g.store, cls, { ...rule, types: rule.types.filter((t) => t !== type) });
+  }
+  return [...new Set(held.map((h) => h.cls))];
 }
 
 /** After a code's rename, lets the conditions that named it name both, as data may still have the old one. */
