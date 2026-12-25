@@ -324,5 +324,25 @@ describe('many rules at once', () => {
     expect(more).toEqual([]);
     expect(line).not.toContain('\n');
   });
+
+  // Used to read "Valid from must be before (or less than) valid until", though the class rules say that both are dates.
+  it('words a comparison of borrowed properties by the datatypes that class rules give them, when those agree', async () => {
+    const S = 'https://schema.org/';
+    const only = (property: string, filler: string, classIri = 'v:Pass'): ChangeOp => ({ op: 'addRestriction', classIri, restriction: { property, kind: 'only', filler } });
+    const g = apply(start(), { op: 'addClass', localName: 'Pass', label: 'pass', definition: 'Lets someone in.' }, { op: 'addClass', localName: 'Offer', label: 'offer', definition: 'What is for sale.' },
+      { op: 'addDatatype', localName: 'Day', label: 'day', definition: 'A day this century.', base: X + 'date', facets: { pattern: '20.*' } } as never,
+      ...['validFrom', 'validThrough'].map((n): ChangeOp => ({ op: 'reuseTerm', iri: S + n, kind: 'datatypeProperty', label: n === 'validFrom' ? 'valid from' : 'valid until' })),
+      add({ kind: 'compare', property: S + 'validFrom', compare: 'lessThan', other: S + 'validThrough' }, 'v:Pass'));
+    const words = async (h: OntologyGraph) => {
+      const [text] = (h.classView(E + 'Pass').fieldRules ?? []).map((r) => fieldRuleText(r, fieldRuleWords(h.view(), (iri) => h.term(iri)?.label ?? iri)));
+      expect(await toShacl(h)).toContain(`"${text}"`);
+      return text;
+    };
+    expect(await words(g)).toBe('Valid from must be before (or less than) valid until');
+    expect(await words(apply(g, only(S + 'validFrom', X + 'dateTime')))).toBe('Valid from must be before valid until');
+    expect(await words(apply(g, only(S + 'validThrough', 'v:Day')))).toBe('Valid from must be before valid until');
+    expect(await words(apply(g, only(S + 'validFrom', X + 'decimal')))).toBe('Valid from must be less than valid until');
+    expect(await words(apply(g, only(S + 'validFrom', X + 'date'), only(S + 'validFrom', X + 'integer', 'v:Offer')))).toBe('Valid from must be before (or less than) valid until');
+  });
 });
 const g0prefixes = { v: E };

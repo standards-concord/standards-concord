@@ -4,6 +4,7 @@
  * report checks, OOPS! pitfalls, FAIR vocabulary best practice). Every code, its severity and its
  * source are documented in docs/lint-rules.md (a test keeps the two in step).
  */
+import { typeRuleClashes } from './typeRuleClashes.js';
 import type { Term } from 'n3';
 import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLocalName, isWellKnown, localName } from './ns.js';
@@ -50,6 +51,7 @@ export const LINT_REFERENCES = {
   skosNotation: 'SKOS Reference §6 (Notations)',
   skosDefinition: 'SKOS Reference §7 (Documentation Properties)',
   profile: 'W3C Profiles Vocabulary (prof:Profile): a profile constrains the use of other vocabularies, it does not redefine them',
+  typesStated: 'SHACL §2.1.3.2 (Class-based Targets): a record is checked by the shapes of the broader classes of its type too',
   comparison: 'SHACL §4.5 (Property Pair Constraint Components): values with no order between them never satisfy a comparison',
   shapes: 'SHACL §2.1.5 (Declaring Messages for a Shape, sh:message): a shape has the messages people are shown',
   propertyKind: 'OWL 2 DL: an IRI cannot be both an object and a datatype property',
@@ -175,6 +177,9 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       const stray = strayCodes(graph, t);
       for (const code of stray?.codes ?? []) push('warning', 'rule-code-not-allowed', `the rule “${text}” of ${c(k.iri)} names ${c(code)}, but it isn't in the code list ${c(stray!.list)}, which the values of ${c(t.property)} have to come from, so it can never be used`, k.iri, LINT_REFERENCES.skosScheme);
     }
+  }
+  for (const x of typeRuleClashes(classes)) {
+    push('error', 'rule-types-contradict', `no record of ${c(x.cls)} can follow all its rules: ${x.asks === x.cls ? 'its own rule' : `the rule of ${c(x.asks)}`} asks that a record states the type ${c(x.type)}, and ${x.forbids === x.cls ? 'its own rule' : `the rule of ${c(x.forbids)}`} forbids it`, x.cls, LINT_REFERENCES.typesStated);
   }
   for (const p of v.objectProperties) if (p.codeList && !schemes.has(p.codeList)) push('error', 'property-invalid-code-list', `${c(p.iri)} names a code list that is not a scheme: ${c(p.codeList)}`, p.iri, LINT_REFERENCES.skosScheme);
 
