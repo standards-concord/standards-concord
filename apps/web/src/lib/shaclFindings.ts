@@ -487,7 +487,9 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
   const fmt = (t: RdfTerm) => ({ code: formatTerm(t, prefixes) });
   const iri = (s: string) => ({ code: shortIri(s, prefixes) });
   const focusCode = focus ? formatTerm(focus, prefixes) : undefined;
-  const pathCode = path ? formatTerm(path, prefixes) : raw.path ? shortenMessage(raw.path, prefixes) : undefined;
+  // A rule about a record that this one links to has a path of the link and the property there.
+  const over = /^\(\s*<([^<>\s]+)>\s+<([^<>\s]+)>\s*\)$/.exec(raw.path ?? '');
+  const pathCode = over ? `${shortIri(over[1], prefixes)} → ${shortIri(over[2], prefixes)}` : path ? formatTerm(path, prefixes) : raw.path ? shortenMessage(raw.path, prefixes) : undefined;
   const pathPart: Part = pathCode ? { code: pathCode } : 'a value';
   const focusPart: Part = focus?.kind === 'blank' ? 'A blank node' : focus ? fmt(focus) : 'A record';
   const valuePart: Part = value?.kind === 'blank' ? 'a blank node' : value ? fmt(value) : 'the value';
@@ -501,7 +503,8 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
   const shared = !!focusKey && !!ctx.external?.has(focusKey);
   const located = findable(focus) && !shared && bySubject.has(focusKey!);
   const own = located ? bySubject.get(focusKey!)! : [];
-  const withPath = pathIri ? own.filter((t) => t.p.term.value === pathIri) : [];
+  const withPath = pathIri ? own.filter((t) => t.p.term.value === pathIri)
+    : over ? own.filter((t) => t.p.term.value === over[1]).flatMap((t) => bySubject.get(termKey(t.o.term)) ?? []).filter((t) => t.p.term.value === over[2]) : [];
   const distinctObjects = new Map(withPath.map((t) => [termKey(t.o.term), t]));
   let withValue = value && findable(value) ? withPath.filter((t) => termKey(t.o.term) === termKey(value)) : [];
   // An anonymous value can still be placed when it's the record's only value for that property.

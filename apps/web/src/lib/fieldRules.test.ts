@@ -130,3 +130,13 @@ describe('a rule that an agent wrote with prefixed names', () => {
     expect(makeLabeler(terms)('xsd:string')).toBe('String');
   });
 });
+
+describe('a finding about a linked record', () => {
+  it('is placed at the value of that record, and names the link and the property', () => {
+    const text = '@prefix v: <urn:v#> .\nv:a a v:Purchase ; v:appraisal v:b .\nv:b v:done "late" .\nv:c v:done "late" .';
+    const [found] = describeFindings([{ focusNode: '<urn:v#a>', path: '( <urn:v#appraisal> <urn:v#done> )', value: '"late"', severity: 'Violation', sourceConstraintComponent: 'http://www.w3.org/ns/shacl#InConstraintComponent', message: 'Do it in time.' } as never], { doc: parseTurtle(text), text, prefixes: [['v', 'urn:v#']] });
+    expect(found.path).toBe('v:appraisal → v:done');
+    expect(found.ranges.map((r) => [text.slice(r.from, r.to), text.slice(0, r.from).split('\n').length])).toEqual([['"late"', 3]]);
+    expect(found.text).toContain('Do it in time.');
+  });
+});
