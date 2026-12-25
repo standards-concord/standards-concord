@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { DataFactory, Parser, Store } from 'n3';
 import {
-  type ChangeOp, NS, type OntologyGraph, XSD, applyChangeOps, checkTerms, classifyChange, diffOntologies, fromLinkML, importOntology, lint, owlReasoner, parseData, prepareOntology,
-  serialize, toLinkML, toShacl, toShaclc, toWrapperClasses,
+  type ChangeOp, NS, type OntologyGraph, XSD, applyChangeOps, checkTerms, classifyChange, compareGraphs, diffOntologies, fromLinkML, importOntology, lint, owlReasoner, parseData, prepareOntology,
+  serialize, toLinkML, toShacl, toShaclc, toWrapperClasses, upstreamOps,
 } from '../src/index.js';
 import { OntologyGraph as Graph } from '../src/index.js';
 import { ORDERED, readListsForTest } from './orderedHelpers.js';
@@ -94,6 +94,15 @@ describe('saying that the order of a property’s values matters', () => {
     expect(said(before, on)).toEqual(['major', 'order-kept: the values of ex:knows "knows" are now kept in order, in a list']);
     expect(said(on, before)).toEqual(['major', 'order-dropped: the values of ex:knows "knows" are no longer kept in order']);
     expect(said(before, base())[0]).toBe('minor');
+  });
+
+  it('is a conflict between two ontologies that say otherwise, and goes along when a term is handed up', async () => {
+    const [before, on] = [baseOntology(), apply(baseOntology(), { op: 'setOrdered', iri: X('knows'), ordered: true })];
+    const knows = async (a: OntologyGraph, b: OntologyGraph) => (await compareGraphs(a, b)).terms.find((t) => t.iri === X('knows'));
+    expect(await knows(before, on)).toMatchObject({ relation: 'conflict', onlyInB: ['its values are in one list, in order'], onlyInA: [] });
+    expect(await knows(on, before)).toMatchObject({ relation: 'conflict', onlyInA: ['its values are in one list, in order'] });
+    expect(await knows(on, on)).toMatchObject({ relation: 'same' });
+    expect(upstreamOps(on, [X('knows')], await Graph.fromTurtle(`<https://z.example/v> a <${NS.owl}Ontology> .`)).ops).toMatchObject([{ op: 'addObjectProperty', ordered: true }]);
   });
 
   it('is what a file with an RDF list as the range comes to', async () => {

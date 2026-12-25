@@ -17,6 +17,7 @@
  * Exact entailment comparison (conservative extension) is undecidable for OWL 2 DL, so this is the
  * practical approximation the design chose.
  */
+import { ORDERED } from './orderedLists.js';
 import { fieldRuleText, orderCodes } from './fieldRules.js';
 import type { Term } from 'n3';
 import { CODE_ORDER, type OntologyGraph } from './graph.js';
@@ -58,6 +59,9 @@ const ANNOTATION_P = new Set([NS.rdfs + 'label', NS.rdfs + 'comment', NS.rdfs + 
 const SKOS_LOGICAL = new Set(['inScheme', 'broader', 'topConceptOf', 'notation'].map((p) => NS.skos + p));
 const isAnnotation = (p: string) => !SKOS_LOGICAL.has(p) && (ANNOTATION_P.has(p) || ANNOTATION_NS.some((ns) => p.startsWith(ns)));
 const SUBCLASS = NS.rdfs + 'subClassOf';
+
+/** What an ordered property says of data. Data for one and for a property that isn't never fits both. */
+const IN_ORDER = 'its values are in one list, in order';
 
 interface TermFacts {
   kind: string;
@@ -105,7 +109,7 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
       if (q.predicate.value === CODE_ORDER && t.kind === 'concept') continue;
       const line = `<${q.predicate.value}> ${canonical(store, q.object as Term)}`;
       all.push(line);
-      if (isAnnotation(q.predicate.value)) continue;
+      if (isAnnotation(q.predicate.value) || q.predicate.value === ORDERED) continue;
       // Named superclasses are compared through the entailed set below, so a restated hierarchy isn't a difference.
       if (q.predicate.value === SUBCLASS && q.object.termType === 'NamedNode') continue;
       // A rule about a property that takes links or text is read below, without its message.
@@ -122,7 +126,7 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
       if (!r.strength) logical.add(r.line);
     }
     // Said in an annotation, but asked of the data too.
-    if ('domain' in t && t.ordered) (all.push('its values are in order'), logical.add('its values are in order'));
+    if ('domain' in t && t.ordered) logical.add(IN_ORDER);
     // A message is for people. Asking for a web address is asked of the data, like the rule itself.
     if (t.kind === 'class') for (const r of (t as ClassView).restrictions) {
       for (const m of r.messages ?? []) all.push(`${restrictionString(r)}: ${messageText(m)}`);
@@ -165,7 +169,7 @@ export async function compareGraphs(a: OntologyGraph, b: OntologyGraph, opts: { 
     // "Same" needs the same statements AND the same logical facts: an unchanged term whose superclass
     // gained or lost a superclass has a different entailed closure, so it is at most equivalent in wording.
     const relation: TermRelation =
-      onlyInA.length && onlyInB.length ? 'conflict' : onlyInA.length ? 'loosened' : onlyInB.length ? 'tightened' : x.hash === y.hash ? 'same' : 'equivalent';
+      (onlyInA.length && onlyInB.length) || [...onlyInA, ...onlyInB].includes(IN_ORDER) ? 'conflict' : onlyInA.length ? 'loosened' : onlyInB.length ? 'tightened' : x.hash === y.hash ? 'same' : 'equivalent';
     terms.push({ iri, kind: y.kind, label: y.label ?? x.label, relation, onlyInB: onlyInB.map(pretty), onlyInA: onlyInA.map(pretty) });
   }
   for (const [iri, y] of fb) if (!fa.has(iri)) terms.push({ iri, kind: y.kind, label: y.label, relation: 'only-b', onlyInB: [], onlyInA: [] });
