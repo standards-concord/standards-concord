@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldRule, OntologyView } from '@concord/core/types';
-import { cannotCompare, holdsOne, isComplete, kindOf, propertyGroups, typeChoices, valueChoices, writtenProblem } from './fieldRuleChoices';
+import { cannotCompare, holdsOne, isComplete, kindOf, linkGroups, linkedGroups, propertyGroups, typeChoices, valueChoices, writtenProblem } from './fieldRuleChoices';
 import { describeOp, makeLabeler } from './ontology';
 import { ShapesIndex, describeFindings, displayPrefixes } from './shaclFindings';
 import { parseTurtle } from './turtleDoc';
@@ -28,6 +28,21 @@ describe('what the form offers', () => {
     expect(own).toContain(E + 'name');
     expect(own).not.toContain(E + 'old');
     expect(other).toEqual([E + 'sign']);
+  });
+  it('offers the links that lead to records, and the properties of the record at the other end first', () => {
+    const v = { ...view, objectProperties: [...view.objectProperties, { ...property('shop', [E + 'Shop']), kind: 'objectProperty' }] } as OntologyView;
+    // A property with a code list leads to codes.
+    expect(linkGroups(v, E + 'Loan', label)).toEqual({ own: [E + 'about', E + 'shop'], other: [] });
+    const loan = v.classes[1];
+    expect(linkedGroups(v, loan, E + 'shop', label).own).toEqual([E + 'sign']);
+    expect(linkedGroups(v, loan, E + 'shop', label).other).toContain(E + 'ends');
+    // Nothing says where this one leads, unless a rule of the class does.
+    expect(linkedGroups(v, loan, E + 'about', label).own).toEqual([]);
+    const ruled = { ...loan, restrictions: [{ property: E + 'about', kind: 'only', filler: E + 'Shop' }] } as typeof loan;
+    expect(linkedGroups(v, ruled, E + 'about', label).own).toEqual([E + 'sign']);
+    const compare = { kind: 'compare', property: E + 'ends', compare: 'lessThan', other: E + 'ends' } as const;
+    expect([isComplete(compare), isComplete({ ...compare, link: E + 'about' })]).toEqual([false, true]);
+    expect([[], ['a']].map((values) => isComplete({ kind: 'linked', link: E + 'shop', property: E + 'sign', values }))).toEqual([false, true]);
   });
   it('knows what can be compared', () => {
     expect(kindOf(view, E + 'age')).toEqual({ iri: E + 'age', link: false, datatype: X + 'integer' });

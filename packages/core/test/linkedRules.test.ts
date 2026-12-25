@@ -193,6 +193,25 @@ describe('rules about a linked record', () => {
     expect(() => apply(without, { op: 'stopReusingTerm', iri: S + 'dateCreated' } as ChangeOp)).not.toThrow();
   });
 
+  it('refuses to let a followed link hold text, and moves with a property that comes to take links or text', () => {
+    const g = apply(base(), add(sameCase), add(approved));
+    const mixed = (iri: string, range: string[]): ChangeOp => ({ op: 'setPropertyKind', iri: E + iri, kind: 'eitherProperty', range });
+    expect(() => apply(g, mixed('appraisal', [E + 'Appraisal', X + 'string']))).toThrow(/can hold text as well as links/);
+    expect(() => apply(g, mixed('application', [E + 'Application', X + 'string']))).toThrow(/can hold text as well as links/);
+    expect(() => apply(g, mixed('status', [E + 'Person', X + 'string']))).toThrow(/own class/);
+    expect(rules(apply(g, mixed('reference', [E + 'Person', X + 'string'])))).toEqual(rules(g));
+  });
+
+  it('holds only for data of a profile when the class is borrowed, and survives RDF/XML', async () => {
+    const S = 'https://schema.org/';
+    const g = apply(base(), { op: 'reuseTerm', iri: S + 'Offer', kind: 'class', label: 'offer' }, { op: 'setProfile', profile: true } as ChangeOp, add(inTime, S + 'Offer'), add(approved, S + 'Offer'));
+    const held = g.classView(S + 'Offer').fieldRules;
+    expect(held).toHaveLength(2);
+    expect(await g.toTurtle()).not.toMatch(/^schema:Offer.*subClassOf/m);
+    const { graph } = await importOntology(await serialize(g, 'rdfxml'), { format: 'rdfxml' } as never);
+    expect(graph.classView(S + 'Offer').fieldRules).toEqual(held);
+  });
+
   it('is a difference when versions of a term are compared, and nothing for lint to say', async () => {
     const [g, h] = [base(), apply(base(), add(inTime))];
     expect(JSON.stringify(await compareGraphs(g, h))).toContain('Purchase');
