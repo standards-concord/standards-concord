@@ -1,7 +1,9 @@
 import type { AgentReport, ChangeRequest, InterviewSession, Meeting, Release, ReleaseDetail, RequirementsDocument, UseCaseDetail, UseCaseRef, User } from '@concord/shared';
+import { meetingDate } from '@concord/shared';
 import { get, list } from '../db.js';
 import { changeRequestsFor, useCaseIdsForCR } from './traceability.js';
 import { allUseCases, canSee, canSeeMeeting, canTriage, crForViewer, isGroupMember, getUseCaseFor, present, refOf, useCaseRefs } from './useCases.js';
+import { quotedIn } from './quotes.js';
 import { documentSummary } from './requirements.js';
 
 /**
@@ -26,7 +28,7 @@ export async function useCaseDetail(id: string, viewer?: User): Promise<UseCaseD
         kind: 'meeting',
         id: m.id,
         title: m.title,
-        date: m.createdAt,
+        date: meetingDate(m).at,
         href: `/o/${raw.ontologyId}/meetings/${m.id}`,
         lines: (raw.sourceLines ?? []).map((i) => m.transcript[i]).filter(Boolean),
       };
@@ -63,8 +65,11 @@ export async function useCaseDetail(id: string, viewer?: User): Promise<UseCaseD
     .filter((d) => d.useCases.some((x) => x.id === raw.id) && (d.status === 'published' || group))
     .map((d) => ({ version: d.version, releaseId: d.releaseId, status: d.status }));
 
+  const quoted = own || group ? await quotedIn(raw) : [];
+
   return {
     ...u,
+    ...(quoted.length ? { quoting: quoted.map((q) => q.name) } : {}),
     trace: {
       source,
       // Change requests are behind sign-in, and so are their titles.
@@ -76,6 +81,8 @@ export async function useCaseDetail(id: string, viewer?: User): Promise<UseCaseD
     },
     can: {
       edit: own || await canTriage(raw.ontologyId, viewer),
+      editText: own && !raw.withdrawnAt,
+      withdrawWords: !own && !raw.withdrawnAt && !!viewer && quoted.some((q) => q.userId === viewer.id),
       triage: raw.visibility !== 'private' && await canTriage(raw.ontologyId, viewer),
       changeVisibility: own && !raw.anonymous,
       withdraw: own && !raw.withdrawnAt && (raw.anonymous || raw.visibility !== 'private'),

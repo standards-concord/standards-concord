@@ -10,6 +10,7 @@ import { NS, RDF_TYPE, isBuiltinDatatype } from './ns.js';
 import { blankNode, cloneStore, hasType, literal, nn, objects, removeBlankSubtree, subjects, typedLit } from './rdf.js';
 import { COMPARISONS } from './fieldRules.js';
 import { messageLiteral, messagesOf } from './ruleNotes.js';
+import { literalSaid, ruleValue } from './ruleValues.js';
 
 const SH = NS.sh;
 export const RANGE_INCLUDES = 'http://purl.org/dc/dcam/rangeIncludes';
@@ -104,7 +105,7 @@ export function writeEitherRule(store: Store, cls: IRI, r: Restriction): Term {
     else if (r.anyOf) put(store, b, ...oneOfThese(store, r.anyOf.map((k) => kindSays(store, k))));
     // Links with addresses only is a node kind of its own.
     else if (!(r.filler === ANY_LINK && r.nodeKind)) for (const [p, o] of kindSays(store, r.filler!)) put(store, b, p, o);
-  } else if (r.kind === 'value') add('hasValue', r.literal !== undefined ? literal(r.literal) : nn(r.filler!));
+  } else if (r.kind === 'value') add('hasValue', ruleValue(r));
   else {
     const [least, most] = [r.kind !== 'max', r.kind === 'max' || r.kind === 'exactly'];
     if (r.filler) {
@@ -166,9 +167,7 @@ export function readEitherRule(store: Store, rule: Term): Restriction | undefine
   }
   const rest = (): Partial<Restriction> | undefined => {
     const value = says.get(SH + 'hasValue');
-    // A rule asks for plain text or a link, so a number or text in a language stays the note it was.
-    const plain = (t: Term) => t.termType !== 'Literal' || (t as Literal).datatype.value === NS.xsd + 'string';
-    if (value) return says.size === 1 && value.length === 1 && plain(value[0]) ? { kind: 'value', ...(value[0].termType === 'Literal' ? { literal: value[0].value } : { filler: value[0].value }) } : undefined;
+    if (value) return says.size === 1 && value.length === 1 ? { kind: 'value', ...(value[0].termType === 'Literal' ? literalSaid(value[0] as Literal) : { filler: value[0].value }) } : undefined;
     const not = says.get(SH + 'not');
     if (not) {
       const none = not.length === 1 && says.size === 1 ? saysOf(store, not[0]) : undefined;

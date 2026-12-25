@@ -1,4 +1,4 @@
-import { compactIRI, datatypeText, fieldRuleText, fieldRuleWords, type OntologyGraph } from '@concord/core';
+import { addressPatternText, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, type OntologyGraph } from '@concord/core';
 import type { Restriction, TermView } from '@concord/core/types';
 import type { ChangeRequest, UseCase } from '@concord/shared';
 
@@ -6,7 +6,7 @@ import type { ChangeRequest, UseCase } from '@concord/shared';
 export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
   const v = graph.view();
   const c = (iri: string) => compactIRI(iri, v.prefixes);
-  const r = (x: Restriction) => `${c(x.property)} ${x.kind}${x.cardinality !== undefined ? ` ${x.cardinality}` : ''} ${x.filler ? c(x.filler) : x.oneOf ? `{${x.oneOf.map(c).join(', ')}}` : x.anyOf ? x.anyOf.map(c).join(' or ') : (x.literal ?? '')}`.trim() + (x.strength ? ` [advice: ${x.strength}]` : '') + (x.nodeKind ? ' [each value needs a web address]' : '') + (x.messages ?? []).map((m) => ` [message: ${JSON.stringify(m.text)}]`).join('');
+  const r = (x: Restriction) => `${c(x.property)} ${x.kind}${x.cardinality !== undefined ? ` ${x.cardinality}` : ''} ${x.filler ? c(x.filler) : x.oneOf ? `{${x.oneOf.map(c).join(', ')}}` : x.anyOf ? x.anyOf.map(c).join(' or ') : (x.literal ?? '')}`.trim() + (x.strength ? ` [advice: ${x.strength}]` : '') + (x.addressPattern ? ` [the web address of each value has to ${addressPatternText(x.addressPattern)}]` : x.nodeKind ? ' [each value needs a web address]' : '') + (x.messages ?? []).map((m) => ` [message: ${JSON.stringify(m.text)}]`).join('');
   const words = fieldRuleWords(v, c);
   const line = (t: TermView) => {
     const dep = t.deprecated ? ' [DEPRECATED' + (t.replacedBy ? ` → ${c(t.replacedBy)}` : '') + ']' : '';

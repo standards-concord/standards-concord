@@ -7,7 +7,7 @@
  */
 import type { Quad } from 'n3';
 import { OntologyGraph } from './graph.js';
-import { DataError, ShapesValidator, checkTerms, classHierarchy, parseData, type DataFormat } from './validation.js';
+import { DataError, ShapesValidator, checkTerms, classHierarchy, parseData, usesOntology, type DataFormat } from './validation.js';
 import { checkDatasetMetadata, type DatasetMetadata } from './datasetMetadata.js';
 
 export { OntologyGraph };
@@ -38,6 +38,8 @@ export interface DataCheckOutcome {
   conforms: boolean;
   valid: boolean;
   triples: number;
+  /** False when the data has no class or property from the ontology, so conforming means nothing was checked. */
+  usesOntology: boolean;
   /** Counts over every result and term issue, including any left out of the lists. */
   summary: { violations: number; warnings: number; infos: number; termErrors: number; termWarnings: number };
   /** The first MAX_LISTED results and term issues. */
@@ -107,6 +109,7 @@ export async function checkData(prepared: PreparedOntology | (() => Promise<Prep
     conforms,
     valid: conforms && summary.termErrors === 0,
     triples: data.length,
+    usesOntology: usesOntology(graph, data),
     summary,
     results: full.results,
     terms,

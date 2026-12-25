@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Meeting, MeetBotInfo } from '@concord/shared';
+import { meetingDate } from '@concord/shared';
 import { Bot, CalendarClock, CalendarPlus, ClipboardPaste, FileUp, Mail, Play, Plus, Radio, Repeat, Users, Video } from 'lucide-react';
 import { Popover } from '../../components/Disclosure';
 import { api } from '../../api';
@@ -42,15 +43,23 @@ const SOURCE_LABEL: Record<Meeting['source'], string> = {
   'google-drive': 'Google Drive',
 };
 
+/** "12 Nov 2026", or "uploaded 24 Dec 2026" when nobody has said when it was held. A day has no time zone, so it is read as local. */
+export function whenHeld(m: Meeting, withTime = false) {
+  if (m.heldOn) return formatDate(`${m.heldOn}T12:00:00`);
+  const { at, uploaded } = meetingDate(m);
+  return `${uploaded ? 'uploaded ' : ''}${formatDate(at, withTime)}`;
+}
+
 function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { id } = useOntology();
   const nav = useNavigate();
   const [title, setTitle] = useState('');
+  const [heldOn, setHeldOn] = useState('');
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState<string>();
   const [source, setSource] = useState<'file' | 'paste'>('file');
   const upload = useAction(async () => {
-    const m = await api.uploadMeeting(id, title.trim() || fileName || 'Uploaded meeting', text);
+    const m = await api.uploadMeeting(id, title.trim() || fileName || 'Uploaded meeting', text, heldOn || undefined);
     onClose();
     nav(`/o/${id}/meetings/${m.id}`);
   });
@@ -58,7 +67,7 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
     <Dialog
       open={open}
       onClose={onClose}
-      title="Upload a meeting transcript"
+      title="Upload a transcript or minutes"
       wide
       footer={
         <>
@@ -72,9 +81,14 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
       }
     >
       <div className="space-y-4">
-        <Field label="Title">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Working group call — 12 March" />
-        </Field>
+        <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
+          <Field label="Title">
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Working group call" />
+          </Field>
+          <Field label="Date held (optional)">
+            <Input type="date" value={heldOn} onChange={(e) => setHeldOn(e.target.value)} />
+          </Field>
+        </div>
         <Segmented
           label="How to add the transcript"
           value={source}
@@ -85,7 +99,7 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
           ]}
         />
         {source === 'file' ? (
-          <Field label="Transcript file" hint="Google Meet / Gemini notes, .vtt, .srt, or plain “Speaker: text” lines.">
+          <Field label="Transcript file" hint="Google Meet or Gemini notes, .vtt, .srt, minutes or plain text. Text that names no speaker is kept as notes.">
             <input
               type="file"
               accept=".txt,.vtt,.srt,.md,text/plain,text/vtt"
@@ -105,6 +119,7 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
           </Field>
         )}
         {source === 'file' && fileName && text && <p className="text-xs text-muted">{fileName}: {text.split('\n').filter((l) => l.trim()).length} lines read</p>}
+        <p className="text-xs text-muted">Everyone in the working group will be able to read it. You can correct it, remove lines or delete it afterwards.</p>
         <InlineError error={upload.error} />
       </div>
     </Dialog>
@@ -390,7 +405,7 @@ function UpcomingCalls({ calls, onChange, bot }: { calls: Meeting[]; onChange: (
 
 export function MeetingsTab() {
   const { id, ontology } = useOntology();
-  const { session, now } = useSession();
+  const { session } = useSession();
   const nav = useNavigate();
   const list = useAsync(() => api.meetings(id), [id], { keep: `meetings|${id}` });
   const botInfo = useAsync(() => api.meetBot(), []);
@@ -441,7 +456,7 @@ export function MeetingsTab() {
             panelClassName="w-72 p-1.5"
           >
             <div role="menu" aria-label="Add meeting" className="flex flex-col">
-              <MenuItem icon={FileUp} title="Upload a transcript" body="Google Meet, Gemini notes, .vtt or .srt" onClick={() => setDialog('upload')} />
+              <MenuItem icon={FileUp} title="Upload a transcript" body="Google Meet or Gemini notes, minutes, .vtt or .srt" onClick={() => setDialog('upload')} />
               {canFacilitate && <MenuItem icon={Video} title="Invite the co-lead bot" body={bot?.inviteEmail ? 'Through Google Calendar, now, or from an .ics' : 'Join a call now, or from an .ics'} onClick={() => setDialog('bot')} />}
               <MenuItem icon={Play} title="Run a simulated meeting" body="A scripted call, with the bot co-facilitating" onClick={() => void simulate.run()} />
             </div>
@@ -450,7 +465,7 @@ export function MeetingsTab() {
       </div>
       {list.data && !populated && (
       <div className="mb-6 grid gap-3 md:grid-cols-3">
-        <ActionCard icon={FileUp} title="Upload a transcript" body="From Google Meet, Gemini notes, Zoom (.vtt) or subtitles (.srt)." onClick={() => setDialog('upload')} cta="Upload" />
+        <ActionCard icon={FileUp} title="Upload a transcript" body="From Google Meet, Gemini notes, Zoom (.vtt) or subtitles (.srt), or your own minutes." onClick={() => setDialog('upload')} cta="Upload" />
         <ActionCard
           icon={Video}
           title="Invite the co-lead bot"
@@ -488,7 +503,7 @@ export function MeetingsTab() {
                   <div className="min-w-0 flex-1">
                     <div className="font-medium">{m.title}</div>
                     <div className="text-xs text-muted">
-                      {SOURCE_LABEL[m.source]} · {m.transcript.length} lines · {relativeTime(m.createdAt, now())}
+                      {SOURCE_LABEL[m.source]} · {plural(m.transcript.length, 'line')} · {whenHeld(m)}
                     </div>
                   </div>
                   {m.analysis && <span className="text-xs text-muted">{plural(m.analysis.useCases.length, 'use case')} · {plural(m.analysis.terms.length, 'term')}</span>}

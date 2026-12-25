@@ -156,6 +156,21 @@ describe('invitation API', () => {
     expect((await get<InviteDoc>('invites', created.invite.id))?.uses).toBe(0);
   });
 
+  it('says what the group is for, and tells only someone holding every role that they are already in', async () => {
+    const member = await person();
+    const created = await invite({ roles: ['reviewer', 'member'], maxUses: 1 });
+    const lookup = (user?: User) => api('GET', `/api/invites/${created.secret}`, user);
+    expect((await lookup()).body.ontology.description).toBe('A group inviting people.');
+    expect((await lookup(member)).body).not.toHaveProperty('already');
+    expect((await accept(created.secret, member)).status).toBe(200);
+    // The link is used up now, by them.
+    expect(await lookup(member)).toMatchObject({ status: 410, body: { already: true, state: 'used up' } });
+    expect((await lookup(member)).body).not.toHaveProperty('roles');
+    expect((await lookup(await person())).body).not.toHaveProperty('already');
+    await setRoles(ontology.id, member.id, ['reviewer']);
+    expect((await lookup(member)).body).not.toHaveProperty('already');
+  });
+
   it.each(['used up', 'expired', 'revoked'] as const)('%s invitations cannot restore any removed roles on retry', async (state) => {
     // Previously usedBy bypassed exhaustion and silently restored removed stewardship.
     const created = await invite({ roles: ['steward', 'reviewer'], maxUses: state === 'used up' ? 1 : 5, expiresInDays: 1 });

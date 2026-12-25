@@ -33,7 +33,7 @@ export const CR_STATUS_LABEL: Record<ChangeRequestStatus, string> = {
   'needs-work': 'Needs work',
 };
 
-export function StatusPill({ status }: { status: ChangeRequestStatus }) {
+export function StatusPill({ status, closed }: { status: ChangeRequestStatus; /** Closed with an answer, which is stored as withdrawn. */ closed?: boolean }) {
   const tone = (
     {
       draft: 'outline',
@@ -48,7 +48,7 @@ export function StatusPill({ status }: { status: ChangeRequestStatus }) {
       'needs-work': 'warn',
     } as const
   )[status];
-  return <Badge tone={tone}>{CR_STATUS_LABEL[status] ?? status}</Badge>;
+  return <Badge tone={tone}>{closed ? 'Closed' : (CR_STATUS_LABEL[status] ?? status)}</Badge>;
 }
 
 export function originInfo(origin?: ChangeRequestOrigin): { icon: LucideIcon; label: string } {

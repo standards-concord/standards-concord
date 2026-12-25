@@ -36,14 +36,14 @@ export function ApprovalRecord({
   outcome: 'approved' | 'rejected';
   decidedAt?: string;
   votes?: Vote[];
-  userById?: (id: string) => MemberProfile | undefined;
+  userById?: (id: string) => Pick<MemberProfile, 'name'> | undefined;
   subject?: 'change' | 'release';
   /** `unavailable` for a decision re-checked against today's policy: its review and vote dates weren't kept, so none are shown. */
   timing?: 'recorded' | 'unavailable';
 }) {
   const rule = g.rule;
   const v = g.vote;
-  const name = (id: string) => userById?.(id)?.name ?? id;
+  const name = (id: string) => userById?.(id)?.name ?? 'a former member';
   const decided = v ? v.yes + v.no : 0;
   const approved = outcome === 'approved';
   // Only votes cast up to the decision belong to it, and only each person's last one counts (as in the tally).

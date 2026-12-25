@@ -9,6 +9,7 @@ import { checkedOf } from '../lib/reasonerCompare';
 import { useAdvancedFeatures } from '../lib/advanced';
 import { ProgressBar, cx } from './ui';
 import { HighlightedCode } from './code/HighlightedCode';
+import { groupIssues } from '../lib/lintGroups';
 import { Disclosure } from './Disclosure';
 import { CheckDifferences, ExpectedSummary } from './ExpectedAnswer';
 
@@ -79,7 +80,19 @@ export function LintIssues({ report, label }: { report: ValidationReport; label:
         const { icon: Icon, cls, label: l } = SEV[sev];
         const list = (
           <ul className="divide-y divide-line rounded-lg border border-line">
-            {items.map((i, idx) => (
+            {groupIssues(items).map((row, idx) => 'issues' in row ? (
+              // One rule broken by most terms of a file that was just imported used to fill the page with the same line.
+              <li key={row.code} className="flex items-start gap-2 px-3 py-2 text-sm">
+                <StatusIcon icon={Icon} cls={cls} status={SEV_ONE[sev]} note={[row.code, row.issues[0].reference].filter(Boolean).join(' · ')} />
+                <div className="min-w-0 flex-1">
+                  <Disclosure tone="muted" title={row.title}>
+                    <p className="break-words text-xs text-muted">{row.issues.map((i) => (i.iri ? label(i.iri) : i.message)).join(', ')}</p>
+                  </Disclosure>
+                  <p className="mt-0.5 text-xs text-muted">{row.help}</p>
+                  {row.issues.every((i) => i.existing) && <p className="mt-0.5 text-xs text-muted">Already in the working draft, so they don’t hold up this change.</p>}
+                </div>
+              </li>
+            ) : [row.issue].map((i) => (
               <li key={idx} className="flex items-start gap-2 px-3 py-2 text-sm">
                 <StatusIcon icon={Icon} cls={cls} status={SEV_ONE[sev]} note={[i.code, i.reference].filter(Boolean).join(' · ')} />
                 <div className="min-w-0">
@@ -88,7 +101,7 @@ export function LintIssues({ report, label }: { report: ValidationReport; label:
                   {i.existing && <p className="mt-0.5 text-xs text-muted">Already in the working draft, so it doesn’t hold up this change.</p>}
                 </div>
               </li>
-            ))}
+            )))}
           </ul>
         );
         // Suggestions stay one click away when there are errors or warnings to deal with first.

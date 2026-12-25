@@ -22,6 +22,7 @@ import { clock, onOntologyClock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, remove, transaction } from '../db.js';
 import { newId } from '../ids.js';
 import { addReview, addVote, advance, changeCR, getCR, listCRs, mergeContext, peopleWhoSpoke, reviewsFor, sayIsCurrent, votesFor } from './changeRequests.js';
+import { policyForChange } from '@concord/shared';
 import { canVote, effectiveRule } from './governance.js';
 import { ensureContributor, getProject, rolesFor } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -880,7 +881,7 @@ async function decide(cr: ChangeRequest, userId: string, stage: Stage, spokeIn?:
     .sort((a, b) => a.id.localeCompare(b.id));
   if (!apps.length) return none('no app has autopilot on');
   const level = cr.classification?.level ?? 'minor';
-  const rule = effectiveRule(project.governance, level, 'change');
+  const rule = effectiveRule(policyForChange(project.governance, cr), level, 'change');
   const roles = await rolesFor(cr.ontologyId, userId);
   // Only people whose say counts at this stage get one from autopilot, yes or no.
   if (stage === 'voting' && !canVote(rule, roles)) return none('their role doesn’t vote on this change');

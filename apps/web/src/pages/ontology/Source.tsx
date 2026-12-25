@@ -80,6 +80,20 @@ const FORMATS: {
     note: 'A class for every SHACL shape, generated with a SHACL-to-TypeScript converter over @rdfjs/wrapper, so apps can work with the data as objects.',
     more: true,
   },
+  {
+    id: 'jsonschema',
+    label: 'JSON Schema',
+    ext: 'schema.json',
+    note: 'Checks data written as JSON, in any language, against the same rules as the SHACL shapes. It uses the property names of the classes and the JSON-LD context. It can’t look up a linked record, so what it leaves to SHACL is listed at the top of the file.',
+    more: true,
+  },
+  {
+    id: 'context',
+    label: 'JSON-LD context',
+    ext: 'context.jsonld',
+    note: 'Put its address in a JSON document’s "@context" and the plain property names mean the terms of this ontology.',
+    more: true,
+  },
 ];
 
 export function SourceTab() {
@@ -143,6 +157,7 @@ export function SourceTab() {
         <p className="mt-1 pl-6">{meta.note}</p>
       </details>
       {format === 'typescript' && <ImportHint slug={ontology.slug} version={ref === 'working' ? 'draft' : ref} code={source.data} />}
+      {(format === 'jsonschema' || format === 'context') && <SchemaHint slug={ontology.slug} version={ref === 'working' ? 'draft' : ref} />}
       {mayDownloadRecord && (
         <section aria-labelledby="record-title" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line px-4 py-3">
           <div className="min-w-0 max-w-[62ch] flex-1 basis-64 text-sm">
@@ -168,6 +183,17 @@ export function SourceTab() {
         )}
       </Card>
     </div>
+  );
+}
+
+/** How to use the JSON Schema and the context: where each lives, and a document that names both. */
+function SchemaHint({ slug, version }: { slug: string; version: string }) {
+  const base = `${window.location.origin}${publicPageUrl(slug, version)}`;
+  return (
+    <p className="text-sm text-muted" data-testid="schema-addresses">
+      Data names its context with <code className="break-all">{`"@context": "${base}.context.jsonld"`}</code>. Validators can load the schema from{' '}
+      <a className="break-all text-accent hover:underline" href={`${base}.schema.json`} target="_blank" rel="noreferrer">{`${base}.schema.json`}</a>.
+    </p>
   );
 }
 

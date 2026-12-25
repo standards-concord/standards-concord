@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { NOTES_SPEAKER, meetingDate } from '@concord/shared';
 import type { FacilitatorPrompt, Meeting, MeetingAnalysis, OntologyProject, Role, TranscriptLine, UseCase, User } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
@@ -10,6 +11,7 @@ import { llm } from '../llm/provider.js';
 import { FacilitatorSchema, MeetingAnalysisSchema } from '../llm/schemas.js';
 import { ontologyStore } from './ontologyStore.js';
 import { getProject, rolesFor } from './ontologies.js';
+import { peopleNamed } from './quotes.js';
 import { keepAlive } from '../keepAlive.js';
 import { withLease } from '../lease.js';
 import { withLock } from '../locks.js';
@@ -20,7 +22,7 @@ import { allUseCases, canSee, createUseCase, getUseCase, inMeetingAudience, refO
 import { logActivity } from './users.js';
 
 export const getMeeting = async (id: string) => await mustGet<Meeting>('meetings', id);
-export const listMeetings = async (ontologyId: string) => (await list<Meeting>('meetings', ontologyId)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+export const listMeetings = async (ontologyId: string) => (await list<Meeting>('meetings', ontologyId)).sort((a, b) => meetingDate(b).at.localeCompare(meetingDate(a).at) || b.createdAt.localeCompare(a.createdAt));
 export const saveMeeting = async (m: Meeting) => await put('meetings', m, m.ontologyId);
 const save = saveMeeting;
 
@@ -145,64 +147,133 @@ const toSeconds = (ts: string) => {
   return parts.reduce((acc, n) => acc * 60 + n, 0);
 };
 
+/** Labels that head a part of the minutes: "Decision: use ODRL" isn't something a person called Decision said. */
+const HEADINGS = new Set(
+  ('present|attendees|attending|attendance|in attendance|participants|apologies|absent|invited|guests|date|time|start|finish|end|duration|location|venue|place|agenda|item|agenda item|topic|topics|' +
+    'minutes|note|notes|decision|decisions|agreed|agreement|resolved|resolution|outcome|outcomes|action|actions|next steps|to do|todo|follow up|follow-up|follow ups|any other business|other business|aob|next meeting|' +
+    'matters arising|welcome|introduction|introductions|background|context|purpose|aim|aims|objective|objectives|goal|goals|summary|discussion|scope|in scope|out of scope|reason|reasons|rationale|why|because|' +
+    'example|examples|question|questions|answer|answers|issue|issues|risk|risks|concern|concerns|requirement|requirements|definition|definitions|term|terms|confidential|private|title|subject|meeting|call|project|' +
+    'group|organisation|organization|reference|references|link|links|source|status|owner|deadline|priority|from|to|cc|re|update|updates|report|reports|proposal|proposals|motion|vote|votes|for|against|abstained|' +
+    'result|results|important|warning|conclusion|conclusions|transcript|recording|recorded by|minutes by|chaired by|proposed by|seconded by'
+  ).split('|'),
+);
+/** Roles that minutes list once ("Chair: Priya Shah") and transcripts use as a speaker, again and again. */
+const ROLES_IN_MINUTES = new Set(['chair', 'co-chair', 'chairperson', 'facilitator', 'secretary', 'scribe', 'minute taker', 'host', 'organiser']);
+/** Small words inside a person's or organisation's name. */
+const NAME_PARTICLES = new Set(['de', 'da', 'di', 'del', 'della', 'der', 'den', 'van', 'von', 'la', 'le', 'al', 'el', 'bin', 'ibn', 'of', 'the', 'and', 'y', 'e', 'dos', 'das', 'ter', 'ten']);
+const labelKey = (label: string) =>
+  label
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[*_#]/g, '')
+    .replace(/\s+(?:no\.?\s*)?(?:\d+|[a-z])$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+const isHeading = (label: string) => {
+  const k = labelKey(label);
+  return HEADINGS.has(k) || /\b(decisions|actions|apologies|attendees|agenda|minutes|business|meeting)$/.test(k);
+};
+/** Whether "Label: text" reads as someone speaking. A label that isn't shaped like a name counts when it comes up again and again. */
+function isSpeaker(label: string, times: number) {
+  if (isHeading(label)) return false;
+  if (ROLES_IN_MINUTES.has(labelKey(label))) return times > 1;
+  const words = label.replace(/\([^)]*\)/g, ' ').trim().split(/[\s,]+/).filter(Boolean);
+  if (!words.length || words.length > 6) return false;
+  if (words.every((w) => /^[\p{Lu}\p{Lo}\d]/u.test(w) || NAME_PARTICLES.has(w))) return true;
+  return times > 1 && words.length <= 4;
+}
+
+const CUE = /((?:\d{1,2}:)?\d{1,2}:\d{2}[,.]\d{1,3}) --> [^\n]*(?:\n([\s\S]*))?$/;
+/** "Name: text", with an optional timestamp before it and Markdown bold round the name. */
+const SAID = /^(?:\[?((?:\d{1,2}:)?\d{1,2}:\d{2})\]?\s+)?(?:\*\*|__)?([\p{Lu}\p{Lo}][^:\n]{0,60}?)(?:\*\*|__)?:(?:\*\*|__)?\s+(.+)$/u;
+
 /**
  * Accepts the transcript formats people actually have:
- * - Google Meet / Gemini "Transcript" docs (speaker line, then text; `00:01:02` timestamps on their own line)
+ * - Google Meet / Gemini "Transcript" docs (`00:01:02` timestamps on their own line, `Name: text`)
  * - WebVTT (`<v Speaker>text` or `Speaker: text` cues)
  * - SRT
  * - plain `Speaker: text` lines
+ * - minutes, notes and plain prose
+ *
+ * Nothing in it is dropped: text that nobody is named as saying (headings, the date, who was there, decisions, a
+ * paragraph of prose) is kept as written, one line each, under NOTES_SPEAKER.
  */
 export function parseTranscript(raw: string): TranscriptLine[] {
-  const text = raw.replace(/\r\n?/g, '\n').replace(/^﻿/, '');
+  const text = raw.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
   const lines: TranscriptLine[] = [];
   const push = (speaker: string, said: string, t?: number) => {
-    said = said.replace(/<[^>]+>/g, '').trim();
+    said = said.trim();
     if (!said) return;
     const prev = lines.at(-1);
     if (prev && prev.speaker === speaker && (t === undefined || prev.t === undefined || t - prev.t < 30)) prev.text += ` ${said}`;
-    else lines.push({ speaker: speaker.trim() || 'Unknown', text: said, t });
+    else lines.push({ speaker: speaker.trim() || 'Unknown', text: said, ...(t === undefined ? {} : { t }) });
   };
+  // Notes stay one line each, so that one can be corrected or taken out by itself.
+  const note = (said: string) => void (said.trim() && lines.push({ speaker: NOTES_SPEAKER, text: said.trim() }));
+  // How often each label starts a line, to tell a speaker from a phrase that happens to end in a colon.
+  const times = new Map<string, number>();
+  for (const l of text.split('\n')) {
+    const label = SAID.exec(l.trim())?.[2];
+    if (label) times.set(label, (times.get(label) ?? 0) + 1);
+  }
+  const speakerOf = (label: string) => (isSpeaker(label, times.get(label) ?? 0) ? label.trim() : undefined);
 
   // WebVTT / SRT cues
-  if (/^WEBVTT/.test(text) || /^\d+\n\d{2}:\d{2}:\d{2}[,.]\d{3} --> /m.test(text)) {
+  if (/^WEBVTT/.test(text) || /^\d+\n(?:\d{1,2}:)?\d{1,2}:\d{2}[,.]\d{1,3} --> /m.test(text)) {
+    const plain = (x: string) => x.replace(/<\/?(?:[a-z][^<>]*|\d[\d:.]*)>/gi, '');
     for (const block of text.split(/\n{2,}/)) {
-      const m = block.match(/(\d{2}:\d{2}:\d{2}[,.]\d{3}) --> [^\n]+\n([\s\S]+)/);
-      if (!m) continue;
+      const m = CUE.exec(block.trim());
+      if (!m) {
+        // The file's own header and styling aren't anything anyone wrote; a comment is.
+        const rest = block.trim().replace(/^WEBVTT[^\n]*\n?/, '').replace(/^NOTE\b[ \t]*\n?/, '');
+        if (!/^(STYLE|REGION)\b/.test(rest) && !/^(Kind|Language):/.test(rest)) rest.split('\n').forEach(note);
+        continue;
+      }
       const t = toSeconds(m[1]);
-      const body = m[2].trim();
-      const v = body.match(/^<v\s+([^>]+)>([\s\S]*?)(?:<\/v>)?$/);
-      const colon = body.match(/^([^:\n]{1,40}):\s*([\s\S]+)$/);
-      if (v) push(v[1], v[2], t);
-      else if (colon) push(colon[1], colon[2], t);
-      else push(lines.at(-1)?.speaker ?? 'Unknown', body, t);
+      for (const l of (m[2] ?? '').split('\n')) {
+        const v = /^<v(?:\.[^\s>]*)?\s+([^>]+)>([\s\S]*)$/.exec(l.trim());
+        const said = plain(v ? v[2] : l).trim();
+        const colon = v ? undefined : SAID.exec(said);
+        const who = v ? v[1].trim() : colon && speakerOf(colon[2]);
+        if (who) push(who, v ? said : colon![3], t);
+        else push(lines.at(-1)?.speaker ?? 'Unknown', said, t);
+      }
     }
     return lines;
   }
 
-  // Gemini/Meet transcript doc: optional header up to "Transcript", timestamps on their own line, "Name: text"
-  const body = text.includes('\nTranscript\n') ? text.slice(text.indexOf('\nTranscript\n') + 12) : text;
   let t: number | undefined;
   let speaker: string | undefined;
-  for (const rawLine of body.split('\n')) {
+  for (const rawLine of text.split('\n')) {
     const line = rawLine.trim();
-    if (!line) continue;
+    // A blank line ends what someone said: the paragraph after it isn't put in their mouth.
+    if (!line) {
+      speaker = undefined;
+      continue;
+    }
     if (/^(\d{1,2}:)?\d{1,2}:\d{2}$/.test(line)) {
       t = toSeconds(line);
       continue;
     }
-    const m = line.match(/^(?:\[?((?:\d{1,2}:)?\d{1,2}:\d{2})\]?\s+)?([A-Z][^:]{0,40}?):\s+(.+)$/);
-    if (m) {
+    // What a Google Meet transcript adds itself: its title, and how it was made.
+    if (/^(?:.{0,200} - )?Transcript$/.test(line) || /^(Meeting|Transcription) ended after [\d:]+/i.test(line) || /^This editable transcript was computer generated/i.test(line)) continue;
+    const m = SAID.exec(line);
+    const who = m && speakerOf(m[2]);
+    if (m && who) {
       if (m[1]) t = toSeconds(m[1]);
-      speaker = m[2];
+      speaker = who;
       push(speaker, m[3], t);
-    } else if (/^Meeting ended|^Transcription ended|^This editable transcript/i.test(line)) {
-      continue;
-    } else if (speaker) {
-      push(speaker, line, t);
+    } else if (speaker && !(m && isHeading(m[2])) && !isHeading(line.replace(/:$/, ''))) push(speaker, line, t);
+    else {
+      speaker = undefined;
+      note(line);
     }
   }
   return lines;
 }
+
+/** Whether a transcript line names who said it. */
+const named = (speaker: string) => speaker !== NOTES_SPEAKER && speaker !== 'Unknown' && !/\bconcord\b/i.test(speaker);
 
 /* ------------------------------------------------------------------------ */
 /* Analysis                                                                  */
@@ -227,7 +298,7 @@ export function recoverAnalysis(m: Meeting) {
  * while it runs gets the call as it is; a claim whose run died lapses after ANALYSIS_CLAIM_MS, and only the run
  * holding the claim saves its result.
  */
-export async function analyseMeeting(m: Meeting): Promise<Meeting> {
+export async function analyseMeeting(m: Meeting, opts: { again?: boolean } = {}): Promise<Meeting> {
   m = await getMeeting(m.id);
   if (botActive(m) || botOutstanding(m)) throw new HttpError(409, 'The bot may still be in the call. End the call first.');
   if (!m.transcript.length) throw new HttpError(409, 'The transcript is empty');
@@ -255,7 +326,7 @@ export async function analyseMeeting(m: Meeting): Promise<Meeting> {
       messages: [
         {
           role: 'user',
-          content: `Ontology being designed: ${project.title}. ${project.description}\n\nIts current terms (to recognise when people talk about something that already exists):\n${ontologyDigest(graph, 150)}\n\nTranscript of "${m.title}":\n\n${m.transcript.map((l) => `${l.speaker}: ${l.text}`).join('\n')}`,
+          content: `Ontology being designed: ${project.title}. ${project.description}\n\nIts current terms (to recognise when people talk about something that already exists):\n${ontologyDigest(graph, 150)}\n\nTranscript of "${m.title}" (lines marked “${NOTES_SPEAKER}” are minutes or notes that name no speaker: ${NOTES_SPEAKER} is not a person):\n\n${m.transcript.map((l) => `${l.speaker}: ${l.text}`).join('\n')}`,
         },
       ],
       fallback: () => heuristicAnalysis(m.transcript, graph.view().classes.map((c) => c.label ?? '')),
@@ -281,7 +352,7 @@ export async function analyseMeeting(m: Meeting): Promise<Meeting> {
   });
   if (!mine) return m;
   emit(m, { type: 'status', status: m.status });
-  await logActivity({ ontologyId: m.ontologyId, type: 'meeting.analysed', message: `analysed the call “${m.title}”: ${value.useCases.length} use case(s), ${value.terms.length} candidate terms`, link: `/o/${m.ontologyId}/meetings/${m.id}` });
+  if (!opts.again) await logActivity({ ontologyId: m.ontologyId, type: 'meeting.analysed', message: `analysed the call “${m.title}”: ${value.useCases.length} use case(s), ${value.terms.length} candidate terms`, link: `/o/${m.ontologyId}/meetings/${m.id}` });
   return m;
 }
 
@@ -293,15 +364,23 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
   const decisions: string[] = [];
   const open: string[] = [];
   const bySpeaker = new Map<string, string[]>();
+  // Minutes put decisions under a heading of their own, as well as in sentences that say so.
+  let underDecisions = false;
   for (const l of transcript) {
-    bySpeaker.set(l.speaker, [...(bySpeaker.get(l.speaker) ?? []), l.text]);
+    const by = named(l.speaker) ? `${l.speaker}: ` : '';
+    if (by) bySpeaker.set(l.speaker, [...(bySpeaker.get(l.speaker) ?? []), l.text]);
+    const heading = l.speaker === NOTES_SPEAKER && isHeading(l.text.split(':')[0].replace(/^[\s#\d.)*-]+/, ''));
+    const decision = heading && /^[\s#\d.)*-]*(?:decisions?|agreed|resolved)\b[^:]*:\s*(.+)$/i.exec(l.text)?.[1];
+    if (decision) decisions.push(decision);
+    else if (underDecisions && !by && !heading) decisions.push(l.text.replace(/^[-*•\d.)\s]+/, ''));
+    underDecisions = heading ? /decisions?|agreed|resolved/i.test(l.text.split(':')[0]) : underDecisions && !by;
     for (const sentence of l.text.split(/(?<=[.!?])\s+/)) {
       const s = sentence.trim();
-      if (/^(which|what|how many|where|when|who|can we|do we know)\b.*\?$/i.test(s) && s.length > 25 && !/concord/i.test(l.speaker)) cqs.push({ question: s, askedBy: l.speaker });
+      if (/^(which|what|how many|where|when|who|can we|do we know)\b.*\?$/i.test(s) && s.length > 25 && !/concord/i.test(l.speaker)) cqs.push({ question: s, askedBy: by ? l.speaker : undefined });
       const def = s.match(/\b(?:an?|the)\s+["“]?([a-z][a-z -]{2,30}?)["”]?\s+(?:is|means|would be)\s+(?:basically\s+|really\s+|just\s+)?(an?\s+[^.?!]{8,140})/i);
       if (def && !have.has(def[1].toLowerCase())) terms.set(def[1].toLowerCase(), { label: def[1].toLowerCase(), kind: 'class', definition: def[2], evidence: [s] });
-      if (/\b(let's|we agree|agreed|we'll go with|decision)\b/i.test(s)) decisions.push(`${l.speaker}: ${s}`);
-      if (/\b(not sure|open question|need to check|follow up|unclear)\b/i.test(s)) open.push(`${l.speaker}: ${s}`);
+      if (!decision && !underDecisions && !heading && /\b(let's|we agree|agreed|we'll go with|decision)\b/i.test(s)) decisions.push(`${by}${s}`);
+      if (/\b(not sure|open question|need to check|follow up|unclear)\b/i.test(s)) open.push(`${by}${s}`);
     }
   }
   const useCases: MeetingAnalysis['useCases'] = [...bySpeaker.entries()]
@@ -312,7 +391,7 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
       sections: { name: `${speaker}'s use case`, description: said.slice(0, 3).join(' ').slice(0, 600), usageScenarios: said.filter((x) => /for example|e\.g\.|last week|say /i.test(x)).slice(0, 2) },
     }));
   return {
-    summary: `A call with ${bySpeaker.size} participants (${[...bySpeaker.keys()].join(', ')}). ${cqs.length} question(s) the data should answer and ${terms.size} candidate term(s) were identified automatically.`,
+    summary: `${bySpeaker.size ? `A call with ${bySpeaker.size} participant${bySpeaker.size === 1 ? '' : 's'} (${[...bySpeaker.keys()].join(', ')}).` : 'Notes that name no speakers.'} ${cqs.length} question(s) the data should answer and ${terms.size} candidate term(s) were identified automatically.`,
     useCases,
     terms: [...terms.values()],
     competencyQuestions: cqs.slice(0, 12),
@@ -329,7 +408,7 @@ export function sourceLinesFor(m: Meeting, g: { speaker?: string; title: string;
   const topic = words([g.title, g.sections.goal, g.sections.description, ...(g.sections.usageScenarios ?? [])].filter(Boolean).join(' '));
   const scored = m.transcript
     .map((l, i) => ({ i, l, overlap: [...words(l.text)].filter((w) => topic.has(w)).length }))
-    .filter((x) => (!g.speaker || x.l.speaker === g.speaker) && (x.overlap >= 2 || (g.speaker && x.overlap >= 1)));
+    .filter((x) => (!g.speaker || x.l.speaker === g.speaker) && (x.overlap >= 2 || (!!g.speaker && x.overlap >= 1)));
   const lines = (scored.length ? scored : g.speaker ? m.transcript.map((l, i) => ({ i, l, overlap: 0 })).filter((x) => x.l.speaker === g.speaker) : []).map((x) => x.i);
   return lines.slice(0, 12);
 }
@@ -368,35 +447,44 @@ setMeetingRule(async (m, viewer) => !!viewer && (await inMeetingAudience(m, view
 export async function proposeFromMeeting(m: Meeting, actor: User): Promise<{ useCases: UseCase[] }> {
   if (!await meetingView(m, actor)) throw new HttpError(404, `meeting ${m.id} not found`);
   if (!m.analysis) m = await analyseMeeting(m);
-  const a = m.analysis!;
   const project = await getProject(m.ontologyId);
   // Calling this twice must not duplicate the use cases: the check and the creation are one transaction.
   const { ucs, created } = await transaction(async () => {
     const existing = (await allUseCases(m.ontologyId)).filter((u) => u.source === 'meeting' && u.sourceRef === m.id);
     if (existing.length) return { ucs: existing, created: false };
+    // As it is now: a line taken out while this was asked for takes its analysis with it.
+    m = await getMeeting(m.id);
+    const a = m.analysis;
+    if (!a) throw new HttpError(409, 'This meeting is being read again after a change. Try again in a moment.');
     const made: UseCase[] = [];
-    const groups = a.useCases.length ? a.useCases : [{ title: m.title, sections: { name: m.title, description: a.summary } }];
+    const groups: MeetingAnalysis['useCases'] = a.useCases.length ? a.useCases : [{ title: m.title, sections: { name: m.title, description: a.summary } }];
+    // Each question and term goes with the use case of whoever said it, and otherwise with the first, so none is duplicated.
+    const groupOf = (speaker?: string) => Math.max(0, groups.findIndex((g) => !!speaker && g.speaker === speaker));
+    const speakerOf = (evidence?: string[]) => m.transcript.find((l) => evidence?.some((e) => e.trim() && l.text.includes(e.trim())))?.speaker;
     for (const [i, g] of groups.entries()) {
+      const questions = a.competencyQuestions.filter((q) => groupOf(q.askedBy) === i);
+      const terms = a.terms.filter((t) => groupOf(speakerOf(t.evidence)) === i);
       made.push(
         await createUseCase(project, actor, {
           source: 'meeting',
           sourceRef: m.id,
           sourceLines: sourceLinesFor(m, g),
+          quotes: await peopleNamed(m.ontologyId, [g.speaker, ...questions.map((q) => q.askedBy), ...terms.map((t) => speakerOf(t.evidence))]),
           // Calls are working group business: their use cases are shared with the group, not published.
           visibility: 'group',
           status: 'triage',
-          sections: { ...g.sections, name: g.sections.name ?? g.title, notes: `From the call “${m.title}”${'speaker' in g && g.speaker ? `, described by ${g.speaker}` : ''}.` },
-          // Attach the call's questions and terms to the first use case so they are not duplicated.
-          competencyQuestions:
-            i === 0 ? a.competencyQuestions.map((q) => ({ id: newId('cq'), question: q.question, status: 'untested' as const, exampleAnswer: undefined })) : [],
-          terms: i === 0 ? a.terms : [],
+          sections: { ...g.sections, name: g.sections.name ?? g.title, notes: `From the call “${m.title}”${g.speaker ? `, described by ${g.speaker}` : ''}.` },
+          competencyQuestions: questions.map((q) => ({ id: newId('cq'), question: q.question, status: 'untested' as const, exampleAnswer: undefined })),
+          terms,
         }),
       );
     }
     return { ucs: made, created: true };
   });
+  // The people quoted are named, so that they learn of it.
+  const quoted = [...new Set(ucs.flatMap((u) => (u.quotes ?? []).filter((q) => q.userId !== actor.id).map((q) => q.name)))];
   if (created)
-    await logActivity({ ontologyId: m.ontologyId, actorId: actor.id, type: 'meeting.usecases', message: `turned the call “${m.title}” into ${ucs.length} use case${ucs.length === 1 ? '' : 's'}`, link: `/o/${m.ontologyId}/meetings/${m.id}` });
+    await logActivity({ ontologyId: m.ontologyId, actorId: actor.id, type: 'meeting.usecases', message: `turned the call “${m.title}” into ${ucs.length} use case${ucs.length === 1 ? '' : 's'}${quoted.length ? `, quoting ${new Intl.ListFormat('en-GB').format(quoted)}` : ''}`, link: `/o/${m.ontologyId}/meetings/${m.id}` });
   return { useCases: await Promise.all(ucs.map((u) => getUseCase(u.id))) };
 }
 
@@ -419,10 +507,10 @@ export async function newMeeting(project: OntologyProject, user: User, title: st
   });
 }
 
-export async function uploadTranscript(project: OntologyProject, user: User, title: string, raw: string) {
+export async function uploadTranscript(project: OntologyProject, user: User, title: string, raw: string, heldOn?: string) {
   const transcript = parseTranscript(raw);
-  if (!transcript.length) throw new HttpError(400, 'Could not find any speaker turns in that transcript. Expected “Name: text” lines, a Google Meet transcript, or a .vtt/.srt file.');
-  const m = await newMeeting(project, user, title, 'upload', { transcript, status: 'processing' });
+  if (!transcript.length) throw new HttpError(400, 'There is no text in that file. Upload a transcript, minutes or notes as text.');
+  const m = await newMeeting(project, user, title, 'upload', { transcript, status: 'processing', ...(heldOn ? { heldOn } : {}) });
   await logActivity({ ontologyId: project.id, actorId: user.id, type: 'meeting.uploaded', message: `uploaded the transcript of “${m.title}”`, link: `/o/${project.id}/meetings/${m.id}` });
   return analyseMeeting(m);
 }

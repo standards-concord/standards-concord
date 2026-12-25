@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
-import { aiUseSummary, canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type ReleaseDetail } from '@concord/shared';
+import { aiUseSummary, canVoteOnRelease, onlyOversightApproves, oversightMustApprove, policyRoleLabel, policyRoleWord, releaseVoteHoldMessage, type MemberProfile, type ReleaseDetail } from '@concord/shared';
 import { ArrowLeft, ClipboardList, ExternalLink, FileText, Minus, RefreshCw, Rocket, Scale, ShieldAlert, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api, ApiError, type VoteChoice } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
@@ -13,18 +13,21 @@ import { PolicyGlance } from '../../components/PolicyRules';
 import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
 import { EntailmentReasons } from '../../components/EntailmentReasons';
-import { Button, Card, CardHeader, CopyButton, Dialog, ErrorCard, Field, InlineError, Loading, Textarea } from '../../components/ui';
+import { ReasonDialog } from '../../components/ReasonDialog';
+import { Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { MergePolicyNotice } from './MergePolicyNotice';
 import { ReleaseStatus } from './Releases';
+import { usePageTitle } from '../../lib/pageTitle';
 import { canPublishRelease, releaseBallotPassed, voteOnlyIfOpposed } from '../../lib/governanceRules';
 
 export function ReleaseDetailPage() {
   const { releaseId = '' } = useParams();
-  const { id, ontology, view, userById, hasRole, myRoles, reload } = useOntology();
+  const { id, ontology, view, userById: memberById, hasRole, myRoles, reload } = useOntology();
   const { session } = useSession();
   const state = useAsync(() => api.release(releaseId), [releaseId], { keep: `release|${releaseId}` });
+  usePageTitle('item', state.data && `Release ${state.data.version}`);
   const act = useAction(async (fn: () => Promise<ReleaseDetail>) => {
     try {
       state.setData(await fn());
@@ -38,6 +41,8 @@ export function ReleaseDetailPage() {
   if (!state.data) return <Loading />;
   const r = state.data;
   const g = r.governance;
+  // Someone who has left the group is no longer in the member list, but keeps their name here.
+  const userById = (uid?: string) => memberById(uid) ?? (uid ? r.people?.[uid] : undefined);
   const voterRoles = g.rule.vote?.voterRoles ?? [];
   // The same check the server uses to accept and count a vote.
   const canVote = canVoteOnRelease(ontology.governance, r.level, g.rule, myRoles);
@@ -68,6 +73,11 @@ export function ReleaseDetailPage() {
           <Card className="p-5">
             <h3 className="mb-2 text-sm font-semibold">Release notes</h3>
             {r.notes ? <Markdown text={r.notes} /> : <p className="text-sm text-muted">No notes.</p>}
+            {r.migrationScript && (
+              <p className="mt-3 text-sm">
+                <a className="font-medium text-accent hover:underline" href={`${publicPageUrl(ontology.slug, r.version)}/migration.rq`}>Migration script (migration.rq)</a>: a SPARQL update to run on data made for the version before.
+              </p>
+            )}
             <p className="mt-4 border-t border-line pt-3 text-xs text-muted">
               {/* The policy's automation drafts releases as "system"; that used to read "Drafted by someone". */}
               {r.createdBy === 'system' ? 'Drafted automatically' : `Drafted by ${userById(r.createdBy)?.name ?? 'someone'}`} on {formatDate(r.createdAt)}
@@ -171,7 +181,7 @@ export function ReleaseDetailPage() {
                 <GovernancePanel
                   g={g}
                   roleLabels={ontology.governance.roleLabels}
-                  userById={userById}
+                  userById={memberById}
                   subject="release"
                   actions={
                     <div className="space-y-3">
@@ -224,34 +234,14 @@ export function ReleaseDetailPage() {
 /** Stops the release, for someone the policy gives a veto. Asks for the reason, which everyone sees. */
 function VetoButton({ version, onVeto, error }: { version: string; onVeto: (reason: string) => Promise<unknown>; error?: unknown }) {
   const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState('');
-  const act = useAction(async () => onVeto(reason.trim()));
   return (
     <>
       <Button variant="ghost" icon={ShieldAlert} className="w-full" onClick={() => setOpen(true)}>
         Veto this release
       </Button>
-      <Dialog
-        open={open}
-        onClose={() => setOpen(false)}
-        title={`Veto v${version}?`}
-        footer={
-          <>
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
-            <Button variant="danger" loading={act.pending} disabled={!reason.trim()} onClick={() => void act.run()}>
-              Veto the release
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <p className="text-sm">This rejects the release, whatever the votes say. The same changes can’t be drafted again until you lift the veto or something else merges.</p>
-          <Field label="Why?" hint="Everyone who can see the release sees this.">
-            <Textarea value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
-          </Field>
-          <InlineError error={error} />
-        </div>
-      </Dialog>
+      <ReasonDialog open={open} onClose={() => setOpen(false)} title={`Veto v${version}?`} hint="Everyone who can see the release sees this." confirm="Veto the release" danger onConfirm={onVeto} error={error}>
+        This rejects the release, whatever the votes say. The same changes can’t be drafted again until you lift the veto or something else merges.
+      </ReasonDialog>
     </>
   );
 }
@@ -280,7 +270,7 @@ function VetoNote({ veto, name, children }: { veto: NonNullable<ReleaseDetail['v
  * evaluation recorded at the decision, so later policy or membership changes don't rewrite it. Older
  * releases without that record say plainly that they're checked against today's rules.
  */
-function ApprovalHistory({ r, userById }: { r: ReleaseDetail; userById: ReturnType<typeof useOntology>['userById'] }) {
+function ApprovalHistory({ r, userById }: { r: ReleaseDetail; userById: (id?: string) => Pick<MemberProfile, 'name'> | undefined }) {
   if (r.approvalSource === 'bootstrap')
     return (
       <CollapsibleCard icon={Scale} title="How this was approved" summary="The first release, published when the ontology was set up" keepMounted>

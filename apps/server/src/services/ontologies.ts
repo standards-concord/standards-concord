@@ -15,11 +15,12 @@ import type {
   UseCase,
   User,
 } from '@concord/shared';
-import { ROLE_INFO, roleWord } from '@concord/shared';
+import { ROLE_INFO, roleWord, sameChangeRules, shownStatus, voteRulesOf } from '@concord/shared';
 import { clock, nowFor, ontologyOffset } from '../clock.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import { GOVERNANCE_TEMPLATES, template } from './governance.js';
+import { policyChange } from './policyChange.js';
 import { ontologyStore } from './ontologyStore.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -361,11 +362,36 @@ export async function setGovernance(p: OntologyProject, policy: GovernancePolicy
   const checks = { failOnUnresolved: policy.importChecks?.failOnUnresolved === true, failOnImportedUnsatisfiable: policy.importChecks?.failOnImportedUnsatisfiable === true };
   if (checks.failOnUnresolved || checks.failOnImportedUnsatisfiable) policy.importChecks = checks;
   else delete policy.importChecks;
+  const before = p.governance;
+  await tellOpenChanges(p.id, before, policy);
   p.governance = policy;
   await updateProject(p);
-  await logActivity({ ontologyId: p.id, actorId: actor.id, type: 'governance.updated', message: `changed the governance policy to “${policy.name}”`, link: `/o/${p.id}/governance` });
+  await logActivity({ ontologyId: p.id, actorId: actor.id, type: 'governance.updated', message: policyChange(before, policy), link: `/o/${p.id}/governance` });
   return p;
 }); }
+
+/**
+ * What a new policy means for the changes being decided, written in each one's history. A vote keeps the rules it
+ * opened with; one opened before Concord kept them gets the policy it was running under until now. In the caller's
+ * transaction, which holds the changes' lock (see the route), so no vote opens or closes meanwhile.
+ */
+async function tellOpenChanges(ontologyId: string, before: GovernancePolicy | undefined, after: GovernancePolicy) {
+  if (!before) return;
+  const same = sameChangeRules(before, after);
+  for (const cr of await list<ChangeRequest>('changeRequests', ontologyId)) {
+    const byVote = cr.status === 'voting' || (['approved', 'needs-work'].includes(cr.status) && cr.approvedFrom === 'voting' && !!cr.approvedAs);
+    const kept = byVote && !cr.voteRules;
+    if (kept) cr.voteRules = structuredClone(voteRulesOf(before));
+    const tell = !same && (byVote || cr.status === 'review' || shownStatus(cr) === 'approved');
+    if (tell)
+      cr.timeline.push({
+        at: clock.iso(),
+        type: 'status',
+        message: byVote ? `the group’s policy changed to “${after.name}”: this change keeps the rules its vote opened with` : `the group’s policy changed to “${after.name}”: this change follows the new rules from now on`,
+      });
+    if (kept || tell) await put('changeRequests', { ...cr, rev: (cr.rev ?? 0) + 1 }, ontologyId);
+  }
+}
 
 /* ------------------------------------------------------------------------ */
 /* Validation cache                                                          */

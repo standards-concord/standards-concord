@@ -45,7 +45,7 @@ async function stage(voterRoles: Role[]) {
   }
   const cr = await put(
     'changeRequests',
-    { id: `${id}-cr`, number: 1, ontologyId: id, title: 'A major change', description: '', kind: 'change', origin: 'manual', authorId: author.id, ops: [], status: 'voting', classification: { level: 'major' }, validation: { passed: true, lint: [] }, timeline: [], createdAt: now, updatedAt: now, statusSince: now, reviewStartedAt: now } as unknown as ChangeRequest,
+    { id: `${id}-cr`, number: 1, ontologyId: id, title: 'A major change', description: '', kind: 'change', origin: 'manual', authorId: author.id, ops: [{ op: 'addClass', localName: 'Shift', label: 'Shift', definition: 'A shift.' }], status: 'voting', classification: { level: 'major' }, validation: { passed: true, lint: [] }, timeline: [], createdAt: now, updatedAt: now, statusSince: now, reviewStartedAt: now } as unknown as ChangeRequest,
     id,
   );
   const release = await put('releases', { id: `${id}-rel`, ontologyId: id, version: '2.0.0', level: 'major', status: 'voting', changeRequestIds: [], notes: '', versionIRI: '', createdBy: author.id, createdAt: now, statusSince: now } as Release, id);

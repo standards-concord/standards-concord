@@ -41,3 +41,18 @@ export function sniffDataFormat(text: string): DataFormat {
   if (/^\s*(GRAPH\s+)?(<[^>]*>|[\w-]*:[\w-]*)\s*\{/im.test(text)) return 'trig';
   return 'turtle';
 }
+
+/** Anyone can send the text, so it is matched in linear time: two runs of spaces side by side would take minutes on a long one. */
+const CONTEXT = /("@context"\s*:\s*(?:\[\s*)?)"([^"\\]+)"/;
+
+/** The first context a JSON-LD document names by its address, if it does. */
+export const namedContext = (text: string): string | undefined => CONTEXT.exec(text)?.[2];
+
+/**
+ * The document with its first context, given by address, written out in place. The data check never fetches a context,
+ * so an ontology's own (what its `.context.jsonld` holds) is put in for it.
+ */
+export function writeOutContext(text: string, contextDocument: string): string {
+  const context = JSON.stringify((JSON.parse(contextDocument) as { '@context': unknown })['@context']);
+  return text.replace(CONTEXT, (_all, before: string) => before + context);
+}

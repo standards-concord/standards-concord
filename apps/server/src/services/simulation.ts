@@ -21,6 +21,7 @@ import { DEMO_SLUG, createProject, getProject, hasRealOwner, rolesFor, setRoles,
 import { createFork, editFork } from './forks.js';
 import { ontologyStore } from './ontologyStore.js';
 import { releasePageFiles } from '../public/routes.js';
+import { versionUrl } from '../public/w3id.js';
 import { PERSONAS, type PersonaSpec } from './personas.js';
 import { describeOp } from './proposals.js';
 import { ownershipTick } from './ownership.js';
@@ -415,7 +416,7 @@ async function bootstrapRelease(project: OntologyProject, steward: User, version
   for (const f of Object.keys(FORMAT_INFO) as OutputFormat[]) {
     if (f === 'turtle') continue;
     try {
-      files[`ontology.${FORMAT_INFO[f].extension}`] = await serialize(stamped, f, { name: project.slug });
+      files[`ontology.${FORMAT_INFO[f].extension}`] = await serialize(stamped, f, { name: project.slug, url: versionUrl(project, version) });
     } catch {
       /* format not available */
     }

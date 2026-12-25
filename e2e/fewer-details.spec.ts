@@ -186,7 +186,7 @@ test.describe('fewer under-the-hood details', () => {
     await expect(select.locator('option').first()).toBeAttached();
     const texts = (sel: string) => select.locator(sel).evaluateAll((els) => els.map((e) => e.textContent?.trim()));
     expect(await texts(':scope > option')).toEqual(['Turtle', 'JSON-LD', 'SHACL']);
-    expect(await texts('optgroup[label="More formats"] > option')).toEqual(['RDF/XML', 'N-Triples', 'Manchester', 'LinkML', 'SHACLC', 'Classes']);
+    expect(await texts('optgroup[label="More formats"] > option')).toEqual(['RDF/XML', 'N-Triples', 'Manchester', 'LinkML', 'SHACLC', 'Classes', 'JSON Schema', 'JSON-LD context']);
     await select.selectOption({ label: 'RDF/XML' });
     await expect(page.getByTestId('source-code')).toContainText('rdf:RDF');
   });

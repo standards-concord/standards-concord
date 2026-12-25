@@ -1,4 +1,4 @@
-import { test, expect, demoOntology, expectNoCrash, settle, signInAsPersona, uniq, type Page } from './fixtures';
+import { decideAgainst, test, expect, demoOntology, expectNoCrash, settle, signInAsPersona, uniq, type Page } from './fixtures';
 
 /**
  * The change request lifecycle, driven through the UI by the people whose role allows each
@@ -116,8 +116,7 @@ test.describe('change requests', () => {
     await page.goto(url);
     // A comment needs text before it can be sent.
     await expect(actions(page).getByRole('button', { name: 'Comment' })).toBeDisabled();
-    await actions(page).getByRole('textbox').fill('Please add a definition that mentions the location.');
-    await actions(page).getByRole('button', { name: 'Request changes' }).click();
+    await decideAgainst(page, 'Request changes', 'Please add a definition that mentions the location.');
     await expect(status(page)).toContainText('Needs work');
     await expect(page.getByText('Sent back for more work: revise and resubmit.')).toBeVisible();
 
@@ -155,8 +154,7 @@ test.describe('change requests', () => {
 
     await signInAsPersona(page, 'Priya Shah');
     await page.goto(url);
-    await actions(page).getByRole('textbox').fill('Is this the same as a Session?');
-    await actions(page).getByRole('button', { name: 'Request changes' }).click();
+    await decideAgainst(page, 'Request changes', 'Is this the same as a Session?');
     await expect(status(page)).toContainText('Needs work');
 
     // The author answers in a comment and resubmits without changing the edits.
@@ -177,7 +175,7 @@ test.describe('change requests', () => {
     await page.goto(url);
     await expect(actions(page).getByRole('status')).toContainText('was for an earlier round');
     // Sent back again, the reviewer can approve straight from Needs work once satisfied.
-    await actions(page).getByRole('button', { name: 'Request changes' }).click();
+    await decideAgainst(page, 'Request changes', 'It is still not clear how it differs from a Session.');
     await expect(status(page)).toContainText('Needs work');
     await actions(page).getByRole('button', { name: 'Approve' }).click();
     await expect(status(page)).toContainText('In review');

@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import type { Meeting, MeetingAnalysis, UseCase } from '@concord/shared';
 import { useCaseLabel } from '@concord/shared';
-import { ArrowLeft, Bot, CircleHelp, ClipboardList, Gavel, Lightbulb, MessageSquare, MessageSquareWarning, PhoneOff, Repeat, Send, ScanSearch } from 'lucide-react';
+import { ArrowLeft, Bot, CircleHelp, ClipboardList, Gavel, Lightbulb, MessageSquare, MessageSquareWarning, Pencil, PhoneOff, Repeat, Send, ScanSearch, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
-import { formatDate, relativeTime, titleCase } from '../../lib/format';
+import { formatDate, plural, relativeTime, titleCase } from '../../lib/format';
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorCard, InlineError, Loading, Segmented, Spinner, Toggle } from '../../components/ui';
 import { Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
 import { useSession } from '../../lib/session';
-import { ChatToggle, MeetingStatus, useCanFacilitate } from './Meetings';
+import { usePageTitle } from '../../lib/pageTitle';
+import { DeleteMeetingDialog, EditMeetingDialog, TranscriptEditor } from '../../components/MeetingEdit';
+import { ChatToggle, MeetingStatus, useCanFacilitate, whenHeld } from './Meetings';
 
 const SPEAKER_COLORS = ['#2563eb', '#c2410c', '#15803d', '#9333ea', '#be185d', '#0e7490', '#a16207', '#4f46e5'];
 
@@ -36,8 +38,12 @@ const LIVE_POLL_MS = 2000;
 
 export function MeetingDetailPage() {
   const { meetingId = '' } = useParams();
-  const { id } = useOntology();
+  const { id, userById } = useOntology();
+  const nav = useNavigate();
+  const [dialog, setDialog] = useState<'edit' | 'delete'>();
+  const [editing, setEditing] = useState(false);
   const m = useAsync(() => api.meeting(meetingId), [meetingId], { keep: `meeting|${meetingId}` });
+  usePageTitle('item', m.data?.title);
   const [view, setView] = useState<View>('summary');
   const [proposed, setProposed] = useState<{ useCases: UseCase[] }>();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -154,13 +160,41 @@ export function MeetingDetailPage() {
   const mayRun = canFacilitate(mt);
   // Uploaders and whoever ran a simulation can analyse their own calls too.
   const mayAnalyse = mayRun || (mt.createdBy === session?.user?.id && (mt.source === 'upload' || mt.source === 'simulation'));
+  // The same people can put it right or delete it, once it is over.
+  const mayEdit = mayAnalyse && !live && !scheduled && !waitingBot;
+  const removedBy = mt.linesRemoved && userById(mt.linesRemoved.by)?.name;
   const botInCall = mt.bot?.status === 'joining' || mt.bot?.status === 'in-call';
   const hasChat = mt.source === 'simulation' || mt.source === 'google-meet-bot' || mt.source === 'calendar-invite';
   const canPostNow = live && (mt.source === 'simulation' || (mt.bot?.provider === 'recall' && ['joining', 'in-call'].includes(mt.bot.status)));
 
   const transcriptCard = (
     <Card>
-      <CardHeader title="Transcript" subtitle={live ? 'Streaming live…' : `${mt.transcript.length} lines`} actions={live ? <Spinner /> : undefined} />
+      <CardHeader
+        title="Transcript"
+        subtitle={
+          live
+            ? 'Streaming live…'
+            : `${plural(mt.transcript.length, 'line')}${mt.linesRemoved ? `. ${plural(mt.linesRemoved.count, 'line')} removed${removedBy ? ` by ${removedBy}` : ''}, ${formatDate(mt.linesRemoved.at)}` : ''}`
+        }
+        actions={
+          live ? (
+            <Spinner />
+          ) : mayEdit && !editing && mt.transcript.length ? (
+            <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditing(true)}>
+              Edit transcript
+            </Button>
+          ) : undefined
+        }
+      />
+      {editing ? (
+        <TranscriptEditor
+          m={mt}
+          onDone={(saved) => {
+            setEditing(false);
+            if (saved) m.setData(saved);
+          }}
+        />
+      ) : (
       <div ref={scrollRef} className="max-h-[70vh] space-y-3 overflow-y-auto p-5">
         {waitingBot && !mt.transcript.length && (
           <div className="flex items-center gap-2 text-sm text-muted">
@@ -194,6 +228,7 @@ export function MeetingDetailPage() {
           </div>
         ))}
       </div>
+      )}
     </Card>
   );
   const promptsCard = (
@@ -247,7 +282,7 @@ export function MeetingDetailPage() {
             <MeetingStatus m={mt} />
           </div>
           <p className="text-xs text-muted">
-            {formatDate(mt.createdAt, true)}
+            {whenHeld(mt, true)}
             {mt.meetingUrl && (
               <>
                 {' '}
@@ -327,12 +362,25 @@ export function MeetingDetailPage() {
               Turn into use cases
             </Button>
           )}
+          {mayEdit && (
+            <>
+              <Button variant="ghost" icon={Pencil} onClick={() => setDialog('edit')}>
+                Edit
+              </Button>
+              <Button variant="ghost" icon={Trash2} onClick={() => setDialog('delete')}>
+                Delete
+              </Button>
+            </>
+          )}
         </div>
       </div>
       <InlineError error={analyse.error || propose.error || update.error || end.error} />
-      {proposed && (
+      {dialog === 'edit' && <EditMeetingDialog m={mt} onClose={() => setDialog(undefined)} onSaved={(x) => m.setData(x)} />}
+      {dialog === 'delete' && <DeleteMeetingDialog m={mt} onClose={() => setDialog(undefined)} onDeleted={() => nav(`/o/${id}/meetings`)} />}
+      {proposed && !proposed.useCases.length && <Card className="mb-4 p-4 text-sm">Its use cases were made before, and their authors have since taken them back.</Card>}
+      {!!proposed?.useCases.length && (
         <Card className="mb-4 p-4 text-sm">
-          Created {proposed.useCases.length} use case{proposed.useCases.length === 1 ? '' : 's'}, shared with the working group. Change requests are public, so to draft changes from one, its author makes it public first.{' '}
+          Created {proposed.useCases.length} use case{proposed.useCases.length === 1 ? '' : 's'}, shared with the working group. They quote what people said, so anyone quoted can withdraw their words. Change requests are public, so to draft changes from one, its author makes it public first.{' '}
           <Link to={`/o/${id}/use-cases`} className="text-accent hover:underline">
             Review them
           </Link>

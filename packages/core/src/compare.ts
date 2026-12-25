@@ -26,6 +26,7 @@ import { HAS_FIELD_RULE, HAS_RULE, eitherRules } from './eitherRules.js';
 import { eitherFieldRules } from './eitherFieldRules.js';
 import { heldRules, restrictionString } from './diff.js';
 import { isRuleNote, messageText } from './ruleNotes.js';
+import { addressPatternText } from './addressPatterns.js';
 import { sha256Hex } from './canon.js';
 import type { ClassView, FieldRule, ReasonerResult } from './types.js';
 
@@ -124,9 +125,10 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
     if (t.kind === 'class') for (const r of (t as ClassView).restrictions) {
       for (const m of r.messages ?? []) all.push(`${restrictionString(r)}: ${messageText(m)}`);
       if (!r.nodeKind) continue;
-      const line = `<${r.property}> web address`;
-      all.push(r.strength ? `(${r.strength}) ${line}` : line);
-      if (!r.strength) logical.add(line);
+      for (const line of [`<${r.property}> web address`, ...(r.addressPattern !== undefined ? [`<${r.property}> web address to ${addressPatternText(r.addressPattern)}`] : [])]) {
+        all.push(r.strength ? `(${r.strength}) ${line}` : line);
+        if (!r.strength) logical.add(line);
+      }
     }
     // What a comparison compares is kept in an annotation, but is asked of the data too. Other rules between fields are in the triples.
     if (t.kind === 'class') for (const r of (t as ClassView).fieldRules ?? []) {

@@ -1,7 +1,11 @@
 import type { OntologyProject } from '@concord/shared';
+import { config } from '../config.js';
 
 /** Where public ontology pages live on this site. */
 export const PUBLIC_BASE = '/def';
+
+/** One version's public address on this site, without an extension: a release, or `draft`. */
+export const versionUrl = (project: Pick<OntologyProject, 'slug'>, version: string) => `${config.publicUrl}${PUBLIC_BASE}/${encodeURIComponent(project.slug)}/${version}`;
 
 /**
  * Redirect rules for a persistent IRI service, so that the ontology IRI and

@@ -427,6 +427,8 @@ describe('agents over MCP', () => {
     expect(tools.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['list_ontologies', 'get_ontology', 'search_terms', 'report_gap', 'validate_data']));
     const search = parse(await call(3, 'tools/call', { name: 'search_terms', arguments: { ontology: 'volunteering', query: 'skill' } }));
     expect(search.result.content[0].text).toMatch(/vol:Skill/);
+    const schema = parse(await call(4, 'tools/call', { name: 'get_ontology', arguments: { ontology: 'vol', format: 'jsonschema' } }));
+    expect(schema.result.content[0].text).toContain('https://json-schema.org/draft/2020-12/schema');
     const linkml = parse(await call(4, 'tools/call', { name: 'get_ontology', arguments: { ontology: 'vol', format: 'linkml' } }));
     expect(linkml.result.content[0].text).toMatch(/classes:/);
     const data = parse(

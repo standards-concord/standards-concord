@@ -66,6 +66,8 @@ test('a new steward has four steps to do, useful links and neutral address check
   const list = steps(page).getByRole('list', { name: 'First steps' });
   await expect(list.getByRole('listitem')).toHaveCount(4);
   await expect(list.getByText('To do', { exact: true })).toHaveCount(4);
+  // It said "Publish version 1", but a first release is numbered 0.1.0.
+  await expect(list.getByText('4. Publish the first version.', { exact: true })).toBeVisible();
   await expect(steps(page)).toContainText(`Decisions follow the ${o.governance.name} policy.`);
   await expect(steps(page).getByRole('link', { name: 'Guide to running a group' })).toHaveAttribute('href', /\/docs\/running-a-group\.md$/);
   for (const [name, path] of [['Describe a use case', 'use-cases'], ['Members and roles', 'governance#roles'], ['Releases', 'releases']]) {
@@ -93,7 +95,7 @@ test('a new steward has four steps to do, useful links and neutral address check
   await expect(page.getByRole('dialog', { name: 'New change request', exact: true })).toHaveCount(0);
 });
 
-test('steps tick themselves as a use case, a change request and another member arrive', async ({ page }) => {
+test('steps tick themselves as a use case, a change request and enough members arrive', async ({ page }) => {
   const o = await fresh(page);
   await page.goto(`/o/${o.id}`);
   await steps(page).getByRole('link', { name: 'Describe a use case', exact: true }).click();
@@ -120,12 +122,22 @@ test('steps tick themselves as a use case, a change request and another member a
   const crId = page.url().split('/changes/')[1];
   await page.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(steps(page).getByRole('listitem').nth(1).getByText('Done', { exact: true })).toHaveCount(1);
-  const person = (await personas(page.request)).find((p) => p.name === 'Tom Okafor')!;
-  const added = await page.request.put(`/api/ontologies/${o.id}/members/${person.id}`, { data: { roles: ['contributor'] } });
-  expect(added.ok()).toBeTruthy();
-  await page.getByRole('link', { name: 'Governance', exact: true }).first().click();
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
-  await expect(steps(page).getByRole('listitem').nth(2).getByText('Done', { exact: true })).toHaveCount(1);
+  // One contributor, who can approve nothing, used to tick the third step.
+  const people = await personas(page.request);
+  const give = async (name: string, roles: string[]) => {
+    const r = await page.request.put(`/api/ontologies/${o.id}/members/${people.find((p) => p.name === name)!.id}`, { data: { roles } });
+    expect(r.ok()).toBeTruthy();
+    await page.getByRole('link', { name: 'Governance', exact: true }).first().click();
+    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  };
+  const third = steps(page).getByRole('listitem').nth(2);
+  await give('Tom Okafor', ['contributor']);
+  await expect(third.getByText('To do', { exact: true })).toHaveCount(1);
+  await expect(third).toContainText('Still needed: Minor changes need 2 sign-offs, but only 1 person here has a role that can give one');
+  await give('Tom Okafor', ['steward', 'member']);
+  await give('Mei Chen', ['steward', 'member']);
+  await expect(third.getByText('Done', { exact: true })).toHaveCount(1);
+  await expect(third).toContainText('Enough people hold roles to follow your policy.');
   await expect(steps(page).getByText('Done', { exact: true })).toHaveCount(3);
   expect((await page.request.post(`/api/change-requests/${crId}/withdraw`, { data: {} })).ok()).toBeTruthy();
   await page.reload();

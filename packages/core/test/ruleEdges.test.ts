@@ -80,14 +80,13 @@ describe('files from elsewhere', () => {
   });
 
   // "5" as a whole number was read as the text "5", and the shapes then asked for the text.
-  it('leaves a given value that is a number, or text in a language, as the note it was', async () => {
-    for (const value of ['5', '"home"@en']) {
+  it('reads a given value that is a number, or text in a language, as what it is', async () => {
+    for (const [value, said] of [['5', { literal: '5', datatype: NS.xsd + 'integer' }], ['"home"@en', { literal: 'home', language: 'en' }], ['"home"', { literal: 'home' }]] as const) {
       const { graph } = await load(`v:Thing sh:property [ sh:path v:location ; sh:hasValue ${value} ] .`);
-      expect(graph.classView(E + 'Thing').restrictions).toEqual([]);
-      expect(await toShacl(graph)).not.toContain('sh:hasValue');
+      expect(graph.classView(E + 'Thing').restrictions).toEqual([{ property: E + 'location', kind: 'value', ...said }]);
+      expect(await toShacl(graph)).toContain(`sh:hasValue ${value}`);
       expect(await graph.toTurtle()).toContain(`sh:hasValue ${value}`);
     }
-    expect((await load('v:Thing sh:property [ sh:path v:location ; sh:hasValue "home" ] .')).graph.classView(E + 'Thing').restrictions).toEqual([{ property: E + 'location', kind: 'value', literal: 'home' }]);
   });
 
   // OWL 2 DL wants every annotation property declared. Only an edit declared these, so an imported file could be published without.

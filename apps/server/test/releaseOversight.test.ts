@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { GovernancePolicy, Release, ReleaseDetail, Role, WaitingItem } from '@concord/shared';
 import { createApp } from '../src/app.js';
 import { openDb } from '../src/db.js';
+import { setRoles } from '../src/services/ontologies.js';
 
 /**
  * "Oversight must approve major releases" was only checked in a vote, so under a policy with no vote on releases a
@@ -103,7 +104,9 @@ describe('a major release under oversight’s final say, with no vote in the pol
   it('passes with the yes of any one of them, and fails only when none is left to give it', async () => {
     const g = await group();
     await g.start();
-    const others = [await g.add('Second', ['odi']), await g.add('Third', ['odi'])];
+    const others = [await person('Second'), await person('Third')];
+    // An owner names only the first one: those who have it, if they also manage members, name the rest.
+    for (const o of others) await setRoles(g.id, o.id, ['odi']);
     const r = await g.draft();
     await g.vote(g.oversight, r.id, 'no').expect(200);
     expect((await g.get(r.id)).status).toBe('voting');

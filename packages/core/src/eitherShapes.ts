@@ -9,6 +9,7 @@ import { blankNode, literal, nn, writeList } from './rdf.js';
 import type { Store } from 'n3';
 import { ANY_LINK, ANY_TEXT } from './eitherRules.js';
 import type { PropShape } from './shacl.js';
+import { valueInData } from './ruleValues.js';
 
 const SH = NS.sh;
 
@@ -35,6 +36,21 @@ export interface EitherContext {
   /** A datatype as the shapes check it, or undefined if no value is of it. */
   checked: (datatype: string) => ValueKind[];
   note: (list: string) => void;
+}
+
+/** Asks for a value to be among those given, and says which of `hasValues` it is. */
+export function askFor(ps: PropShape, value: Term): number {
+  const values = (ps.hasValues ??= []);
+  const at = values.findIndex((v) => v.equals(value));
+  return at >= 0 ? at : values.push(value) - 1;
+}
+
+/** Adds the check that a rule's value is there. */
+export function addValue(ps: PropShape, r: Restriction, written: string | undefined): { check: 'hasValues' | 'qualified'; index: number } {
+  const value = valueInData(r, written);
+  if ('term' in value) return { check: 'hasValues', index: askFor(ps, value.term) };
+  ps.qualified.push({ shape: { number: value.number }, min: 1 });
+  return { check: 'qualified', index: ps.qualified.length - 1 };
 }
 
 const isText = (k: ValueKind) => k.any === 'text' || k.datatype !== undefined || k.values !== undefined;
@@ -108,9 +124,10 @@ export function addEitherChecks(ps: PropShape, rules: Restriction[], range: stri
     if (least(r) && ps.minCount === least(r)) said('minCount', r);
     if (most(r) !== undefined && ps.maxCount === most(r)) said('maxCount', r);
   }
-  const values = rules.filter((r) => r.kind === 'value');
-  for (const r of values) ps.hasValue = r.literal !== undefined ? literal(r.literal) : nn(r.filler!);
-  if (values.length) said('hasValue', values[values.length - 1]);
+  for (const r of rules) if (r.kind === 'value') {
+    const { check, index } = addValue(ps, r, undefined);
+    said(check, r, index);
+  }
   if (ps.nodeKind) for (const r of rules) if (r.nodeKind) said('nodeKind', r);
   return rules.filter((r) => r.messages?.length && !shown.has(r));
 }

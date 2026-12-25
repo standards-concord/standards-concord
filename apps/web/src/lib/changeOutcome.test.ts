@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { ChangeRequestDetail, Review } from '@concord/shared';
-import { changeOutcome } from './changeOutcome';
+import { changeOutcome, outcomeIsRecomputed } from './changeOutcome';
 
 const at = '2026-11-08T12:00:00Z';
 const names = (id?: string) => id ? ({ owner: 'Priya Shah', author: 'Tom Okafor' }[id]) : undefined;
@@ -131,4 +131,24 @@ it.each(['merged', 'released'] as const)('keeps the recorded %s sign-offs when l
   expect(changeOutcome(cr, names)).toBe('Merged on 8 Nov 2026 after sign-off from Priya Shah.');
   cr.approvedAs.approvers = [];
   expect(changeOutcome(cr, names)).toBe('Merged on 8 Nov 2026.');
+});
+
+it('says why a vote failed, and what a veto said', () => {
+  // A vote too few took part in read "Rejected by vote: 1 in favour, 0 against", as if it had been lost.
+  const cr = base({ approvalSource: 'recorded' });
+  Object.assign(cr.governance, { unmet: ['Quorum'], next: 'The vote did not pass.', vote: { yes: 1, no: 0, abstain: 0, cast: 1, eligible: 4, quorumMet: false, thresholdMet: true } });
+  cr.governance.rule.vote = { voterRoles: ['member'], quorum: 0.5, threshold: 0.5, durationDays: 7 };
+  expect(changeOutcome(cr, names)).toBe('Rejected by vote on 8 Nov 2026: 1 in favour, 0 against. Too few people voted: 1 of the 4 who could, and at least 50% had to.');
+  const vetoed = base({ timeline: [{ type: 'status', at, message: 'rejected (vetoed)' }] });
+  vetoed.governance.vetoedBy = ['owner'];
+  vetoed.reviews = [{ userId: 'owner', decision: 'object', at, roles: ['owner'], comment: 'We have this\nterm already.' } as Review];
+  expect(changeOutcome(vetoed, names)).toBe('Rejected by Priya Shah (owner veto) on 8 Nov 2026: “We have this term already.”');
+});
+
+it('knows when the sentence rests on today’s rules', () => {
+  expect(outcomeIsRecomputed(base({ approvalSource: 'recorded' }))).toBe(false);
+  expect(outcomeIsRecomputed(base({ approvalSource: 'current-policy' }))).toBe(true);
+  expect(outcomeIsRecomputed(base({ approvalSource: 'current-policy', timeline: [{ type: 'status', at, message: 'rejected (vetoed)' }] }))).toBe(false);
+  // Sign-offs were recorded by name before the rest of the decision was.
+  expect(outcomeIsRecomputed(base({ approvalSource: 'current-policy', status: 'merged', approvedAs: { level: 'minor', confirmation: false, approvers: [] } }))).toBe(false);
 });

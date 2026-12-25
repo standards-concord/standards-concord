@@ -148,8 +148,8 @@ async function setUp(minor: Partial<ApprovalRule> = {}, release: Partial<Approva
   const voter = await person();
   for (const [who, roles] of [[author, ['contributor']], [reviewer, ['reviewer']], [voter, ['member']]] as [Person, Role[]][])
     await owner.agent.put(`/api/ontologies/${id}/members/${who.id}`).send({ roles }).expect(200);
-  const propose = async () => {
-    const r = await author.agent
+  const propose = async (by = author) => {
+    const r = await by.agent
       .post(`/api/ontologies/${id}/change-requests`)
       .send({ title: `Add shift ${++n}`, description: 'Why.', submit: true, ops: [{ op: 'addClass', localName: `Shift${n}`, label: `shift ${n}`, definition: 'A period of time a volunteer is scheduled to work.' }] })
       .expect(201);
@@ -322,6 +322,152 @@ describe('GET /api/me/waiting', () => {
     expect(mine).toHaveLength(1);
     expect(mine[0].subject).toMatch(/^#\d+: Withheld/);
     expect(JSON.stringify(mine)).not.toContain(c.title);
+  });
+
+  // Commenting used to leave the ask there: only a decision that doesn't count for them cleared it.
+  it('stops asking for a review once someone whose approval doesn’t count has commented, until there are new edits', async () => {
+    const t = await setUp({ reviewPeriodDays: 3 });
+    const c = await t.propose();
+    const name = `Review #${c.number}: ${c.title}`;
+    await review(t.voter, c, 'comment', 1, 'Fine by me');
+    expect(await waiting(t.voter, t.id)).toEqual([]);
+    await review(t.reviewer, c, 'comment', 1, 'Still reading');
+    expect(said(await waiting(t.reviewer, t.id))).toEqual([name]);
+    await t.author.agent.patch(`/api/change-requests/${c.id}`).send({ ops: [{ op: 'addClass', localName: `Rota${n}`, label: `rota ${n}`, definition: 'A list of who works when, for one place.' }] }).expect(200);
+    expect(said(await waiting(t.voter, t.id))).toEqual([name]);
+  });
+
+  it('tells people who took part in a change of later comments until they open it, and nobody else', async () => {
+    const t = await setUp({ reviewPeriodDays: 3 });
+    const c = await t.propose();
+    await review(t.voter, c, 'comment', 1, 'What is a shift?');
+    await review(t.author, c, 'comment', 1, 'A private answer');
+    const [news] = await waiting(t.voter, t.id);
+    expect(news).toMatchObject({ action: 'Look at', subject: `#${c.number}: ${c.title}`, why: `${t.author.name} commented` });
+    expect(JSON.stringify(news)).not.toContain('private answer');
+    // Someone who has said nothing is only asked to review, and approvals of someone else's change aren't replies.
+    expect((await waiting(t.owner, t.id)).map((w) => w.news)).toEqual([undefined]);
+    const seen = (id: string, p = t.voter) => p.agent.post('/api/me/waiting/seen').send({ ontologyId: t.id, id }).expect(204);
+    await seen('nonsense');
+    await seen(news.id, t.owner);
+    expect(await waiting(t.voter, t.id)).toHaveLength(1);
+    await seen(news.id);
+    expect(await waiting(t.voter, t.id)).toEqual([]);
+    await review(t.reviewer, c, 'approve');
+    expect(await waiting(t.voter, t.id)).toEqual([]);
+  });
+
+  it('tells an author that their changes merged, then once in which release they were published', async () => {
+    const t = await setUp();
+    const merged = [];
+    for (let i = 0; i < 4; i++) {
+      const c = await t.propose();
+      await review(t.reviewer, c, 'approve');
+      await t.owner.agent.post(`/api/change-requests/${c.id}/merge`).expect(200);
+      merged.push(c);
+    }
+    expect((await waiting(t.author, t.id)).map((w) => w.why)).toEqual(merged.map(() => `It was merged. ${t.reviewer.name} approved`));
+    // Whoever merged it isn't told, nor is the reviewer.
+    expect(await waiting(t.reviewer, t.id)).toEqual([]);
+    for (const c of merged) await t.author.agent.post(`/api/change-requests/${c.id}/seen`).send({ entries: 1000 }).expect(204);
+    expect(await waiting(t.author, t.id)).toEqual([]);
+    const r = (await t.owner.agent.post(`/api/ontologies/${t.id}/releases`).send({}).expect(201)).body;
+    await t.owner.agent.post(`/api/releases/${r.id}/publish`).send({}).expect(200);
+    const [news, ...more] = await waiting(t.author, t.id);
+    expect(more).toEqual([]);
+    expect(news).toMatchObject({ kind: 'release', action: 'Look at', subject: `release v${r.version}`, why: 'It was published, with your changes #1, #2, #3 and 1 more in it', link: `/o/${t.id}/releases/${r.id}` });
+    expect((await waiting(t.author, t.id))[0].id).toBe(news.id);
+    await t.author.agent.post('/api/me/waiting/seen').send({ ontologyId: t.id, id: news.id }).expect(204);
+    expect(await waiting(t.author, t.id)).toEqual([]);
+  });
+
+  it('does not tell someone that their own approval merged their change', async () => {
+    const t = await setUp({ selfApproval: true, autoMerge: true, approverRoles: ['owner'], minApprovals: 1 });
+    const c = await t.propose(t.owner);
+    await review(t.owner, c, 'approve');
+    expect((await db.mustGet<ChangeRequest>('changeRequests', c.id)).status).toBe('merged');
+    expect((await waiting(t.owner, t.id)).filter((w) => w.kind === 'change')).toEqual([]);
+  });
+
+  it('asks those who can triage about use cases, and tells the author the outcome', async () => {
+    const t = await setUp();
+    const uc = async (name: string, visibility: string, more = {}) =>
+      db.put('useCases', { id: `uc_triage_${++n}`, number: n, ontologyId: t.id, authorId: t.author.id, visibility, status: 'triage', source: 'form', sections: { name }, competencyQuestions: [], terms: [], completeness: 1, createdAt: clock.iso(), updatedAt: clock.iso(), ...more } as unknown as UseCase, t.id);
+    const one = await uc('Plan a rota', 'public');
+    // Neither can be triaged, or even seen, by anyone but its author.
+    await uc('Secret', 'private');
+    await uc('Taken back', 'group', { withdrawnAt: clock.iso() });
+    const [ask, ...rest] = await waiting(t.owner, t.id);
+    expect(rest).toEqual([]);
+    expect(ask).toMatchObject({ kind: 'use-case', action: 'Decide on', subject: `use case UC-${one.number}: Plan a rota`, link: `/o/${t.id}/use-cases/${one.id}` });
+    for (const p of [t.author, t.reviewer, t.voter]) expect(await waiting(p, t.id)).toEqual([]);
+    const two = await uc('Only for the group', 'group', { updatedAt: '2099-01-01T00:00:00.000Z' });
+    const both = await waiting(t.owner, t.id);
+    expect(both).toMatchObject([{ subject: '2 use cases', link: `/o/${t.id}/use-cases` }]);
+    expect(both[0].id).not.toBe(ask.id);
+    await t.owner.agent.post(`/api/use-cases/${two.id}/triage`).send({ status: 'out-of-scope', note: 'A private note' }).expect(200);
+    expect(await waiting(t.owner, t.id)).toEqual([ask]);
+    await t.owner.agent.post(`/api/use-cases/${one.id}/triage`).send({ status: 'accepted' }).expect(200);
+    expect(await waiting(t.owner, t.id)).toEqual([]);
+    const told = await waiting(t.author, t.id);
+    expect(told.map((w) => w.why).sort()).toEqual(['It is out of scope for this ontology', 'It was accepted']);
+    // The feed can be read by others, so one shared only with the group goes by its number.
+    expect(JSON.stringify(told)).not.toMatch(/Only for the group|private note/);
+    for (const w of told) await t.author.agent.post('/api/me/waiting/seen').send({ ontologyId: t.id, id: w.id }).expect(204);
+    expect(await waiting(t.author, t.id)).toEqual([]);
+  });
+
+  it('tells editors, stewards and owners of reports from the public page, without what they say', async () => {
+    const t = await setUp();
+    const report = (createdAt = clock.iso()) => db.put('publicReports', { id: `prp_${++n}`, ontologyId: t.id, termIri: 'x', termName: 'Shift', version: 'draft', title: 'My address is wrong', description: 'Call me', createdAt }, t.id);
+    const first = await report('2026-12-24T01:00:00.000Z');
+    const [ask] = await waiting(t.owner, t.id);
+    expect(ask).toMatchObject({ kind: 'report', action: 'Check', subject: 'a problem reported from the public page', link: `/o/${t.id}/changes` });
+    const second = await report();
+    expect(said(await waiting(t.owner, t.id))).toEqual(['Check 2 problems reported from the public page']);
+    expect(JSON.stringify(await waiting(t.owner, t.id))).not.toMatch(/address|Call me/);
+    for (const p of [t.author, t.reviewer, t.voter]) expect(await waiting(p, t.id)).toEqual([]);
+    await t.owner.agent.post(`/api/ontologies/${t.id}/public-reports/${second.id}/dismiss`).expect(200);
+    expect(await waiting(t.owner, t.id)).toEqual([ask]);
+    await t.owner.agent.post(`/api/ontologies/${t.id}/public-reports/${first.id}/dismiss`).expect(200);
+    expect(await waiting(t.owner, t.id)).toEqual([]);
+  });
+
+  // Both used to end in silence, so nobody knew to try again.
+  it('tells those who can act of a release or a proposed owner that was turned down or ran out of time', async () => {
+    const t = await setUp({}, { vote: { voterRoles: ['member'], quorum: 0.5, threshold: 0.5, durationDays: 5 } });
+    const c = await t.propose();
+    await review(t.reviewer, c, 'approve');
+    await t.owner.agent.post(`/api/change-requests/${c.id}/merge`).expect(200);
+    const r = (await t.owner.agent.post(`/api/ontologies/${t.id}/releases`).send({}).expect(201)).body as Release;
+    for (const p of [t.voter, t.owner]) await p.agent.post(`/api/releases/${r.id}/votes`).send({ choice: 'no' });
+    expect((await db.mustGet<Release>('releases', r.id)).status).toBe('rejected');
+    const [news, ...rest] = await waiting(t.owner, t.id);
+    expect(rest).toEqual([]);
+    expect(news).toMatchObject({ kind: 'release', action: 'Look at', subject: `release v${r.version}`, why: 'It was not approved, so it was not published' });
+    expect(await waiting(t.voter, t.id)).toEqual([]);
+    await t.owner.agent.post('/api/me/waiting/seen').send({ ontologyId: t.id, id: news.id }).expect(204);
+    expect(await waiting(t.owner, t.id)).toEqual([]);
+
+    await t.govern({ ...t.policy, ownership: { model: 'group', transfer: 'odi-approval' } });
+    const oversight = await person();
+    await setRoles(t.id, oversight.id, ['odi']);
+    await t.owner.agent.post(`/api/ontologies/${t.id}/ownership-transfer`).send({ toUserId: t.reviewer.id }).expect(200);
+    const { body } = await t.owner.agent.get(`/api/ontologies/${t.id}/ownership-transfer`);
+    await oversight.agent.post(`/api/ontologies/${t.id}/ownership-transfer/${body.id}/decision`).send({ approve: false }).expect(200);
+    expect(await waiting(t.owner, t.id)).toMatchObject([{ action: 'Look at', subject: `making ${t.reviewer.name} an owner`, why: `It did not go ahead: declined by ${oversight.name} for oversight`, link: `/o/${t.id}/governance` }]);
+    expect(await waiting(t.reviewer, t.id)).toEqual([]);
+  });
+
+  it('does not turn a month of old events into news the first time someone looks', async () => {
+    const t = await setUp();
+    const c = await t.propose();
+    await review(t.reviewer, c, 'approve');
+    await t.owner.agent.post(`/api/change-requests/${c.id}/merge`).expect(200);
+    const stored = await db.mustGet<ChangeRequest>('changeRequests', c.id);
+    await db.put('changeRequests', { ...stored, timeline: stored.timeline.map((e) => ({ ...e, at: '2026-12-23T00:00:00.000Z' })) }, t.id);
+    // Replies have always been news; merges are from now on.
+    expect((await waiting(t.author, t.id)).map((w) => w.why)).toEqual([`${t.reviewer.name} approved`]);
   });
 
   it('reads only the ontologies the person has a part in', async () => {

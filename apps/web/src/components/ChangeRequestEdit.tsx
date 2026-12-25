@@ -1,7 +1,11 @@
 import { useState } from 'react';
+import { expandIRI } from '@concord/core/names';
 import { TERM_EDIT_FIELDS, type ChangeOp, type ChangeRequestDetail, type OntologyView, type TermEditField } from '@concord/shared';
 import type { TermAnnotations } from '@concord/core/types';
-import { describeOp, type Labeler } from '../lib/ontology';
+import { api } from '../api';
+import { useAsync } from '../lib/hooks';
+import { movedFields, writtenAgainst } from '../lib/staleEdit';
+import { allTerms, describeOp, type Labeler } from '../lib/ontology';
 import { dependentEdits, draftedNameError, isAddedOp, renameDraftedTerm } from '../lib/changeRequestEdits';
 import { AnnotationFields, annotationValuesFrom, cleanAnnotationField, ListEditor } from './TermEditShared';
 import { Disclosure } from './Disclosure';
@@ -36,9 +40,29 @@ function TitleForm({ cr, pending, error, onSave, onCancel }: FormProps) {
   </form>;
 }
 
+const FIELD: Record<string, string> = { label: 'Label', definition: 'Definition', comment: 'Comment', altLabels: 'Also known as', examples: 'Examples', editorialNote: 'Editorial note', notation: 'Code' };
+const shown = (v: unknown) => (Array.isArray(v) ? v.join('; ') : typeof v === 'string' ? v : '') || '(empty)';
+
+/** What the draft says now, where it changed after this edit was written. Saving then means "I have seen that". */
+function MovedText({ moved, now }: { moved: string[]; now: Record<string, unknown> }) {
+  return <div role="status" className="rounded-md bg-warn-soft px-3 py-2 text-sm">
+    <p className="font-medium">Someone else’s change to this was merged after you wrote yours. The draft now says:</p>
+    <dl className="mt-1 space-y-1">{moved.map((f) => <div key={f}><dt className="inline font-medium">{FIELD[f] ?? f}: </dt><dd className="inline break-words" dir="auto">{shown(now[f])}</dd></div>)}</dl>
+    <p className="mt-1">Saving puts the wording below in its place, for reviewers to decide on.</p>
+  </div>;
+}
+
 function OpForm({ cr, index, namespace, view, independent, label, pending, error, onSave, onCancel }: FormProps & { index: number; namespace: string; view: OntologyView; independent: boolean; label: Labeler }) {
   const op = cr.ops[index];
   const original: TermAnnotations = op.op === 'updateAnnotations' || op.op === 'updateConcept' ? op.set : isAddedOp(op) ? op : {};
+  // Read afresh, as the page may have been open since before the other change was merged.
+  const target = op.op === 'updateAnnotations' || op.op === 'updateConcept' ? expandIRI(op.iri, view.prefixes) : undefined;
+  // An edit to a term that this request adds or renames has nothing in the draft to compare with.
+  const existing = target && allTerms(view).some((t) => t.iri === target) ? target : undefined;
+  const latest = useAsync(async () => (existing && 'expect' in op && op.expect ? await api.term(cr.ontologyId, existing).catch(() => undefined) : undefined), [cr.ontologyId, existing]);
+  const now = (latest.data ?? {}) as Record<string, string | string[] | undefined>;
+  // An earlier edit of this request may set the text this one expects, which the draft doesn't have yet.
+  const moved = latest.data && !cr.ops.slice(0, index).some((o) => 'iri' in o && expandIRI(o.iri, view.prefixes) === existing) ? movedFields(op, now) : [];
   const [values, setValues] = useState(() => annotationValuesFrom(original));
   const [name, setName] = useState(isAddedOp(op) ? op.localName : '');
   const [reason, setReason] = useState('reason' in op ? op.reason : '');
@@ -64,11 +88,13 @@ function OpForm({ cr, index, namespace, view, independent, label, pending, error
   else if (op.op === 'updateAnnotations') edited = { ...op, set: annotations };
   else if (op.op === 'updateConcept') edited = { ...op, set: { ...op.set, ...annotations, ...('notation' in op.set && notation !== (op.set.notation ?? '') && { notation: notation.trim() }) } };
   else if (deprecation) edited = { ...op, reason: reason.trim() };
+  edited = writtenAgainst(edited, now, moved);
   let ops = cr.ops.map((o, i) => i === index ? edited : o);
   if (addition && name.trim() !== op.localName) ops = renameDraftedTerm(ops, index, name.trim(), namespace, view.prefixes, view);
   const canSave = !nameError && !labelEmpty && !needsDefinition && (!deprecation || !!reason.trim()) && JSON.stringify(ops) !== JSON.stringify(cr.ops);
 
   return <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (!pending && canSave) onSave({ ops }); }}>
+    {moved.length > 0 && <MovedText moved={moved} now={now} />}
     {addition && <>
       <Field label="IRI local name" hint={<span className="break-all">{namespace + name.trim()}</span>}>
         <Input required value={name} aria-invalid={!!nameError} onChange={(e) => setName(e.target.value)} />

@@ -52,6 +52,8 @@ An ontology that uses neither has the same files as before.
 
 Rules about two or more properties of a record (start before end, an email or a phone, a closing date when the status is closed) are held in the same places and take the same strengths and messages. [Rules between fields](rules-between-fields.md) says how each is written.
 
+A rule can also say how those addresses have to look, such as starting with https:// ([rules-about-values.md](rules-about-values.md)).
+
 ## Datatypes as values
 
 Some data describes other data. A spreadsheet's column might say `v:valueType xsd:date`: its value is the address of the datatype, not a date. A rule can list the datatypes such a property allows, in the same place as [a rule that lists codes](features.md).

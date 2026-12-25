@@ -38,7 +38,7 @@ inputs:
     required: false
     default: ''
   format:
-    description: Serialisation to download (turtle, jsonld, rdfxml, ntriples, manchester, linkml, shacl).
+    description: Serialisation to download (turtle, jsonld, rdfxml, ntriples, manchester, linkml, shacl, jsonschema, context).
     required: false
     default: turtle
   working-directory:

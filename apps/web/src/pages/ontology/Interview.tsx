@@ -7,8 +7,8 @@ import { useAction, useAsync } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
 import { ChatView } from '../../components/ChatView';
 import { CompletenessMeter, UseCaseDocument, sectionLabel, sectionProgress } from '../../components/UseCaseDocument';
-import { AnonymisedVersion, VisibilityPicker } from '../../components/UseCaseSharing';
-import { Button, Card, ErrorCard, Loading, cx } from '../../components/ui';
+import { AnonymisedVersion, VisibilityPicker, offersAnonymised } from '../../components/UseCaseSharing';
+import { Button, Card, Dialog, ErrorCard, InlineError, Loading, cx } from '../../components/ui';
 import { useOntology } from './Layout';
 
 export function InterviewPage() {
@@ -46,7 +46,9 @@ export function InterviewPage() {
     await api.finishInterview(sessionId);
     // Reload so the interviewer's closing message and the sharing choices show.
     await state.reload();
+    setNoQuestions(false);
   });
+  const [noQuestions, setNoQuestions] = useState(false);
 
   if (state.error && !state.data) return <ErrorCard error={state.error} onRetry={state.reload} />;
   if (!state.data) return <Loading label="Opening interview…" />;
@@ -79,11 +81,32 @@ export function InterviewPage() {
           <h2 className="text-lg font-semibold">{s.useCase.sections.name || 'Describe a use case'}</h2>
           <p className="text-sm text-muted">Talk or type about how you use — or would like to use — {ontology.domain ? `${ontology.domain} data` : 'this data'}. There are no wrong answers.</p>
         </div>
-        <Button variant="primary" icon={CircleCheck} loading={finish.pending} onClick={() => (s.done ? nav(`/o/${id}/use-cases/${s.useCaseId}`) : void finish.run())}>
+        <Button variant="primary" icon={CircleCheck} loading={finish.pending} onClick={() => (s.done ? nav(`/o/${id}/use-cases/${s.useCaseId}`) : s.useCase.competencyQuestions.length ? void finish.run() : setNoQuestions(true))}>
           {s.done ? 'View use case' : 'Finish'}
         </Button>
       </div>
-      {finish.error ? <ErrorCard error={finish.error} className="mb-4" /> : null}
+      {finish.error && !noQuestions ? <ErrorCard error={finish.error} className="mb-4" /> : null}
+      <Dialog
+        open={noQuestions && !s.done}
+        onClose={() => setNoQuestions(false)}
+        title="Finish without any questions?"
+        footer={
+          <>
+            <Button loading={finish.pending} onClick={() => void finish.run()}>
+              Finish anyway
+            </Button>
+            <Button variant="primary" onClick={() => setNoQuestions(false)}>
+              Keep going
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm">
+          <p>This use case has no question for the data to answer yet, such as “Which shifts next week still need volunteers?”. The questions are how the group checks that the ontology does what you need.</p>
+          <p className="text-muted">Type one, ending in a question mark, when the interviewer asks. You can also finish now and add them later, with Edit on the use case’s page.</p>
+          <InlineError error={finish.error} />
+        </div>
+      </Dialog>
       {s.done && (
         <Card className="mb-6 p-5" as="section">
           <h3 className="mb-1 text-base font-semibold">What happens to this use case?</h3>
@@ -96,7 +119,7 @@ export function InterviewPage() {
           </p>
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
             <div>
-              {s.useCase.visibility === 'private' ? (
+              {offersAnonymised(s.useCase) ? (
                 <AnonymisedVersion uc={s.useCase} ontologyId={id} onChange={(u) => state.setData((p) => ({ ...(p as InterviewDetail), useCase: u }))} />
               ) : (
                 <Button onClick={() => nav(`/o/${id}/use-cases/${s.useCaseId}`)}>View the use case</Button>

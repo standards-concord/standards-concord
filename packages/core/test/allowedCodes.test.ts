@@ -58,7 +58,8 @@ describe('a rule that lists the codes it allows', () => {
     const g = orders();
     const bad = (restriction: Restriction) => () => apply(g, add('Order', restriction));
     expect(bad(only([]))).toThrow(/at least one code/);
-    expect(bad(only(['open'], { kind: 'some' }))).toThrow(/only an "only" restriction/);
+    // At least one of these codes is a rule of its own (ruleValues.test.ts).
+    expect(cls(apply(g, add('Order', only(['open'], { kind: 'some' }))), 'Order').restrictions).toMatchObject([{ kind: 'some', oneOf: [I('open')] }]);
     expect(bad(only(['open'], { filler: I('Statuses') }))).toThrow(/not both/);
     expect(bad(only(['nothing']))).toThrow(/not a code in this ontology/);
     expect(bad(only(['Order']))).toThrow(/not a code in this ontology/);
@@ -222,7 +223,7 @@ describe('a rule that lists the codes it allows', () => {
     const { graph } = await importOntology(text, { title: 'X', description: 'x', license: 'https://creativecommons.org/licenses/by/4.0/', prefix: 'x' });
     expect(diffOntologies(given, graph).removedNTriples).toEqual([]);
     const t = graph.term('https://example.org/x#Thing1') as ClassView;
-    expect(t.restrictions.map((r) => [r.kind, r.oneOf])).toEqual([['only', ['https://example.org/x#a', 'https://example.org/x#c']], ['some', undefined]]);
+    expect(t.restrictions.map((r) => [r.kind, r.oneOf])).toEqual([['only', ['https://example.org/x#a', 'https://example.org/x#c']], ['some', ['https://example.org/x#a', 'https://example.org/x#b']]]);
     // A set of texts is no set of codes: still shown as it is.
     expect((graph.term('https://example.org/x#Thing2') as ClassView).restrictions[0]).toEqual({ property: 'https://example.org/x#q', kind: 'only', fillerExpression: '{"u" , "v"}' });
     expect(await toShacl(graph)).toMatch(/sh:in \( x:a x:c \)/);

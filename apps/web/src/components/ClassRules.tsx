@@ -13,12 +13,13 @@ import { Reason, SaveButtons, useFormLifetime } from './CodeLists';
 import { CodePicker } from './CodePicker';
 import { PROPOSED } from './DefineTerms';
 import { eitherProperties } from '../lib/valueKinds';
+import { AddressLook, ExactValue, WhatCounts, datatypeOf, exactProblem, isYesNo, listsProperties, lookOf, patternOf, propertyChoices, type Look } from './RuleValues';
 import { KindPicker, useKindsProblem } from './ValueKinds';
 
 const COUNTS = [['', 'Any number'], ['min', 'At least'], ['exactly', 'Exactly'], ['max', 'At most']] as const;
 
 export const STRENGTHS = [['must', 'Must: data that breaks it isn’t valid'], ['should', 'Should: advice, so data that breaks it gets a warning'], ['may', 'May: a suggestion, only noted']] as const;
-const sameRule = (a: Restriction, b: Restriction) => a.property === b.property && a.kind === b.kind && a.cardinality === b.cardinality && a.filler === b.filler && sameCodes(a.oneOf, b.oneOf) && sameCodes(a.anyOf, b.anyOf);
+const sameRule = (a: Restriction, b: Restriction) => a.property === b.property && a.kind === b.kind && a.cardinality === b.cardinality && a.filler === b.filler && a.literal === b.literal && sameCodes(a.oneOf, b.oneOf) && sameCodes(a.anyOf, b.anyOf);
 const sameCodes = (a?: string[], b?: string[]) => (!a && !b) || (!!a && !!b && a.length === b.length && a.every((x) => b.includes(x)));
 /** The view's text for a set of codes is only for display: the codes themselves say what the rule is. */
 const plain = ({ fillerExpression, ...r }: Restriction): Restriction => (r.oneOf || fillerExpression === undefined ? r : { ...r, fillerExpression });
@@ -37,8 +38,12 @@ function listOf(rule: Restriction, v: OntologyView): string | undefined {
 /** The same choice, for a rule whose values are datatypes themselves. */
 const DATATYPES = 'datatypes';
 const listsDatatypes = (rule: Restriction, v: OntologyView) => !!rule.oneOf?.length && rule.oneOf.every((iri) => iri in DATATYPE_NAMES || iri.startsWith(XSD) || !!v.datatypes?.some((d) => d.iri === iri));
-/** Whether the form can change this rule: it names the codes or datatypes it allows. */
-export const canChange = (rule: Restriction, v: OntologyView) => rule.kind === 'only' && (!!listOf(rule, v) || listsDatatypes(rule, v));
+/** The same choice, for a rule whose values are properties of the ontology. */
+const PROPERTIES = 'properties';
+/** One exact value, for a property that holds text, a number, a date or yes or no. */
+const VALUE = 'value';
+/** Whether the form can change this rule: it names the codes, datatypes or properties it allows or counts. */
+export const canChange = (rule: Restriction, v: OntologyView) => !!listOf(rule, v) || (rule.kind === 'only' && listsDatatypes(rule, v)) || listsProperties(rule, v);
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const THING = 'http://www.w3.org/2002/07/owl#Thing';
@@ -89,8 +94,8 @@ export function MessageFields({ value, onChange, example = 'Say where the visit 
 }
 
 /** Asks for values that have an address, for a property that links to things. */
-function AddressField({ checked, onChange, either }: { either?: boolean; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
+function AddressField({ checked, onChange, either, look, onLook }: { either?: boolean; checked: boolean; onChange: (v: boolean) => void; look: Look; onLook: (v: Look) => void }) {
+  return (<div className="space-y-3">
     <label className="flex items-start gap-2 text-sm">
       <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--accent)]" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>
@@ -98,6 +103,8 @@ function AddressField({ checked, onChange, either }: { either?: boolean; checked
         <span className="block text-xs text-muted">Data has to link to something with an address of its own (an IRI). Details written in place, with no address, won’t do.{either && ' Text is not affected.'}</span>
       </span>
     </label>
+    {checked && !either && <AddressLook value={look} onChange={onLook} />}
+  </div>
   );
 }
 
@@ -108,11 +115,14 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   const [property, setProperty] = useState(change?.property ?? '');
   const [count, setCount] = useState<(typeof COUNTS)[number][0]>('');
   const [number, setNumber] = useState('1');
-  const [type, setType] = useState(() => (!change ? '' : listsDatatypes(change, v) ? DATATYPES : SOME + listOf(change, v)));
+  const [type, setType] = useState(() => (!change ? '' : listsDatatypes(change, v) ? DATATYPES : listsProperties(change, v) ? PROPERTIES : SOME + listOf(change, v)));
   const [chosen, setChosen] = useState<string[]>(change?.oneOf ?? []);
   const [strictness, setStrictness] = useState<'must' | RuleStrength>(change?.strength ?? 'must');
   const [messages, setMessages] = useState<Draft[]>(change?.messages ? drafts(change.messages) : [blankMessage]);
   const [address, setAddress] = useState(!!change?.nodeKind);
+  const [look, setLook] = useState(() => lookOf(change?.addressPattern));
+  const [literal, setLiteral] = useState('');
+  const [countsAll, setCountsAll] = useState(true);
   const [reason, setReason] = useState('');
   const { ref, alive } = useFormLifetime();
   const byLabel = <T extends { iri: string }>(terms: T[]) => terms.filter((t) => !TEXT_ANNOTATIONS.has(t.iri)).sort((a, b) => label(a.iri).localeCompare(label(b.iri)));
@@ -126,21 +136,27 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
   // Codes that the rule names already are offered too, even if they're deprecated or in another list.
   const codes: ConceptView[] = list ? v.concepts.filter((c) => (c.inScheme.includes(list) && !c.deprecated) || chosen.includes(c.iri) || change?.oneOf?.includes(c.iri)) : [];
   const datatypes = type === DATATYPES ? [...new Set([...(v.datatypes ?? []).filter((d) => !d.deprecated).map((d) => d.iri), ...Object.keys(DATATYPE_NAMES), ...chosen, ...(change?.oneOf ?? [])])] : undefined;
-  const picked = !!list || !!datatypes;
+  const picked = !!list || !!datatypes || type === PROPERTIES;
   const said = written(messages);
   const needsAddress = links && address;
-  const counted: Restriction[] = count && n !== undefined ? [{ property, kind: count, cardinality: n, ...strength }] : [];
+  const addressLook = needsAddress && !either ? patternOf(look) : {};
+  // A number can count only the values that are these, and leave room for others.
+  const canCountSome = links && !either && !!count && !!type && type !== DATATYPES;
+  const some = canCountSome && !countsAll;
+  const counted: Restriction[] = count && n !== undefined && !some ? [{ property, kind: count, cardinality: n, ...strength }] : [];
   // An address is asked of the values, whatever else is. On its own it needs a rule to be on.
-  const values: Restriction[] = picked ? (chosen.length ? [{ property, kind: 'only', oneOf: chosen, ...strength }] : [])
+  const how: Pick<Restriction, 'kind' | 'cardinality'> = change ? { kind: change.kind, ...(change.cardinality !== undefined && { cardinality: change.cardinality }) } : some && count ? { kind: count, cardinality: n } : { kind: 'only' };
+  const values: Restriction[] = picked ? (chosen.length && (!some || n !== undefined) ? [{ property, ...how, oneOf: chosen, ...strength }] : [])
+    : type === VALUE ? (literal.trim() ? [{ property, kind: 'value', literal: literal.trim(), ...strength }] : [])
     : type === CHOICE ? [{ property, kind: 'only', anyOf: kinds, ...strength }]
-      : type ? [{ property, kind: 'only', filler: type, ...strength }]
+      : type ? (some && n === undefined ? [] : [{ property, ...how, filler: type, ...strength }])
         : needsAddress && !counted.length ? [{ property, kind: 'only', ...(either ? { anyOf: either.range } : { filler: THING }), ...strength }] : [];
-  const rules = [...counted, ...values].map((r, i, all): Restriction => ({ ...r, ...(said.length && { messages: said }), ...(needsAddress && i === all.length - 1 && { nodeKind: 'iri' }) }));
+  const rules = [...counted, ...values].map((r, i, all): Restriction => ({ ...r, ...(said.length && { messages: said }), ...(needsAddress && i === all.length - 1 && { nodeKind: 'iri', ...(addressLook.pattern && { addressPattern: addressLook.pattern }) }) }));
   // By what it says: the page reads its rules again whenever the window gets focus.
   const isChanged = (r: Restriction) => !!change && sameRule(r, change) && r.strength === change.strength;
   const there = (r: Restriction) => cls.restrictions.find((x) => sameRule(x, r) && x.strength === r.strength);
-  // The same rule, meant more or less strongly, is swapped for this one. So are the codes a rule as strong as this one allows.
-  const swapped = (r: Restriction) => cls.restrictions.filter((x) => (sameRule(x, r) ? x.strength !== r.strength : ((r.oneOf && x.oneOf) || (r.anyOf && x.anyOf)) && x.kind === 'only' && x.property === r.property && x.strength === r.strength));
+  // The same rule, meant more or less strongly, is swapped for this one. So are the codes a rule as strong as this one allows, and yes for no.
+  const swapped = (r: Restriction) => cls.restrictions.filter((x) => (sameRule(x, r) ? x.strength !== r.strength : x.kind === r.kind && x.property === r.property && x.strength === r.strength && (r.kind === 'only' ? (r.oneOf && x.oneOf) || (r.anyOf && x.anyOf) : r.kind === 'value' && isYesNo(property, v))));
   const replaced = change ? (rules.some((r) => isChanged(r) && there(r)) ? [] : [change]) : rules.flatMap((r) => (there(r) ? [] : swapped(r)));
   /** The messages a rule has now, with these in place of any in the same language. A rule being changed shows all it has, so these are the ones to keep. */
   const over = (old: RuleMessage[] = []) => (change ? said : [...old.filter((m) => !said.some((x) => x.language === m.language)), ...said]);
@@ -152,25 +168,27 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
       const next = over(seen.messages);
       const reworded = messagesKey(next) !== messagesKey(seen.messages);
       const nodeKind = r.nodeKind && !seen.nodeKind ? 'iri' : change && seen.nodeKind && !r.nodeKind ? null : undefined;
-      if (!reworded && nodeKind === undefined) return [];
-      return [{ op: 'updateRestriction', classIri: cls.iri, restriction: plain(same), set: { ...(reworded && { messages: next }), ...(nodeKind !== undefined && { nodeKind }) }, ...(reworded && { expect: { messages: seen.messages ?? [] } }) }];
+      const pattern = nodeKind === null || r.addressPattern === seen.addressPattern || (!change && !r.addressPattern) ? undefined : r.addressPattern ?? null;
+      if (!reworded && nodeKind === undefined && pattern === undefined) return [];
+      return [{ op: 'updateRestriction', classIri: cls.iri, restriction: plain(same), set: { ...(reworded && { messages: next }), ...(nodeKind !== undefined && { nodeKind }), ...(pattern !== undefined && { addressPattern: pattern }) }, ...((reworded || pattern !== undefined) && { expect: { ...(reworded && { messages: seen.messages ?? [] }), ...(pattern !== undefined && { addressPattern: seen.addressPattern ?? null }) } }) }];
     }
     const old = change ? undefined : swapped(r)[0];
     const kept = over(old?.messages);
-    return [{ op: 'addRestriction', classIri: cls.iri, restriction: { ...r, ...(kept.length && { messages: kept }), ...(old?.nodeKind && { nodeKind: old.nodeKind }) } }];
+    return [{ op: 'addRestriction', classIri: cls.iri, restriction: { ...r, ...(kept.length && { messages: kept }), ...(old?.nodeKind && { nodeKind: old.nodeKind }), ...(old?.addressPattern && !r.addressPattern && { addressPattern: old.addressPattern }) } }];
   });
   const already = change ? [] : rules.filter(there);
   // Codes that the property's own list, or another list the class must use, leaves out all the same.
   const limits = [v.objectProperties.find((p) => p.iri === property)?.codeList, ...cls.restrictions.filter((r) => r.kind === 'only' && !r.strength && r.property === property).map((r) => r.filler)].filter((x) => v.conceptSchemes.some((s) => s.iri === x));
-  const outside = list ? limits.flatMap((l) => { const out = codes.filter((c) => chosen.includes(c.iri) && !c.inScheme.includes(l!)); return out.length ? [{ list: l!, out }] : []; })[0] : undefined;
+  const outside = list && !some ? limits.flatMap((l) => { const out = codes.filter((c) => chosen.includes(c.iri) && !c.inScheme.includes(l!)); return out.length ? [{ list: l!, out }] : []; })[0] : undefined;
   const borrowed = !cls.iri.startsWith(ontology.namespace);
-  const valid = !!property && changes.length > 0 && (!picked || chosen.length > 0) && !(type === CHOICE && problem) && (!count || n !== undefined) && twice(said) === undefined;
+  const valid = !!property && changes.length > 0 && !addressLook.problem && (!picked || chosen.length > 0) && (type !== VALUE || (!!literal.trim() && !exactProblem(property, v, literal))) && !(type === CHOICE && problem) && (!count || n !== undefined) && twice(said) === undefined;
   const choose = (value: string) => {
     setType(value);
+    setLiteral('');
     if (value === CHOICE && either) setKinds(either.range);
     const iri = value.startsWith(SOME) ? value.slice(SOME.length) : undefined;
     // Start from what a rule for this property allows already, if its codes come from this list.
-    setChosen(cls.restrictions.find((r) => r.kind === 'only' && r.property === property && (value === DATATYPES ? listsDatatypes(r, v) : !!iri && listOf(r, v) === iri))?.oneOf ?? []);
+    setChosen(cls.restrictions.find((r) => r.kind === 'only' && r.property === property && (value === DATATYPES ? listsDatatypes(r, v) : value === PROPERTIES ? listsProperties(r, v) : !!iri && listOf(r, v) === iri))?.oneOf ?? []);
   };
   const save = useAction(async (submit: boolean) => {
     const title = change ? `Change a rule about ${label(property)} on “${label(cls.iri)}”` : `Add a rule about ${label(property)} to “${label(cls.iri)}”`;
@@ -215,24 +233,32 @@ export function RuleForm({ cls, change, onCancel, onProposed }: { cls: ClassView
               {v.conceptSchemes.length > 0 && <optgroup label="Codes from the list">{byLabel(v.conceptSchemes).map((c) => <option key={c.iri} value={c.iri}>{label(c.iri)}</option>)}</optgroup>}
               {v.conceptSchemes.length > 0 && <optgroup label="Only some codes from the list">{byLabel(v.conceptSchemes).map((c) => <option key={c.iri} value={SOME + c.iri}>Some of {label(c.iri)}</option>)}</optgroup>}
               <optgroup label="Datatypes"><option value={DATATYPES}>Some datatypes, such as Date or String</option></optgroup>
+              {!either && <optgroup label="Properties"><option value={PROPERTIES}>Some properties of this ontology</option></optgroup>}
             </>
           )}
           {(either || !links) && (
             <>
+              {!either && datatypeOf(property, v) && <option value={VALUE}>{isYesNo(property, v) ? 'Always yes, or always no' : 'One exact value'}</option>}
               {!!v.datatypes?.length && <optgroup label="Datatypes defined here">{byLabel(v.datatypes).map((d) => <option key={d.iri} value={d.iri}>{label(d.iri)}</option>)}</optgroup>}
               <optgroup label="Standard datatypes">{Object.entries(DATATYPE_NAMES).map(([iri, name]) => <option key={iri} value={iri}>{name}</option>)}</optgroup>
             </>
           )}
         </Select>
       </Field></>}
-      {list && <CodePicker key={list} legend={`Allowed codes from “${label(list)}”`} codes={codes} chosen={chosen} onChange={setChosen} />}
+      {canCountSome && <WhatCounts all={countsAll} onChange={setCountsAll} />}
+      {type === VALUE && <ExactValue property={property} view={v} value={literal} onChange={setLiteral} single={((count === 'exactly' || count === 'max') && n === 1) || cls.restrictions.some((r) => r.property === property && !r.strength && !r.filler && !r.oneOf && (r.kind === 'exactly' || r.kind === 'max') && r.cardinality === 1)} />}
+      {type === PROPERTIES && <>
+        <CodePicker legend={some || (change && change.kind !== 'only') ? 'Properties to count' : 'Allowed properties'} noun="properties" codes={propertyChoices(v)} chosen={chosen} onChange={setChosen} />
+        <p className="text-xs text-muted">Each value is then the address of a property itself, not what the property says. This suits data about other data, such as which details of an application were checked.</p>
+      </>}
+      {list && <CodePicker key={list} legend={`${some || (change && change.kind !== 'only') ? 'Codes to count' : 'Allowed codes'} from “${label(list)}”`} codes={codes} chosen={chosen} onChange={setChosen} />}
       {type === CHOICE && <KindPicker legend="Its values can be" value={kinds} onChange={setKinds} lists />}
       {type === CHOICE && problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
       {datatypes && <>
         <CodePicker legend="Allowed datatypes" noun="datatypes" codes={datatypes.map((iri) => ({ iri }))} chosen={chosen} onChange={setChosen} />
         <p className="text-xs text-muted">Each value is then the address of a datatype, not a date or a number itself. This suits data that describes other data, such as what a spreadsheet’s column holds.</p>
       </>}
-      {links && <AddressField either={!!either} checked={address} onChange={setAddress} />}
+      {links && <AddressField either={!!either} checked={address} onChange={setAddress} look={look} onLook={setLook} />}
       <Field label="How strict is it?">
         <Select value={strictness} onChange={(e) => setStrictness(e.target.value as typeof strictness)}>
           {STRENGTHS.map(([k, text]) => <option key={k} value={k}>{text}</option>)}
@@ -263,6 +289,7 @@ export function RuleNotesForm({ cls, rule, onCancel, onProposed }: { cls: ClassV
   const had = rule.messages ?? [];
   const [messages, setMessages] = useState<Draft[]>(had.length ? drafts(had) : [blankMessage]);
   const [address, setAddress] = useState(!!rule.nodeKind);
+  const [look, setLook] = useState(() => lookOf(rule.addressPattern));
   const [reason, setReason] = useState('');
   const { ref, alive } = useFormLifetime();
   useEffect(() => ref.current?.querySelector('textarea')?.focus(), [ref]);
@@ -273,25 +300,28 @@ export function RuleNotesForm({ cls, rule, onCancel, onProposed }: { cls: ClassV
   const said = written(messages);
   const reworded = messagesKey(said) !== messagesKey(had);
   const moved = address !== !!rule.nodeKind;
+  const { pattern, problem } = address && links && !either ? patternOf(look) : {};
+  const relooked = address && !problem && pattern !== rule.addressPattern;
   const text = restrictionText(rule, label);
   const save = useAction(async (submit: boolean) => {
     const op: ChangeOp = {
       op: 'updateRestriction', classIri: cls.iri, restriction: plain(rule),
-      set: { ...(reworded && { messages: said }), ...(moved && { nodeKind: address ? 'iri' : null }) },
-      ...(reworded && { expect: { messages: had } }),
+      set: { ...(reworded && { messages: said }), ...(moved && { nodeKind: address ? 'iri' : null }), ...(relooked && { addressPattern: pattern ?? null }) },
+      ...((reworded || relooked) && { expect: { ...(reworded && { messages: had }), ...(relooked && { addressPattern: rule.addressPattern ?? null }) } }),
     };
-    const title = `Change ${moved ? 'a rule' : 'the message of a rule'} about ${compactIri(rule.property, v.prefixes)} on “${label(cls.iri)}”`;
+    const title = `Change ${moved || relooked ? 'a rule' : 'the message of a rule'} about ${compactIri(rule.property, v.prefixes)} on “${label(cls.iri)}”`;
     const cr = await api.createChangeRequest(id, { title, description: reason.trim() || `${label(cls.iri)}: ${text}.`, kind: 'feature', ops: [op], submit });
     if (alive.current) onProposed(cr);
   });
-  const valid = (reworded || moved) && twice(said) === undefined;
+  const valid = (reworded || moved || relooked) && !problem && twice(said) === undefined;
   return (
     <form ref={ref} aria-label={`Change the message of a rule on ${label(cls.iri)}`} className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (valid) void save.run(true); }}>
       <h2 className="text-lg font-semibold">Change the message of a rule on “{label(cls.iri)}”</h2>
       <p className="font-mono text-sm break-words">{text}</p>
-      <p className="text-sm text-muted">A new message changes only what people read. {links && !bare && 'Asking for a web address can make existing data fail. '}{PROPOSED}</p>
+      <p className="text-sm text-muted">A new message changes only what people read. {links && 'Asking more of web addresses can make existing data fail. '}{PROPOSED}</p>
       <MessageFields value={messages} onChange={setMessages} />
-      {links && !bare && <AddressField either={either} checked={address} onChange={setAddress} />}
+      {links && !bare && <AddressField either={either} checked={address} onChange={setAddress} look={look} onLook={setLook} />}
+      {bare && <AddressLook value={look} onChange={setLook} />}
       <Reason value={reason} onChange={setReason} />
       <InlineError error={save.error} />
       <SaveButtons cancel={onCancel} save={() => void save.run(false)} pending={save.pending} disabled={!valid} />

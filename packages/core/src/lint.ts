@@ -283,7 +283,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       if (deprecated.has(p)) note(p, subj);
       if (q.object.termType === 'NamedNode' && deprecated.has(q.object.value) && (AXIOM_PREDICATES.includes(p) || p === RDF_TYPE || EITHER_USES.has(p))) note(q.object.value, subj);
       // The codes a rule lists keep their retired ones, as a code list does, so that data already written stays valid.
-      if (p === NS.owl + 'oneOf' && s.countQuads(null, nn(NS.owl + 'allValuesFrom'), q.subject, null)) continue;
+      if (p === NS.owl + 'oneOf' && ['allValuesFrom', 'someValuesFrom', 'onClass'].some((x) => s.countQuads(null, nn(NS.owl + x), q.subject, null))) continue;
       if (LIST_AXIOMS.includes(p)) for (const m of readList(s, q.object as Term) ?? []) if (deprecated.has(m.value)) note(m.value, subj);
     }
     for (const [dep, users] of usedIn) {

@@ -52,6 +52,10 @@ export function toLinkML(graph: OntologyGraph): string;                   // YAM
 export function fromLinkML(yaml: string): Promise<OntologyGraph>;        // subset inverse
 export function toManchester(graph: OntologyGraph): string;
 export function toShacl(graph: OntologyGraph): Promise<string>;           // derive SHACL node shapes from classes + restrictions + domain/range (Turtle)
+export function toDataContext(graph: OntologyGraph): string;              // JSON-LD context for data: the class and property names of the TypeScript classes
+export function toJsonSchema(graph: OntologyGraph, opts?: { url?: string }): string; // JSON Schema (draft 2020-12) for documents in that context, with the rules of the SHACL shapes; url is the version's address, for $id
+export function namedContext(text: string): string | undefined;           // the address of the one remote context a JSON-LD document names
+export function writeOutContext(text: string, context: string): string;   // the same document with that context written in place, so nothing is fetched
 
 // Helpers
 export function compactIRI(iri: string, prefixes: Record<string, string>): string;
@@ -120,6 +124,10 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   annotations, and `sh:in` in the shapes (docs/profiles.md, "Datatypes as values").
   `restriction: { property, kind: 'only', anyOf: [kind, …] }`, for a property that takes links or text, allows
   any one of several kinds: classes, datatypes, code lists, `owl:Thing` (a link to anything) or `rdfs:Literal`.
+  With `kind` `some`, `min`, `max` or `exactly`, `oneOf` or a code list as `filler` counts only those codes, whatever other values
+  there are. `oneOf` can also list properties of the ontology. `kind: 'value'` with `literal` asks for one exact value.
+  `addressPattern`, with `nodeKind: 'iri'`, says how the address of each value has to look; `updateRestriction` changes it, and null
+  clears it (docs/rules-about-values.md).
 - `addFieldRule`/`removeFieldRule { classIri, rule }` and `updateFieldRule { classIri, rule, set: { messages }, expect? }`:
   a rule between properties of the same record (docs/rules-between-fields.md). `rule` is one of
   `{ kind: 'compare', property, compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint', other }`,
