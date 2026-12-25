@@ -669,19 +669,35 @@ export class ShapesValidator {
       }
     }
     const typesOf = (t: Term) => (bySubject.get(key(t)) ?? []).filter((q) => q.predicate.value === RDF_TYPE);
-    /** What a rule reads of a record that this one links to. */
-    const linkedValues = (q: Quad) => {
-      const read = over.get(q.predicate.value);
-      return read ? (bySubject.get(key(q.object as Term)) ?? []).filter((x) => read.has(x.predicate.value)) : [];
-    };
     let lines = new Set<string>();
     let targetsNT: string[] = [];
     let size = 0;
+    // What rules read of the linked records: which of it this batch has, which an earlier one had, and how much of this batch is the latter.
+    let joined = new Set<string>();
+    const before = new Set<string>();
+    let repeated = 0;
+    /** What a rule reads of a record that this one links to, unless the batch has it already. */
+    const linkedValues = (q: Quad) => {
+      const read = over.get(q.predicate.value);
+      const k = `${q.predicate.value} ${key(q.object as Term)}`;
+      if (!read || joined.has(k)) return;
+      joined.add(k);
+      const from = size;
+      for (const x of bySubject.get(key(q.object as Term)) ?? []) if (read.has(x.predicate.value)) write(x);
+      if (before.has(k)) repeated += size - from;
+      before.add(k);
+    };
+    const write = (q: Quad) => {
+      const line = nt(q);
+      if (!lines.has(line)) (lines.add(line), (size += line.length));
+    };
     const flush = () => {
       const batch = { data: `${hierarchyNT}\n${[...lines].join('\n')}`, shapes: `${untargetedNT}\n${named}${targetsNT.join('\n')}` };
       lines = new Set();
       targetsNT = [];
       size = 0;
+      joined = new Set();
+      repeated = 0;
       return batch;
     };
     for (const { node, shapes } of focus.values()) {
@@ -690,12 +706,11 @@ export class ShapesValidator {
       for (const q of bySubject.get(key(node)) ?? []) {
         // A list, with the types of the values in it.
         const list = lists.has(q.predicate.value) ? listPlaces(q.object as Term, (t) => bySubject.get(key(t)) ?? []) : [];
-        for (const x of [q, ...list, ...linkedValues(q), ...[q, ...list].flatMap((y) => (y.object.termType === 'Literal' ? [] : typesOf(y.object as Term)))]) {
-          const line = nt(x);
-          if (!lines.has(line)) (lines.add(line), (size += line.length));
-        }
+        for (const x of [q, ...list, ...[q, ...list].flatMap((y) => (y.object.termType === 'Literal' ? [] : typesOf(y.object as Term)))]) write(x);
+        linkedValues(q);
       }
-      if (size >= batchChars) yield flush();
+      // A record with many values that many others link to is in all their batches, so each has at least as much that is new.
+      if (size - repeated >= Math.max(batchChars, repeated)) yield flush();
     }
     if (targetsNT.length) yield flush();
   }

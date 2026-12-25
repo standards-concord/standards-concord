@@ -437,7 +437,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     for (const [pIri, key] of Object.entries(MAPPING_KEYS)) for (const t of (el[key] as string[] | undefined) ?? []) add(iri, pIri, nn(ex(t)));
   };
 
-  // A property with no range of its own is an object property if a rule written in full names a class or an individual, or asks for a web address.
+  // A property with no range of its own is an object property if a rule written in full names a class or an individual, follows it to another record, or asks for a web address.
   const notesIn = (key: string) => Object.entries(classes).flatMap(([cn, c]) => { const note = annotationOf(c, key); return note ? [{ cn, rules: rulesIn(key, note, cn) }] : []; });
   const adviceNotes = notesIn('owl_advice');
   const ruleNotes = notesIn('owl_rules');
@@ -452,6 +452,7 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
   const memberIri = (name: string, def: Obj | null) => (def?.meaning ? ex(String(def.meaning)) : ns + name.replace(/[^A-Za-z0-9-]/g, ''));
   const advisedLinks = new Set([
     ...fieldNotes.flatMap(({ rules }) => rules.flatMap((r) => (r?.kind === 'condition' ? [r.when, r.then].flatMap((t) => (t.values && !t.datatype ? [ex(t.property)] : [])) : []))),
+    ...fieldNotes.flatMap(({ rules }) => rules.flatMap((r) => [...(r?.kind === 'linked' || r?.kind === 'compare' ? [r.link] : []), ...(r?.kind === 'linked' && !r.datatype ? [r.property] : [])].flatMap((p) => (typeof p === 'string' ? [ex(p)] : [])))),
     ...[...adviceNotes, ...ruleNotes].flatMap(({ rules }) => rules.filter((r) => r.nodeKind || r.oneOf || (r.filler && !isDatatype(ex(r.filler)))).map((r) => ex(r.property))),
     ...Object.values(classes).flatMap((c) => Object.entries((c.slot_usage ?? {}) as Record<string, Obj>).filter(([, u]) => codeSets(u).length).map(([sn]) => slotIri(sn))),
   ]);

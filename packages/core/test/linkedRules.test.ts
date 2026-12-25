@@ -103,6 +103,20 @@ describe('rules about a linked record', () => {
     expect(report.results.filter((r) => ALL.some(([, , text]) => text === r.message))).toEqual([]);
   });
 
+  // Each batch of data had all the values of the records its own records link to, and was cut off by its size with them. So
+  // when thousands linked to one record with thousands of values, each was checked alone with all of those: 20 seconds for 12,000 triples.
+  it('does not repeat a record that many others link to for each of them', async () => {
+    const g = apply(base(), add(notBuyer));
+    const quads = new Parser().parse(`${PREFIX}:hub a v:Appraisal . :none a v:Person .\n${Array.from({ length: 1500 }, (_, i) => `:p${i} a v:Purchase ; v:appraisal :hub ; v:buyer :b${i} . :hub v:appraiser :a${i} . :b${i} a v:Person . :a${i} a v:Person .`).join('\n')}\n:hub v:appraiser :b7, :b1499 .`);
+    const validator = ShapesValidator.fromTurtle(await toShacl(g));
+    type Batches = { batches(data: unknown[], context: unknown[], prefix: string, chars: number): Iterable<{ data: string }> };
+    const sizes = [...(validator as unknown as Batches).batches(quads, [], 'urn:blank:', 16 * 1024)].map((b) => b.data.length);
+    expect(sizes.length).toBeGreaterThan(1);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThan(5 * quads.map((q) => `<${q.subject.value}> <${q.predicate.value}> <${q.object.value}> .\n`.length).reduce((a, b) => a + b, 0));
+    const found = (await validator.validate(quads, [], { batchChars: 16 * 1024 })).results.filter((r) => r.message?.includes('must be different')).map((r) => r.focusNode);
+    expect(found.sort()).toEqual(['https://data.example/p1499', 'https://data.example/p7']);
+  });
+
   it('refuses what can not be followed or compared', () => {
     const g = apply(base(), { op: 'addEitherProperty', localName: 'place', label: 'place', definition: 'Where it is.', domain: [P], range: [E + 'Person', X + 'string'] });
     const no = (rule: unknown, message: RegExp) => expect(() => apply(g, add(rule as FieldRule))).toThrow(message);
@@ -172,6 +186,15 @@ describe('rules about a linked record', () => {
     expect(purchase({ '@type': 'Application' })).toBe(true);
     expect(purchase({ '@type': 'Application', status: [E + 'approved'] })).toBe(true);
     expect(purchase({ '@type': 'Application', status: [E + 'refused'] })).toBe(false);
+  });
+
+  // LinkML has no way to say "links to anything", so a link with no range was read back as text, and the rule about codes as one about their names.
+  it('keeps a link that has no range, and codes at its end, through LinkML', async () => {
+    const open = (localName: string): ChangeOp => ({ op: 'addObjectProperty', localName, label: localName, definition: `The ${localName} of it.` });
+    const g = apply(base(), open('about'), open('outcome'), open('seller'), add({ kind: 'linked', link: 'v:about', property: 'v:outcome', values: ['v:approved'] }), add({ ...inTime, link: 'v:seller' } as FieldRule));
+    const back = await fromLinkML(await toLinkML(g));
+    expect(rules(back)).toEqual(rules(g));
+    for (const p of ['about', 'outcome', 'seller']) expect([...back.kindsOf(E + p)], p).toEqual(['objectProperty']);
   });
 
   it('reads the pattern from Turtle by anyone, and leaves other expressions alone', async () => {
