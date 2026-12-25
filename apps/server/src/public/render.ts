@@ -808,6 +808,7 @@ function jsonSection(input: OntologyPageInput): string {
   &quot;@type&quot;: &quot;${esc(code?.exampleClass ?? 'Thing')}&quot;
 }</code></pre>
   <p>Check it against <a href="${esc(pageUrl)}.schema.json"><code>${esc(pageUrl)}.schema.json</code></a> (JSON Schema, draft 2020-12). A JSON Schema can’t look up the records that data links to, so the top of the file lists what only the full check, under “Validate data”, can find.</p>
+  <p>For a program in Rust, <a href="${esc(pageUrl)}.rs"><code>${esc(pageUrl)}.rs</code></a> has a type for each class that reads, writes and checks the same JSON. Save it in the <code>src</code> folder; it needs only <code>serde</code> and <code>serde_json</code>.</p>
 </section>`;
 }
 

@@ -540,9 +540,9 @@ class Writer {
 
 const isText = (k: ValueKind) => k.any === 'text' || k.datatype !== undefined || k.values !== undefined;
 /** What to tell people, in English if it is said in English. */
-const messageOf = (messages: RuleMessage[] | undefined) => (messages?.find((m) => !m.language || /^en\b/i.test(m.language)) ?? messages?.[0])?.text;
+export const messageOf = (messages: RuleMessage[] | undefined) => (messages?.find((m) => !m.language || /^en\b/i.test(m.language)) ?? messages?.[0])?.text;
 
-const PLAIN = new Set([XSD + 'string', XSD + 'integer', XSD + 'boolean']);
+export const PLAIN = new Set([XSD + 'string', XSD + 'integer', XSD + 'boolean']);
 
 const graphTitle = (g: OntologyGraph) => g.ontologyIRI || 'Ontology';
 const describe = (...parts: (string | undefined)[]): Schema => {
@@ -551,7 +551,7 @@ const describe = (...parts: (string | undefined)[]): Schema => {
 };
 
 /** How a value of a datatype is written as JSON, as JSON-LD reads it back. */
-function datatypeSchema(dt: string): Schema {
+export function datatypeSchema(dt: string): Schema {
   if (dt === XSD + 'boolean') return { type: 'boolean' };
   if (derives(dt, XSD + 'integer')) {
     const { min, max } = valueSpace(dt, new Map());

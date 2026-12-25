@@ -16,6 +16,7 @@ const FORMATS = [
   { tab: 'SHACLC', id: 'shaclc', language: 'shaclc', text: 'shape volsh:ApplicationShape -> vol:Application', tokens: ['tok-meta', 'tok-keyword', 'tok-prefix', 'tok-name'] },
   { tab: 'Classes', id: 'typescript', language: 'typescript', text: 'export class AccessibilityFeature extends TermWrapper', tokens: ['tok-keyword', 'tok-string'] },
   { tab: 'JSON Schema', id: 'jsonschema', language: 'json', text: 'https://json-schema.org/draft/2020-12/schema', tokens: ['tok-attr', 'tok-string'] },
+  { tab: 'Rust', id: 'rust', language: 'rust', text: 'pub struct AccessibilityFeature', tokens: ['tok-keyword', 'tok-string', 'tok-comment'] },
   { tab: 'JSON-LD context', id: 'context', language: 'json', text: '"@version": 1.1', tokens: ['tok-attr', 'tok-string'] },
 ] as const;
 

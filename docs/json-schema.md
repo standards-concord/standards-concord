@@ -7,6 +7,8 @@ An app that keeps plain JSON can use an ontology without an RDF library. Every p
 | `/def/<ontology>/<version>.context.jsonld` | The JSON-LD context. It gives each plain name in the JSON its meaning. |
 | `/def/<ontology>/<version>.schema.json` | A [JSON Schema](https://json-schema.org/draft/2020-12) that checks the same JSON in any language. |
 
+A program in Rust can use [types made for the same JSON](rust.md) instead.
+
 Both are on the Source page under *More formats*, on the public page, in each release, and in the MCP tool `get_ontology`. A release published before they existed gets them when the server next refreshes its pages.
 
 ```json

@@ -24,7 +24,9 @@ export type OutputFormat =
   | 'javascript'
   /** JSON Schema for data written as JSON-LD with `context`, the JSON-LD context for data. */
   | 'jsonschema'
-  | 'context';
+  | 'context'
+  /** Rust types for the same data. */
+  | 'rust';
 
 export type PropertyCharacteristic =
   | 'functional'
