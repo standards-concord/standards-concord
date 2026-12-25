@@ -122,3 +122,20 @@ export async function awkward(): Promise<OntologyGraph> {
   const more = ['foo_bar', 'FooBar', 'été', 'a-b'].map((n) => `<${X(n)}> a <${NS.owl}DatatypeProperty>, <${NS.owl}FunctionalProperty> ; <${NS.rdfs}domain> <${X('Option')}>, <${X('Vec')}> ; <${NS.rdfs}range> <${XSD.integer}> .`);
   return OntologyGraph.fromTurtle([await g.toTurtle(), ...more, `<${X('snake_case')}> a <${NS.owl}Class> . <${X('snake-case')}> a <${NS.owl}Class> .`].join('\n'));
 }
+
+/** Values kept in order, which can be there twice: links, codes, dates and texts, each with a number of places (docs/ordered-lists.md). */
+export function inOrder(): OntologyGraph {
+  const kept = (op: ChangeOp): ChangeOp => ({ ...op, ordered: true }) as ChangeOp;
+  return apply(
+    baseOntology(),
+    { op: 'addClass', ...named('Recipe') }, { op: 'addClass', ...named('Step') },
+    { op: 'addConceptScheme', ...named('Taste') }, ...['sweet', 'sour'].map((c): ChangeOp => ({ op: 'addConcept', ...named(c), scheme: X('Taste') })),
+    kept(link('steps', 'Recipe', 'Step', false)), kept(text('tested', 'Recipe', XSD.date, false)), kept(text('names', 'Recipe', XSD.string, false)),
+    kept({ op: 'addObjectProperty', ...named('tastes'), domain: [X('Recipe')], codeList: X('Taste') }),
+    kept({ op: 'addEitherProperty', ...named('authors'), domain: [X('Recipe')], range: [X('Person'), XSD.string] }),
+    rule('Recipe', { property: X('steps'), kind: 'min', cardinality: 2 }), rule('Recipe', { property: X('steps'), kind: 'max', cardinality: 3 }),
+    rule('Recipe', { property: X('names'), kind: 'exactly', cardinality: 2 }), rule('Recipe', { property: X('authors'), kind: 'max', cardinality: 1 }),
+    rule('Recipe', { property: X('tastes'), kind: 'min', cardinality: 1 }), rule('Recipe', { property: X('tested'), kind: 'min', cardinality: 2, strength: 'should' }),
+    between('Recipe', { kind: 'condition', when: { property: X('tastes'), is: 'oneOf', values: [X('sour')] }, then: { property: X('tested'), is: 'given' } }),
+  );
+}

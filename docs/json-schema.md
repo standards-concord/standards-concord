@@ -26,7 +26,7 @@ Both are on the Source page under *More formats*, on the public page, in each re
 
 The names and the counts are those of the generated TypeScript classes, so all three agree.
 
-- A property that can have only one value is written as that value. Any other property is always a list, even with one value in it.
+- A property that can have only one value is written as that value. Any other property is always a list, even with one value in it. So is a property whose values are [kept in order](ordered-lists.md), whose list can hold a value twice.
 - A link is the full address of a record, or the record itself, nested. On a property that takes [links or text](either-properties.md), text is text, so an address there is `{ "@id": "https://…" }`, and a value that is neither text, a whole number nor true or false has its datatype beside it: `{ "@value": "2026-12-24", "@type": "http://www.w3.org/2001/XMLSchema#date" }`. Data sent to the full check has to hold every record it links to, because nothing is looked up on the web.
 - A code is the full address of the code. The schema lists the codes with their names.
 - Whole numbers, floating point numbers and booleans are JSON values. A decimal is text, such as `"12.50"`, because JSON-LD reads a JSON number with a fraction as floating point and `xsd:decimal` data must stay exact.

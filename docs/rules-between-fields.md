@@ -104,6 +104,10 @@ v:IncomeCredential sh:node [ sh:property [ sh:path rdf:type ; sh:hasValue cred:V
 
 The `sh:` terms are declared annotation properties, so the file stays OWL 2 DL. The shapes use `sh:hasValue` because it looks at the types as they are written. `sh:class` would follow subclasses. The reasoner doesn't see these rules, and its report says so.
 
+## With a property whose values are in order
+
+A rule can ask whether a property whose values are [kept in order](ordered-lists.md) is given, or whether one of its values is a certain one. It can't compare such a property with another.
+
 ## With a property that takes links or text
 
 A rule can also name a property that takes [links or text](either-properties.md). To OWL that is an annotation property, and OWL 2 DL can't have one in a class expression. So a rule that names one is kept as a check on data, on the class itself:
