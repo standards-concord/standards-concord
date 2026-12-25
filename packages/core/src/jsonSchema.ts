@@ -239,7 +239,7 @@ class Writer {
       const is = there && this.oneOfValues(there, linkedTest(rule));
       if (!is) return undefined;
       // Only of a record that is written in place: an address says nothing of what it leads to.
-      const record: Schema = { properties: { [there.name]: { if: { type: 'array' }, then: { items: is }, else: is } } };
+      const record: Schema = { if: { type: 'object' }, then: { type: 'object', properties: { [there.name]: { if: { type: 'array' }, then: { type: 'array', items: is }, else: is } } } };
       const link = c.properties.find((p) => p.path === rule.link)!;
       return { properties: { [link.name]: link.many ? { type: 'array', items: record } : record } };
     }

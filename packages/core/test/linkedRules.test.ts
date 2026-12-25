@@ -1,4 +1,6 @@
 import { Parser } from 'n3';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
 import { describe, expect, it } from 'vitest';
 import {
   NS, OntologyGraph, applyChangeOps, canonicalTriples, checkData, classifyChange, compareGraphs, diffOntologies, fromLinkML, importOntology, lint, owlReasoner, prepareOntology, serialize,
@@ -158,14 +160,12 @@ describe('rules about a linked record', () => {
     const compact = await toShaclc(g);
     expect(compact).toContain('is only in the Turtle shapes');
     expect(await serialize(g, 'typescript')).toContain('The appraisal’s completion date must be before closing date.');
-    expect(toKGCL([add(inTime)], g).join('\n')).toContain('’s');
+    expect(toKGCL([add(inTime)], { v: E }).join('\n')).toContain('’s');
     const schema = JSON.parse(await serialize(g, 'jsonschema'));
     expect(schema.$comment).toContain('only SHACL checks that “The appraisal’s completion date must be before closing date”');
     expect(schema.$defs.Purchase.description).toContain('Not checked here: The appraisal’s completion date');
-    const { default: Ajv } = await import('ajv/dist/2020.js');
-    const { default: formats } = await import('ajv-formats');
-    const ajv = new Ajv({ strict: false });
-    formats(ajv);
+    const ajv = new Ajv2020({ strict: false });
+    addFormats.default(ajv);
     const valid = ajv.compile(schema);
     const purchase = (application: unknown) => valid({ '@type': 'Purchase', application: [application] });
     expect(purchase('https://data.example/b')).toBe(true);
@@ -187,7 +187,7 @@ describe('rules about a linked record', () => {
   it('is a difference when versions of a term are compared, and nothing for lint to say', async () => {
     const [g, h] = [base(), apply(base(), add(inTime))];
     expect(JSON.stringify(await compareGraphs(g, h))).toContain('Purchase');
-    const news = (x: OntologyGraph) => lint(x).map((i) => `${i.rule} ${i.term}`);
+    const news = (x: OntologyGraph) => lint(x).map((i) => `${i.code} ${i.iri}`);
     expect(news(apply(h, add(approved)))).toEqual(news(g));
   });
 });

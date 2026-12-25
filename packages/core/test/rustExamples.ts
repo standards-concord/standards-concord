@@ -99,6 +99,41 @@ export function together(): OntologyGraph {
   );
 }
 
+/** Rules about a record that another links to (docs/rules-between-fields.md), each on a class of its own. */
+export function linked(): OntologyGraph {
+  const kinds: [string, string][] = [['date', XSD.date], ['time', XSD.dateTime], ['share', XSD.decimal], ['count', XSD.integer], ['name', XSD.string], ['sure', XSD.boolean]];
+  const classes = ['Dated', 'Timed', 'Shared', 'Counted', 'Named', 'Unnamed', 'Known', 'Unknown', 'Coded', 'Numbered', 'Spelt', 'Sure', 'Hinted', 'Wide'];
+  const over = { link: X('report') };
+  return apply(
+    baseOntology(),
+    { op: 'addClass', ...named('Report') }, { op: 'addClass', ...named('LongReport'), subClassOf: [X('Report')] },
+    ...classes.map((n): ChangeOp => ({ op: 'addClass', ...named(n) })),
+    ...kinds.flatMap(([n, range]): ChangeOp[] => [text(`${n}There`, 'Report', range, false), { op: 'addDatatypeProperty', ...named(`${n}Here`), domain: classes.map(X), range: [range] }]),
+    { op: 'addConceptScheme', ...named('Outcome') },
+    ...['good', 'poor'].map((c): ChangeOp => ({ op: 'addConcept', ...named(c), scheme: X('Outcome') })),
+    { op: 'addObjectProperty', ...named('outcome'), domain: [X('Report')], codeList: X('Outcome') },
+    link('author', 'Report', 'Agent', false),
+    { op: 'addObjectProperty', ...named('reader'), domain: classes.map(X), range: [X('Agent')] },
+    { op: 'addObjectProperty', ...named('report'), domain: classes.map(X), range: [X('Report')] },
+    link('first', 'Wide', 'Report'),
+    between('Dated', { kind: 'compare', property: X('dateThere'), compare: 'lessThan', other: X('dateHere'), ...over }),
+    between('Timed', { kind: 'compare', property: X('timeThere'), compare: 'lessThanOrEquals', other: X('timeHere'), ...over }),
+    between('Shared', { kind: 'compare', property: X('shareThere'), compare: 'lessThan', other: X('shareHere'), ...over }),
+    between('Counted', { kind: 'compare', property: X('countThere'), compare: 'lessThanOrEquals', other: X('countHere'), ...over }),
+    between('Named', { kind: 'compare', property: X('nameThere'), compare: 'equals', other: X('nameHere'), ...over }),
+    between('Unnamed', { kind: 'compare', property: X('nameThere'), compare: 'disjoint', other: X('nameHere'), ...over }),
+    between('Known', { kind: 'compare', property: X('author'), compare: 'equals', other: X('reader'), ...over }),
+    between('Unknown', { kind: 'compare', property: X('author'), compare: 'disjoint', other: X('reader'), ...over }),
+    between('Coded', { kind: 'linked', ...over, property: X('outcome'), values: [X('good')] }),
+    between('Numbered', { kind: 'linked', ...over, property: X('shareThere'), values: ['4', '0.50'], datatype: XSD.decimal }),
+    between('Spelt', { kind: 'linked', ...over, property: X('nameThere'), values: ['a', 'Hello'], datatype: XSD.string }),
+    between('Sure', { kind: 'linked', ...over, property: X('sureThere'), values: ['true'], datatype: XSD.boolean }),
+    between('Hinted', { kind: 'linked', ...over, property: X('countThere'), values: ['4'], datatype: XSD.integer, strength: 'should' }),
+    between('Wide', { kind: 'compare', property: X('dateThere'), compare: 'lessThan', other: X('dateHere'), link: X('first') }),
+  );
+}
+
+
 /** Classes that each link to the next. Rust only follows such a chain so far unless the crate says otherwise. */
 export function chain(length: number): OntologyGraph {
   const each = Array.from({ length }, (_, i) => i);

@@ -19,9 +19,10 @@ import { NS, OntologyGraph, serialize } from '../src/index.js';
 import { type DataClass, type DataModel, type DataProperty, dataModel } from '../src/dataModel.js';
 import { ecmaPattern } from '../src/jsonPatterns.js';
 import { rustSteps } from '../src/rustPattern.js';
+import { followsLink } from '../src/linkedRules.js';
 import { baseOntology, fixtureText, loadFixture } from './helpers.js';
 import { checksOf, type Json } from './jsonData.js';
-import { awkward, chain, orders, together } from './rustExamples.js';
+import { awkward, chain, linked, orders, together } from './rustExamples.js';
 
 const RECORDS = Number(process.env.RECORDS ?? 1500);
 let seed = Number(process.env.SEED ?? 1);
@@ -77,7 +78,13 @@ function candidates(model: DataModel, c: DataClass, p: DataProperty): unknown[] 
   const plain = [...TEXTS, ...DATES, ...DECIMALS, ...NUMBERS, ...near, ...near.map(Number), ...near.map((x) => Number(x) + 1), ...values.flatMap((v) => (v.oneOf ?? []).map((l) => l.value)), ...patterned, ...wanted, ...wanted.map(Number).filter(Number.isFinite), true, false, 'en', 'aGVsbG8='];
   const tagged = [{ '@value': 'Hello', '@language': 'en' }, { '@value': 'Hello', '@language': 'not a language' }, { '@value': 'Hello', extra: 1 }, { '@value': '2026-12-24', '@type': `${NS.xsd}date` }, { '@value': 'soon', '@type': `${NS.xsd}date` }, { '@value': '4.0', '@type': `${NS.xsd}decimal` }];
   if (p.kind === 'code') return [...codes, ...codes, ...ADDRESSES, 4, { '@id': codes[0] }];
-  if (p.kind === 'link') return [...links(), ...links(), ...codes, 4];
+  // Records with values for what a rule reads of a linked one, one at a time and two together.
+  const read = c.fields.flatMap(({ rule }) => (followsLink(rule) && rule.link === p.path ? [rule.property] : []));
+  const nested = model.classes.flatMap((k) => k.properties.filter((q) => read.includes(q.path)).flatMap((q) => {
+    const some: unknown[] = q.kind === 'literal' ? [...['a', 'b', 'Hello', '2026-12-24', '2024-02-29', '2026-12-24T10:00:00', '2026-12-24T10:00:00.25Z', '0.49', '0.5', '4.0', '5'], 0, 1, 4, 5, true, false] : q.kind === 'code' ? ['https://example.org/test#good', 'https://example.org/test#poor'] : [`${AT}a`, `${AT}b`, { '@id': `${AT}a`, '@type': 'Agent' }];
+    return [...some.map((v) => [v]), ...some.map((v) => [v, pick(some)])].map((v, i) => ({ '@id': `${AT}${k.name}${i}`, '@type': k.name, [q.name]: q.many ? v : v[0] }));
+  }));
+  if (p.kind === 'link') return [...links(), ...links(), ...nested, ...nested, ...codes, 4];
   if (p.kind === 'literal') return [...plain, ...tagged];
   return [...plain, ...tagged, ...links(), ...codes.map((x) => ({ '@id': x }))].filter((x) => x !== '');
 }
@@ -169,7 +176,7 @@ async function cases(graph: OntologyGraph): Promise<Case[]> {
 const examples: [string, OntologyGraph][] = [
   ['volunteering', await loadFixture()],
   ...(await Promise.all(['music', 'photos', 'money'].map(async (n): Promise<[string, OntologyGraph]> => [n, await OntologyGraph.fromTurtle(fixtureText(`profiles/${n}.ttl`))]))),
-  ['base', baseOntology()], ['orders', orders()], ['together', together()], ['awkward', await awkward()], ['chain', chain(100)],
+  ['base', baseOntology()], ['orders', orders()], ['together', together()], ['linked', linked()], ['awkward', await awkward()], ['chain', chain(100)],
   ['empty', OntologyGraph.empty({ iri: 'https://example.org/empty', namespace: 'https://example.org/empty#', prefix: 'e', title: 'Empty', description: 'Nothing.', creators: ['A'] })],
 ];
 
@@ -245,7 +252,7 @@ for (const [name, graph] of examples) {
     const passed = all.filter((x, i) => x.good && comparing.has(String(x.doc['@type'])) && answers[i].problems && !answers[i].problems!.some((p) => p.startsWith('must'))).filter((_, i, xs) => i % Math.ceil(xs.length / 200) === 0);
     const checks = await checksOf(graph);
     for (const x of passed) {
-      const missed = (await checks.shacl(Object.fromEntries(Object.entries(x.doc).filter(([k]) => k !== '@context')))).filter((r) => / (LessThan|LessThanOrEquals|Equals|Disjoint)$/.test(r));
+      const missed = (await checks.shacl(Object.fromEntries(Object.entries(x.doc).filter(([k]) => k !== '@context')))).filter((r) => / (LessThan|LessThanOrEquals|Equals|Disjoint)$|^\W*Or$/.test(r));
       if (missed.length) report('the shapes compare two properties and refuse it, and Rust does not', x, missed);
     }
     console.log(`${name}: the shapes agree on ${passed.length} records whose properties are compared`);
