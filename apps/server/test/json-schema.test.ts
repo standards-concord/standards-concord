@@ -53,6 +53,15 @@ describe('JSON Schema and JSON-LD context at the ontology address', () => {
     expect((await get(VERSION, 'application/ld+json')).text).toMatch(/owl#Ontology|owl:Ontology/);
   });
 
+  it('serves the Rust types by extension', async () => {
+    const rust = await get(`${VERSION}.rs`);
+    expect(rust.status).toBe(200);
+    expect(rust.headers['content-type']).toMatch(/^text\/rust/);
+    expect(rust.text).toContain('pub struct VolunteeringOpportunity {');
+    expect(rust.text).toMatch(/pub const CONTEXT: &str = "[^"]*\/def\/volunteering\/1\.0\.0\.context\.jsonld";/);
+    expect((await get(VERSION)).headers.link).toContain('type="text/rust"');
+  });
+
   it('checks a document that names this version’s own context, and the schema agrees', async () => {
     const context = `http://127.0.0.1:${(app.address() as AddressInfo).port}${VERSION}.context.jsonld`;
     const good = {

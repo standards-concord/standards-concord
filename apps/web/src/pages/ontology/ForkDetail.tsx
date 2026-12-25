@@ -23,6 +23,7 @@ const FORMAT_LABELS: Record<string, string> = {
   shacl: 'SHACL shapes',
   jsonschema: 'JSON Schema',
   context: 'JSON-LD context',
+  rust: 'Rust',
 };
 
 /** Turtle and JSON-LD up front; the other formats behind "More formats". */

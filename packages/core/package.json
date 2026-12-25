@@ -23,7 +23,8 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "rust-proof": "tsx test/rust-proof.ts"
   },
   "dependencies": {
     "@rdfjs/wrapper": "0.34.0",

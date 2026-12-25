@@ -99,7 +99,7 @@ Either give `ontology-file`, the path of the copy your app already reads, and it
 | `test-command` | (required) | The command that tests your app. Exit code 0 means it passed. |
 | `concord-url` | `https://standards-concord.vercel.app` | Where Concord runs. |
 | `ontology-file` | | Copy of the ontology to swap for each version. |
-| `format` | `turtle` | `turtle`, `jsonld`, `rdfxml`, `ntriples`, `manchester`, `linkml`, `shacl`, `jsonschema` (JSON Schema) or `context` (JSON-LD context for data). |
+| `format` | `turtle` | `turtle`, `jsonld`, `rdfxml`, `ntriples`, `manchester`, `linkml`, `shacl`, `jsonschema` (JSON Schema), `context` (JSON-LD context for data) or `rust` (Rust types for data). |
 | `working-directory` | `.` | Where to run the tests. |
 | `max-changes` | `20` | Most change requests to test in one run, so a run's length stays bounded. The rest wait for the next run, first come first served: a change waits from when the app last tested it, or from when it was proposed if never tested. Without an app commit, results only count for the run that made them, so a run that has to leave changes out fails the job: set a commit or raise the limit. |
 | `recheck` | `false` | Test every open change again. |

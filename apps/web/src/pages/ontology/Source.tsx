@@ -94,6 +94,13 @@ const FORMATS: {
     note: 'Put its address in a JSON document’s "@context" and the plain property names mean the terms of this ontology.',
     more: true,
   },
+  {
+    id: 'rust',
+    label: 'Rust',
+    ext: 'rs',
+    note: 'A struct for every class and an enum for every code list, for programs in Rust. They read and write the same JSON as the JSON Schema checks, and each record has a check() that lists what is wrong with it.',
+    more: true,
+  },
 ];
 
 export function SourceTab() {
@@ -157,6 +164,7 @@ export function SourceTab() {
         <p className="mt-1 pl-6">{meta.note}</p>
       </details>
       {format === 'typescript' && <ImportHint slug={ontology.slug} version={ref === 'working' ? 'draft' : ref} code={source.data} />}
+      {format === 'rust' && <RustHint slug={ontology.slug} version={ref === 'working' ? 'draft' : ref} />}
       {(format === 'jsonschema' || format === 'context') && <SchemaHint slug={ontology.slug} version={ref === 'working' ? 'draft' : ref} />}
       {mayDownloadRecord && (
         <section aria-labelledby="record-title" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line px-4 py-3">
@@ -193,6 +201,16 @@ function SchemaHint({ slug, version }: { slug: string; version: string }) {
     <p className="text-sm text-muted" data-testid="schema-addresses">
       Data names its context with <code className="break-all">{`"@context": "${base}.context.jsonld"`}</code>. Validators can load the schema from{' '}
       <a className="break-all text-accent hover:underline" href={`${base}.schema.json`} target="_blank" rel="noreferrer">{`${base}.schema.json`}</a>.
+    </p>
+  );
+}
+
+/** How to use the Rust types: where the file lives, and the two crates it needs. */
+function RustHint({ slug, version }: { slug: string; version: string }) {
+  const url = `${window.location.origin}${publicPageUrl(slug, version)}.rs`;
+  return (
+    <p className="text-sm text-muted" data-testid="rust-use">
+      Save <a className="break-all text-accent hover:underline" href={url} target="_blank" rel="noreferrer">{url}</a> in your project’s <code>src</code> folder. It needs the crates <code>serde</code> and <code>serde_json</code>, and the top of the file has the lines for <code>Cargo.toml</code>.
     </p>
   );
 }

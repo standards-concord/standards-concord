@@ -34,6 +34,7 @@ export { PUBLIC_BASE };
  *   /def/<slug>/draft           the unreleased working draft
  *   /def/<slug>/<version>.ttl   a specific serialisation (also .jsonld, .owl, .nt, .omn, .linkml.yaml, .shacl.ttl, .shaclc, .html)
  *   /def/<slug>/<version>.schema.json    JSON Schema for data written as JSON-LD with <version>.context.jsonld
+ *   /def/<slug>/<version>.rs    Rust types for the same data (docs/rust.md)
  *   /def/<slug>/<version>.js    JavaScript classes for every SHACL node shape (@rdfjs/wrapper), to import from a browser
  *                               (?deps=bare imports "@rdfjs/wrapper" by name instead of from a CDN); also .ts and .d.ts
  *   /def/<slug>/<version>.tgz   the same classes as an npm package: npm install <this URL>
@@ -52,7 +53,7 @@ export { PUBLIC_BASE };
  */
 
 /** Formats offered for download and by content negotiation, in display order. */
-const DOWNLOAD_ORDER: OutputFormat[] = ['turtle', 'jsonld', 'rdfxml', 'ntriples', 'manchester', 'linkml', 'shacl', 'shaclc', 'javascript', 'typescript', 'jsonschema', 'context'];
+const DOWNLOAD_ORDER: OutputFormat[] = ['turtle', 'jsonld', 'rdfxml', 'ntriples', 'manchester', 'linkml', 'shacl', 'shaclc', 'javascript', 'typescript', 'jsonschema', 'context', 'rust'];
 
 /** What a /def URL can return: a serialisation, the HTML page, type declarations or an npm package. */
 export type PublicFormat = OutputFormat | 'html' | 'dts' | 'npm';
@@ -64,7 +65,7 @@ const EXTRA_INFO: Record<'dts' | 'npm', { label: string; mediaType: string; exte
 
 /**
  * Media types answered by content negotiation: exactly the types we produce and
- * send back, with no aliases (SHACL, LinkML, the context for data, the
+ * send back, with no aliases (SHACL, LinkML, the context for data, the Rust types, the
  * declarations and the npm package are by extension only). HTML is first, so a bare Accept or *\/* gets
  * the page.
  */
@@ -100,6 +101,7 @@ const EXTENSIONS: [string, PublicFormat][] = [
   ['rdf', 'rdfxml'],
   ['omn', 'manchester'],
   ['nt', 'ntriples'],
+  ['rs', 'rust'],
 ];
 
 export const SHACL_PROFILE = 'http://www.w3.org/ns/shacl#';

@@ -54,6 +54,7 @@ export function toManchester(graph: OntologyGraph): string;
 export function toShacl(graph: OntologyGraph): Promise<string>;           // derive SHACL node shapes from classes + restrictions + domain/range (Turtle)
 export function toDataContext(graph: OntologyGraph): string;              // JSON-LD context for data: the class and property names of the TypeScript classes
 export function toJsonSchema(graph: OntologyGraph, opts?: { url?: string }): string; // JSON Schema (draft 2020-12) for documents in that context, with the rules of the SHACL shapes; url is the version's address, for $id
+export function toRust(graph: OntologyGraph, opts?: { url?: string }): string; // Rust types (serde) for the same documents, with check() on each record; url is the version's address, for that of its context
 export function namedContext(text: string): string | undefined;           // the address of the one remote context a JSON-LD document names
 export function writeOutContext(text: string, context: string): string;   // the same document with that context written in place, so nothing is fetched
 
