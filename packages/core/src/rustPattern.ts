@@ -15,6 +15,7 @@ type Node =
 
 /** A longer list than this is a pattern repeated thousands of times. */
 const MAX_STEPS = 4000;
+const MAX_DEPTH = 100;
 
 /** The zeros of every script's digits: each is followed by its other nine. The five sets of mathematical digits are one run. */
 const ZEROS = [
@@ -51,6 +52,7 @@ class Unsupported extends Error {}
 
 class Parser {
   private at = 0;
+  private depth = 0;
   private readonly chars: string[];
   constructor(pattern: string) {
     this.chars = [...pattern];
@@ -70,8 +72,11 @@ class Parser {
     return true;
   }
   private either(): Node {
+    // Brackets inside brackets thousands deep would use up the stack.
+    if (++this.depth > MAX_DEPTH) throw new Unsupported();
     const of = [this.sequence()];
     while (this.take('|')) of.push(this.sequence());
+    this.depth--;
     return of.length === 1 ? of[0] : { is: 'one', of };
   }
   private sequence(): Node {
@@ -170,7 +175,12 @@ export function rustSteps(pattern: string): string[] | undefined {
       });
       for (const e of ends) steps[e] = `Go(${steps.length})`;
     } else {
-      for (let i = 0; i < n.min; i++) write(n.of);
+      for (let i = 0; i < n.min; i++) {
+        const before = steps.length;
+        write(n.of);
+        // Nothing, however many times, is nothing: "(){4000000000}" would keep the server busy for minutes.
+        if (steps.length === before) break;
+      }
       if (n.max === Infinity) {
         const split = push('');
         write(n.of);

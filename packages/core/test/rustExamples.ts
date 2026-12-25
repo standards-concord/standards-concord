@@ -54,6 +54,51 @@ export function orders(): OntologyGraph {
   );
 }
 
+/** Values that go together in one list, and the types a record states (docs/rules-between-fields.md), each about a class of its own so that no rule hides another. */
+export function together(): OntologyGraph {
+  const facet = (is: 'includes' | 'excludes', values: string[]) => ({ property: X('facet'), is, values: values.map(X) });
+  const when = { property: X('facet'), is: 'oneOf' as const, values: [X('refinance')] };
+  const word = (is: 'includes' | 'excludes', values: string[]) => ({ property: X('word'), is, values, datatype: XSD.string });
+  const classes = ['Needs', 'Bars', 'Words', 'NoWord', 'Venues', 'NoLink', 'One', 'Advised', 'Credential', 'Plain', 'Ordered', 'Numbered', 'Alike', 'Apart', 'LinkedAlike', 'CodesApart'];
+  return apply(
+    baseOntology(),
+    ...['Verifiable', 'Draft', 'Signed'].map((n): ChangeOp => ({ op: 'addClass', ...named(n) })),
+    ...classes.map((n): ChangeOp => ({ op: 'addClass', ...named(n) })),
+    { op: 'addClass', ...named('NarrowCredential'), subClassOf: [X('Credential')] },
+    { op: 'addConceptScheme', ...named('Facet') },
+    ...['refinance', 'purchase', 'cashOut', 'noCashOut'].map((c): ChangeOp => ({ op: 'addConcept', ...named(c), scheme: X('Facet') })),
+    { op: 'addObjectProperty', ...named('facet'), domain: classes.map(X), range: [NS.skos + 'Concept'] },
+    { op: 'setCodeList', property: X('facet'), scheme: X('Facet') },
+    { op: 'addDatatypeProperty', ...named('word'), domain: classes.map(X), range: [XSD.string] },
+    { op: 'addDatatypeProperty', ...named('grade'), domain: classes.map(X), range: [XSD.integer], functional: true },
+    { op: 'addObjectProperty', ...named('friend'), domain: classes.map(X) },
+    { op: 'addEitherProperty', ...named('venue'), domain: classes.map(X), range: [X('Place'), XSD.string] },
+    text('signature', 'Signed', XSD.string),
+    // Lists that are compared with each other.
+    ...['Ordered', 'Numbered', 'Alike', 'Apart'].flatMap((on, i) => [`first${i}`, `second${i}`].map((n) => text(n, on, [NS.xsd + 'date', XSD.decimal, XSD.string, XSD.integer][i], false))),
+    ...['here', 'there'].map((n): ChangeOp => ({ op: 'addObjectProperty', ...named(n), domain: [X('LinkedAlike')], range: [X('Agent')] })),
+    { op: 'addObjectProperty', ...named('otherFacet'), domain: [X('CodesApart')], range: [NS.skos + 'Concept'] },
+    { op: 'setCodeList', property: X('otherFacet'), scheme: X('Facet') },
+    between('Ordered', { kind: 'compare', property: X('first0'), compare: 'lessThan', other: X('second0') }),
+    between('Numbered', { kind: 'compare', property: X('first1'), compare: 'lessThanOrEquals', other: X('second1') }),
+    between('Alike', { kind: 'compare', property: X('first2'), compare: 'equals', other: X('second2') }),
+    between('Apart', { kind: 'compare', property: X('first3'), compare: 'disjoint', other: X('second3') }),
+    between('LinkedAlike', { kind: 'compare', property: X('here'), compare: 'equals', other: X('there') }),
+    between('CodesApart', { kind: 'compare', property: X('facet'), compare: 'disjoint', other: X('otherFacet') }),
+    between('Needs', { kind: 'condition', when, then: facet('includes', ['cashOut', 'noCashOut']) }),
+    between('Bars', { kind: 'condition', when, then: facet('excludes', ['purchase']) }),
+    between('Words', { kind: 'condition', when: { property: X('grade'), is: 'given' }, then: word('includes', ['Hello', 'Hi']) }),
+    between('NoWord', { kind: 'condition', when: { property: X('grade'), is: 'oneOf', values: ['4'], datatype: XSD.integer }, then: word('excludes', ['Hello', 'Hi']) }),
+    between('Venues', { kind: 'condition', when: { property: X('grade'), is: 'given' }, then: { property: X('venue'), is: 'includes', values: ['Hello'], datatype: XSD.string } }),
+    between('NoLink', { kind: 'condition', when: { property: X('word'), is: 'given' }, then: { property: X('friend'), is: 'excludes', values: [X('purchase')] } }),
+    between('One', { kind: 'condition', when: { property: X('word'), is: 'given' }, then: { property: X('grade'), is: 'excludes', values: ['4', '5'], datatype: XSD.integer } }),
+    between('Advised', { kind: 'condition', when, then: facet('includes', ['cashOut']), strength: 'should' }),
+    between('Advised', { kind: 'types', is: 'includes', types: [X('Verifiable')], strength: 'may' }),
+    between('Credential', { kind: 'types', is: 'includes', types: [X('Verifiable'), X('Signed')], messages: [{ text: 'Say that it is \u201csigned\u201d.', language: 'en' }] }),
+    between('Credential', { kind: 'types', is: 'excludes', types: [X('Draft'), X('Place')] }),
+  );
+}
+
 /** Names that are Rust's own or clash with each other once written its way, and text that tries to leave its string or comment. */
 export async function awkward(): Promise<OntologyGraph> {
   const nasty = 'Ends here */ or "here\\" or\n#[test] fn x() {}\r```\nassert!(false)\n```\n\u202e txet {braces} {{ $crate';

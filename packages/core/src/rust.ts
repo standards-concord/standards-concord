@@ -12,7 +12,7 @@ import { identifierFrom } from './codemodel.js';
 import type { ValueKind } from './eitherShapes.js';
 import { orderOf } from './fieldRules.js';
 import type { OntologyGraph } from './graph.js';
-import { ADDRESS, ecmaPattern, WEB_ADDRESS } from './jsonPatterns.js';
+import { ADDRESS, ecmaPattern, LEXICAL, WEB_ADDRESS } from './jsonPatterns.js';
 import { datatypeSchema, messageOf, PLAIN } from './jsonSchema.js';
 import { humanize, localName, NS } from './ns.js';
 import { rustSteps } from './rustPattern.js';
@@ -101,6 +101,7 @@ class Writer {
   private readonly unions = new Map<string, { name: string; text: string }>();
   private readonly codeEnums = new Map<string, { name: string; variants: Map<string, string>; text: string[] }>();
   private readonly patterns = new Map<string, { name: string; steps: string[] } | undefined>();
+  private readonly patternNames = new Set(['ADDRESS', 'WEB_ADDRESS']);
   /** What `check()` leaves out, for the class being written. */
   private missing: string[] = [];
 
@@ -189,10 +190,11 @@ class Writer {
     ].join('\n');
   }
 
-  private pattern(p: string): string | undefined {
+  /** The steps of a pattern, named after what it was first for. */
+  private pattern(p: string, about: string): string | undefined {
     if (!this.patterns.has(p)) {
       const steps = rustSteps(p);
-      this.patterns.set(p, steps && { name: `PATTERN_${[...this.patterns.values()].filter(Boolean).length + 1}`, steps });
+      this.patterns.set(p, steps && { name: allocate(snake(identifierFrom(about, 'camel')).toUpperCase(), this.patternNames), steps });
     }
     const known = this.patterns.get(p);
     return known && `patterns::${known.name}`;
@@ -206,11 +208,11 @@ class Writer {
 
   /** The type of a record of a class: its struct, or an enum with one for each kind of it. */
   private record(iri: string): string {
+    const known = this.unions.get(iri);
+    if (known) return known.name;
     const others = [iri, ...this.model.kindsOf(iri)].filter((x) => !this.model.byIri.has(x));
     const mine = [iri, ...this.model.kindsOf(iri)].flatMap((x) => this.model.byIri.get(x) ?? []);
     if (mine.length === 1 && !others.length) return this.structs.get(mine[0].iri)!;
-    const known = this.unions.get(iri);
-    if (known) return known.name;
     const name = allocate(`Any${this.structs.get(iri) ?? identifierFrom(localName(iri), 'pascal')}`, this.taken);
     const text = ['any_of! {', ...docs('    ', `A record of the class “${this.label(iri)}”${mine.length + others.length > 1 ? ', or of a kind of it' : ''}.`), `    ${name}, Some(${strings(others)}), [${this.members(mine)}]`, '}'].join('\n');
     this.unions.set(iri, { name, text });
@@ -311,17 +313,16 @@ class Writer {
       '',
       '    /// What is wrong with the record. An empty list means that it follows every rule that this file can check.',
       '    pub fn check(&self) -> Vec<concord::Problem> {',
-      '        let mut found = Vec::new();',
-      '        concord::Record::check_at(self, "", &mut found);',
-      '        found',
+      '        concord::problems_of(std::slice::from_ref(self), |_| String::new())',
       '    }',
       '}', '',
       `impl concord::Record for ${name} {`,
       '    fn address(&self) -> Option<&str> {', '        self.id.as_deref()', '    }',
       '    fn type_names(&self) -> &[String] {', '        &self.types', '    }',
-      '    fn check_at(&self, place: &str, found: &mut Vec<concord::Problem>) {',
-      '        concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found);',
-      ...checks.map((l) => `        ${l}`),
+      '    fn check_at(&self, place: &str, found: &mut concord::Findings) {',
+      ...(checks.length
+        ? ['        if !concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found) {', '            return;', '        }', ...checks.map((l) => `        ${l}`)]
+        : ['        concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found);']),
       '    }', '}', '',
     ];
   }
@@ -377,8 +378,10 @@ class Writer {
     const tests = [...new Set(inside)];
     if (tests.length) {
       if (f.holds === 'list') out.push(`for (i, v) in self.${f.name}.iter().enumerate() {`, '    let at = format!("{at}/{i}");');
-      else out.push(`for v in ${each(f)} {`);
-      out.push(...[this.scalar(p), ...tests].filter(Boolean).map((l) => `    ${l}`), '}');
+      else if (f.holds === 'option') out.push(`if let Some(v) = &self.${f.name} {`);
+      else out.push(`let v = &self.${f.name};`);
+      const lines = [this.scalar(p), ...tests].filter(Boolean);
+      out.push(...(f.holds === 'plain' ? lines : [...lines.map((l) => `    ${l}`), '}']));
     }
     return out.length ? ['{', `    let at = format!("{place}/${p.name}");`, ...out.map((l) => `    ${l}`), '}'] : [];
   }
@@ -426,7 +429,7 @@ class Writer {
     }
     (x.addressPatterns ?? []).forEach((pattern, i) => {
       const ecma = ecmaPattern(pattern);
-      const steps = ecma && this.pattern(ecma);
+      const steps = ecma && this.pattern(ecma, `${p.name} address`);
       const is = !steps ? this.missed(p, `that addresses match the pattern ${pattern}`) : p.kind === 'code' ? `concord::matches(v.address(), ${steps})` : link ? `v.address().is_some_and(|a| concord::matches(a, ${steps}))` : YES;
       add(is === YES || p.kind === 'code' || p.kind === 'link' ? is : or(['!v.is_link()', is]), said(x, 'addressPatterns', i), `has an address that does not match the pattern ${pattern}`);
     });
@@ -463,12 +466,14 @@ class Writer {
   private datatypeTests(dt: string): Test[] {
     const says = `is not written as ${/^[aeiou]/i.test(localName(dt)) ? 'an' : 'a'} ${localName(dt)}`;
     const how = held(dt);
-    if (how === 'lang') return [{ is: `concord::matches(&v.language, ${this.pattern('^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$')})`, says: 'has a language that is not a language tag' }];
+    if (how === 'lang') return [{ is: `concord::matches(&v.language, ${this.pattern('^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$', 'language')})`, says: 'has a language that is not a language tag' }];
     if (how === 'float') return [{ is: 'v.is_finite()', says: 'is not a number that JSON can hold' }];
     if (how === 'bool') return [];
     const schema = datatypeSchema(dt) as { minimum?: number; maximum?: number; pattern?: string };
     if (how !== 'text') return (['min', 'max'] as const).flatMap((side) => (schema[`${side}imum`] === undefined ? [] : [{ is: bound(how, String(BigInt(schema[`${side}imum`]!)), side, true), says }]));
-    const steps = schema.pattern && this.pattern(schema.pattern);
+    // `day_exists` asks whether the calendar has the day, where the schema has to say so in its pattern.
+    const pattern = dt === XSD + 'dateTime' ? LEXICAL.dateTime : schema.pattern;
+    const steps = pattern && this.pattern(pattern, localName(dt));
     return [
       ...(steps ? [{ is: `concord::matches(v, ${steps})`, says }] : []),
       ...(['date', 'dateTime', 'dateTimeStamp'].includes(localName(dt)) ? [{ is: 'concord::day_exists(v)', says: 'is a day that the calendar does not have' }] : []),
@@ -496,7 +501,7 @@ class Writer {
     for (const pattern of v.patterns) {
       if (pattern === WHOLE_NUMBER_PATTERN && (how === 'whole' || how === 'long')) continue;
       const ecma = how === 'text' ? ecmaPattern(pattern) : undefined;
-      const steps = ecma && this.pattern(ecma);
+      const steps = ecma && this.pattern(ecma, p.name);
       out.push({ is: steps ? `concord::matches(v, ${steps})` : this.missed(p, `the pattern ${pattern}`), says: `does not match the pattern ${pattern}` });
     }
     return out;
@@ -547,18 +552,25 @@ class Writer {
   }
 
   private rule(by: Map<string, Field>, rule: Exclude<FieldRule, { kind: 'compare' }>): string | undefined {
+    if (rule.kind === 'types') {
+      // What the record says itself. A class with no rules here has no name in the context, so data gives its address.
+      const says = rule.types.map((t) => `concord::states(&self.types, ${rustString(this.model.byIri.get(t)?.name ?? t)})`);
+      return rule.is === 'includes' ? and(says) : not(or(says));
+    }
     if (rule.kind === 'group') {
       const n = `[${rule.properties.map((x) => given(by.get(x)!)).join(', ')}].iter().filter(|x| **x).count()`;
       return `${n} ${{ atLeastOne: '>= 1', exactlyOne: '== 1', atMostOne: '<= 1' }[rule.count]}`;
     }
-    /** As a condition it is enough that one of the values is one of these. As what is asked, all of them have to be. */
+    /** As a condition it is enough that one of the values is one of these. As what is asked, all of them have to be, unless the list only has to include one. */
     const test = (t: FieldTest, all: boolean): string | undefined => {
       const f = by.get(t.property)!;
-      if (t.is !== 'oneOf') return t.is === 'given' ? given(f) : not(given(f));
+      if (t.is === 'given' || t.is === 'notGiven') return t.is === 'given' ? given(f) : not(given(f));
       const is = this.oneOfValues(f.p, t);
-      return is === undefined ? undefined : all ? `(${given(f)} && ${each(f)}.all(|v| ${this.on(f.p, is)}))` : `${each(f)}.any(|v| ${this.on(f.p, is)})`;
+      if (is === undefined) return undefined;
+      const some = `${each(f)}.any(|v| ${this.on(f.p, is)})`;
+      return t.is === 'excludes' ? not(some) : all ? and([given(f), `${each(f)}.all(|v| ${this.on(f.p, is)})`]) : some;
     };
-    const [when, then] = [test(rule.when, false), test(rule.then, true)];
+    const [when, then] = [test(rule.when, false), test(rule.then, rule.then.is === 'oneOf')];
     return when === undefined || then === undefined ? undefined : or([not(when), then]);
   }
 
@@ -571,12 +583,19 @@ class Writer {
 
   /** One property's values against another's. JSON Schema can't ask this, but SHACL does, in the same way. */
   private compared(a: Field, b: Field, compare: Extract<FieldRule, { kind: 'compare' }>['compare']): string | undefined {
+    // Two lists are compared without going through every pair, which would take minutes for two long ones.
+    const lists = a.holds === 'list' && b.holds === 'list';
     const pairs = (is: string, how: 'all' | 'any') => `${each(a)}.${how}(|a| ${each(b)}.${how}(|b| ${is}))`;
     const [x, y] = [a.p, b.p];
     if (compare === 'lessThan' || compare === 'lessThanOrEquals') {
       if (x.kind !== 'literal' || y.kind !== 'literal') return undefined;
       const [p, q] = [orderOf(x.datatype), orderOf(y.datatype)];
       const orders = compare === 'lessThan' ? 'is_lt()' : 'is_le()';
+      if (lists && p && p === q) {
+        const texts = (f: Field) => `self.${f.name}.iter()${held(f.p.datatype!) === 'text' ? '.map(String::as_str)' : '.map(ToString::to_string)'}`;
+        const values = p === 'number' && [x, y].some((v) => held(v.datatype!) !== 'text') ? (f: Field) => `self.${f.name}.iter().map(ToString::to_string)` : texts;
+        return `concord::all_before(${values(a)}, ${values(b)}, ${p === 'number' ? '|a, b| Some(concord::order(a, b))' : 'concord::when'}, std::cmp::Ordering::${orders.slice(0, -2)})`;
+      }
       if (p === 'number' && q === 'number') return pairs(`concord::order(&a.to_string(), &b.to_string()).${orders}`, 'all');
       return p && p === q ? pairs(`concord::when(a, b).is_some_and(|o| o.${orders})`, 'all') : undefined;
     }
@@ -584,6 +603,10 @@ class Writer {
     const as = (p: DataProperty, v: string) => (p.kind === 'code' ? `Some(${v}.address())` : `${v}.address()`);
     const same = address(x) && address(y) ? `${as(x, 'a')}.is_some() && ${as(x, 'a')} == ${as(y, 'b')}` : x.kind === 'literal' && y.kind === 'literal' && x.datatype === y.datatype ? 'a == b' : undefined;
     if (!same) return undefined;
+    if (lists) {
+      const keys = (f: Field) => `self.${f.name}.iter().map(${f.p.kind === 'literal' ? '|v| serde_json::to_string(v).ok()' : f.p.kind === 'code' ? '|v| Some(v.address().to_owned())' : '|v| v.address().map(str::to_owned)'})`;
+      return `${compare === 'disjoint' ? '!concord::share_a_value' : 'concord::same_values'}(${keys(a)}, ${keys(b)})`;
+    }
     if (compare === 'disjoint') return `!${pairs(same, 'any')}`;
     return `(${each(a)}.all(|a| ${each(b)}.any(|b| ${same})) && ${each(b)}.all(|b| ${each(a)}.any(|a| ${same})))`;
   }

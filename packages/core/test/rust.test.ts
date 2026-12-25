@@ -5,7 +5,7 @@ import { rustString } from '../src/rust.js';
 import { rustSteps } from '../src/rustPattern.js';
 import { RUST_ANY, RUST_CODES, RUST_SUPPORT } from '../src/rustSupport.js';
 import { baseOntology, loadFixture, X } from './helpers.js';
-import { awkward, orders } from './rustExamples.js';
+import { awkward, orders, together } from './rustExamples.js';
 
 /**
  * What the Rust types say. Whether they compile, and whether `check()` agrees with the JSON Schema, needs cargo:
@@ -71,6 +71,28 @@ describe('the Rust types of an ontology', () => {
       'self.placed.iter().all(|a| self.due.iter().all(|b| concord::when(a, b).is_some_and(|o| o.is_le())))',
       '[!self.about.is_empty(), self.urgent.is_some()].iter().filter(|x| **x).count() >= 1, concord::Level::Should, place,',
     ]) expect(check.includes(line), line).toBe(true);
+  });
+
+  it('check which values go together in a list, and which types a record states', async () => {
+    const file = await rust(together());
+    const check = (name: string) => item(file, `impl concord::Record for ${name} {`);
+    const refinance = 'self.facet.iter().any(|v| ["https://example.org/test#refinance"].contains(&v.address()))';
+    expect(check('Needs')).toContain(`(!${refinance} || self.facet.iter().any(|v| ["https://example.org/test#cashOut", "https://example.org/test#noCashOut"].contains(&v.address())))`);
+    expect(check('Bars')).toMatch(/concord::check\(\(!self\.facet\.iter\(\)\.any\(.*\) \|\| !self\.facet\.iter\(\)\.any\(.*\)\), concord::Level::Must, place, "Facet must not include both purchase and refinance\.", found\);/);
+    expect(check('Advised')).toContain('concord::check(concord::states(&self.types, "https://example.org/test#Verifiable"), concord::Level::May, place,');
+    // A class that the context has a name for goes by it. A kind of the class has the rule too, and its own message is said.
+    for (const name of ['Credential', 'NarrowCredential']) {
+      expect(check(name)).toMatch(/concord::check\(concord::states\(&self\.types, "[^"]+"\) && concord::states\(&self\.types, "[^"]+"\), concord::Level::Must, place, "Say that it is “signed”\.", found\);/);
+      expect(check(name)).toMatch(/concord::check\(!\(concord::states\(&self\.types, "[^"]+"\) \|\| concord::states\(&self\.types, "[^"]+"\)\), concord::Level::Must, place,/);
+      expect(check(name)).toContain('concord::states(&self.types, "Signed")');
+    }
+  });
+
+  it('compare two long lists without going through every pair', async () => {
+    const file = await rust(together());
+    expect(file).toContain('concord::check(concord::all_before(self.first0.iter().map(String::as_str), self.second0.iter().map(String::as_str), concord::when, std::cmp::Ordering::is_lt), concord::Level::Must, place,');
+    expect(file).toContain('concord::check(!concord::share_a_value(');
+    expect(file).toContain('concord::check(concord::same_values(');
   });
 
   it('say what they leave unchecked', async () => {
@@ -147,6 +169,12 @@ describe('patterns as steps', () => {
         expect(matches(text, steps), `${p} on ${JSON.stringify(text)}`).toBe(re.test(text));
       }
     }
+  });
+
+  it('are not written out for ever: nothing repeated is nothing, and brackets have a depth', () => {
+    // This kept the server busy for minutes, and the next ended the whole file with "Maximum call stack size exceeded".
+    expect(rustSteps('^((){4000000000}a)$')).toEqual(['Start', 'One(&[(97, 97)])', 'End', 'Done']);
+    expect(rustSteps(`${'('.repeat(20_000)}a${')'.repeat(20_000)}`)).toBeUndefined();
   });
 
   it('are left out where they ask for something the file has no words for', () => {

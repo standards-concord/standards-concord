@@ -72,9 +72,7 @@ impl Agent {
 
     /// What is wrong with the record. An empty list means that it follows every rule that this file can check.
     pub fn check(&self) -> Vec<concord::Problem> {
-        let mut found = Vec::new();
-        concord::Record::check_at(self, "", &mut found);
-        found
+        concord::problems_of(std::slice::from_ref(self), |_| String::new())
     }
 }
 
@@ -85,7 +83,7 @@ impl concord::Record for Agent {
     fn type_names(&self) -> &[String] {
         &self.types
     }
-    fn check_at(&self, place: &str, found: &mut Vec<concord::Problem>) {
+    fn check_at(&self, place: &str, found: &mut concord::Findings) {
         concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found);
     }
 }
@@ -129,9 +127,7 @@ impl Person {
 
     /// What is wrong with the record. An empty list means that it follows every rule that this file can check.
     pub fn check(&self) -> Vec<concord::Problem> {
-        let mut found = Vec::new();
-        concord::Record::check_at(self, "", &mut found);
-        found
+        concord::problems_of(std::slice::from_ref(self), |_| String::new())
     }
 }
 
@@ -142,8 +138,10 @@ impl concord::Record for Person {
     fn type_names(&self) -> &[String] {
         &self.types
     }
-    fn check_at(&self, place: &str, found: &mut Vec<concord::Problem>) {
-        concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found);
+    fn check_at(&self, place: &str, found: &mut concord::Findings) {
+        if !concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found) {
+            return;
+        }
         {
             let at = format!("{place}/knows");
             for (i, v) in self.knows.iter().enumerate() {
@@ -200,9 +198,7 @@ impl Employee {
 
     /// What is wrong with the record. An empty list means that it follows every rule that this file can check.
     pub fn check(&self) -> Vec<concord::Problem> {
-        let mut found = Vec::new();
-        concord::Record::check_at(self, "", &mut found);
-        found
+        concord::problems_of(std::slice::from_ref(self), |_| String::new())
     }
 }
 
@@ -213,8 +209,10 @@ impl concord::Record for Employee {
     fn type_names(&self) -> &[String] {
         &self.types
     }
-    fn check_at(&self, place: &str, found: &mut Vec<concord::Problem>) {
-        concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found);
+    fn check_at(&self, place: &str, found: &mut concord::Findings) {
+        if !concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found) {
+            return;
+        }
         {
             let at = format!("{place}/knows");
             for (i, v) in self.knows.iter().enumerate() {
@@ -262,9 +260,7 @@ impl Organisation {
 
     /// What is wrong with the record. An empty list means that it follows every rule that this file can check.
     pub fn check(&self) -> Vec<concord::Problem> {
-        let mut found = Vec::new();
-        concord::Record::check_at(self, "", &mut found);
-        found
+        concord::problems_of(std::slice::from_ref(self), |_| String::new())
     }
 }
 
@@ -275,7 +271,7 @@ impl concord::Record for Organisation {
     fn type_names(&self) -> &[String] {
         &self.types
     }
-    fn check_at(&self, place: &str, found: &mut Vec<concord::Problem>) {
+    fn check_at(&self, place: &str, found: &mut concord::Findings) {
         concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found);
     }
 }
@@ -307,9 +303,7 @@ impl Place {
 
     /// What is wrong with the record. An empty list means that it follows every rule that this file can check.
     pub fn check(&self) -> Vec<concord::Problem> {
-        let mut found = Vec::new();
-        concord::Record::check_at(self, "", &mut found);
-        found
+        concord::problems_of(std::slice::from_ref(self), |_| String::new())
     }
 }
 
@@ -320,7 +314,7 @@ impl concord::Record for Place {
     fn type_names(&self) -> &[String] {
         &self.types
     }
-    fn check_at(&self, place: &str, found: &mut Vec<concord::Problem>) {
+    fn check_at(&self, place: &str, found: &mut concord::Findings) {
         concord::check_head(self.address(), &self.types, &self.other, Some(Self::NAME), place, found);
     }
 }

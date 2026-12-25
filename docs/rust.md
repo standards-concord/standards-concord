@@ -6,7 +6,7 @@ The file is for the JSON that the version's own JSON-LD context gives, which is 
 
 ## Use it
 
-Save the file as a module of your program, such as `src/volunteering.rs`. It needs two crates and nothing else, and Rust 1.82 or later:
+Save the file as a module of your program, such as `src/volunteering.rs`. The name of a module can't have dots or dashes, so the file's own name (`volunteering-1.0.0.rs`) won't do. It needs two crates and nothing else, and Rust 1.82 or later:
 
 ```toml
 serde = { version = "1", features = ["derive"] }
@@ -48,27 +48,28 @@ let text = serde_json::to_string(&record)?;
 | Text in a language | `LangText` |
 | The addresses of classes and properties | Constants in `classes` and `properties` |
 
-A field has the name of the property in Rust's own style (`startDateTime` is `start_date_time`), with `_` after a name that Rust keeps for itself. Everything else that a record says is in `other` and is written out again, so nothing is lost by reading and writing.
+A field has the name of the property in Rust's own style (`startDateTime` is `start_date_time`), with `_` after a name that Rust keeps for itself. Everything else that a record says is in `other` and is written out again, so nothing is dropped by reading and writing. One thing can change: `serde_json` reads a number of more than about 17 digits, where the file doesn't know it as a whole number, as the nearest `f64`.
 
 ## Reading and checking
 
 Reading fails where the JSON has the wrong shape: a value that has to be there is missing, or is text where a number belongs. A whole number that is too big for its type also fails, and is never rounded. A whole number has to be written without a fraction, so `4.0` fails where the JSON Schema takes it.
 
-`check()` finds the rest, in the record and in every record inside it: bounds, lengths, patterns, counts, the codes and values that a rule allows, linked records of the wrong class, rules between properties, and names that JSON-LD would drop. Each problem has a place (`/hasRole/0/title`), a message, which is the rule's own where it has one, and a level: `Must`, `Should` or `May`. Only a `Must` means that the data does not follow the model.
+`check()` finds the rest, in the record and in every record inside it: bounds, lengths, patterns, counts, the codes and values that a rule allows, linked records of the wrong class, rules between properties, the types that a record has to state, and names that JSON-LD would drop. Each problem has a place (`/hasRole/0/title`), a message, which is the rule's own where it has one, and a level: `Must`, `Should` or `May`. Only a `Must` means that the data does not follow the model.
 
-It agrees with the JSON Schema, and goes further in three things that JSON Schema can't ask: it compares one property with another, it knows which days a month has in a date with a time, and it lists the advice that data does not follow.
+It agrees with the JSON Schema, and goes further in three things: it compares one property with another, it checks a record inside another by the rules of every type it has, and it lists the advice that data does not follow.
 
-It can't check that a linked record exists or what an address is the address of, or add up what two places say about one record. A pattern with `\w`, `\i` or `\c` is left out, because the file has no table of every script's letters. The documentation of each struct lists what its `check()` leaves out. The [SHACL shapes](json-schema.md#what-it-cant-check) are the full check.
+It can't check that a linked record exists or what an address is the address of, or add up what two places say about one record. A pattern with `\w`, `\i` or `\c` is left out, because the file has no table of every script's letters. The documentation of each struct lists the rules of the ontology that its `check()` leaves out. The [SHACL shapes](json-schema.md#what-it-cant-check) are the full check.
 
 ## Why it is made this way
 
 - **One file, not a crate.** There is nothing to publish or to trust but the file, and it can be committed beside the code that uses it.
 - **`check()` apart from reading.** Data that breaks a rule can still be read, shown and mended.
 - **A small pattern matcher in the file.** `serde` has no patterns, and the `regex` crate would be a third dependency. Concord turns each pattern into a list of steps, and forty lines of Rust walk them in time that grows only with the length of the text.
+- **Data from strangers can be checked.** Reading stops at 128 levels of records inside records, which is `serde_json`'s own limit. A record that states several types is checked once for each, however deep it is. A very large document still takes time and memory, so limit the size of what you accept.
 - **Text from the ontology can't become code.** Names keep to letters, digits and underscores, strings are escaped, and definitions are only ever comments.
 
 ## Proof
 
-`pnpm --filter @concord/core rust-proof` writes the types of the example ontologies, compiles them with the local `cargo` and warnings as errors, and gives thousands of records, good and bad, to both `check()` and the JSON Schema: one for each value to try of each property, with nothing else wrong in it, and random ones. They have to agree, and each record has to come out as it went in. Where only Rust refuses a record, the SHACL shapes have to refuse it too. It needs `cargo` and crates.io, so it is for developers and does not run in CI. Run it after a change to the code below. `packages/core/test/rust.test.ts` keeps a golden file and runs in CI.
+`pnpm --filter @concord/core rust-proof` writes the types of the example ontologies, compiles them with the local `cargo` and warnings as errors, and gives thousands of records, good and bad, to both `check()` and the JSON Schema: one for each value to try of each property, with nothing else wrong in it, and random ones. They have to agree, and each record has to come out as it went in. The shapes also check a sample of the records in which two properties are compared, as the schema can't. Where only Rust refuses a record, the SHACL shapes have to refuse it too. It needs `cargo` and crates.io, so it is for developers and does not run in CI. Run it after a change to the code below. `packages/core/test/rust.test.ts` keeps a golden file and runs in CI.
 
 The code is `packages/core/src/rust.ts` (the types and checks), `rustSupport.ts` (the part that is the same in every file) and `rustPattern.ts` (patterns).

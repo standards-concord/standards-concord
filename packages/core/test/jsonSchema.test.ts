@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { applyChangeOps, namedContext, NS, OntologyGraph, serialize, toWrapperClasses, writeOutContext, XSD, type ChangeOp } from '../src/index.js';
 import { compare } from '../src/valuespace.js';
-import { decimalBound, ecmaPattern, LEXICAL } from '../src/jsonPatterns.js';
+import { datatypeSchema } from '../src/jsonSchema.js';
+import { DATE_TIME_IN_CALENDAR, decimalBound, ecmaPattern, LEXICAL } from '../src/jsonPatterns.js';
 import { baseOntology, fixtureText, loadFixture, X } from './helpers.js';
 import { checksOf, type Checks, type Json } from './jsonData.js';
 
@@ -248,6 +249,22 @@ describe('patterns', () => {
     const start = performance.now();
     expect(new RegExp(decimalBound('0.0005', 'min', false)!, 'u').test(`0.0005${'1'.repeat(40_000)}x`)).toBe(false);
     expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it('take a date with a time only on a day that the calendar has', () => {
+    // The schema took 2025-02-29T10:00:00, which the shapes refuse.
+    const has = (v: string) => new RegExp(DATE_TIME_IN_CALENDAR, 'u').test(v);
+    const two = (n: number) => String(n).padStart(2, '0');
+    for (const year of [0, 4, 100, 400, 1900, 1999, 2000, 2024, 2025, 2100, 9999, 10_000, 10_004, 12_100, 12_345, 202_400]) for (let month = 0; month <= 13; month++) for (let day = 0; day <= 32; day++) {
+      const date = new Date(0);
+      date.setUTCFullYear(year, month - 1, day);
+      const real = month >= 1 && month <= 12 && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+      const text = `${String(year).padStart(4, '0')}-${two(month)}-${two(day)}T10:00:00`;
+      expect(has(text), text).toBe(real);
+      expect(has(`-${text}Z`), text).toBe(real);
+    }
+    for (const bad of ['02024-02-29T10:00:00', '024-02-28T10:00:00', '2024-02-29', '2024-02-29T25:00:00', 'x2024-02-29T10:00:00', '2024-02-29T10:00:00x']) expect(has(bad), bad).toBe(false);
+    expect(datatypeSchema(XSD.dateTime).pattern).toBe(DATE_TIME_IN_CALENDAR);
   });
 
   it('know how XML Schema writes dates, times and durations', () => {

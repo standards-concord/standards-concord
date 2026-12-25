@@ -134,6 +134,7 @@ SHACL reads this as it stands. `sh:not` twice says "one of these", because SHACL
 - **SHACL compact syntax** has comparisons and types. It has no way to write alternatives between properties, so groups and conditions are left out and a note at the top says which.
 - **LinkML** says groups and conditions with its own `rules`, `any_of`, `exactly_one_of` and `none_of`, which its JSON Schema generator reads where it can. Comparisons, types, strengths and messages are kept in an annotation that Concord reads back.
 - **The [JSON Schema](json-schema.md#what-each-rule-becomes)** checks groups, conditions and types. Comparisons and advice are in its descriptions.
+- **The [Rust types](rust.md)** check all of them, comparisons and advice too.
 - **Generated TypeScript and JavaScript** have the rules in comments. The classes read one property at a time and don't check records.
 
 ## Limits

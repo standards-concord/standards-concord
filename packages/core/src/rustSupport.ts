@@ -5,6 +5,7 @@ pub mod concord {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use serde_json::{Map, Value};
     use std::cmp::Ordering;
+    use std::collections::HashSet;
     use std::fmt;
 
     /// How strongly a rule is meant.
@@ -19,7 +20,7 @@ pub mod concord {
     }
 
     /// Something that a check found.
-    #[derive(Clone, Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     pub struct Problem {
         pub level: Level,
         /// Where in the record, such as "/member/0/name". Empty for the record itself.
@@ -34,6 +35,32 @@ pub mod concord {
         }
     }
 
+    /// What a check has found so far, and which records it has been through.
+    #[derive(Default)]
+    pub struct Findings {
+        problems: Vec<Problem>,
+        /// Each place with the class whose rules the record there was checked by. A record with several types is met once for each of them,
+        /// and so is every record inside it.
+        seen: HashSet<(String, &'static str)>,
+    }
+
+    impl Findings {
+        pub fn add(&mut self, problem: Problem) {
+            self.problems.push(problem);
+        }
+    }
+
+    /// What is wrong with a record, with nothing said twice.
+    pub(super) fn problems_of(records: &[impl Record], place: impl Fn(usize) -> String) -> Vec<Problem> {
+        let mut found = Findings::default();
+        for (i, r) in records.iter().enumerate() {
+            r.check_at(&place(i), &mut found);
+        }
+        let mut said = HashSet::new();
+        found.problems.retain(|p| said.insert(p.clone()));
+        found.problems
+    }
+
     /// A record of any class.
     pub trait Record: Serialize + DeserializeOwned {
         /// The record's address, if it has one.
@@ -41,7 +68,7 @@ pub mod concord {
         /// The names of its classes, or the addresses of classes that are not in this file.
         fn type_names(&self) -> &[String];
         /// Adds what is wrong with the record, which is at this place, to the list.
-        fn check_at(&self, place: &str, found: &mut Vec<Problem>);
+        fn check_at(&self, place: &str, found: &mut Findings);
     }
 
     /// A link to a record: its address, or the record itself in place.
@@ -66,7 +93,7 @@ pub mod concord {
         pub(super) fn is(&self, types: &[&str]) -> Option<bool> {
             match self { Link::Address(_) => None, Link::Record(r) => Some(has_type(r.type_names(), types)) }
         }
-        pub(super) fn check_at(&self, place: &str, named: bool, found: &mut Vec<Problem>) {
+        pub(super) fn check_at(&self, place: &str, named: bool, found: &mut Findings) {
             match self {
                 Link::Address(a) => check_address(Some(a), place, named, found),
                 Link::Record(r) => {
@@ -165,7 +192,7 @@ pub mod concord {
         pub(super) fn is(&self, types: &[&str]) -> Option<bool> {
             match self { Self::Address(_) => None, Self::Record(r) => Some(has_type(r.type_names(), types)), _ => Some(false) }
         }
-        pub(super) fn check_at(&self, place: &str, named: bool, found: &mut Vec<Problem>) {
+        pub(super) fn check_at(&self, place: &str, named: bool, found: &mut Findings) {
             match self {
                 Self::Address(a) => check_address(Some(a), place, named, found),
                 Self::Record(r) => {
@@ -231,7 +258,7 @@ pub mod concord {
         fn type_names(&self) -> &[String] {
             &self.types
         }
-        fn check_at(&self, place: &str, found: &mut Vec<Problem>) {
+        fn check_at(&self, place: &str, found: &mut Findings) {
             check_head(self.address(), &self.types, &self.other, None, place, found);
         }
     }
@@ -249,11 +276,7 @@ pub mod concord {
     impl<T: Record> Graph<T> {
         /// What is wrong with the records. An empty list means that they follow every rule that this file can check.
         pub fn check(&self) -> Vec<Problem> {
-            let mut found = Vec::new();
-            for (i, r) in self.records.iter().enumerate() {
-                r.check_at(&format!("/@graph/{i}"), &mut found);
-            }
-            found
+            problems_of(&self.records, |i| format!("/@graph/{i}"))
         }
     }
 
@@ -305,18 +328,21 @@ pub mod concord {
     }
 
     /// Checks a record that has several types by the rules of another of them.
-    pub(super) fn check_as<T: Record>(record: &impl Serialize, place: &str, found: &mut Vec<Problem>) {
+    pub(super) fn check_as<T: Record>(record: &impl Serialize, class: &'static str, place: &str, found: &mut Findings) {
+        if found.seen.contains(&(place.to_owned(), class)) {
+            return;
+        }
         match serde_json::to_value(record).and_then(serde_json::from_value::<T>) {
             Ok(r) => r.check_at(place, found),
-            Err(e) => found.push(Problem { level: Level::Must, place: place.to_owned(), message: e.to_string() }),
+            Err(e) => found.add(Problem { level: Level::Must, place: place.to_owned(), message: e.to_string() }),
         }
     }
 
     /* ---- checking ---- */
 
-    pub(super) fn check(holds: bool, level: Level, place: &str, message: &str, found: &mut Vec<Problem>) {
+    pub(super) fn check(holds: bool, level: Level, place: &str, message: &str, found: &mut Findings) {
         if !holds {
-            found.push(Problem { level, place: place.to_owned(), message: message.to_owned() });
+            found.add(Problem { level, place: place.to_owned(), message: message.to_owned() });
         }
     }
 
@@ -331,13 +357,16 @@ pub mod concord {
         matches(a, super::patterns::WEB_ADDRESS)
     }
 
-    fn check_address(a: Option<&str>, place: &str, named: bool, found: &mut Vec<Problem>) {
+    fn check_address(a: Option<&str>, place: &str, named: bool, found: &mut Findings) {
         let good = a.is_some_and(if named { is_web_address } else { is_address });
         check(good, Level::Must, place, if named { "has to have a web address in full" } else { "has to have an address in full, or a \"_:\" label" }, found);
     }
 
-    /// The address, the types and the names of a record.
-    pub(super) fn check_head(id: Option<&str>, types: &[String], other: &Map<String, Value>, class: Option<&'static str>, place: &str, found: &mut Vec<Problem>) {
+    /// The address, the types and the names of a record. False for one that has been checked by the rules of this class already.
+    pub(super) fn check_head(id: Option<&str>, types: &[String], other: &Map<String, Value>, class: Option<&'static str>, place: &str, found: &mut Findings) -> bool {
+        if !found.seen.insert((place.to_owned(), class.unwrap_or_default())) {
+            return false;
+        }
         if id.is_some() {
             check_address(id, &format!("{place}/@id"), false, found);
         }
@@ -354,17 +383,27 @@ pub mod concord {
             let known = name == "@context" || super::PROPERTY_NAMES.contains(&name.as_str()) || (is_web_address(name) && !super::NAMED_ADDRESSES.contains(&name.as_str()));
             check(known, Level::Must, place, &format!("{name:?} is not the name of a property here, so JSON-LD would drop it"), found);
         }
+        true
     }
 
-    pub(super) fn no_repeats<T: PartialEq>(values: &[T]) -> bool {
-        values.iter().enumerate().all(|(i, v)| !values[..i].contains(v))
+    /// Whether a record says that it has this type.
+    pub(super) fn states(types: &[String], name: &str) -> bool {
+        types.iter().any(|t| t == name)
+    }
+
+    pub(super) fn no_repeats<T: Serialize>(values: &[T]) -> bool {
+        let mut seen = HashSet::new();
+        values.iter().all(|v| serde_json::to_string(v).is_ok_and(|text| seen.insert(text)))
     }
 
     /// Whether the calendar has the day at the start of a date, or of a date and time.
     pub(super) fn day_exists(v: &str) -> bool {
         let mut parts = v.trim_start_matches('-').splitn(3, '-');
-        let mut part = |digits: usize| parts.next().and_then(|x| x.get(..digits.min(x.len()))).and_then(|x| x.parse::<u64>().ok());
-        let (Some(y), Some(m), Some(d)) = (part(19), part(2), part(2)) else { return false };
+        let (Some(y), Some(m), Some(d)) = (parts.next(), parts.next(), parts.next()) else { return false };
+        // The last four digits of a year say whether it is a leap year.
+        let (y, m, d) = (y.get(y.len().saturating_sub(4)..), m.get(..2), d.get(..2));
+        let number = |x: Option<&str>| x.and_then(|x| x.parse::<u32>().ok());
+        let (Some(y), Some(m), Some(d)) = (number(y), number(m), number(d)) else { return false };
         let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
         let days = match m { 2 => if leap { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 };
         (1..=12).contains(&m) && (1..=days).contains(&d)
@@ -390,7 +429,9 @@ pub mod concord {
     /// Compares two dates, times, or dates with times. None where one has a time zone and the other has not, as nothing says which is first.
     pub(super) fn when(a: &str, b: &str) -> Option<Ordering> {
         /// Whole seconds, the digits of the rest, and whether it has a time zone.
-        fn moment(v: &str) -> Option<(i64, &str, bool)> {
+        fn moment(v: &str) -> Option<(i128, &str, bool)> {
+            // No number that is read here can be so large that counting its seconds overflows.
+            let number = |x: &str| x.parse::<i64>().ok().map(i128::from);
             let (before, v) = match v.strip_prefix('-') { Some(v) => (true, v), None => (false, v) };
             let (date, time) = match v.split_once('T') {
                 Some((d, t)) => (Some(d), Some(t)),
@@ -400,7 +441,7 @@ pub mod concord {
             let mut seconds = 0;
             let (mut rest, mut zoned) = ("", false);
             if let Some(date) = date {
-                let mut p = date.splitn(3, '-').map(|x| x.parse::<i64>().ok());
+                let mut p = date.splitn(3, '-').map(number);
                 let (mut y, m, d) = (p.next()??, p.next()??, p.next()??);
                 if before {
                     y = -y;
@@ -416,10 +457,10 @@ pub mod concord {
                 let (h, m, s) = (p.next()?, p.next()?, p.next()?);
                 let (s, fraction) = s.split_once('.').unwrap_or((s, ""));
                 rest = fraction.trim_end_matches('0');
-                seconds += h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60 + s.parse::<i64>().ok()?;
+                seconds += number(h)? * 3600 + number(m)? * 60 + number(s)?;
                 zoned = !zone.is_empty();
                 if let Some((h, m)) = zone.get(1..).and_then(|z| z.split_once(':')) {
-                    let ahead = h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60;
+                    let ahead = number(h)? * 3600 + number(m)? * 60;
                     seconds -= if zone.starts_with('-') { -ahead } else { ahead };
                 }
             }
@@ -427,6 +468,32 @@ pub mod concord {
         }
         let (a, b) = (moment(a)?, moment(b)?);
         (a.2 == b.2).then(|| a.cmp(&b))
+    }
+
+    /// Whether every value of one list is before every value of another. That is so when each is before the first of them.
+    pub(super) fn all_before<V: AsRef<str>>(a: impl Iterator<Item = V>, b: impl Iterator<Item = V>, compare: impl Fn(&str, &str) -> Option<Ordering>, holds: fn(Ordering) -> bool) -> bool {
+        let mut a = a.peekable();
+        let mut b = b;
+        let (true, Some(mut first)) = (a.peek().is_some(), b.next()) else { return true };
+        for v in b {
+            match compare(v.as_ref(), first.as_ref()) {
+                None => return false,
+                Some(Ordering::Less) => first = v,
+                _ => {}
+            }
+        }
+        a.all(|v| compare(v.as_ref(), first.as_ref()).is_some_and(holds))
+    }
+
+    /// Whether two lists have the same values. One with no address is the same as no other.
+    pub(super) fn same_values(a: impl Iterator<Item = Option<String>>, b: impl Iterator<Item = Option<String>>) -> bool {
+        let (a, b): (HashSet<_>, HashSet<_>) = (a.collect(), b.collect());
+        !a.contains(&None) && a == b
+    }
+
+    pub(super) fn share_a_value(a: impl Iterator<Item = Option<String>>, mut b: impl Iterator<Item = Option<String>>) -> bool {
+        let a: HashSet<_> = a.flatten().collect();
+        b.any(|v| v.is_some_and(|v| a.contains(&v)))
     }
 
     /// One step of a pattern.
@@ -490,9 +557,7 @@ export const RUST_ANY = String.raw`macro_rules! any_of {
         impl $name {
             /// What is wrong with the record. An empty list means that it follows every rule that this file can check.
             pub fn check(&self) -> Vec<concord::Problem> {
-                let mut found = Vec::new();
-                concord::Record::check_at(self, "", &mut found);
-                found
+                concord::problems_of(std::slice::from_ref(self), |_| String::new())
             }
         }
 
@@ -509,7 +574,7 @@ export const RUST_ANY = String.raw`macro_rules! any_of {
             fn type_names(&self) -> &[String] {
                 match self { $(Self::$class(r) => r.type_names(),)* Self::Other(r) => r.type_names() }
             }
-            fn check_at(&self, place: &str, found: &mut Vec<concord::Problem>) {
+            fn check_at(&self, place: &str, found: &mut concord::Findings) {
                 let read_as = match self {
                     $(Self::$class(r) => { r.check_at(place, found); $json })*
                     Self::Other(r) => {
@@ -524,7 +589,7 @@ export const RUST_ANY = String.raw`macro_rules! any_of {
                 for name in concord::choose(&types, &[$($json),*]) {
                     match name {
                         _ if name == read_as => {}
-                        $($json => concord::check_as::<$class>(self, place, found),)*
+                        $($json => concord::check_as::<$class>(self, $json, place, found),)*
                         _ => {}
                     }
                 }

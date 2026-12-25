@@ -22,7 +22,7 @@ import { type DataClass, type DataModel, type DataProperty, dataModel } from './
 import type { Literal, Term } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { addressPatternText } from './addressPatterns.js';
-import { ADDRESS, decimalBound, ecmaPattern, LEXICAL, WEB_ADDRESS } from './jsonPatterns.js';
+import { ADDRESS, DATE_TIME_IN_CALENDAR, decimalBound, ecmaPattern, LEXICAL, WEB_ADDRESS } from './jsonPatterns.js';
 import type { ValueChoice, ValueKind } from './eitherShapes.js';
 import { inCodeOrder } from './codeSort.js';
 import { orderOf } from './fieldRules.js';
@@ -576,6 +576,7 @@ export function datatypeSchema(dt: string): Schema {
   const local = dt.startsWith(XSD) ? dt.slice(XSD.length) : '';
   if (local === 'date') return { type: 'string', format: 'date', pattern: LEXICAL.date };
   // XML Schema lets a date and time go without a time zone, which the format "date-time" refuses, so only the pattern asks.
+  if (local === 'dateTime') return { type: 'string', pattern: DATE_TIME_IN_CALENDAR };
   if (local === 'dateTimeStamp') return { type: 'string', format: 'date-time', pattern: LEXICAL.dateTimeStamp };
   if (local === 'yearMonthDuration' || local === 'dayTimeDuration') return { type: 'string', pattern: LEXICAL.duration };
   if (local === 'base64Binary') return { type: 'string', contentEncoding: 'base64' };

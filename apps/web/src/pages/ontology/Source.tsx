@@ -210,7 +210,7 @@ function RustHint({ slug, version }: { slug: string; version: string }) {
   const url = `${window.location.origin}${publicPageUrl(slug, version)}.rs`;
   return (
     <p className="text-sm text-muted" data-testid="rust-use">
-      Save <a className="break-all text-accent hover:underline" href={url} target="_blank" rel="noreferrer">{url}</a> in your project’s <code>src</code> folder. It needs the crates <code>serde</code> and <code>serde_json</code>, and the top of the file has the lines for <code>Cargo.toml</code>.
+      Save <a className="break-all text-accent hover:underline" href={url} target="_blank" rel="noreferrer">{url}</a> in your project’s <code>src</code> folder as <code>{slug.replace(/[^a-z0-9]+/gi, '_')}.rs</code>, as the name of a module can’t have dots or dashes. It needs the crates <code>serde</code> and <code>serde_json</code>, and the top of the file has the lines for <code>Cargo.toml</code>.
     </p>
   );
 }

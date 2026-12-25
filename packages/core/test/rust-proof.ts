@@ -21,7 +21,7 @@ import { ecmaPattern } from '../src/jsonPatterns.js';
 import { rustSteps } from '../src/rustPattern.js';
 import { baseOntology, fixtureText, loadFixture } from './helpers.js';
 import { checksOf, type Json } from './jsonData.js';
-import { awkward, orders } from './rustExamples.js';
+import { awkward, orders, together } from './rustExamples.js';
 
 const RECORDS = Number(process.env.RECORDS ?? 1500);
 let seed = Number(process.env.SEED ?? 1);
@@ -45,7 +45,9 @@ function textFor(pattern: string): string {
     else {
       if (op === 'One') {
         const [, a, b] = pick([...rest.matchAll(/\((\d+), (\d+)\)/g)]).map(Number);
-        out += String.fromCodePoint(a + Math.floor(next() * (b - a + 1)));
+        // Half of a surrogate pair is no character, and Rust has no text with one in it.
+        const code = a + Math.floor(next() * (b - a + 1));
+        out += String.fromCodePoint(code >= 0xd800 && code <= 0xdfff ? a : code);
       } else if (op === 'Not') out += pick(['a', 'Z', '7', 'é', ' ']);
       i++;
     }
@@ -55,7 +57,7 @@ function textFor(pattern: string): string {
 
 const TEXTS = ['a', 'b', 'S', 'M', 'Hi', 'Hello', 'Hello again', '', ' ', 'x\n', '\u{1f600}\u{1f600}', 'AB-123', 'AB-12', 'https://example.org/', 'AB-123\u0663'];
 const NUMBERS = [0, 1, 2, 4, 5, 6, -1, 1.5, 0.1, 5e-324, 3e15, 9007199254740991, 1234567.891];
-const DATES = ['2026-12-24', '2026-12-25', '2024-02-29', '2025-02-29', '2026-13-01', '2025-02-29T10:00:00', '2025-04-31T10:00:00Z', '12026-01-01', '-0044-03-15', '0999-01-01', '2026-12-24T10:00:00', '2026-12-24T10:00:00.25Z', '2026-12-24T24:00:00Z', '2026-12-24T10:00:00+14:00', '10:00:00', '10:00:00.5Z', '2026', '--12', 'P1Y', 'PT1.5S', 'P1YT', '1Y'];
+const DATES = ['2026-12-24', '2026-12-25', '2024-02-29', '2025-02-29', '2026-13-01', '2025-02-29T10:00:00', '2025-04-31T10:00:00Z', '12026-01-01', '-0044-03-15', '0999-01-01', '2026-12-24T10:00:00', '2026-12-24T10:00:00.25Z', '2026-12-24T24:00:00Z', '2026-12-24T10:00:00+14:00', '9223372036854775807-01-01', '9223372036854775807-01-01T10:00:00', '99999999999999999996-02-29T10:00:00', '10:00:00', '10:00:00.5Z', '2026', '--12', 'P1Y', 'PT1.5S', 'P1YT', '1Y'];
 const DECIMALS = ['0.49', '0.5', '00.50', '99.99', '100.0', '100', '-1', '.5', '5.', '4', '4.0', '1e3', '12345678901234567890.12345678901234567890'];
 const ADDRESSES = [`${AT}a`, `${AT}b`, '_:c', 'not an address', 'urn:x', ''];
 
@@ -115,8 +117,16 @@ async function cases(graph: OntologyGraph): Promise<Case[]> {
     }
     return pools.get(key)!;
   };
+  const nameOf = (iri: string) => model.byIri.get(iri)?.name ?? iri;
+  /** The types that a record gives: the class, those that a rule about types asks for or (now and then) forbids, and others. */
+  const typesFor = (c: DataClass, most: number): unknown => {
+    const rules = c.fields.flatMap(({ rule }) => (rule.kind === 'types' ? [rule] : []));
+    const stated = (is: 'includes' | 'excludes') => rules.filter((r) => r.is === is).flatMap((r) => r.types.map(nameOf));
+    const all = [c.name, ...stated('includes').filter(() => !most || next() < 0.8), ...stated('excludes').filter(() => most && next() < 0.2), ...(most && next() < 0.05 ? [pick(model.classes).name] : [])].filter((x, i, a) => a.indexOf(x) === i);
+    return all.length > 1 || next() < 0.05 ? all : c.name;
+  };
   const random = (c: DataClass, most = 0.06): Case => {
-    const doc: Json = { ...(next() < 0.9 && { '@id': `${AT}${Math.floor(next() * 1e6)}` }), '@type': next() < 0.9 ? c.name : next() < 0.5 ? [c.name] : [c.name, pick(model.classes).name].filter((x, i, a) => a.indexOf(x) === i) };
+    const doc: Json = { ...(next() < 0.9 && { '@id': `${AT}${Math.floor(next() * 1e6)}` }), '@type': typesFor(c, most) };
     const spoil = next() < 0.5 ? most : 0;
     const sent: Json = {};
     const full = next();
@@ -159,7 +169,7 @@ async function cases(graph: OntologyGraph): Promise<Case[]> {
 const examples: [string, OntologyGraph][] = [
   ['volunteering', await loadFixture()],
   ...(await Promise.all(['music', 'photos', 'money'].map(async (n): Promise<[string, OntologyGraph]> => [n, await OntologyGraph.fromTurtle(fixtureText(`profiles/${n}.ttl`))]))),
-  ['base', baseOntology()], ['orders', orders()], ['awkward', await awkward()],
+  ['base', baseOntology()], ['orders', orders()], ['together', together()], ['awkward', await awkward()],
   ['empty', OntologyGraph.empty({ iri: 'https://example.org/empty', namespace: 'https://example.org/empty#', prefix: 'e', title: 'Empty', description: 'Nothing.', creators: ['A'] })],
 ];
 
@@ -225,6 +235,17 @@ for (const [name, graph] of examples) {
   // The schema takes these and Rust does not: right only if the shapes don't take them either.
   const shapes = stricter.length ? await checksOf(graph) : undefined;
   for (const s of stricter) if (!(await shapes!.shacl(s.doc)).length) report('Rust refuses it, and neither the schema nor the shapes do', { doc: s.doc, sent: s.doc, good: true }, s.said);
+  // JSON Schema can't compare two properties, so the shapes say whether Rust missed a pair.
+  if (dataModel(graph).classes.some((c) => c.fields.some((f) => f.rule.kind === 'compare'))) {
+    const comparing = new Set(dataModel(graph).classes.filter((c) => c.fields.some((f) => f.rule.kind === 'compare' && !f.rule.strength)).map((c) => c.name));
+    const passed = all.filter((x, i) => x.good && comparing.has(String(x.doc['@type'])) && answers[i].problems && !answers[i].problems!.some((p) => p.startsWith('must'))).filter((_, i, xs) => i % Math.ceil(xs.length / 200) === 0);
+    const checks = await checksOf(graph);
+    for (const x of passed) {
+      const missed = (await checks.shacl(Object.fromEntries(Object.entries(x.doc).filter(([k]) => k !== '@context')))).filter((r) => / (LessThan|LessThanOrEquals|Equals|Disjoint)$/.test(r));
+      if (missed.length) report('the shapes compare two properties and refuse it, and Rust does not', x, missed);
+    }
+    console.log(`${name}: the shapes agree on ${passed.length} records whose properties are compared`);
+  }
   if (process.env.SHOW) {
     const kinds = new Map<string, number>();
     for (const a of answers) for (const p of a.problems ?? [a.error!]) kinds.set(p.replace(/\/\S*/, '/…'), (kinds.get(p.replace(/\/\S*/, '/…')) ?? 0) + 1);
@@ -233,6 +254,13 @@ for (const [name, graph] of examples) {
   }
   console.log(`${name}: ${all.length} records, ${all.filter((x) => x.good).length} good by the schema, ${stricter.length} of them refused by Rust for a rule that only the shapes check too`);
 }
+// Records inside records that each have three types are checked once for each type, not three times as often at each level.
+let nested: Json | string = `${AT}x`;
+for (let i = 0; i < 40; i++) nested = { '@id': `${AT}${i}`, '@type': ['Needs', 'Bars', 'Words'], friend: nested };
+const started = Date.now();
+cargo(['run', '--quiet'], `together ${JSON.stringify(nested)}\n`);
+if (Date.now() - started > 20_000) throw new Error('A record with others inside it takes too long to check');
+
 if (wrong) {
   console.error(`${wrong} disagreements`);
   process.exit(1);

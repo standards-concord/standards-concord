@@ -20,6 +20,7 @@ import { PAGE_GENERATOR, renderOntologyPage, type OntologyPageInput } from './re
 import { publishedRequirements, requirementsFor, validSnapshot, type PublishedRequirements } from './requirements.js';
 import { examplesFor, examplesSnapshot, liveExamples, visibleExamples } from './examples.js';
 import { fragment, termAnchors } from './anchors.js';
+import { writtenOutput } from './outputs.js';
 import { persistentIdRules, PUBLIC_BASE, versionUrl } from './w3id.js';
 import { catalogueEntries, catalogueJsonLd, catalogueTurtle, renderCatalogue } from './catalogue.js';
 import { renderAgentSkill, SKILL_FILE } from './skill.js';
@@ -651,7 +652,7 @@ export async function sendFormat(req: Request, res: Response, o: SendFormatOptio
   }
   const info = FORMAT_INFO[o.format];
   // ?syntax=extended keeps shape names and labels, in shaclc-write's extended SHACLC.
-  const text = o.format === 'shaclc' && req.query.syntax === 'extended' ? await toShaclc(o.graph, { extended: true }) : await serialize(o.graph, o.format, { name: o.project.slug, url: o.self });
+  const text = o.format === 'shaclc' && req.query.syntax === 'extended' ? await toShaclc(o.graph, { extended: true }) : await writtenOutput(o.graph, o.format, { name: o.project.slug, url: o.self });
   res.type(`${info.mediaType}; charset=utf-8`);
   res.set('Content-Disposition', `inline; filename="${fileBase}.${info.extension}"`);
   res.send(text);
