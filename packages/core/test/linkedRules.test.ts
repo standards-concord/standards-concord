@@ -188,6 +188,12 @@ describe('rules about a linked record', () => {
     expect(purchase({ '@type': 'Application', status: [E + 'refused'] })).toBe(false);
   });
 
+  // The other spelling of yes ("1") was written as the number 1, so the whole SHACLC file of such an ontology failed.
+  it('writes a rule about a yes or no in SHACL compact syntax', async () => {
+    const g = apply(base(), field('firm', 'firm', 'Application', 'boolean'), add({ kind: 'linked', link: 'v:application', property: 'v:firm', values: ['true'], datatype: X + 'boolean' }));
+    expect(await toShaclc(g)).toContain('v:application/v:firm in=[true "1"^^<http://www.w3.org/2001/XMLSchema#boolean>]');
+  });
+
   // LinkML has no way to say "links to anything", so a link with no range was read back as text, and the rule about codes as one about their names.
   it('keeps a link that has no range, and codes at its end, through LinkML', async () => {
     const open = (localName: string): ChangeOp => ({ op: 'addObjectProperty', localName, label: localName, definition: `The ${localName} of it.` });

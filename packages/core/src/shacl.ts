@@ -546,15 +546,20 @@ const SYNTAX = new Set([RDF_TYPE, SH + 'nodeKind']);
  * IRI with no namespace, which shaclc-write can only write in full. `restore`
  * puts the real IRIs back into the written text. So is a SHACL term used as a
  * value (a property whose values are sh:NodeShapes): shaclc-write drops the
- * `sh:`, and what is left is a keyword or nothing at all.
+ * `sh:`, and what is left is a keyword or nothing at all. So is the datatype of
+ * a yes or no written as 1 or 0, which shaclc-write would write as a number.
  */
 function shieldUnsafeIris(store: Store): { quads: Quad[]; restore: (text: string) => string } {
   const nonce = randomBytes(8).toString('hex');
   const swap = new Map<string, string>();
+  const placeholder = (iri: string) => {
+    if (!swap.has(iri)) swap.set(iri, `urn:x-concord-iri:${nonce}:${swap.size}`);
+    return nn(swap.get(iri)!);
+  };
   const shield = <T extends Term>(t: T, asValue = false): T => {
+    if (t.termType === 'Literal' && (t.value === '0' || t.value === '1') && (t as unknown as Literal).datatype.value === NS.xsd + 'boolean') return DataFactory.literal(t.value, placeholder(NS.xsd + 'boolean')) as unknown as T;
     if (t.termType !== 'NamedNode' || (!(asValue && t.value.startsWith(SH)) && SAFE_LOCAL.test(t.value.slice(writerNamespace(t.value).length)))) return t;
-    if (!swap.has(t.value)) swap.set(t.value, `urn:x-concord-iri:${nonce}:${swap.size}`);
-    return nn(swap.get(t.value)!) as unknown as T;
+    return placeholder(t.value) as unknown as T;
   };
   const quads = store.getQuads(null, null, null, null).map((q) => DataFactory.quad(shield(q.subject), shield(q.predicate), shield(q.object, !SYNTAX.has(q.predicate.value)), q.graph));
   const back = new Map([...swap].map(([iri, ph]) => [`<${ph}>`, `<${iri}>`]));
