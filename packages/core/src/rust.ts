@@ -135,6 +135,7 @@ class Writer {
     const kinds = (c: DataClass) => model.kindsOf(c.iri).filter((iri) => !model.isKind(c.iri, iri)).flatMap((iri) => model.byIri.get(iri)?.name ?? []);
     const everyone = `any_of! {\n    /// A record of any class.\n    ${this.anyRecord}, None, [${this.members(model.classes)}]\n}`;
     const { renamed } = contextTerms(model);
+    const limit = recursionLimit(model);
     const intro = docs('', meta.title ?? 'Ontology', meta.description).map((l) => l.replace('///', '//!'));
     return [
       ...intro,
@@ -148,6 +149,9 @@ class Writer {
       '//! serde_json = { version = "1", features = ["float_roundtrip"] }',
       '//! ```',
       '//!',
+      ...(limit
+        ? ['//! The crate\'s main.rs or lib.rs also has to start with this line. The records here can hold each other in chains that are', '//! longer than Rust follows by itself.', '//!', '//! ```toml', `//! #![recursion_limit = "${limit}"]`, '//! ```', '//!']
+        : []),
       '//! Read a record with `serde_json::from_str`, or a document with several with `concord::Graph`. `check()` then lists',
       '//! what is wrong with it, with rules that data must follow told apart from advice. It cannot look up a record that is',
       '//! given by its address, and the types of a record that is not written in place are not known.',
@@ -610,6 +614,15 @@ class Writer {
     if (compare === 'disjoint') return `!${pairs(same, 'any')}`;
     return `(${each(a)}.all(|a| ${each(b)}.any(|b| ${same})) && ${each(b)}.all(|b| ${each(a)}.any(|a| ${same})))`;
   }
+}
+
+/**
+ * How deep Rust has to follow the types to know how a record is dropped, where that can be more than the 128 it follows unless told
+ * otherwise. A chain goes through each class with links at most once, in up to four steps: the class, its list, the link and the enum of kinds.
+ */
+function recursionLimit(model: DataModel): number | undefined {
+  const deepest = 4 * model.classes.filter((c) => c.properties.some((p) => p.kind !== 'literal' && p.kind !== 'code')).length + 8;
+  return deepest > 128 ? 2 ** Math.ceil(Math.log2(deepest)) : undefined;
 }
 
 /* --------------------------------- expressions --------------------------------- */

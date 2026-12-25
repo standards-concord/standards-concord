@@ -21,7 +21,7 @@ import { ecmaPattern } from '../src/jsonPatterns.js';
 import { rustSteps } from '../src/rustPattern.js';
 import { baseOntology, fixtureText, loadFixture } from './helpers.js';
 import { checksOf, type Json } from './jsonData.js';
-import { awkward, orders, together } from './rustExamples.js';
+import { awkward, chain, orders, together } from './rustExamples.js';
 
 const RECORDS = Number(process.env.RECORDS ?? 1500);
 let seed = Number(process.env.SEED ?? 1);
@@ -169,16 +169,20 @@ async function cases(graph: OntologyGraph): Promise<Case[]> {
 const examples: [string, OntologyGraph][] = [
   ['volunteering', await loadFixture()],
   ...(await Promise.all(['music', 'photos', 'money'].map(async (n): Promise<[string, OntologyGraph]> => [n, await OntologyGraph.fromTurtle(fixtureText(`profiles/${n}.ttl`))]))),
-  ['base', baseOntology()], ['orders', orders()], ['together', together()], ['awkward', await awkward()],
+  ['base', baseOntology()], ['orders', orders()], ['together', together()], ['awkward', await awkward()], ['chain', chain(100)],
   ['empty', OntologyGraph.empty({ iri: 'https://example.org/empty', namespace: 'https://example.org/empty#', prefix: 'e', title: 'Empty', description: 'Nothing.', creators: ['A'] })],
 ];
 
 const dir = process.env.KEEP ?? mkdtempSync(path.join(tmpdir(), 'concord-rust-'));
 mkdirSync(path.join(dir, 'src'), { recursive: true });
 writeFileSync(path.join(dir, 'Cargo.toml'), `[package]\nname = "proof"\nversion = "0.0.0"\nedition = "${process.env.EDITION ?? '2021'}"\n\n[dependencies]\nserde = { version = "1", features = ["derive"] }\nserde_json = { version = "1", features = ["float_roundtrip"] }\n`);
-for (const [name, graph] of examples) writeFileSync(path.join(dir, 'src', `${name}.rs`), await serialize(graph, 'rust', { url: `https://hub.example/def/${name}/1.0.0` }));
-writeFileSync(path.join(dir, 'src', 'lib.rs'), examples.map(([n]) => `pub mod ${n};\n`).join(''));
-writeFileSync(path.join(dir, 'src', 'main.rs'), `use proof::*;
+const files = await Promise.all(examples.map(async ([name, graph]): Promise<[string, string]> => [name, await serialize(graph, 'rust', { url: `https://hub.example/def/${name}/1.0.0` })]));
+for (const [name, file] of files) writeFileSync(path.join(dir, 'src', `${name}.rs`), file);
+/** The line that the files ask for at the start of the crate. */
+const limit = Math.max(128, ...files.map(([, f]) => Number(/recursion_limit = "(\d+)"/.exec(f)?.[1] ?? 0)));
+writeFileSync(path.join(dir, 'src', 'lib.rs'), `#![recursion_limit = "${limit}"]\n` + examples.map(([n]) => `pub mod ${n};\n`).join(''));
+writeFileSync(path.join(dir, 'src', 'main.rs'), `#![recursion_limit = "${limit}"]
+use proof::*;
 use std::io::{BufRead, Write};
 
 macro_rules! run {

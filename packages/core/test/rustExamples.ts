@@ -99,6 +99,12 @@ export function together(): OntologyGraph {
   );
 }
 
+/** Classes that each link to the next. Rust only follows such a chain so far unless the crate says otherwise. */
+export function chain(length: number): OntologyGraph {
+  const each = Array.from({ length }, (_, i) => i);
+  return apply(baseOntology(), ...each.map((i): ChangeOp => ({ op: 'addClass', ...named(`Step${i}`) })), ...each.map((i) => link(`next${i}`, `Step${i}`, `Step${(i + 1) % length}`, i % 2 === 0)));
+}
+
 /** Names that are Rust's own or clash with each other once written its way, and text that tries to leave its string or comment. */
 export async function awkward(): Promise<OntologyGraph> {
   const nasty = 'Ends here */ or "here\\" or\n#[test] fn x() {}\r```\nassert!(false)\n```\n\u202e txet {braces} {{ $crate';

@@ -15,6 +15,8 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 
 The feature `float_roundtrip` makes `serde_json` read a number with a fraction exactly as it was written. Without it the last digit can change.
 
+In a large ontology, records can hold each other in chains that are longer than Rust follows by itself (error E0320 or E0275). The top of the file then gives one line, `#![recursion_limit = "512"]`, for the start of your `main.rs` or `lib.rs`. A file for a thousand classes takes about a minute to compile.
+
 ```rust
 mod volunteering;
 use volunteering::{concord::Level, VolunteeringOpportunity};
