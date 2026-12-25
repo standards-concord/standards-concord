@@ -6,6 +6,11 @@ A restriction on a class is about one property at a time. Some rules are about t
 - **How many of several.** A contact has an email address or a phone number, or both.
 - **A condition.** When the status is "closed", a closing date is needed.
 
+Two more are about one record in the same way, though not about two properties:
+
+- **Values that go together.** When a list of facets includes "refinance", it also has to include a cash-out status.
+- **Types.** A record of an income credential also has to say that it is a verifiable credential.
+
 Concord keeps these as **rules between fields** of a class (`fieldRules` in the view, `packages/core/src/fieldRules.ts`). Like other rules they can be a must, a "should" or a "may", carry [their own messages](profiles.md#messages-and-web-addresses), and hold only for data that follows a [profile](profiles.md).
 
 ## What can be said
@@ -14,13 +19,37 @@ Concord keeps these as **rules between fields** of a class (`fieldRules` in the 
 | --- | --- | --- |
 | `compare` | one value is before (less than), not after (not more than), the same as, or different from another | `sh:lessThan`, `sh:lessThanOrEquals`, `sh:equals`, `sh:disjoint` |
 | `group` | at least one, exactly one or at most one of 2 to 10 properties is given | `sh:or`, `sh:xone` |
-| `condition` | when a property is given, is not given, or has one of some values, another is needed, must not be given, or must have one of some values | `sh:or` of the opposite of the first part and the second part |
+| `condition` | when a property is given, is not given, or has one of some values, another is needed, must not be given, must have one of some values, or must include, or not include, one of some values | `sh:or` of the opposite of the first part and the second part |
+| `types` | a record states all of 1 to 10 types, or none of them | `sh:hasValue`, or `sh:not`, on `rdf:type` |
 
 A property with several values:
 
 - "Before" and "not after" compare every value with every value. "The same as" compares the two sets, so if one is given the other has to be. "Different from" means they share no value.
 - Both of these go by how a value is written, as SHACL does: `1` and `1.0` aren't the same. Two properties whose datatypes have no written value in common (a decimal and a double) can't be compared this way.
 - "When status is closed" holds as soon as one of its values is `closed`. "Must be X or Y" asks for a value, and that every value is one of them.
+- "Must include X or Y" asks that at least one value is one of them, whatever the others are. "Must not include X or Y" asks that no value is.
+
+### Values that go together
+
+Both parts of a condition can be about the same property when the first is "has one of these values" and the second is "includes" or "does not include" others:
+
+```json
+{ "kind": "condition",
+  "when": { "property": "v:facet", "is": "oneOf", "values": ["v:refinance"] },
+  "then": { "property": "v:facet", "is": "includes", "values": ["v:cashOut", "v:limitedCashOut", "v:noCashOut"] } }
+```
+
+It reads "When facet includes refinance, it must also include cash-out, limited cash-out or no cash-out". With `"is": "excludes"` and one value on each side it reads "Facet must not include both refinance and purchase". The two parts can't name the same value. For a property that holds at most one value, Concord warns that the rule has nothing to do.
+
+To ask for a cash-out status only when refinancing, add the rule the other way round as well: "When facet includes cash-out, limited cash-out or no cash-out, it must also include refinance". To allow at most one of them, use [how many values come from some codes](rules-about-values.md#how-many-values-come-from-one-code-list).
+
+### The types a record states
+
+```json
+{ "kind": "types", "is": "includes", "types": ["cred:VerifiableCredential"] }
+```
+
+"A record must also state the type verifiable credential" asks that the data itself names the type. A type that only follows from another, because one class is a subclass of the other, doesn't count, as many programs read the data without the ontology. `"is": "excludes"` asks that a record names none of the types. Each type has to be a class of the ontology, so a class of another vocabulary has to be reused first. A class can't forbid its own type, or ask for one it is disjoint with.
 
 Values in a condition are codes or other individuals for a property that links to things. For other properties they are text, numbers, dates or yes/no, read by the property's datatype: `5` and `5.0` are the same number. Text in a language ("closed"@en) isn't recognised, so give the property the datatype `xsd:string`, or better, a code list.
 
@@ -48,6 +77,8 @@ v:Case rdfs:subClassOf [ a owl:Class ; owl:unionOf (
 | when P then Q | (not P) or Q |
 | P is one of V | `p some {V}`, or `p value v` for one value |
 | Q must be one of V | (`q some {V}`) and (`q only {V}`) |
+| Q must include one of V | `q some {V}`, or `q value v` for one value |
+| Q must not include any of V | not (`q some {V}`) |
 
 The reasoner reads them, so it finds a rule that contradicts another. OWL assumes that anything not said may still be true: a contact with neither email nor phone is not a contradiction to a reasoner. The shapes are what check that data gives it, as for every "at least one" restriction.
 
@@ -62,7 +93,16 @@ _:rule a owl:Restriction ; owl:onProperty v:start ; owl:allValuesFrom rdfs:Liter
 
 `sh:lessThan` and the others are declared annotation properties. The published OWL says nothing false of anyone's class, and reasoners ignore the comparison, so they don't notice two that contradict each other.
 
-**Reading a file** recognises these patterns whoever wrote them, in any order, with `min 1`, `max 0` or `only owl:Nothing` in place of the forms above. Any other expression stays an expression, as before. Two rules that mean the same are written one way: "when A is given, B must not be" is "at most one of A and B", "when A is not given, B is needed" is "at least one of A and B", and "when A is not given, B must not be" is "when B is given, A is needed".
+**Reading a file** recognises these patterns whoever wrote them, in any order, with `min 1`, `max 0` or `only owl:Nothing` in place of the forms above. Any other expression stays an expression, as before. Two rules that mean the same are written one way: "when A is given, B must not be" is "at most one of A and B", "when A is not given, B is needed" is "at least one of A and B", "when A is not given, B must not be" is "when B is given, A is needed", and "when A is x, B must not include y" is the same as "when B is y, A must not include x".
+
+**What types a record states is a check on data, and claims nothing in OWL.** OWL has no way to say it. To OWL a record that is an income credential *is* a credential as soon as the one class is a subclass of the other, whether or not the data says so, and `rdf:type` can't be a property in a class expression. So the rule doesn't add a superclass, and doesn't pretend to. It is a SHACL shape on the class, held as an annotation:
+
+```turtle
+v:IncomeCredential sh:node [ sh:property [ sh:path rdf:type ; sh:hasValue cred:VerifiableCredential ] ] ,
+    [ sh:property [ sh:path rdf:type ; sh:not [ sh:hasValue v:Draft ] ] ] .
+```
+
+The `sh:` terms are declared annotation properties, so the file stays OWL 2 DL. The shapes use `sh:hasValue` because it looks at the types as they are written. `sh:class` would follow subclasses. The reasoner doesn't see these rules, and its report says so.
 
 ## With a property that takes links or text
 
@@ -84,21 +124,24 @@ SHACL reads this as it stands. `sh:not` twice says "one of these", because SHACL
 
 ## Everywhere else
 
-- **Data checks.** A comparison is a property shape on the class's node shape. A group or a condition is a node shape of its own (`ContactShape-atLeastOne-email-phone`), so that it has its own message and severity. Each has a `sh:message`: the rule's own, or the rule in words. `sh:description` always has the rule in words.
+- **Data checks.** A comparison, or a rule about types, is a property shape on the class's node shape. A group or a condition is a node shape of its own (`ContactShape-atLeastOne-email-phone`), so that it has its own message and severity. Each has a `sh:message`: the rule's own, or the rule in words. `sh:description` always has the rule in words.
 - **Words.** The app, the public pages, change requests and the shapes all say the same sentence: "Start date must be before end date". Advice says "should".
 - **Edits.** `addFieldRule`, `removeFieldRule` and `updateFieldRule` (for messages). A class can't have the same rule twice at different strengths. To change a rule, remove it and add another in one change request; the app does this.
-- **Refused edits**: comparing values that can't be compared (a date with a date and time, text with a number), values the property can't have, and a condition with the same property on both sides.
+- **Removing a class** takes it out of the rules about types, and is refused if it is the only type a rule names. A renamed class is renamed in the rule.
+- **Refused edits**: comparing values that can't be compared (a date with a date and time, text with a number), values the property can't have, and a condition with the same property on both sides that isn't about which of its values go together.
 - **Renaming and removing.** A renamed property is renamed in the rule. A renamed code is kept beside its new name, as in lists of allowed codes. Removing a property removes the rules that name it. Removing a code takes it out of the rule, and is refused if it is the only one.
 - **Versions.** Adding, removing or changing a must is major. Advice is minor and a message is a patch.
-- **SHACL compact syntax** has comparisons. It has no way to write alternatives between properties, so groups and conditions are left out and a note at the top says which.
-- **LinkML** says groups and conditions with its own `rules`, `any_of`, `exactly_one_of` and `none_of`, which its JSON Schema generator reads where it can. Comparisons, strengths and messages are kept in an annotation that Concord reads back.
-- **The [JSON Schema](json-schema.md#what-each-rule-becomes)** checks groups and conditions. Comparisons and advice are in its descriptions.
+- **SHACL compact syntax** has comparisons and types. It has no way to write alternatives between properties, so groups and conditions are left out and a note at the top says which.
+- **LinkML** says groups and conditions with its own `rules`, `any_of`, `exactly_one_of` and `none_of`, which its JSON Schema generator reads where it can. Comparisons, types, strengths and messages are kept in an annotation that Concord reads back.
+- **The [JSON Schema](json-schema.md#what-each-rule-becomes)** checks groups, conditions and types. Comparisons and advice are in its descriptions.
 - **Generated TypeScript and JavaScript** have the rules in comments. The classes read one property at a time and don't check records.
 
 ## Limits
 
 - Only properties of the record itself. A rule can't look inside a linked record, follow a path, or count the values that meet a condition.
-- The two parts of a condition are about different properties. "When type is refinance, another type is also needed" can't be said.
+- A condition about one property can't say that the list includes a value when it does *not* include another. "At least one of these codes" is [a rule about how many](rules-about-values.md#how-many-values-come-from-one-code-list).
+- A rule about types can't say "at least one of these types", or "these types and no others". It also can't be a part of a condition.
+- SHACL finds the records of a class by its type, and follows a subclass only if the data being checked says it is one. A record that states only a narrower type is checked by the rules of the broader class only then.
 - One property on each side. Several can be required with several rules.
 - Only numbers, dates, dates with times, and times can be before or after each other. A time with a time zone can't always be put in order with one without, and then the check fails, as SHACL says.
 - Concord doesn't read SHACL shapes as rules. It refuses a file of shapes on import, and `sh:lessThan` in someone's shapes graph stays there.

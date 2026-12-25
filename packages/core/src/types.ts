@@ -84,9 +84,12 @@ export interface Restriction {
 /** One half of a condition: what is asked of one property of the record. */
 export interface FieldTest {
   property: IRI;
-  /** given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). */
-  is: 'given' | 'notGiven' | 'oneOf';
-  /** For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data. */
+  /**
+   * given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value).
+   * Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is.
+   */
+  is: 'given' | 'notGiven' | 'oneOf' | 'includes' | 'excludes';
+  /** For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data. */
   values?: string[];
   /** The datatype of `values`, missing for codes. Worked out from the property's range when an edit leaves it out. */
   datatype?: IRI;
@@ -98,8 +101,10 @@ export type FieldRule = (
   | { kind: 'compare'; property: IRI; compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint'; other: IRI }
   /** How many of these 2 to 10 properties have a value. */
   | { kind: 'group'; count: 'atLeastOne' | 'exactlyOne' | 'atMostOne'; properties: IRI[] }
-  /** Whenever `when` is so, `then` has to be. They are about different properties. */
+  /** Whenever `when` is so, `then` has to be. They are about the same property only for "when it has one of these, it also includes, or excludes, one of those". */
   | { kind: 'condition'; when: FieldTest; then: FieldTest }
+  /** The types a record gives for itself: it has to state all of these (includes) or none of them (excludes). What follows from a stated type doesn't count. */
+  | { kind: 'types'; is: 'includes' | 'excludes'; types: IRI[] }
 ) & {
   /** Missing for a must. */
   strength?: RuleStrength;

@@ -18,7 +18,7 @@ export interface FieldShape {
   rule: FieldRule;
   /** The rule in words, for people whose data breaks it when it has no message of its own. */
   text: string;
-  /** For how many of several, and conditions: a node shape of its own. A comparison is a property shape of its class's. */
+  /** For how many of several, and conditions: a node shape of its own. A comparison, and what types a record states, are property shapes of its class's. */
   iri?: string;
 }
 
@@ -28,7 +28,7 @@ export function deriveFieldShapes(g: OntologyGraph, k: ClassView, classShape: st
   const part = (iri: string) => localName(iri).replace(/[^A-Za-z0-9]+/g, '-');
   return (k.fieldRules ?? []).map((rule) => {
     const text = fieldRuleText(rule, words);
-    if (rule.kind === 'compare') return { rule, text };
+    if (rule.kind === 'compare' || rule.kind === 'types') return { rule, text };
     const stem = [classShape, ...(rule.kind === 'group' ? [rule.count, ...rule.properties.map(part)] : ['when', part(rule.when.property), part(rule.then.property)])].join('-');
     let iri = stem;
     for (let n = 2; taken.has(iri); n++) iri = `${stem}-${n}`;
@@ -74,6 +74,13 @@ export function writeFieldShapes(out: Store, shape: string, targetClass: string,
       about(b, f);
       continue;
     }
+    if (rule.kind === 'types') {
+      // The types as the data states them: sh:class would also count those that follow from a subclass.
+      const b = node(['path', nn(RDF_TYPE)], ...rule.types.map((t): [string, Term] => (rule.is === 'includes' ? ['hasValue', nn(t)] : ['not', node(['hasValue', nn(t)])])));
+      add(nn(shape), SH + 'property', b);
+      about(b, f);
+      continue;
+    }
     const own = nn(f.iri!);
     add(own, RDF_TYPE, nn(SH + 'NodeShape'));
     add(own, SH + 'targetClass', nn(targetClass));
@@ -87,10 +94,12 @@ export function writeFieldShapes(out: Store, shape: string, targetClass: string,
       continue;
     }
     const { when, then } = rule;
+    const counted = (t: FieldTest, p: 'qualifiedMinCount' | 'qualifiedMaxCount', n: number) => node(['path', nn(t.property)], ['qualifiedValueShape', node(...isOneOf(t))], [p, int(n)]);
     either('or', [
       when.is === 'given' ? notGiven(when.property) : when.is === 'notGiven' ? given(when.property)
-        : node(['path', nn(when.property)], ['qualifiedValueShape', node(...isOneOf(when))], ['qualifiedMaxCount', int(0)]),
+        : counted(when, 'qualifiedMaxCount', 0),
       then.is === 'given' ? given(then.property) : then.is === 'notGiven' ? notGiven(then.property)
+        : then.is === 'includes' ? counted(then, 'qualifiedMinCount', 1) : then.is === 'excludes' ? counted(then, 'qualifiedMaxCount', 0)
         : node(['path', nn(then.property)], ['minCount', int(1)], ...isOneOf(then)),
     ]);
   }

@@ -1,6 +1,6 @@
 /** What the form for rules between properties offers (docs/rules-between-fields.md). */
-import type { ConceptView, FieldRule, FieldTest, OntologyView } from '@concord/core/types';
-import { type Comparison, comparisonProblem, orderOf, valueProblem } from '@concord/core/field-rules';
+import type { ClassView, ConceptView, FieldRule, FieldTest, OntologyView } from '@concord/core/types';
+import { type Comparison, comparisonProblem, namesValues, orderOf, valueProblem } from '@concord/core/field-rules';
 import { inCodeOrder, isOrdered } from '@concord/core/code-sort';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { XSD } from './turtleDoc';
@@ -79,8 +79,29 @@ export function writtenProblem(value: string, datatype?: string): string | undef
 
 /** Whether every part of a rule is filled in. */
 export function isComplete(rule: FieldRule): boolean {
-  const test = (t: FieldTest) => !!t.property && (t.is !== 'oneOf' || !!t.values?.length);
+  const test = (t: FieldTest) => !!t.property && (!namesValues(t) || !!t.values?.length);
   if (rule.kind === 'compare') return !!rule.property && !!rule.other && rule.property !== rule.other;
   if (rule.kind === 'group') return rule.properties.length > 1;
-  return test(rule.when) && test(rule.then) && rule.when.property !== rule.then.property;
+  if (rule.kind === 'types') return rule.types.length > 0;
+  const { when, then } = rule;
+  return test(when) && test(then) && (when.property !== then.property || (goTogether(when, then) && !inBoth(when, then).length));
+}
+
+/** Whether two tests can be about the same property: when it has one value, it also has, or doesn't have, another. */
+export const goTogether = (when: FieldTest, then: FieldTest): boolean => when.is === 'oneOf' && (then.is === 'includes' || then.is === 'excludes');
+
+/** The values that both parts of a condition about one property name. */
+export const inBoth = (when: FieldTest, then: FieldTest): string[] =>
+  when.property === then.property && when.datatype === then.datatype ? (when.values ?? []).filter((v) => then.values?.includes(v)) : [];
+
+/** Whether a record of this class can have only one value for a property, so that no two values of it go together. */
+export function holdsOne(v: OntologyView, cls: ClassView, iri: string): boolean {
+  return [...v.objectProperties, ...v.datatypeProperties].some((p) => p.iri === iri && p.characteristics.includes('functional'))
+    || cls.restrictions.some((r) => r.property === iri && !r.strength && (r.kind === 'max' || r.kind === 'exactly') && (r.cardinality ?? 2) <= 1 && !r.filler && !r.oneOf && !r.anyOf);
+}
+
+/** The classes a record can be asked to state as its types, or asked not to. `kept` holds those a rule names already. */
+export function typeChoices(v: OntologyView, cls: string, label: (iri: string) => string, kept: string[] = []): Choice[] {
+  const classes = v.classes.filter((c) => c.iri !== cls && !c.deprecated).map((c) => c.iri);
+  return [...new Set([...classes, ...kept])].map((value) => ({ value, text: label(value) })).sort((a, b) => a.text.localeCompare(b.text));
 }

@@ -2,10 +2,13 @@
  * Rules between fields where one of the properties takes links or text (docs/rules-between-fields.md, "With a property
  * that takes links or text"). OWL's class expressions can't be about such a property, so the rule is a SHACL node shape
  * on the class, as its other rules are property shapes (eitherRules.ts), and like those it is written without RDF lists.
+ *
+ * The types a record states are kept the same way ("The types a record states"). In OWL a statement about types is about
+ * what follows from them too, so there is nothing true to say there.
  */
 import type { Literal, Store, Term } from 'n3';
 import type { FieldRule, FieldTest, IRI, RuleMessage, RuleStrength } from './types.js';
-import { NS } from './ns.js';
+import { NS, RDF_TYPE } from './ns.js';
 import { blankNode, nn, removeBlankSubtree, typedLit } from './rdf.js';
 import { COMPARISONS, fieldRuleProperties, normaliseFieldRule } from './fieldRules.js';
 import { type Fact, ruleOfParts, testTerm } from './fieldRuleGraph.js';
@@ -15,7 +18,7 @@ import { messageLiteral, messagesOf } from './ruleNotes.js';
 const SH = NS.sh;
 
 /** Whether a rule has to be kept as a check on data, as OWL has no words for it. */
-export const isDataCheck = (store: Store, rule: FieldRule): boolean => fieldRuleProperties(rule).some((p) => isEither(store, p));
+export const isDataCheck = (store: Store, rule: FieldRule): boolean => rule.kind === 'types' || fieldRuleProperties(rule).some((p) => isEither(store, p));
 
 type Says = [string, Term][];
 const shape = (s: Store, says: Says): Term => {
@@ -32,15 +35,15 @@ const oneOf = (s: Store, t: FieldTest): [string, Term] => anyOf(s, t.values!.map
 const factSays = (s: Store, f: Fact): Term => shape(s, [['path', nn(f.property)], ...((): Says => {
   if (f.is === 'given') return [['minCount', int(1)]];
   if (f.is === 'notGiven') return [['maxCount', int(0)]];
-  if (f.is === 'noneOf') return [['qualifiedValueShape', shape(s, [oneOf(s, { ...f, is: 'oneOf' })])], ['qualifiedMaxCount', int(0)]];
+  if (f.is === 'noneOf' || f.is === 'includes') return [['qualifiedValueShape', shape(s, [oneOf(s, { ...f, is: 'oneOf' })])], f.is === 'noneOf' ? ['qualifiedMaxCount', int(0)] : ['qualifiedMinCount', int(1)]];
   return [['minCount', int(1)], oneOf(s, f)];
 })()]);
 
 /** The facts of a rule: it holds when every fact of one of the parts does. */
-function partsOf(rule: Exclude<FieldRule, { kind: 'compare' }>): Fact[][] {
+function partsOf(rule: Exclude<FieldRule, { kind: 'compare' | 'types' }>): Fact[][] {
   if (rule.kind === 'condition') {
     const { when, then } = rule;
-    return [[{ ...when, is: when.is === 'given' ? 'notGiven' : when.is === 'notGiven' ? 'given' : 'noneOf' } as Fact], [then]];
+    return [[{ ...when, is: when.is === 'given' ? 'notGiven' : when.is === 'notGiven' ? 'given' : 'noneOf' } as Fact], [then.is === 'excludes' ? { ...then, is: 'noneOf' } as Fact : then]];
   }
   const { count, properties: ps } = rule;
   if (count === 'atLeastOne') return ps.map((property) => [{ property, is: 'given' }]);
@@ -52,6 +55,7 @@ function partsOf(rule: Exclude<FieldRule, { kind: 'compare' }>): Fact[][] {
 export function writeEitherFieldRule(s: Store, cls: IRI, rule: FieldRule): Term {
   const b = shape(s, rule.kind === 'compare'
     ? [['property', shape(s, [['path', nn(rule.property)], [rule.compare, nn(rule.other)]])]]
+    : rule.kind === 'types' ? [['property', shape(s, [['path', nn(RDF_TYPE)], ...rule.types.map((t): [string, Term] => (rule.is === 'includes' ? ['hasValue', nn(t)] : ['not', shape(s, [['hasValue', nn(t)]])]))])]]
     : [anyOf(s, partsOf(rule).map((facts) => shape(s, facts.map((f) => ['property', factSays(s, f)]))))]);
   if (rule.strength) s.addQuad(b as never, nn(SH + 'severity'), nn(SEVERITY[rule.strength]));
   setEitherFieldMessages(s, b, rule.messages ?? []);
@@ -92,6 +96,14 @@ function valuesOf(s: Store, not: Term | undefined): Pick<FieldTest, 'values' | '
   return { values: terms.map((t) => t!.value), datatype };
 }
 
+/** The types that a shape about rdf:type asks for or rules out. */
+function typesOf(s: Store, about: Said): FieldRule | undefined {
+  if (about.size !== 2 || about.get('path')?.length !== 1 || about.get('path')![0].value !== RDF_TYPE) return undefined;
+  const is = about.has('hasValue') ? 'includes' : 'excludes';
+  const types = is === 'includes' ? about.get('hasValue')! : (about.get('not') ?? []).map((x) => exactly(saidOf(s, x), 'hasValue')?.[0]);
+  return types.length && types.every((t) => t?.termType === 'NamedNode') ? { kind: 'types', is, types: types.map((t) => t!.value) } : undefined;
+}
+
 function factOf(s: Store, node: Term): Fact | undefined {
   const said = saidOf(s, node);
   const path = said.get('path');
@@ -104,6 +116,9 @@ function factOf(s: Store, node: Term): Fact | undefined {
   const has = must?.[0].value === '1' ? valuesOf(s, must[1]) : undefined;
   if (has) return { property, is: 'oneOf', ...has } as Fact;
   const none = exactly(said, 'qualifiedValueShape', 'qualifiedMaxCount');
+  const some = exactly(said, 'qualifiedValueShape', 'qualifiedMinCount');
+  const includes = some?.[1].value === '1' ? valuesOf(s, exactly(saidOf(s, some[0]), 'not')?.[0]) : undefined;
+  if (includes) return { property, is: 'includes', ...includes } as Fact;
   const hasNot = none?.[1].value === '0' ? valuesOf(s, exactly(saidOf(s, none[0]), 'not')?.[0]) : undefined;
   return hasNot && ({ property, is: 'noneOf', ...hasNot } as Fact);
 }
@@ -122,6 +137,7 @@ export function readEitherFieldRule(s: Store, node: Term): FieldRule | undefined
   const compared = exactly(said, 'property')?.[0];
   if (compared) {
     const about = saidOf(s, compared);
+    rule = typesOf(s, about);
     for (const compare of COMPARISONS) {
       const [property, other] = exactly(about, 'path', compare) ?? [];
       if (property?.termType === 'NamedNode' && other?.termType === 'NamedNode' && property.value !== other.value) rule = { kind: 'compare', property: property.value, compare, other: other.value };

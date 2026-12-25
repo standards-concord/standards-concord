@@ -232,6 +232,13 @@ class Writer {
   }
 
   private recordRule(c: DataClass, rule: Exclude<FieldRule, { kind: 'compare' }>): Schema | undefined {
+    if (rule.kind === 'types') {
+      const states = (types: Schema): Schema => ({ properties: { '@type': { anyOf: [types, { type: 'array', contains: types }] } } });
+      // A class with no rules here has no name in the context, so data gives its address.
+      const names = rule.types.map((t) => this.model.byIri.get(t)?.name ?? t);
+      if (rule.is === 'excludes') return { not: states({ enum: names }) };
+      return names.length === 1 ? states({ const: names[0] }) : { allOf: names.map((n) => states({ const: n })) };
+    }
     const property = (path: string) => c.properties.find((p) => p.path === path)!;
     const given = (...paths: string[]): Schema => {
       const lists = paths.map(property).filter((p) => p.many);
@@ -255,9 +262,10 @@ class Writer {
       if (t.is === 'notGiven') return { not: given(t.property) };
       const is = this.oneOfValues(p, t);
       if (!is) return undefined;
+      if (t.is === 'excludes') return { not: test({ ...t, is: 'includes' }, p, false)! };
       return { required: [p.name], properties: { [p.name]: !p.many ? is : { type: 'array', ...(all ? { minItems: 1, items: is } : { contains: is }) } } };
     };
-    const [first, second] = [test(when, a, false), test(then, b, true)];
+    const [first, second] = [test(when, a, false), test(then, b, then.is === 'oneOf')];
     return first && second && { if: first, then: second };
   }
 
