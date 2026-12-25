@@ -8,6 +8,8 @@ it('sends testers to pages that exist, from the notes of every release', () => {
   const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
   const paths = [...app.matchAll(/<Route path="([^"*]+)"/g)].map((m) => (m[1].startsWith('/') ? m[1] : `/o/:id/${m[1]}`));
   expect(paths).toContain('/o/:id/browse');
+  // The server, not the app, writes the public pages.
+  paths.push('/def', '/def/:slug');
   const lost = APP_RELEASES.flatMap((r) => r.changes).filter((c) => c.to && !paths.some((p) => matchPath(p, c.to!.replace('{o}', '/o/x').replace(/[?#].*$/, ''))));
   expect(lost.map((c) => `${c.id}: ${c.to}`)).toEqual([]);
 });

@@ -17,7 +17,7 @@ A list can hold a value more than once ("stir, bake, stir"), which plain values 
 - On the property's page in Browse, under Order.
 - In the form for a new property that takes a link or text, and in the forms for a new attribute or relationship on the class diagram.
 - With the operation `setOrdered { iri, ordered }`, or `ordered: true` when a property is added.
-- In a file: import reads the mark below. A file whose property has the range `rdf:List` is read as ordered too, with a note that asks for the kind of value.
+- In a file: import reads the mark below. A file whose property has the range `rdf:List` is read as ordered too, with a note that asks for the kind of value. One that also has another range, or that a rule is about, is left as it is, as both are said of the list there and not of the values in it.
 
 It is said of the property, so it holds on every class. The address of a property has one meaning, a JSON-LD context gives it one shape, and code can then read it the same way on every record. Two classes that need it differently need two properties.
 
