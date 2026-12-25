@@ -119,6 +119,31 @@ export function normaliseFieldRule(rule: FieldRule): FieldRule {
   return { kind: 'condition', when, then, ...rest };
 }
 
+/** The values of one test that another names too. A number is the same however it is written, and whatever its datatype. */
+export function valuesInBoth(a: Pick<FieldTest, 'values' | 'datatype'>, b: Pick<FieldTest, 'values' | 'datatype'>): string[] {
+  const value = (v: string, datatype: string | undefined) => {
+    if (orderOf(datatype) !== 'number') return `${datatype ?? ''} ${v}`;
+    // Only a number with an exponent is worked out, so that long ones keep every digit.
+    const [, sign, whole, part] = /^\s*([+-]?)0*(\d*)(?:\.(\d*?)0*)?\s*$/.exec(/e/i.test(v) ? String(Number(v)) : v) ?? [];
+    return whole === undefined ? v : `number ${whole || part ? sign.replace('+', '') : ''}${whole || 0}${part ? `.${part}` : ''}`;
+  };
+  const others = new Set((b.values ?? []).map((v) => value(v, b.datatype)));
+  return (a.values ?? []).filter((v) => others.has(value(v, a.datatype)));
+}
+
+/** The other form a condition is kept in, if it is not kept as it was asked for: its parts turned round, or as how many are given. */
+export function keptAs(rule: FieldRule): FieldRule | undefined {
+  if (rule.kind !== 'condition') return undefined;
+  const kept = normaliseFieldRule(rule);
+  if (kept.kind === 'condition') {
+    if (JSON.stringify(kept.when) === JSON.stringify(tidyTest(rule.when))) return undefined;
+    // "Must not include both a and b" reads the same either way.
+    if (kept.when.property === kept.then.property && kept.when.values?.length === 1 && kept.then.values?.length === 1) return undefined;
+  }
+  const asked = fieldRuleCodes(rule);
+  return orderCodes(kept, (codes) => asked.filter((c) => codes.includes(c)));
+}
+
 /** What a rule says, as a key: the same for two rules that differ only in strength or messages. */
 export function fieldRuleKey(rule: FieldRule): string {
   const r = normaliseFieldRule(rule);

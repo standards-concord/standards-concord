@@ -7,7 +7,7 @@ import { NS, isBuiltinDatatype } from './ns.js';
 import { TEXT_ANNOTATIONS } from './termRules.js';
 import { defaultGraph, nn, objects, removeBlankSubtree, subjects } from './rdf.js';
 import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, checkedMessages, readRuleNotes, writeRuleNotes } from './ruleNotes.js';
-import { COMPARISONS, GROUP_COUNTS, MAX_GROUP, MAX_TEST_VALUE, MAX_TEST_VALUES, MAX_TYPES, comparisonProblem, fieldRuleCodes, fieldRuleKey, fieldRuleProperties, fieldRuleTypes, mapFieldRule, namesValues, normaliseFieldRule, valueProblem } from './fieldRules.js';
+import { COMPARISONS, GROUP_COUNTS, MAX_GROUP, MAX_TEST_VALUE, MAX_TEST_VALUES, MAX_TYPES, comparisonProblem, fieldRuleCodes, fieldRuleKey, fieldRuleProperties, fieldRuleTypes, mapFieldRule, namesValues, normaliseFieldRule, valueProblem, valuesInBoth } from './fieldRules.js';
 import { builtInOf, fieldRuleOf, holdsLiterals, replaceRuleNode, ruleSentence, valueDatatype, writeComparison, writeFieldRule } from './fieldRuleGraph.js';
 import { ANY_TEXT, HAS_FIELD_RULE, declareEitherVocabulary, isEither, isTextKind, valueKinds } from './eitherRules.js';
 import { eitherFieldRules, isDataCheck, readEitherFieldRule, removeEitherFieldRule, setEitherFieldMessages, writeEitherFieldRule } from './eitherFieldRules.js';
@@ -158,9 +158,8 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
     if (when.property === then.property) {
       const p = when.property;
       if (when.is !== 'oneOf' || (then.is !== 'includes' && then.is !== 'excludes')) fail('the two parts of a condition have to be about different properties, unless the first is "oneOf" and the second is "includes" or "excludes"');
-      const tidy = (v: string) => (when.datatype ? tidyValue(v, when.datatype) : v);
-      const both = when.datatype === then.datatype && when.values!.find((v) => then.values!.some((x) => tidy(x) === tidy(v)));
-      if (both) fail(`${JSON.stringify(both.slice(0, 80))} is in both parts of the condition about <${p}>: name different values in each`);
+      const [both] = valuesInBoth(when, then);
+      if (both !== undefined) fail(`${JSON.stringify(both.slice(0, 80))} is in both parts of the condition about <${p}>: name different values in each`);
       if (adding && g.store.countQuads(nn(p), nn(NS.rdf + 'type'), nn(NS.owl + 'FunctionalProperty'), null)) adding.warnings.push(`<${p}> holds at most one value, so it never has values from both parts of the rule`);
     }
     return { kind: 'condition', when, then, ...rest() };
@@ -174,6 +173,12 @@ export function checkTypesOf(g: OntologyGraph, cls: string, rule: FieldRule): vo
   if (rule.is === 'excludes' && rule.types.includes(cls)) fail(`a record of <${cls}> states that type, so a rule can't forbid it`);
   const apart = rule.is === 'includes' && rule.types.find((t) => g.classView(cls).disjointWith.includes(t) || g.classView(t).disjointWith.includes(cls));
   if (apart) fail(`nothing is both a <${cls}> and a <${apart}>, as the two are said to be disjoint, so a record can't state both`);
+  // Advice refuses no data, so only two musts leave a class that no record can be in.
+  if (rule.strength) return;
+  for (const held of g.classView(cls).fieldRules ?? []) {
+    const both = held.kind === 'types' && !held.strength && held.is !== rule.is ? held.types.find((t) => rule.types.includes(t)) : undefined;
+    if (both) fail(`a rule of <${cls}> already ${rule.is === 'includes' ? 'forbids' : 'asks for'} the type <${both}>, so no record could follow both: remove that one first`);
+  }
 }
 
 /** Writes a checked rule, with its messages, on the class or the rule class it belongs on. */
