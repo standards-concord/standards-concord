@@ -2,7 +2,8 @@
  * A JSON-LD context for data that follows the ontology. It gives the JSON names of the generated TypeScript classes
  * (`hasSkill`, `Volunteer`) their addresses, so that a plain JSON record means the RDF that the SHACL shapes check.
  *
- * A property that allows one value holds that value, and any other holds a list. Two classes can use one name for
+ * A property that allows one value holds that value, and any other holds a list. JSON-LD takes the order of a JSON list to
+ * mean nothing, unless the property's values are in an order (docs/ordered-lists.md). Two classes can use one name for
  * different properties, or count or type the same property differently, so what a class has to say differently is in a
  * context of its own, which JSON-LD applies to records of that type.
  */
@@ -18,7 +19,7 @@ const NATIVE = new Set([NS.xsd + 'string', NS.xsd + 'integer', NS.xsd + 'boolean
 /** A property that takes links or text gets no `@type`, as each value says what it is: `{ "@id": … }`, or text, a number and so on. */
 function termFor(p: DataProperty): TermDefinition {
   const type = p.kind === 'link' || p.kind === 'code' ? '@id' : p.datatype && !NATIVE.has(p.datatype) ? p.datatype : undefined;
-  return { '@id': p.path, ...(type && { '@type': type }), ...(p.many && { '@container': '@set' }) };
+  return { '@id': p.path, ...(type && { '@type': type }), ...(p.many && { '@container': p.ordered ? '@list' : '@set' }) };
 }
 
 /** The context's terms, and the properties whose name means something else on some class. */

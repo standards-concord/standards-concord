@@ -351,7 +351,7 @@ class Writer {
       const says = (check: 'minCount' | 'maxCount', n: number, words: string) => shapes.map((x) => (x[check] === n ? said(x, check) : undefined)).find(Boolean) ?? words;
       if (least > 0 && f.holds !== 'plain') about(least === 1 ? given(f) : f.holds === 'list' ? `self.${f.name}.len() >= ${least}` : NO, level, says('minCount', least, `needs at least ${count(least)}`));
       else if (least > 1) about(NO, level, says('minCount', least, `needs at least ${count(least)}`));
-      if (least > 1 && f.holds === 'list' && (p.kind === 'code' || p.kind === 'literal')) about(`concord::no_repeats(&self.${f.name})`, level, 'has the same value twice, which counts as one');
+      if (least > 1 && f.holds === 'list' && !p.ordered && (p.kind === 'code' || p.kind === 'literal')) about(`concord::no_repeats(&self.${f.name})`, level, 'has the same value twice, which counts as one');
       if (most !== Infinity && (f.holds === 'list' || most < 1)) about(f.holds === 'list' ? `self.${f.name}.len() <= ${most}` : f.holds === 'option' ? `self.${f.name}.is_none()` : NO, level, says('maxCount', most, `takes at most ${count(most)}`));
       for (const x of shapes) {
         const some = (is: string, min: number, max: number | undefined, words: string) => {

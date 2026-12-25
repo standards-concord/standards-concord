@@ -28,6 +28,7 @@ import {
   ANY_LINK, ANY_TEXT, EITHER_VOCABULARY, allowBeside, codesAllowed, declareEitherVocabulary, disallow, eitherRules, eitherRulesNaming, isEither, isTextKind, removeEitherRule,
   valueKinds, widestKinds, writeEitherNotes, writeEitherRule, RANGE_INCLUDES,
 } from './eitherRules.js';
+import { ORDERED, isOrderedProperty, markOrdered, orderProblems } from './orderedLists.js';
 import { KIND_WORDS, fromEither, setValueKinds, toEither } from './propertyKind.js';
 import { NS, RDF_TYPE, STANDARD_PREFIXES, expandIRI, isBuiltinDatatype, isSafeNamespace, isSafePrefix, isValidLocalName, isWellKnown, today } from './ns.js';
 import {
@@ -94,8 +95,10 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       const wasData = (iri: string) => iri === undone && iri in ALSO_DATA;
       const marks = new Set(marksOf(g).map((q) => q.predicate.value));
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
-      const noteProperties = [...new Set([...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, ...EITHER_VOCABULARY])].filter((p) => g.store.countQuads(null, nn(p), null, null));
+      const noteProperties = [...new Set([...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, ORDERED, ...EITHER_VOCABULARY])].filter((p) => g.store.countQuads(null, nn(p), null, null));
+      const lists = orderProblems(g.store);
       applyOne(g, op, ctx, warnings, touched);
+      for (const [p, problem] of orderProblems(g.store)) if (lists.get(p) !== problem) fail(problem);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
       tidyAxiomNotes();
@@ -279,6 +282,15 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
         usedAnnotations.add(pred);
       }
     }
+  };
+  const setOrdered = (iri: string, ordered: boolean) => {
+    if (ordered) for (const k of g.view().classes) for (const r of k.fieldRules ?? []) if (r.kind === 'compare' && (r.property === iri || r.other === iri)) {
+      fail(`a rule of <${k.iri}> compares <${iri}> with another property, which can't be done with a list: remove that rule first`);
+    }
+    markOrdered(s, iri, ordered);
+    if (!ordered) return;
+    usedAnnotations.add(ORDERED);
+    g.prefixes.linkml ??= ORDERED.replace(/[^/]+$/, '');
   };
   const newTerm = (localName: string, kind: 'class' | 'property' | 'individual', type: string, fields: TermAnnotations & { label: string; definition?: string }) => {
     if (!isValidLocalName(localName, kind)) {
@@ -667,6 +679,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       for (const sp of supers) add(iri, P.subPropertyOf, nn(sp));
       if (inverse) add(iri, P.inverseOf, nn(inverse));
       for (const c of characteristics) add(iri, RDF_TYPE, nn(characteristicType(c)));
+      if (op.ordered) setOrdered(iri, true);
       if (!domain.length) warnings.push(`<${iri}> has no domain`);
       if (isObj && op.codeList) {
         if (range.length) fail('codeList replaces range; specify only codeList');
@@ -681,6 +694,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const iri = newTerm(op.localName, 'property', T.AnnotationProperty, op);
       for (const d of domain) add(iri, P.domain, nn(d));
       setValueKinds(g, iri, range);
+      if (op.ordered) setOrdered(iri, true);
       if (!domain.length) warnings.push(`<${iri}> has no domain`);
       break;
     }
@@ -980,6 +994,16 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       for (const t of Object.values(CHARACTERISTIC_TYPES)) s.removeQuad(nn(iri), nn(RDF_TYPE), nn(t), defaultGraph());
       // Characteristic types (other than Functional) imply ObjectProperty; keep the explicit declaration.
       for (const c of op.characteristics) add(iri, RDF_TYPE, nn(characteristicType(c)));
+      touched.add(iri);
+      break;
+    }
+    case 'setOrdered': {
+      const iri = requireTerm(ex(op.iri));
+      const kinds = g.kindsOf(iri);
+      if (typeof op.ordered !== 'boolean') fail('ordered is required: true if the order of the values matters, or false');
+      if (!kinds.has('objectProperty') && !kinds.has('datatypeProperty') && !kinds.has('eitherProperty')) fail(`<${iri}> is not an object or datatype property, or one that takes links or text`);
+      if (isOrderedProperty(s, iri) === op.ordered) fail(`the values of <${iri}> are ${op.ordered ? 'already' : 'not'} kept in order`);
+      setOrdered(iri, op.ordered);
       touched.add(iri);
       break;
     }
@@ -1468,7 +1492,7 @@ export function removeTerm(g: OntologyGraph, iri: string): { axioms: number } {
 /** OBO-style rename: new IRI gets the term's axioms, references are rewritten, old IRI is deprecated. */
 function renameTerm(g: OntologyGraph, oldIri: string, newIri: string, date: string): void {
   const s = g.store;
-  const keepOnOld = new Set<string>([RDF_TYPE, P.label, P.prefLabel, P.definition, P.isDefinedBy, P.inScheme, P.topConceptOf, RANGE_INCLUDES, CODE_ORDER]);
+  const keepOnOld = new Set<string>([RDF_TYPE, P.label, P.prefLabel, P.definition, P.isDefinedBy, P.inScheme, P.topConceptOf, RANGE_INCLUDES, CODE_ORDER, ORDERED]);
   for (const q of s.getQuads(nn(oldIri), null, null, null)) {
     s.addQuad(nn(newIri), q.predicate as any, q.object as any);
     if (!keepOnOld.has(q.predicate.value)) s.removeQuad(q);

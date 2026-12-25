@@ -17,6 +17,7 @@ import { CODE_ORDER, P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
 import { RULE_DATATYPE } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, RULE_NOTE_PROPERTIES, isRuleNote, messageText } from './ruleNotes.js';
 import { EITHER_VOCABULARY } from './eitherRules.js';
+import { ORDERED } from './orderedLists.js';
 import type { OntologyGraph } from './graph.js';
 import { type FieldRuleWords, fieldRuleText, orderCodes } from './fieldRules.js';
 import { graphRuleWords } from './fieldRuleGraph.js';
@@ -94,6 +95,7 @@ function fieldValues(t: TermView, words: FieldRuleWords): Partial<Record<FieldNa
       superProperties: p.superProperties,
       inverseOf: one(p.inverseOf),
       characteristics: p.characteristics,
+      ordered: p.ordered ? ['yes'] : [],
     });
   }
   return base;
@@ -105,7 +107,7 @@ function allTerms(g: OntologyGraph): Map<string, TermView> {
   const credit = creditProperty(g);
   for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     // Declared by Concord along with rule classes and the profile mark: not a change anyone made.
-    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, ...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, PROFILE.p, ...EITHER_VOCABULARY, ...(credit === P.contributor ? [] : [credit])].includes(t.iri)) continue;
+    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, ...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, ORDERED, PROFILE.p, ...EITHER_VOCABULARY, ...(credit === P.contributor ? [] : [credit])].includes(t.iri)) continue;
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;

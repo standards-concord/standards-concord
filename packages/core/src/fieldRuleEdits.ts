@@ -12,6 +12,7 @@ import { builtInOf, fieldRuleOf, holdsLiterals, replaceRuleNode, ruleSentence, v
 import { ANY_TEXT, HAS_FIELD_RULE, declareEitherVocabulary, isEither, isTextKind, valueKinds } from './eitherRules.js';
 import { eitherFieldRules, isDataCheck, readEitherFieldRule, removeEitherFieldRule, setEitherFieldMessages, writeEitherFieldRule } from './eitherFieldRules.js';
 import { isXsdDateOrDateTime } from './changes.js';
+import { isOrderedProperty } from './orderedLists.js';
 import { tidyValue } from './ruleValues.js';
 
 const SUBCLASS = NS.rdfs + 'subClassOf';
@@ -21,6 +22,8 @@ const TESTS = { when: ['given', 'notGiven', 'oneOf'], then: ['given', 'notGiven'
 /** Why no data can be checked against a comparison, if that is so. */
 export function fieldRuleProblem(g: OntologyGraph, rule: FieldRule): string | undefined {
   if (rule.kind !== 'compare') return undefined;
+  const list = [rule.property, rule.other].find((p) => isOrderedProperty(g.store, p));
+  if (list) return `the values of <${list}> are kept in order, in a list, which can't be compared with the value of another property`;
   const about = (iri: string) => ({ iri, link: !holdsLiterals(g.store, iri), either: isEither(g.store, iri), datatype: TEXT_ANNOTATIONS.has(iri) ? NS.xsd + 'string' : valueDatatype(g, iri) });
   return comparisonProblem(rule.compare, about(rule.property), about(rule.other));
 }

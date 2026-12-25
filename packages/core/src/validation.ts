@@ -15,6 +15,7 @@ import { DataFactory, Parser, Store } from 'n3';
 import type { Literal, Quad, Term } from 'n3';
 import type { OntologyGraph } from './graph.js';
 import { NS, RDF_TYPE, compactIRI } from './ns.js';
+import { listPlaces, listProperty, orderedProperties, withoutLists, withoutListsInData } from './orderedLists.js';
 import { copyBlankSubtree, literalToNT, nn, readList } from './rdf.js';
 import { dataConsistency } from './reasoner.js';
 import { writeNTriples, writeTurtle } from './turtle.js';
@@ -352,7 +353,7 @@ export type Severity = 'Violation' | 'Warning' | 'Info';
 export interface ShaclResult {
   /** The node that failed: an IRI, or a blank node as "_:label". */
   focusNode: string;
-  /** The property path: an IRI, or a SHACL path in Turtle (e.g. "[ sh:inversePath <…> ]"). */
+  /** The property path: an IRI (the property's own, for what is in its list), or a SHACL path in Turtle (e.g. "[ sh:inversePath <…> ]"). */
   path?: string;
   /** The offending value in N-Triples form: <iri>, _:label or a literal such as "3"^^<…#integer>. */
   value?: string;
@@ -471,7 +472,7 @@ export class ShapesValidator {
      * shapes. Undefined when the shapes use more than the derived shapes do, so that which
      * data a focus node's checks need can't be known without running them.
      */
-    private readonly batching?: { untargetedNT: string; targets: Map<string, string[]>; addressed: string[] },
+    private readonly batching?: { untargetedNT: string; targets: Map<string, string[]>; addressed: string[]; lists: Set<string> },
     /** Each shape's own message, by the shape's IRI (internal or not). */
     private readonly messages: Map<string, RuleMessage[]> = new Map(),
   ) {}
@@ -512,7 +513,8 @@ export class ShapesValidator {
     const messages = new Map<string, RuleMessage[]>();
     for (const s of working.getSubjects(nn(SH + 'message'), null, null)) messages.set(s.value, messagesOf(working.getObjects(s, nn(SH + 'message'), null) as Term[]));
     const addressed = working.getSubjects(nn(SH + 'nodeKind'), nn(SH + 'IRI'), null).map((s) => s.value);
-    return new ShapesValidator(shapes, shapesNT, skolems, derivedStructure(shapes) ? { untargetedNT: writeNTriples(untargeted), targets, addressed } : undefined, messages);
+    const plain = withoutLists(shapes);
+    return new ShapesValidator(shapes, shapesNT, skolems, derivedStructure(plain.shapes) ? { untargetedNT: writeNTriples(untargeted), targets, addressed, lists: plain.lists } : undefined, messages);
   }
 
   /**
@@ -594,7 +596,7 @@ export class ShapesValidator {
     if (messages?.length) message = messages[0].text;
     return {
       focusNode: ntToString(blank(r.focusNode)),
-      ...(r.path ? { path: unwrapIri(r.path) ?? r.path } : {}),
+      ...(r.path ? { path: unwrapIri(r.path) ?? listProperty(r.path) ?? r.path } : {}),
       ...(r.value ? { value: blank(r.value) } : {}),
       severity: (r.severity.startsWith(SH) ? r.severity.slice(SH.length) : r.severity) as Severity,
       constraint,
@@ -610,7 +612,7 @@ export class ShapesValidator {
    * sh:targetNode) and the shapes with those targets.
    */
   private *batches(data: Quad[], context: Quad[], blankPrefix: string, batchChars: number): Generator<{ data: string; shapes: string }> {
-    const { untargetedNT, targets, addressed } = this.batching!;
+    const { untargetedNT, targets, addressed, lists } = this.batching!;
     // Blank nodes are IRIs here, so a shape that wants an IRI also has to refuse this run's prefix.
     const named = addressed.map((s) => `<${s}> <${SH}not> _:nameless .\n`).join('') + (addressed.length ? `_:nameless <${SH}pattern> "^${blankPrefix}" .\n` : '');
     const SUB = NS.rdfs + 'subClassOf';
@@ -669,7 +671,9 @@ export class ShapesValidator {
       const term = nt.term(node);
       for (const shape of shapes) targetsNT.push(`<${shape}> <${SH}targetNode> ${term} .`);
       for (const q of bySubject.get(key(node)) ?? []) {
-        for (const x of [q, ...(q.object.termType === 'Literal' ? [] : typesOf(q.object as Term))]) {
+        // A list, with the types of the values in it.
+        const list = lists.has(q.predicate.value) ? listPlaces(q.object as Term, (t) => bySubject.get(key(t)) ?? []) : [];
+        for (const x of [q, ...list, ...[q, ...list].flatMap((y) => (y.object.termType === 'Literal' ? [] : typesOf(y.object as Term)))]) {
           const line = nt(x);
           if (!lines.has(line)) (lines.add(line), (size += line.length));
         }
@@ -722,7 +726,11 @@ export class ShapesValidator {
       add(b, RDF_TYPE, nn(SH + 'ValidationResult'));
       add(b, SH + 'resultSeverity', nn(SH + result.severity));
       add(b, SH + 'focusNode', term(result.focusNode.startsWith('_:') ? result.focusNode : `<${result.focusNode}>`));
-      if (result.path) add(b, SH + 'resultPath', parsePath(result.path, out));
+      // A result about what is in a list has the path to it, which its shape says.
+      const skolem = this.skolems.get(unwrapIri(report.sources[i] ?? '') ?? '');
+      const longer = skolem && this.shapes.getObjects(skolem.node as never, nn(SH + 'path'), null)[0];
+      if (longer?.termType === 'BlankNode') add(b, SH + 'resultPath', copyBlankSubtree(this.shapes, out, longer as Term));
+      else if (result.path) add(b, SH + 'resultPath', parsePath(result.path, out));
       if (result.value) add(b, SH + 'value', term(result.value));
       add(b, SH + 'sourceConstraintComponent', nn(result.constraint));
       add(b, SH + 'sourceShape', shapeTerm(report.sources[i], result));
@@ -914,7 +922,7 @@ export function checkTerms(graph: OntologyGraph, data: Quad[], prefixes: Record<
     check(t, 'class');
     deprecated(t);
   }
-  const r = dataConsistency(graph, data);
+  const r = dataConsistency(graph, withoutListsInData(orderedProperties(graph.store), data));
   if (!r.consistent) issues.push({ severity: 'error', message: `The data contradicts the ontology: ${r.explanation ?? 'inconsistent'}` });
   return [...new Map(issues.map((x) => [x.message, x])).values()];
 }

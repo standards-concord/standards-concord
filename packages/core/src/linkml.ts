@@ -32,6 +32,7 @@ import { derives } from './xsdTypes.js';
 import { NS, RDF_TYPE, compactIRI, expandIRI, humanize, isBuiltinDatatype, localName } from './ns.js';
 import { blankNode, langLit, literal, nn, objects, readList, removeAxiom, typedLit, writeList } from './rdf.js';
 import { inCodeOrder, isOrdered } from './codeSort.js';
+import { ORDERED, markOrdered, orderProblems, orderedProperties } from './orderedLists.js';
 import { DATATYPE_FACETS, OntologyGraph, P, T, declareAnnotationProperties } from './graph.js';
 import { isLicenseStatus } from './licence.js';
 import { applyChangeOps, setMetadata, writeDatatype, writeRestriction } from './changes.js';
@@ -204,7 +205,7 @@ export function toLinkML(graph: OntologyGraph): string {
       }
       if (r.kind === 'some' || ((r.kind === 'min' || r.kind === 'exactly') && n >= 1)) u.required = true;
       // How many there can be of one kind, among others, is only said in full.
-      if ((r.kind === 'max' || r.kind === 'exactly') && n <= 1 && !(p.kind === 'eitherProperty' && r.filler) && !counts(r)) u.multivalued = false;
+      if ((r.kind === 'max' || r.kind === 'exactly') && n <= 1 && !p.ordered && !(p.kind === 'eitherProperty' && r.filler) && !counts(r)) u.multivalued = false;
       if (counts(r)) {
         // LinkML can say that one of the values is such a code. How many are is only in the rule in full.
         if (r.kind === 'some' || (r.kind !== 'max' && n >= 1)) {
@@ -239,14 +240,14 @@ export function toLinkML(graph: OntologyGraph): string {
     const advice = k.restrictions.filter((r) => r.strength && (r.oneOf || !r.fillerExpression));
     const inFull = (rules: Restriction[]) => JSON.stringify(rules.map(({ fillerExpression: _, ...r }) => ({ ...r, property: curie(r.property), ...(r.oneOf && { oneOf: r.oneOf.map(curie) }), ...(r.anyOf && { anyOf: r.anyOf.map(curie) }), ...(r.filler && { filler: curie(r.filler) }) })));
     if (advice.length) annotations.owl_advice = inFull(advice);
-    const noted = k.restrictions.filter((r) => !r.strength && (r.oneOf || !r.fillerExpression) && (r.messages || r.nodeKind || r.kind === 'value' || k.restrictions.some((x) => !x.strength && x.property === r.property && counts(x)) || propByIri.get(r.property)?.kind === 'eitherProperty'));
+    const noted = k.restrictions.filter((r) => !r.strength && (r.oneOf || !r.fillerExpression) && (r.messages || r.nodeKind || r.kind === 'value' || k.restrictions.some((x) => !x.strength && x.property === r.property && counts(x)) || propByIri.get(r.property)?.kind === 'eitherProperty' || propByIri.get(r.property)?.ordered));
     if (noted.length) annotations.owl_rules = inFull(noted);
     for (const p of (k.fieldRules ?? []).flatMap(fieldRuleProperties)) if (propByIri.has(p)) slots.add(slotName(p));
     for (const t of (k.fieldRules ?? []).flatMap(fieldRuleTypes)) rangeOf(t);
     if (k.fieldRules) annotations.owl_field_rules = fieldRulesNote(k.fieldRules, curie);
     const rules = linkmlRules(k.fieldRules ?? [], {
       slot: slotName,
-      many: (p) => { const has = propByIri.get(p); return (has?.kind === 'objectProperty' || has?.kind === 'eitherProperty') && !has.characteristics.includes('functional') && usage[slotName(p)]?.multivalued !== false; },
+      many: (p) => { const has = propByIri.get(p); return (has?.kind === 'objectProperty' || has?.kind === 'eitherProperty' || !!has?.ordered) && !has.characteristics.includes('functional') && usage[slotName(p)]?.multivalued !== false; },
       code: (iri) => codes.get(iri)?.notation ?? name(iri),
     }, words);
     if (local.length > 1) annotations.additional_superclasses = local.slice(1).map(curie).join(' ');
@@ -287,7 +288,8 @@ export function toLinkML(graph: OntologyGraph): string {
       ...common(p),
       ...(p.kind === 'eitherProperty' ? kindRanges(p.range) : { ...range, any_of: anyOf }),
       domain: dom.length === 1 ? name(dom[0]) : undefined,
-      multivalued: functional ? false : p.kind === 'objectProperty' || p.kind === 'eitherProperty' ? true : undefined,
+      multivalued: functional ? false : p.kind === 'objectProperty' || p.kind === 'eitherProperty' || p.ordered ? true : undefined,
+      list_elements_ordered: p.ordered,
       inverse: p.inverseOf && propByIri.has(p.inverseOf) ? slotName(p.inverseOf) : undefined,
       is_a: p.superProperties.find((sp) => propByIri.has(sp)) ? slotName(p.superProperties.find((sp) => propByIri.has(sp))!) : undefined,
       annotations: p.kind === 'eitherProperty' ? { owl_either: p.range.map(curie).join(' '), ...(dom.length !== 1 && { owl_domain: p.domain.map(curie).join(' ') }) } : undefined,
@@ -629,6 +631,10 @@ export async function fromLinkML(yamlText: string): Promise<OntologyGraph> {
     if (only.length) rule({ kind: 'only', ...(only.length > 1 ? { anyOf: only.sort() } : { filler: only[0] }) });
   }
   declareEitherVocabulary(s);
+  // "Ordered" on a slot that OWL says something else of as a whole, such as an inverse, is let go: a list can't have both.
+  for (const [sn, sl] of Object.entries(slots)) if (sl?.list_elements_ordered === true && !TEXT_ANNOTATIONS.has(slotIri(sn))) markOrdered(s, slotIri(sn), true);
+  for (const p of orderProblems(s).keys()) markOrdered(s, p, false);
+  if (orderedProperties(s).size) declareAnnotationProperties(s, [ORDERED]);
   // A must in full takes the place of what its slot_usage came to.
   const musts = [...ruleNotes, ...ofDatatypes].flatMap(({ cn, rules }) => rules.map((r): ChangeOp => {
     const cls = classIri(cn);

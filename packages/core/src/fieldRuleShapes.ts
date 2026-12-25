@@ -39,7 +39,7 @@ export function deriveFieldShapes(g: OntologyGraph, k: ClassView, classShape: st
 
 const messagesOf = ({ rule, text }: FieldShape): RuleMessage[] => rule.messages ?? [{ text, language: 'en' }];
 
-export function writeFieldShapes(out: Store, shape: string, targetClass: string, fields: FieldShape[]): void {
+export function writeFieldShapes(out: Store, shape: string, targetClass: string, fields: FieldShape[], valuePath: (property: string) => Term = nn): void {
   const add = (s: Term, p: string, o: Term) => out.addQuad(s as never, nn(p), o as never);
   const int = (n: number) => typedLit(String(n), NS.xsd + 'integer');
   const node = (...says: [string, Term][]) => {
@@ -47,7 +47,7 @@ export function writeFieldShapes(out: Store, shape: string, targetClass: string,
     for (const [p, o] of says) add(b, SH + p, o);
     return b;
   };
-  const count = (property: string, p: 'minCount' | 'maxCount', n: number) => node(['path', nn(property)], [p, int(n)]);
+  const count = (property: string, p: 'minCount' | 'maxCount', n: number) => node(['path', valuePath(property)], [p, int(n)]);
   const given = (p: string) => count(p, 'minCount', 1);
   const notGiven = (p: string) => count(p, 'maxCount', 0);
   /** What makes a value one of these. Numbers are the same however they are written, and yes and no have two spellings each. */
@@ -94,13 +94,13 @@ export function writeFieldShapes(out: Store, shape: string, targetClass: string,
       continue;
     }
     const { when, then } = rule;
-    const counted = (t: FieldTest, p: 'qualifiedMinCount' | 'qualifiedMaxCount', n: number) => node(['path', nn(t.property)], ['qualifiedValueShape', node(...isOneOf(t))], [p, int(n)]);
+    const counted = (t: FieldTest, p: 'qualifiedMinCount' | 'qualifiedMaxCount', n: number) => node(['path', valuePath(t.property)], ['qualifiedValueShape', node(...isOneOf(t))], [p, int(n)]);
     either('or', [
       when.is === 'given' ? notGiven(when.property) : when.is === 'notGiven' ? given(when.property)
         : counted(when, 'qualifiedMaxCount', 0),
       then.is === 'given' ? given(then.property) : then.is === 'notGiven' ? notGiven(then.property)
         : then.is === 'includes' ? counted(then, 'qualifiedMinCount', 1) : then.is === 'excludes' ? counted(then, 'qualifiedMaxCount', 0)
-        : node(['path', nn(then.property)], ['minCount', int(1)], ...isOneOf(then)),
+        : node(['path', valuePath(then.property)], ['minCount', int(1)], ...isOneOf(then)),
     ]);
   }
 }

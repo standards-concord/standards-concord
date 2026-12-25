@@ -330,7 +330,7 @@ class Writer {
       ...(least > 0 && { minItems: least }),
       ...(p.max !== undefined && { maxItems: p.max }),
       // A value given twice is one value. Two nameless records that look alike are still two, so links are left alone.
-      ...(least > 1 && (p.kind === 'code' || p.kind === 'literal') && { uniqueItems: true }),
+      ...(least > 1 && !p.ordered && (p.kind === 'code' || p.kind === 'literal') && { uniqueItems: true }),
     };
     return { ...about, ...all(list, ...counted.map((q): Schema => ({ contains: q.is, minContains: q.min, ...(q.max !== undefined && { maxContains: q.max }) }))) };
   }

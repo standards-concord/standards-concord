@@ -22,6 +22,8 @@ import { derivedTypes, writtenAs } from './xsdTypes.js';
 import { type FieldShape, deriveFieldShapes, writeFieldShapes } from './fieldRuleShapes.js';
 import { inCodeOrder } from './codeSort.js';
 import { patternUnrunnable } from './patterns.js';
+import { memberPath, orderedProperties, placePath, writeListCheck, writeListShape } from './orderedLists.js';
+import { fieldRuleProperties } from './fieldRules.js';
 export { identifierFrom } from './codemodel.js';
 
 const SH = NS.sh;
@@ -101,6 +103,8 @@ export interface DerivedNodeShape {
 export interface DerivedShapes {
   /** Object or datatype property, and its declared range, for every property in the ontology. */
   propertyInfo: Map<string, PropertyInfo>;
+  /** Properties whose values are kept in a list, in order. */
+  ordered: Set<string>;
   /** Datatypes the ontology defines, and the datatypes each is based on. */
   datatypeBases: Map<string, string[]>;
   /** Constraints the shapes can't express. */
@@ -278,6 +282,7 @@ export function deriveShapes(graph: OntologyGraph): DerivedShapes {
         objectProperty: false, range: p.range, either: p.range.map((r) => (r === NS.owl + 'Thing' ? { any: 'link' } : r === NS.rdfs + 'Literal' ? { any: 'text' } : isDatatype(graph, r) ? { datatype: r } : { cls: r })),
       }]),
     ]),
+    ordered: orderedProperties(graph.store),
     datatypeBases: bases,
     notes,
     shapesIRI: graph.ontologyIRI ? `${ont}/shapes` : undefined,
@@ -328,6 +333,11 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
     if (derived.source) add(sh, NS.dcterms + 'source', nn(derived.source));
   }
 
+  /** Where a property's values are: at its end, or in the list there. */
+  const valuePath = (p: string): Term => (derived.ordered.has(p) ? memberPath(out, p) : nn(p));
+  const listShape = `${derived.shapesNs}OrderedList`;
+  const listed = new Set<string>();
+
   for (const s of derived.shapes) {
     const shape = nn(s.iri);
     add(shape, RDF_TYPE, nn(SH + 'NodeShape'));
@@ -337,10 +347,11 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
     if (cls) add(shape, SH + 'codeIdentifier', literal(cls.name));
 
     for (const whole of s.properties) for (const ps of splitByMessage(whole)) {
-      const propertyShape = () => {
+      const ordered = derived.ordered.has(ps.path);
+      const propertyShape = (path = valuePath(ps.path)) => {
         const b = blankNode();
         add(shape, SH + 'property', b);
-        add(b, SH + 'path', nn(ps.path));
+        add(b, SH + 'path', path);
         if (ps.strength) add(b, SH + 'severity', nn(SEVERITY_IRI[ps.strength]));
         for (const m of ps.messages ?? []) add(b, SH + 'message', messageLiteral(m));
         return b;
@@ -387,17 +398,40 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
         const tb = propertyShape();
         add(tb, SH + (t.datatype ? 'datatype' : 'class'), nn((t.datatype ?? t.cls)!));
       }
-      if (ps.minCount !== undefined) add(b, SH + 'minCount', int(ps.minCount));
-      if (ps.maxCount !== undefined) add(b, SH + 'maxCount', int(ps.maxCount));
+      /** SHACL counts a value that is in a list twice as one, so more than one is counted by the places in the list. */
+      const places = (says: 'minCount' | 'maxCount', n: number) => {
+        const pb = propertyShape(placePath(out, ps.path));
+        const vs = blankNode();
+        const at = blankNode();
+        add(pb, SH + 'qualifiedValueShape', vs);
+        add(vs, SH + 'property', at);
+        add(at, SH + 'path', nn(NS.rdf + 'first'));
+        add(at, SH + 'minCount', int(1));
+        add(pb, SH + (says === 'minCount' ? 'qualifiedMinCount' : 'qualifiedMaxCount'), int(n));
+        if (!ps.messages) add(pb, SH + 'message', literal(`The list ${says === 'minCount' ? 'needs at least' : 'takes at most'} ${n} value${n === 1 ? '' : 's'}`, 'en'));
+      };
+      for (const says of ['minCount', 'maxCount'] as const) {
+        const n = ps[says];
+        if (n === undefined) continue;
+        if (ordered && n > (says === 'minCount' ? 1 : 0)) places(says, n);
+        else add(b, SH + says, int(n));
+      }
       ps.hasValues?.forEach((value, i) => add(i === 0 ? b : propertyShape(), SH + 'hasValue', value));
       for (const q of ps.qualified) {
         // Each qualified constraint needs its own property shape in SHACL.
         // A validator says of a number only that something is missing, so without words of its own the rule says which.
         const wordless = q.shape.number && !ps.messages;
-        const qb = q === ps.qualified[0] && !wordless ? b : propertyShape();
+        const qb = ordered ? propertyShape(placePath(out, ps.path)) : q === ps.qualified[0] && !wordless ? b : propertyShape();
         if (wordless) add(qb, SH + 'message', literal(`Missing the value ${q.shape.number!.value}`, 'en'));
-        const vs = blankNode();
+        let vs: Term = blankNode();
         add(qb, SH + 'qualifiedValueShape', vs);
+        if (ordered) {
+          const at = blankNode();
+          add(vs, SH + 'property', at);
+          add(at, SH + 'path', nn(NS.rdf + 'first'));
+          add(at, SH + 'minCount', int(1));
+          vs = at;
+        }
         if (q.shape.cls) add(vs, SH + 'class', nn(q.shape.cls));
         if (q.shape.datatype) add(vs, SH + 'datatype', nn(q.shape.datatype));
         if (q.shape.codes) add(vs, SH + 'in', writeList(out, q.shape.codes.map(nn)));
@@ -407,8 +441,14 @@ export function shaclStore(derived: DerivedShapes, opts: { codeIdentifiers?: boo
         if (q.max !== undefined) add(qb, SH + 'qualifiedMaxCount', int(q.max));
       }
     }
-    if (s.fields) writeFieldShapes(out, s.iri, s.targetClass, opts.compact ? s.fields.filter((f) => !f.iri) : s.fields);
+    if (s.fields) writeFieldShapes(out, s.iri, s.targetClass, opts.compact ? s.fields.filter((f) => !f.iri) : s.fields, valuePath);
+    if (!derived.ordered.size) continue;
+    for (const p of new Set([...s.properties.map((x) => x.path), ...(s.fields ?? []).flatMap((f) => fieldRuleProperties(f.rule))])) if (derived.ordered.has(p)) {
+      writeListCheck(out, shape, p, listShape);
+      listed.add(p);
+    }
   }
+  if (listed.size) writeListShape(out, listShape);
   return out;
 }
 
@@ -741,7 +781,9 @@ function nameQualifiedShapes(store: Store, shapesNs: string): void {
     const owner = store.getSubjects(nn(SH + 'property'), q.subject, null)[0];
     const path = store.getObjects(q.subject, nn(SH + 'path'), null)[0];
     const filler = ['class', 'datatype', 'nodeKind'].flatMap((p) => store.getObjects(q.object, nn(SH + p), null))[0];
-    const parts = [owner ? localName(owner.value).replace(/Shape$/, '') : 'Shape', path ? localName(path.value) : 'value', filler ? localName(filler.value) : 'value'];
+    // A path through a list goes by its property, and one along a list by the step it takes.
+    const step = path?.termType === 'BlankNode' ? readList(store, path as Term)?.[0] ?? store.getObjects(path, nn(SH + 'zeroOrMorePath'), null)[0] : path;
+    const parts = [owner ? localName(owner.value).replace(/Shape$/, '') : 'Shape', step ? localName(step.value) : 'value', filler ? localName(filler.value) : 'value'];
     const stem = `${shapesNs}${parts.map((x) => x.replace(/[^A-Za-z0-9_]/g, '_') || 'x').join('-')}`;
     let iri = stem;
     for (let n = 2; taken.has(iri); n++) iri = `${stem}${n}`;
