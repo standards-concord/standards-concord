@@ -1,4 +1,4 @@
-import { addressPatternText, datatypeText, expandIRI, localName as localNameOf, NS, restrictionKey, startsWithPattern, type OntologyGraph } from '@concord/core';
+import { addressPatternText, datatypeText, expandIRI, isOrderedProperty, localName as localNameOf, NS, restrictionKey, startsWithPattern, type OntologyGraph } from '@concord/core';
 import type { ChangeOp, Restriction, RuleMessage } from '@concord/core/types';
 import { describeFieldRuleOp, fieldRuleOps, proposedFieldRule } from './fieldRuleProposals.js';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
@@ -166,6 +166,7 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       source: src,
       editorialNote: t.reason,
     };
+    const ordered = t.ordered && { ordered: true };
     if (t.kind === 'datatype')
       ops.push({ op: 'addDatatype', ...base, base: r(t.base ?? 'xsd:string'), values: t.values, facets: t.facets });
     else if (t.kind === 'class') {
@@ -177,7 +178,7 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
       late.push(...betweenOps(graph.namespace + t.localName, t));
     }
     else if (t.kind === 'objectProperty')
-      ops.push({ op: 'addObjectProperty', ...base, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)), characteristics: t.characteristics });
+      ops.push({ op: 'addObjectProperty', ...base, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)), characteristics: t.characteristics, ...ordered });
     else if (t.kind === 'datatypeProperty')
       ops.push({
         op: 'addDatatypeProperty',
@@ -185,9 +186,10 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
         domain: t.domain?.map((x) => r(x)),
         range: t.range?.map((x) => r(x)) ?? [NS.xsd + 'string'],
         functional: t.characteristics?.includes('functional'),
+        ...ordered,
       });
     else if (t.kind === 'eitherProperty')
-      ops.push({ op: 'addEitherProperty', ...base, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)) ?? [NS.owl + 'Thing', NS.xsd + 'string'] });
+      ops.push({ op: 'addEitherProperty', ...base, domain: t.domain?.map((x) => r(x)), range: t.range?.map((x) => r(x)) ?? [NS.owl + 'Thing', NS.xsd + 'string'], ...ordered });
     else ops.push({ op: 'addIndividual', ...base, types: (t.types ?? []).map((x) => r(x)) });
   }
 
@@ -216,12 +218,15 @@ export function proposalToOps(graph: OntologyGraph, terms: ProposedTerm[], sourc
     ops.push(...ruleOps(iri, t), ...betweenOps(iri, t));
     if (t.disjointWith?.length) ops.push({ op: 'addDisjointness', classes: [iri, ...t.disjointWith.map((x) => r(x))] });
     if (t.characteristics) ops.push({ op: 'setCharacteristics', iri, characteristics: t.characteristics });
+    // Said again of a property that already has it, it's no change.
+    if (t.ordered !== undefined && (kinds.has('eitherProperty') || kinds.has('objectProperty') || kinds.has('datatypeProperty')) && t.ordered !== isOrderedProperty(graph.store, expandIRI(iri, graph.prefixes))) ops.push({ op: 'setOrdered', iri, ordered: t.ordered });
   }
   // Last, so that a proposal can take away what used the term first.
   ops.push(...dropped);
   return { ops, warnings: resolver.warnings };
 }
 
+const inOrder = (op: { ordered?: boolean }) => (op.ordered ? ', in order' : '');
 const strengthText = (r: Restriction) => (r.strength ? ` (advice: ${r.strength})` : '');
 
 /** What a rule says to people and asks of its values' names, where it does. */
@@ -254,11 +259,11 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
     case 'addClass':
       return `Add class ${op.localName} ("${op.label}")${op.subClassOf?.length ? `, subclass of ${op.subClassOf.map(compact).join(', ')}` : ''}: ${op.definition}${(op.fieldRules ?? []).map((rule) => `; ${describeFieldRuleOp({ op: 'addFieldRule', classIri: op.localName, rule }, compact)}`).join('')}`;
     case 'addObjectProperty':
-      return `Add object property ${op.localName} (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${op.codeList ? `code list ${compact(op.codeList)}` : (op.range ?? []).map(compact).join(' or ') || 'any'}): ${op.definition}`;
+      return `Add object property ${op.localName} (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${op.codeList ? `code list ${compact(op.codeList)}` : (op.range ?? []).map(compact).join(' or ') || 'any'}${inOrder(op)}): ${op.definition}`;
     case 'addDatatypeProperty':
-      return `Add datatype property ${op.localName} (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${(op.range ?? []).map(compact).join(' or ') || 'literal'}): ${op.definition}`;
+      return `Add datatype property ${op.localName} (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${(op.range ?? []).map(compact).join(' or ') || 'literal'}${inOrder(op)}): ${op.definition}`;
     case 'addEitherProperty':
-      return `Add property ${op.localName}, which takes links or text (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${op.range.map(compact).join(' or ')}): ${op.definition}`;
+      return `Add property ${op.localName}, which takes links or text (${(op.domain ?? []).map(compact).join(' or ') || 'any'} → ${op.range.map(compact).join(' or ')}${inOrder(op)}): ${op.definition}`;
     case 'setPropertyKind':
       return `Make ${compact(op.iri)} ${{ eitherProperty: 'take links or text', objectProperty: 'an object property, which takes only links', datatypeProperty: 'a datatype property, which takes only text and other values' }[op.kind] ?? op.kind}${op.range?.length ? ` (${op.range.map(compact).join(' or ')})` : ''}`;
     case 'addDatatype':
@@ -300,6 +305,8 @@ export function describeOp(op: ChangeOp, compact: (iri: string) => string): stri
       return `Remove disjointness between ${op.classes.map(compact).join(', ')}`;
     case 'setCharacteristics':
       return `Set characteristics of ${compact(op.iri)} to ${op.characteristics.join(', ') || 'none'}`;
+    case 'setOrdered':
+      return op.ordered ? `Keep the values of ${compact(op.iri)} in order, in a list` : `Stop keeping the values of ${compact(op.iri)} in order`;
     case 'deprecateTerm':
       return `Deprecate ${compact(op.iri)}${op.replacedBy ? ` (replaced by ${compact(op.replacedBy)})` : ''}: ${op.reason}`;
     case 'stopReusingTerm':

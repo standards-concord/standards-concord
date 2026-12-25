@@ -16,6 +16,7 @@ import { fieldRuleText, fieldRuleTypes } from './fieldRules.js';
 import { unusableCodes } from './changes.js';
 import { RDF_FIRST, RDF_REST, nn, objects, readList } from './rdf.js';
 import { deriveShapes } from './shacl.js';
+import { orderProblems } from './orderedLists.js';
 import { ANNOTATED_TARGET } from './ruleNotes.js';
 
 export const LINT_REFERENCES = {
@@ -52,6 +53,7 @@ export const LINT_REFERENCES = {
   profile: 'W3C Profiles Vocabulary (prof:Profile): a profile constrains the use of other vocabularies, it does not redefine them',
   comparison: 'SHACL §4.5 (Property Pair Constraint Components): values with no order between them never satisfy a comparison',
   shapes: 'SHACL §2.1.5 (Declaring Messages for a Shape, sh:message): a shape has the messages people are shown',
+  lists: 'OWL 2 Structural Specification §2.4 (reserved vocabulary: rdf:List, rdf:first and rdf:rest are not for an ontology\'s own data)',
   propertyKind: 'OWL 2 DL: an IRI cannot be both an object and a datatype property',
 } as const;
 
@@ -177,6 +179,9 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     }
   }
   for (const p of v.objectProperties) if (p.codeList && !schemes.has(p.codeList)) push('error', 'property-invalid-code-list', `${c(p.iri)} names a code list that is not a scheme: ${c(p.codeList)}`, p.iri, LINT_REFERENCES.skosScheme);
+
+  /* --- values kept in order ------------------------------------------------ */
+  for (const [p, problem] of orderProblems(s)) push('error', 'ordered-values-conflict', `${problem.replace(/<([^>]+)>/g, (_, iri) => c(iri))}. Remove that, or say that the order of its values doesn't matter`, p, LINT_REFERENCES.lists);
 
   /* --- naming ------------------------------------------------------------ */
   for (const t of classes.filter(local)) {

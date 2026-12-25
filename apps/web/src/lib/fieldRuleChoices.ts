@@ -43,8 +43,11 @@ export function propertyGroups(v: OntologyView, cls: string, label: (iri: string
   return { own: names(all.filter(isOwn)), other: names(all.filter((p) => !isOwn(p))) };
 }
 
+/** Whether the order of a property's values matters: they are in a list, which no rule compares (docs/ordered-lists.md). */
+export const inOrder = (v: OntologyView, iri: string) => [...v.objectProperties, ...v.datatypeProperties, ...eitherProperties(v)].some((p) => p.iri === iri && p.ordered);
+
 /** Why two properties can't be compared this way, in words for the form. */
-export const cannotCompare = (v: OntologyView, compare: Comparison, a: string, b: string) => !!comparisonProblem(compare, compared(v, a), compared(v, b));
+export const cannotCompare = (v: OntologyView, compare: Comparison, a: string, b: string) => inOrder(v, a) || inOrder(v, b) || !!comparisonProblem(compare, compared(v, a), compared(v, b));
 const compared = (v: OntologyView, iri: string) => { const { either, ...kind } = kindOf(v, iri); return { ...kind, either: !!either }; };
 
 export interface Choice { value: string; text: string; note?: string }

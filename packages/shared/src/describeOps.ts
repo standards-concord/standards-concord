@@ -237,6 +237,7 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
         if (op.inverseOf) lines.push(`Inverse of ${label(op.inverseOf)}`);
         if (op.characteristics?.length) lines.push(`Characteristics: ${op.characteristics.join(', ')}`);
       } else if (op.op === 'addDatatypeProperty' && op.functional) lines.push('Functional');
+      if (op.ordered) lines.push('The order of its values matters');
       return { verb: op.op === 'addObjectProperty' ? 'Add object property' : op.op === 'addEitherProperty' ? 'Add property that takes links or text' : 'Add datatype property', tone: 'add', title: op.label || op.localName, lines };
     }
     case 'setPropertyKind':
@@ -297,6 +298,8 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
       return { verb: 'Remove disjointness', tone: 'remove', title: list(op.classes), lines: [] };
     case 'setCharacteristics':
       return { verb: 'Set characteristics of', tone: 'modify', title: label(op.iri), lines: [op.characteristics.length ? op.characteristics.join(', ') : '(none)'] };
+    case 'setOrdered':
+      return { verb: op.ordered ? 'Keep in order the values of' : 'Stop keeping in order the values of', tone: 'modify', title: label(op.iri), lines: [op.ordered ? 'The order of its values matters. Data gives them in one list.' : 'The order of its values no longer matters. Data gives each value by itself.'] };
     case 'deprecateConcept':
       return { verb: 'Deprecate code', tone: 'deprecate', title: label(op.iri), lines: [op.reason, ...(op.replacedBy ? [`Replaced by ${label(op.replacedBy)}`] : [])] };
     case 'deprecateTerm':

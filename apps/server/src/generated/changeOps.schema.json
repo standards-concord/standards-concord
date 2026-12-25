@@ -961,6 +961,10 @@
       ]
      }
     },
+    "ordered": {
+     "type": "boolean",
+     "description": "The order of the values matters: data holds them in one list."
+    },
     "localName": {
      "type": "string",
      "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
@@ -1048,6 +1052,10 @@
     "functional": {
      "type": "boolean"
     },
+    "ordered": {
+     "type": "boolean",
+     "description": "The order of the values matters: data holds them in one list."
+    },
     "localName": {
      "type": "string",
      "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
@@ -1124,6 +1132,9 @@
       "type": "string",
       "format": "iri-or-curie"
      }
+    },
+    "ordered": {
+     "type": "boolean"
     },
     "localName": {
      "type": "string",
@@ -3171,6 +3182,28 @@
     "op",
     "iri",
     "characteristics"
+   ],
+   "additionalProperties": false
+  },
+  "setOrdered": {
+   "description": "Says that the order of a property's values matters, so that data holds them in one list, or that it doesn't. Fails if that is so already.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setOrdered"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "ordered": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "ordered"
    ],
    "additionalProperties": false
   },

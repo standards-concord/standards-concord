@@ -78,7 +78,7 @@ export function upstreamOps(source: OntologyGraph, terms: string[], target: Onto
   }
   for (const p of chosen.filter((t) => 'domain' in byIri.get(t)!)) {
     const t = byIri.get(p) as PropertyView;
-    const common = { localName: localOf(p), ...annotations(t), domain: kept(t.domain, 'domain', p), range: t.kind === 'eitherProperty' ? [] : kept(t.range, 'range', p) };
+    const common = { localName: localOf(p), ...annotations(t), domain: kept(t.domain, 'domain', p), range: t.kind === 'eitherProperty' ? [] : kept(t.range, 'range', p), ...(t.ordered && { ordered: true }) };
     if (t.kind === 'eitherProperty') {
       // It still takes links and text where the kinds it names can't come along.
       const text = (r: string) => r === NS.rdfs + 'Literal' || isBuiltinDatatype(r) || byIri.get(r)?.kind === 'datatype' || source.kindsOf(r).has('datatype');

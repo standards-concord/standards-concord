@@ -57,6 +57,28 @@ function problemOf(s: Store, p: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Properties of a file whose range is rdf:List, the usual way to say it outside OWL 2 DL, said in Concord's way instead.
+ * One that a rule is about is left as it is: "exactly 1" there means one list, and would come to mean one value in it.
+ */
+export function keepListsInOrder(s: Store): string[] {
+  const out: string[] = [];
+  const [range, list, type, functional] = [nn(NS.rdfs + 'range'), nn(NS.rdf + 'List'), nn(RDF_TYPE), nn(NS.owl + 'FunctionalProperty')];
+  for (const q of s.getQuads(null, range, list, null)) {
+    const p = q.subject;
+    if (p.termType !== 'NamedNode' || !s.countQuads(p, type, nn(NS.owl + 'ObjectProperty'), null) || s.countQuads(null, nn(NS.owl + 'onProperty'), p, null)) continue;
+    // Functional means one list, which goes without saying now.
+    const one = s.getQuads(p, type, functional, null);
+    s.removeQuads([q, ...one]);
+    markOrdered(s, p.value, true);
+    if (problemOf(s, p.value)) {
+      markOrdered(s, p.value, false);
+      s.addQuads([q, ...one]);
+    } else out.push(p.value);
+  }
+  return out.sort();
+}
+
 /* ------------------------------------------------------------------------ */
 /* SHACL                                                                     */
 /* ------------------------------------------------------------------------ */

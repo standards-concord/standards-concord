@@ -643,7 +643,7 @@ function render(ctx: Ctx, state: OfflineState): Draft {
   if (state.kind === 'ontology') return { ...ontologyDraft(state.question), offlineState: toWire(state) };
   const { model, cls } = state;
   const { all } = propsFor(ctx.view, cls);
-  const { query, variables } = buildSparql(model, { prefixes: { ...ctx.view.prefixes, rdfs: NS.rdfs } });
+  const { query, variables } = buildSparql(model, { prefixes: { ...ctx.view.prefixes, rdfs: NS.rdfs }, ordered: new Set(all.filter((p) => p.ordered).map((p) => p.iri)) });
   const name = (iri: string) => (iri === RDFS_LABEL ? 'label' : labelOf(all.find((p) => p.iri === iri) ?? { iri }));
   const paths = pathLabels(model.steps, name);
   const columns = model.countOnly

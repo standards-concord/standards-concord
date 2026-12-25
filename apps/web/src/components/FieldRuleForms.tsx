@@ -6,7 +6,7 @@ import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { api } from '../api';
 import { useAction } from '../lib/hooks';
 import { ruleWords } from '../lib/ontology';
-import { type Choice, cannotCompare, goTogether, holdsOne, inBoth, isComplete, kindOf, opposedTypes, propertyGroups, typeChoices, valueChoices, writtenProblem } from '../lib/fieldRuleChoices';
+import { type Choice, cannotCompare, goTogether, holdsOne, inBoth, inOrder, isComplete, kindOf, opposedTypes, propertyGroups, typeChoices, valueChoices, writtenProblem } from '../lib/fieldRuleChoices';
 import { eitherProperties, kindWords } from '../lib/valueKinds';
 import { useOntology } from '../pages/ontology/Layout';
 import { Field, InlineError, Input, Select, Textarea } from './ui';
@@ -193,7 +193,7 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
       </Field>
       {kind === 'compare' && (
         <div className="grid gap-3 sm:grid-cols-3">
-          <PropertySelect name="Property" value={property} groups={groups} onChange={setProperty} />
+          <PropertySelect name="Property" value={property} groups={groups} allow={(iri) => !inOrder(v, iri)} onChange={setProperty} />
           <Field label="Must"><Select value={compare} onChange={(e) => setCompare(e.target.value as Comparison)}>{COMPARE.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></Field>
           <PropertySelect name="Other property" value={other} groups={groups} allow={(iri) => iri !== property && !(property && cannotCompare(v, compare, property, iri))} onChange={setOther} />
         </div>

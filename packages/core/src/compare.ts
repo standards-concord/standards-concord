@@ -121,6 +121,8 @@ async function factsOf(g: OntologyGraph, reasoner?: ReasonerResult): Promise<Map
       all.push(`(${r.strength ?? 'profile'}) ${r.line}`);
       if (!r.strength) logical.add(r.line);
     }
+    // Said in an annotation, but asked of the data too.
+    if ('domain' in t && t.ordered) (all.push('its values are in order'), logical.add('its values are in order'));
     // A message is for people. Asking for a web address is asked of the data, like the rule itself.
     if (t.kind === 'class') for (const r of (t as ClassView).restrictions) {
       for (const m of r.messages ?? []) all.push(`${restrictionString(r)}: ${messageText(m)}`);

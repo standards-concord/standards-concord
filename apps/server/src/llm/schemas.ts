@@ -127,6 +127,7 @@ export const ProposedTermSchema = z.object({
   domain: opt(z.array(str)),
   range: opt(z.array(str)),
   characteristics: opt(z.array(z.enum(['functional', 'inverseFunctional', 'transitive', 'symmetric', 'asymmetric', 'reflexive', 'irreflexive']))),
+  ordered: opt(z.boolean()).describe('For properties: true when the order of its values matters, such as the steps of a recipe or the authors of a paper. Data then gives them in one list, which may hold a value twice. Such a property has no characteristics, and no rule compares it with another. false on an update takes it back'),
   base: opt(str).describe('For datatypes: the built-in datatype it narrows, such as xsd:string or xsd:decimal'),
   values: opt(z.array(str)).describe('For datatypes: the only values allowed. Give values or facets, not both'),
   facets: opt(FacetsSchema).describe('For datatypes: bounds for numbers, or lengths and a pattern for text'),

@@ -261,6 +261,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       p.codeList
         ? row('Values from code list', ref(p.codeList))
         : row('Range', list([...p.range.map(ref), ...(p.rangeExpressions ?? []).map((e) => `<code>${esc(e)}</code>`)]) || '<span class="muted">Any (unconstrained)</span>'),
+      row('Order', p.ordered ? 'The order of its values matters. Data gives them in one list.' : ''),
       row('Subproperty of', refs(p.superProperties)),
       row('Superproperty of', refs(byName(subProperties.get(p.iri)))),
       row('Inverse of', p.inverseOf ? ref(p.inverseOf) : ''),
