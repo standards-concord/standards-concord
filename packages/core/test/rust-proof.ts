@@ -22,7 +22,7 @@ import { rustSteps } from '../src/rustPattern.js';
 import { followsLink } from '../src/linkedRules.js';
 import { baseOntology, fixtureText, loadFixture } from './helpers.js';
 import { checksOf, type Json } from './jsonData.js';
-import { awkward, chain, linked, orders, together } from './rustExamples.js';
+import { awkward, chain, linked, inOrder, orders, together } from './rustExamples.js';
 
 const RECORDS = Number(process.env.RECORDS ?? 1500);
 let seed = Number(process.env.SEED ?? 1);
@@ -176,7 +176,7 @@ async function cases(graph: OntologyGraph): Promise<Case[]> {
 const examples: [string, OntologyGraph][] = [
   ['volunteering', await loadFixture()],
   ...(await Promise.all(['music', 'photos', 'money'].map(async (n): Promise<[string, OntologyGraph]> => [n, await OntologyGraph.fromTurtle(fixtureText(`profiles/${n}.ttl`))]))),
-  ['base', baseOntology()], ['orders', orders()], ['together', together()], ['linked', linked()], ['awkward', await awkward()], ['chain', chain(100)],
+  ['base', baseOntology()], ['orders', orders()], ['together', together()], ['linked', linked()], ['ordered', inOrder()], ['awkward', await awkward()], ['chain', chain(100)],
   ['empty', OntologyGraph.empty({ iri: 'https://example.org/empty', namespace: 'https://example.org/empty#', prefix: 'e', title: 'Empty', description: 'Nothing.', creators: ['A'] })],
 ];
 

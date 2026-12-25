@@ -53,6 +53,39 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.76.0',
+    date: '2026-12-25',
+    title: 'Rules about linked records, and lists whose order matters',
+    changes: [
+      {
+        id: 'linked-record-rules',
+        type: 'feat',
+        title: 'A rule can look at a linked record',
+        detail: 'A rule of a class can compare a value of a linked record with one of its own, such as an appraisal’s completion date before the closing date. It can also say which values a linked record may have, such as an approved application.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/classes',
+        ask: 'Is there a rule across two records that you still can’t write?',
+      },
+      {
+        id: 'ordered-lists',
+        type: 'feat',
+        title: 'Say that the order of values matters',
+        detail: 'Tick a box on a property when its values have an order, such as the steps of a recipe or the authors of a paper. The rules, downloads and data checks then expect one list, which can hold a value twice.',
+        roles: ['steward', 'contributor', 'agent'],
+        to: '{o}/classes',
+        ask: 'Do any of your properties have values whose order matters?',
+      },
+      {
+        id: 'inherited-type-rules',
+        type: 'fix',
+        title: 'Rules about types that contradict a broader class are reported',
+        detail: 'If a class asks for a type that a broader class forbids, no record could follow both rules. The checks now say so.',
+        roles: ['steward'],
+        to: '{o}/quality',
+      },
+    ],
+  },
+  {
     version: '0.75.0',
     date: '2026-12-25',
     title: 'Rust types, and rules about lists and types',

@@ -13,6 +13,7 @@ import { PATH, builtInOf, fieldRuleOf, holdsLiterals, replaceRuleNode, ruleSente
 import { ANY_TEXT, HAS_FIELD_RULE, declareEitherVocabulary, isEither, isTextKind, valueKinds } from './eitherRules.js';
 import { eitherFieldRules, isDataCheck, readEitherFieldRule, removeEitherFieldRule, setEitherFieldMessages, writeEitherFieldRule } from './eitherFieldRules.js';
 import { isXsdDateOrDateTime } from './changes.js';
+import { isOrderedProperty } from './orderedLists.js';
 import { tidyValue } from './ruleValues.js';
 
 const SUBCLASS = NS.rdfs + 'subClassOf';
@@ -21,12 +22,16 @@ const TESTS = { when: ['given', 'notGiven', 'oneOf'], then: ['given', 'notGiven'
 
 /** Why a rule can't follow this property to another record, if that is so. */
 export const holdsLinks = (g: OntologyGraph, link: string): string | undefined =>
-  g.kindsOf(link).has('objectProperty') ? undefined : `<${link}> ${isEither(g.store, link) ? 'can hold text as well as links' : 'doesn’t link to other records'}, so a rule can’t follow it to one`;
+  isOrderedProperty(g.store, link) ? `the values of <${link}> are kept in order, in a list, so a rule can’t follow it to another record`
+    : g.kindsOf(link).has('objectProperty') ? undefined : `<${link}> ${isEither(g.store, link) ? 'can hold text as well as links' : 'doesn’t link to other records'}, so a rule can’t follow it to one`;
 
 /** Why no data can be checked against a comparison, if that is so. */
 export function fieldRuleProblem(g: OntologyGraph, rule: FieldRule): string | undefined {
+  if (rule.kind === 'linked') return holdsLinks(g, rule.link) ?? (isOrderedProperty(g.store, rule.property) ? `the values of <${rule.property}> are kept in order, in a list, so a rule can’t ask a linked record for a value of it: put the rule on the linked record’s own class` : undefined);
   if (rule.kind !== 'compare') return undefined;
   if (rule.link && holdsLinks(g, rule.link)) return holdsLinks(g, rule.link);
+  const list = [rule.property, rule.other].find((p) => isOrderedProperty(g.store, p));
+  if (list) return `the values of <${list}> are kept in order, in a list, which can't be compared with the value of another property`;
   const about = (iri: string) => ({ iri, link: !holdsLiterals(g.store, iri), either: isEither(g.store, iri), datatype: TEXT_ANNOTATIONS.has(iri) ? NS.xsd + 'string' : valueDatatype(g, iri) });
   return comparisonProblem(rule.compare, about(rule.property), about(rule.other));
 }
@@ -147,11 +152,12 @@ export function checkedFieldRule(g: OntologyGraph, given: FieldRule, ex: (iri: s
     }
     if (given.kind === 'linked') {
       const link = property(given.link, 'the property that links to the other record');
-      const problem = adding && holdsLinks(g, link);
-      if (problem) fail(problem);
       const asked = test({ property: given.property, is: 'oneOf', values: given.values, ...(given.datatype !== undefined && { datatype: given.datatype }) }, 'when');
       if (adding && isEither(g.store, asked.property)) fail(`<${asked.property}> takes links or text, so a rule can’t ask a linked record for a value of it: put the rule on the linked record’s own class`);
-      return { kind: 'linked', link, property: asked.property, values: asked.values!, ...(asked.datatype && { datatype: asked.datatype }), ...rest() };
+      const rule: FieldRule = { kind: 'linked', link, property: asked.property, values: asked.values!, ...(asked.datatype && { datatype: asked.datatype }) };
+      const problem = adding && fieldRuleProblem(g, rule);
+      if (problem) fail(problem);
+      return { ...rule, ...rest() };
     }
     if (given.kind === 'group') {
       if (!GROUP_COUNTS.includes(given.count)) fail(`unknown count "${String(given.count)}": use ${GROUP_COUNTS.join(', ')}`);

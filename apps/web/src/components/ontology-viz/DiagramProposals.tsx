@@ -10,6 +10,7 @@ import { buildProposalPreview, changesToOps, deriveLocalName, describeChange, HO
 import { readProposalDraft, rebaseProposalDraft, writeProposalDraft, type ProposalDraft } from '../../lib/diagramProposalStorage';
 import { XSD } from '../../lib/ontologyModel';
 import { Disclosure } from '../Disclosure';
+import { OrderTick } from '../OrderTick';
 import { Button, Field, InlineError, Input, Select, Textarea } from '../ui';
 
 type Action = PendingChange['kind'];
@@ -22,6 +23,7 @@ interface FormValues {
   second: string;
   range: string;
   howMany: HowMany;
+  ordered: boolean;
   mode: 'replace' | 'add';
 }
 export interface ProposalRenderState {
@@ -59,7 +61,7 @@ export function DiagramProposals({ userId, ontologyId, view, label, selected, on
     onOpened?.();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const [action, setAction] = useState<Action>();
-  const [form, setForm] = useState<FormValues>({ label: '', definition: '', localName: '', first: '', second: '', range: XSD + 'string', howMany: 'any', mode: 'replace' });
+  const [form, setForm] = useState<FormValues>({ label: '', definition: '', localName: '', first: '', second: '', range: XSD + 'string', howMany: 'any', ordered: false, mode: 'replace' });
   const [nameChanged, setNameChanged] = useState(false);
   const [formError, setFormError] = useState<unknown>();
   const [sendError, setSendError] = useState<unknown>();
@@ -120,7 +122,7 @@ export function DiagramProposals({ userId, ontologyId, view, label, selected, on
     if (previous) buttons.current?.querySelector<HTMLButtonElement>(`[data-action="${previous}"]`)?.focus();
   };
   const openForm = (next: Action) => {
-    setForm({ label: '', definition: '', localName: '', first: '', second: '', range: XSD + 'string', howMany: 'any', mode: 'replace', ...(selected && preview.model.classes.has(selected) ? { first: selected } : {}) });
+    setForm({ label: '', definition: '', localName: '', first: '', second: '', range: XSD + 'string', howMany: 'any', ordered: false, mode: 'replace', ...(selected && preview.model.classes.has(selected) ? { first: selected } : {}) });
     activeField.current = undefined;
     setNameChanged(false);
     setFormError(undefined);
@@ -171,8 +173,8 @@ export function DiagramProposals({ userId, ontologyId, view, label, selected, on
       }
       const term = { id, localName: form.localName.trim(), label: form.label.trim(), definition: form.definition.trim() };
       item = action === 'class' ? { ...term, kind: action, parent: form.first || undefined }
-        : action === 'attribute' ? { ...term, kind: action, classIri: form.first, range: form.range, howMany: form.howMany }
-        : { ...term, kind: action, from: form.first, to: form.second, howMany: form.howMany };
+        : action === 'attribute' ? { ...term, kind: action, classIri: form.first, range: form.range, howMany: form.howMany, ...(form.ordered && { ordered: true }) }
+        : { ...term, kind: action, from: form.first, to: form.second, howMany: form.howMany, ...(form.ordered && { ordered: true }) };
     }
     const error = proposalError(view, [...draft.items, item], namespace);
     if (error) { setFormError(error); return; }
@@ -264,6 +266,7 @@ export function DiagramProposals({ userId, ontologyId, view, label, selected, on
                   </Select>
                 </Field>
               )}
+              {(action === 'attribute' || action === 'relationship') && <OrderTick checked={form.ordered} onChange={(ordered) => setForm((f) => ({ ...f, ordered }))} />}
               <Disclosure title="Name in the IRI">
                 <p className="mb-2 break-all text-sm text-muted">{namespace}</p>
                 <Field label="Local name">

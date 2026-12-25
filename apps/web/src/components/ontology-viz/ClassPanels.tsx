@@ -82,8 +82,9 @@ function SlotRow({ s, label, onSelect, model, compact }: { s: Slot; label: Label
           <span className="text-muted">Anything</span>
         )}
         {s.closed && <span className="ml-1 text-xs text-muted">(only)</span>}
-        {(extra.length > 0 || s.advice.length > 0 || s.address) && (
+        {(extra.length > 0 || s.advice.length > 0 || s.address || s.property.ordered) && (
           <ul className="mt-1 space-y-0.5 text-xs text-muted">
+            {s.property.ordered && <li>in one list, in order</li>}
             {extra.map((q, i) => (
               <li key={i}>
                 {qualifiedText(q, label)}

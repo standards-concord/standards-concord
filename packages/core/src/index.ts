@@ -98,6 +98,7 @@ export type { GraphComparison, TermComparison, TermRelation } from './compare.js
 export { upstreamOps } from './upstream.js';
 export type { UpstreamPlan } from './upstream.js';
 
+export { isOrderedProperty } from './orderedLists.js';
 export { termNamespace } from './termRules.js';
 export { workedExamples, exampleData, exampleFiles, queryShape } from './examples.js';
 export type { WorkedExample } from './examples.js';

@@ -175,6 +175,8 @@ export interface PropertyView extends TermBase {
   rangeExpressions?: string[];
   /** Controlled values from this SKOS concept scheme; replaces the property range. */
   codeList?: IRI;
+  /** The order of the values matters, so data holds them in one list (docs/ordered-lists.md). Absent when it doesn't. */
+  ordered?: boolean;
 }
 
 export interface IndividualView extends TermBase {
@@ -323,6 +325,8 @@ export type ChangeOp =
       subPropertyOf?: IRI[];
       inverseOf?: IRI;
       characteristics?: PropertyCharacteristic[];
+      /** The order of the values matters: data holds them in one list. */
+      ordered?: boolean;
     } & NewTermFields)
   | ({
       op: 'addDatatypeProperty';
@@ -331,9 +335,11 @@ export type ChangeOp =
       range?: IRI[];
       subPropertyOf?: IRI[];
       functional?: boolean;
+      /** The order of the values matters: data holds them in one list. */
+      ordered?: boolean;
     } & NewTermFields)
   /** A property whose values may be links or text: `range` names both kinds (docs/either-properties.md). */
-  | ({ op: 'addEitherProperty'; domain?: IRI[]; range: IRI[] } & NewTermFields)
+  | ({ op: 'addEitherProperty'; domain?: IRI[]; range: IRI[]; ordered?: boolean } & NewTermFields)
   /**
    * Makes a property take links or text (`eitherProperty`), or only one of them. Its rules move with it. `range` is what the values
    * can be afterwards; without it, what they were, and any text (or a link to anything) as well.
@@ -412,6 +418,8 @@ export type ChangeOp =
   | { op: 'addDisjointness'; classes: IRI[] }
   | { op: 'removeDisjointness'; classes: IRI[] }
   | { op: 'setCharacteristics'; iri: IRI; characteristics: PropertyCharacteristic[] }
+  /** Says that the order of a property's values matters, so that data holds them in one list, or that it doesn't. Fails if that is so already. */
+  | { op: 'setOrdered'; iri: IRI; ordered: boolean }
   | { op: 'deprecateTerm'; iri: IRI; reason: string; replacedBy?: IRI }
   | { op: 'removeTerm'; iri: IRI }
   | { op: 'renameTerm'; iri: IRI; newLocalName: string }
@@ -463,6 +471,8 @@ export interface FieldChange {
     | 'superProperties'
     | 'inverseOf'
     | 'characteristics'
+    /** Whether the order of a property's values matters. */
+    | 'ordered'
     | 'types'
     | 'facts'
     | 'deprecated'

@@ -81,7 +81,7 @@ export function rewriteOpIris(op: ChangeOp, oldIri: string, newIri: string, pref
     case 'addFieldRule': case 'removeFieldRule': case 'updateFieldRule': return { ...op, classIri: iri(op.classIri), rule: fieldRule(op.rule) };
     case 'addDisjointness': case 'removeDisjointness': return { ...op, classes: op.classes.map(iri) };
     case 'deprecateTerm': case 'deprecateConcept': return { ...op, iri: iri(op.iri), ...(op.replacedBy && { replacedBy: iri(op.replacedBy) }) };
-    case 'setCharacteristics': case 'removeTerm': case 'stopReusingTerm': case 'renameTerm': case 'addImport': return { ...op, iri: iri(op.iri) };
+    case 'setCharacteristics': case 'setOrdered': case 'removeTerm': case 'stopReusingTerm': case 'renameTerm': case 'addImport': return { ...op, iri: iri(op.iri) };
     case 'setProfile': return op;
     case 'setMetadata': {
       const set = { ...op.set };

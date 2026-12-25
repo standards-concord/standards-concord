@@ -19,6 +19,8 @@ export interface DataProperty {
   path: string;
   /** More than one value is allowed, so it is a list even when it holds one. */
   many: boolean;
+  /** The values are in an order, and the same one can be there twice. */
+  ordered?: true;
   min: number;
   max?: number;
   /**
@@ -113,6 +115,7 @@ export function dataModel(graph: OntologyGraph): DataModel {
       fields,
       properties: properties.map((p: CodeProperty): DataProperty => {
         const checks = checksOn.get(p.path) ?? [];
+        const ordered = derived.ordered.has(p.path) || undefined;
         const musts = checks.filter((x) => !x.strength);
         const link = p.node || musts.some((x) => x.resource || x.cls) || derived.propertyInfo.get(p.path)?.objectProperty;
         const kind = p.either ? (p.either.datatypes.length ? 'either' : 'link') : p.iri ? 'code' : link ? 'link' : p.datatype && p.datatype !== NS.rdfs + 'Literal' ? 'literal' : 'any';
@@ -125,7 +128,7 @@ export function dataModel(graph: OntologyGraph): DataModel {
         const impossible = kind === 'literal' && shared?.length === 0;
         if (datatype && shared?.length && !shared.includes(datatype)) datatype = shared[0];
         return {
-          name: p.name, path: p.path, many: p.maxCount !== 1, min: Math.max(0, ...musts.map((x) => x.minCount ?? 0)), ...(max !== Infinity && { max }),
+          name: p.name, path: p.path, many: p.maxCount !== 1 || !!ordered, ...(ordered && { ordered }), min: Math.max(0, ...musts.map((x) => x.minCount ?? 0)), ...(max !== Infinity && { max }),
           kind, ...(datatype && { datatype }), ...(impossible && { impossible }), checks,
         };
       }),

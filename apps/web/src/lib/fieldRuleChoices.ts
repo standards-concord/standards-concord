@@ -45,7 +45,7 @@ export function propertyGroups(v: OntologyView, cls: string, label: (iri: string
 
 /** The properties that lead to other records, rather than to codes, grouped in the same way. */
 export function linkGroups(v: OntologyView, cls: string, label: (iri: string) => string): { own: string[]; other: string[] } {
-  const links = new Set(v.objectProperties.filter((p) => !p.codeList).map((p) => p.iri));
+  const links = new Set(v.objectProperties.filter((p) => !p.codeList && !p.ordered).map((p) => p.iri));
   const { own, other } = propertyGroups(v, cls, label);
   return { own: own.filter((p) => links.has(p)), other: other.filter((p) => links.has(p)) };
 }
@@ -62,12 +62,15 @@ export function linkedGroups(v: OntologyView, cls: ClassView, link: string, labe
   const each = linkedClasses(v, cls, link).map((c) => propertyGroups(v, c, label));
   const { own, other } = propertyGroups(v, '', label);
   const theirs = new Set(each.flatMap((x) => x.own));
-  const all = [...own, ...other];
+  const all = [...own, ...other].filter((p) => !inOrder(v, p));
   return { own: all.filter((p) => theirs.has(p)).sort((a, b) => label(a).localeCompare(label(b))), other: all.filter((p) => !theirs.has(p)) };
 }
 
+/** Whether the order of a property's values matters: they are in a list, which no rule compares (docs/ordered-lists.md). */
+export const inOrder = (v: OntologyView, iri: string) => [...v.objectProperties, ...v.datatypeProperties, ...eitherProperties(v)].some((p) => p.iri === iri && p.ordered);
+
 /** Why two properties can't be compared this way, in words for the form. */
-export const cannotCompare = (v: OntologyView, compare: Comparison, a: string, b: string) => !!comparisonProblem(compare, compared(v, a), compared(v, b));
+export const cannotCompare = (v: OntologyView, compare: Comparison, a: string, b: string) => inOrder(v, a) || inOrder(v, b) || !!comparisonProblem(compare, compared(v, a), compared(v, b));
 const compared = (v: OntologyView, iri: string) => { const { either, ...kind } = kindOf(v, iri); return { ...kind, either: !!either }; };
 
 export interface Choice { value: string; text: string; note?: string }

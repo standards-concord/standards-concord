@@ -142,6 +142,9 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   `OntologyView.eitherProperties` lists them; it is left out when there are none.
 - `setPropertyKind { iri, kind, range? }`: turns an `objectProperty` or `datatypeProperty` into an
   `eitherProperty`, or back. Rules move with it. `setDomainRange` changes the kinds of one that takes both.
+- `setOrdered { iri, ordered: boolean }`: whether the order of a property's values matters, so that data gives them in one
+  RDF list (docs/ordered-lists.md). The three operations that add a property take `ordered: true`. `PropertyView.ordered` is
+  true for one, and left out otherwise. Fails when it is already so, or when the ontology says what can't be said of a list.
 - `stopReusingTerm { iri }`: takes back `reuseTerm`. Fails, saying what uses the term, while anything here does (`usesOfReused`).
 - `setProfile { profile: boolean }`: marks the ontology as a profile or not.
 - `setCodeList { property, scheme: IRI | null, onClass? }`: object properties only;

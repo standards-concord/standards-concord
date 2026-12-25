@@ -194,7 +194,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     for (const p of sorted.slice(0, SKILL_LIMITS.properties)) {
       const value = p.codeList ? `a code from ${line(c(p.codeList), 200)}` : p.range.length ? line(p.range.map(c).join(' or '), 200) : (p.rangeExpressions && line(p.rangeExpressions.join(' or '), 200)) ?? (p.kind === 'datatypeProperty' ? 'a literal' : 'a resource');
       const on = p.domain.length ? line(p.domain.map(c).join(' or '), 200) : (p.domainExpressions && line(p.domainExpressions.join(' or '), 200)) ?? 'anything';
-      const once = p.characteristics.includes('functional') ? ' At most one value.' : '';
+      const once = p.characteristics.includes('functional') ? ' At most one value.' : p.ordered ? ' In order: give the values in one list.' : '';
       out.push(`| ${cell(code(c(p.iri)))} | ${cell(nameOf(p))} | ${cell(on)} | ${cell(value)} | ${cell(line(p.definition || p.comment, 240))}${once} |`);
     }
     if (sorted.length > SKILL_LIMITS.properties) out.push('', `…and ${sorted.length - SKILL_LIMITS.properties} more properties: read them from the Turtle above.`);

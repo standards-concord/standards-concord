@@ -219,3 +219,23 @@ describe('rules about a linked record', () => {
     expect(news(apply(h, add(approved)))).toEqual(news(g));
   });
 });
+
+/** docs/ordered-lists.md: a rule that follows a link would see the list, not the values in it. */
+describe('a rule about a linked record and a list whose order matters', () => {
+  const ordered = (p: string): ChangeOp => ({ op: 'setOrdered', iri: E + p, ordered: true });
+  it('are refused together, whichever comes first', () => {
+    for (const p of ['application', 'status']) {
+      expect(() => apply(base(), ordered(p), add(approved)), p).toThrow(/kept in order, in a list, so a rule can’t/);
+      expect(() => apply(base(), add(approved), ordered(p)), p).toThrow(/looks? at a linked record, which can't be done with a list/);
+    }
+    for (const p of ['appraisal', 'completedOn', 'closingOn']) {
+      expect(() => apply(base(), ordered(p), add(inTime)), p).toThrow(/kept in order/);
+      expect(() => apply(base(), add(inTime), ordered(p)), p).toThrow(/remove that rule first/);
+    }
+  });
+
+  it('are reported when a file has both', async () => {
+    const file = `${await apply(base(), add(approved)).toTurtle()}\n<${E}application> <https://w3id.org/linkml/list_elements_ordered> true .`;
+    expect(lint(await OntologyGraph.fromTurtle(file)).map((f) => f.code)).toContain('rule-cannot-compare');
+  });
+});

@@ -21,6 +21,7 @@ import { eitherFieldRules } from './eitherFieldRules.js';
 import { heldRuleKey, orderCodes } from './fieldRules.js';
 import { eitherRules, isEither, valueKinds } from './eitherRules.js';
 import { datatypesOf } from './datatypeChoices.js';
+import { isOrderedProperty } from './orderedLists.js';
 import { literalSaid } from './ruleValues.js';
 import { inCodeOrder } from './codeSort.js';
 import { writeTurtle } from './turtle.js';
@@ -585,6 +586,7 @@ export class OntologyGraph {
       domain: named(dom),
       range: kind === 'eitherProperty' ? valueKinds(s, iri) : named(rng),
       codeList,
+      ordered: isOrderedProperty(s, iri) || undefined,
       domainExpressions: nonEmpty(dom.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
       rangeExpressions: codeList ? undefined : nonEmpty(rng.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
       superProperties: named(objects(s, iri, P.subPropertyOf)),

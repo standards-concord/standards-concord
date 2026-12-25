@@ -16,8 +16,8 @@ export const proposalDatatypeName = (iri: string) => basicTypes[iri.slice(XSD.le
 type NewTerm = { localName: string; label: string; definition: string };
 export type PendingChange = { id: string } & (
   | ({ kind: 'class'; parent?: string } & NewTerm)
-  | ({ kind: 'attribute'; classIri: string; range: string; howMany: HowMany } & NewTerm)
-  | ({ kind: 'relationship'; from: string; to: string; howMany: HowMany } & NewTerm)
+  | ({ kind: 'attribute'; classIri: string; range: string; howMany: HowMany; ordered?: boolean } & NewTerm)
+  | ({ kind: 'relationship'; from: string; to: string; howMany: HowMany; ordered?: boolean } & NewTerm)
   | { kind: 'superclass'; classIri: string; parent: string; mode: 'replace' | 'add' }
 );
 
@@ -92,7 +92,7 @@ export function undoFocusTarget(items: PendingChange[], id: string, remaining: P
 
 export function describeChange(p: PendingChange, label: Labeler, superClasses?: string[]): string {
   const q = (iri: string) => `“${label(iri)}”`;
-  const count = p.kind === 'relationship' || p.kind === 'attribute' ? p.howMany === 'any' ? '' : `, ${HOW_MANY[p.howMany].toLowerCase()}` : '';
+  const count = p.kind === 'relationship' || p.kind === 'attribute' ? `${p.howMany === 'any' ? '' : `, ${HOW_MANY[p.howMany].toLowerCase()}`}${p.ordered ? ', in order' : ''}` : '';
   switch (p.kind) {
     case 'class': return `Add class “${p.label}”${p.parent ? `, subclass of ${q(p.parent)}` : ''}`;
     case 'attribute': return `Add attribute “${p.label}” (${PROPOSAL_DATATYPES.some(([iri]) => iri === p.range) ? proposalDatatypeName(p.range) : `a code from ${q(p.range)}`}) to ${q(p.classIri)}${count}`;
@@ -180,12 +180,13 @@ function projectOps(items: PendingChange[], namespace: string, view: OntologyVie
     if (p.kind === 'class') { classes.push({ op: 'addClass', ...term, subClassOf: p.parent ? [p.parent] : [] }); continue; }
     const from = p.kind === 'attribute' ? p.classIri : p.from;
     const range = p.kind === 'attribute' ? p.range : p.to;
+    const ordered = p.ordered && { ordered: true };
     if (p.kind === 'attribute' && isCodeList(view, range)) {
-      properties.push({ op: 'addObjectProperty', ...term, domain: [from], codeList: range });
+      properties.push({ op: 'addObjectProperty', ...term, domain: [from], codeList: range, ...ordered });
       if (p.howMany !== 'any') restrictions.push({ op: 'addRestriction', classIri: from, restriction: { property: namespace + p.localName, kind: p.howMany, cardinality: 1 } });
       continue;
     }
-    properties.push({ op: p.kind === 'attribute' ? 'addDatatypeProperty' : 'addObjectProperty', ...term, domain: [from], range: [range] });
+    properties.push({ op: p.kind === 'attribute' ? 'addDatatypeProperty' : 'addObjectProperty', ...term, domain: [from], range: [range], ...ordered });
     if (p.howMany !== 'any') restrictions.push({ op: 'addRestriction', classIri: from, restriction: { property: namespace + p.localName, kind: p.howMany, filler: range, cardinality: 1 } });
   }
   // A parent must be minted before its proposed subclasses, even for restored drafts.
@@ -223,7 +224,7 @@ export function buildProposalPreview(view: OntologyView, items: PendingChange[],
       next.classes.push({ iri, kind: 'class', label: op.label, definition: op.definition, superClasses: op.subClassOf ?? [], restrictions: [], equivalentClasses: [], disjointWith: [] });
       for (const parent of op.subClassOf ?? []) subclassEdges.add(subclassEdgeKey(iri, parent));
     } else if (op.op === 'addDatatypeProperty' || op.op === 'addObjectProperty') {
-      (op.op === 'addDatatypeProperty' ? next.datatypeProperties : next.objectProperties).push({ iri: namespace + op.localName, kind: op.op === 'addDatatypeProperty' ? 'datatypeProperty' : 'objectProperty', label: op.label, definition: op.definition, domain: op.domain ?? [], range: op.range ?? [], characteristics: [], superProperties: [], ...(op.op === 'addObjectProperty' && op.codeList && { codeList: op.codeList }) });
+      (op.op === 'addDatatypeProperty' ? next.datatypeProperties : next.objectProperties).push({ iri: namespace + op.localName, kind: op.op === 'addDatatypeProperty' ? 'datatypeProperty' : 'objectProperty', label: op.label, definition: op.definition, domain: op.domain ?? [], range: op.range ?? [], characteristics: [], superProperties: [], ...(op.ordered && { ordered: true }), ...(op.op === 'addObjectProperty' && op.codeList && { codeList: op.codeList }) });
     } else if (op.op === 'addRestriction') next.classes.find((c) => c.iri === op.classIri)?.restrictions.push(op.restriction);
     else if (op.op === 'setSuperClasses') {
       const cls = next.classes.find((c) => c.iri === op.iri);

@@ -6,7 +6,7 @@ import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { api } from '../api';
 import { useAction } from '../lib/hooks';
 import { ruleWords } from '../lib/ontology';
-import { cannotCompare, goTogether, holdsOne, inBoth, isComplete, linkedGroups, opposedTypes, propertyGroups, typeChoices, writtenProblem } from '../lib/fieldRuleChoices';
+import { cannotCompare, goTogether, holdsOne, inBoth, inOrder, isComplete, linkedGroups, opposedTypes, propertyGroups, typeChoices, writtenProblem } from '../lib/fieldRuleChoices';
 import { eitherProperties } from '../lib/valueKinds';
 import { useOntology } from '../pages/ontology/Layout';
 import { Field, InlineError, Select } from './ui';
@@ -124,7 +124,7 @@ export function FieldRuleForm({ cls, change, onCancel, onProposed }: FormProps &
         <>
         <ComparedFrom cls={cls} link={link} onChange={(to) => { setLink(to); setProperty(''); }} />
         <div className="grid gap-3 sm:grid-cols-3">
-          <PropertySelect name={link ? 'Property of the linked record' : 'Property'} value={property} groups={link ? linkedGroups(v, cls, link, label) : groups} onChange={setProperty} />
+          <PropertySelect name={link ? 'Property of the linked record' : 'Property'} value={property} groups={link ? linkedGroups(v, cls, link, label) : groups} allow={(iri) => !inOrder(v, iri)} onChange={setProperty} />
           <Field label="Must"><Select value={compare} onChange={(e) => setCompare(e.target.value as Comparison)}>{COMPARE.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></Field>
           <PropertySelect name={link ? `Property of this ${label(cls.iri)}` : 'Other property'} value={other} groups={groups} allow={(iri) => (!!link || iri !== property) && !(property && cannotCompare(v, compare, property, iri))} onChange={setOther} />
         </div>
