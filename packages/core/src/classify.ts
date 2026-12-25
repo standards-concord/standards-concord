@@ -553,7 +553,9 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           break;
         case 'ruleAddresses':
           for (const [values, now] of [[f.added, 'now'], [f.removed, 'no longer']] as const) for (const x of values) {
-            emit(isAdvice(x) ? 'advice-changed' : now === 'now' ? 'address-required' : 'address-not-required', t.iri, `${isAdvice(x) ? 'advice on ' : ''}${name} ${now} asks for a web address for each value of ${pretty(x)}`);
+            const looks = /^(<[^>\s]+>) to (.+)$/.exec(bare(x).trim());
+            if (looks) emit(isAdvice(x) ? 'advice-changed' : now === 'now' ? 'address-required' : 'address-not-required', t.iri, `${isAdvice(x) ? 'advice on ' : ''}${name} ${now} asks each web address of ${pretty(looks[1])} to ${looks[2]}`);
+            else emit(isAdvice(x) ? 'advice-changed' : now === 'now' ? 'address-required' : 'address-not-required', t.iri, `${isAdvice(x) ? 'advice on ' : ''}${name} ${now} asks for a web address for each value of ${pretty(x)}`);
           }
           break;
         case 'domain': case 'range': {

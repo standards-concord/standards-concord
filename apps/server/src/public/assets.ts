@@ -359,6 +359,8 @@ export const PAGE_SCRIPT = `
       if(field==='description'){desc.setAttribute('aria-invalid','true');desc.setAttribute('aria-describedby',alertBox.id);desc.focus();}
     };
     var clearError=function(){alertBox.hidden=true;desc.removeAttribute('aria-invalid');desc.removeAttribute('aria-describedby');};
+    // Settles to the form token, or to nothing, once the server has answered.
+    var ready=Promise.resolve('');
     var fresh=function(){
       var mine=round;
       form.elements.token.value='';

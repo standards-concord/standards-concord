@@ -20,6 +20,7 @@ import { config } from '../config.js';
 import { get, HttpError, inTransaction, list, mustGet, put, transaction } from '../db.js';
 import { releasePageFiles, releaseRequirements, REQUIREMENTS_SNAPSHOT, snapshotFile } from '../public/routes.js';
 import { liveExamples } from '../public/examples.js';
+import { versionUrl } from '../public/w3id.js';
 import { anyHeld, historyApproved, holdReleaseIfDraftHeld } from '../public/holds.js';
 import { newId } from '../ids.js';
 import { formerMembers, markReleased, withOntologyLocks } from './changeRequests.js';
@@ -624,7 +625,7 @@ async function publishNow(stale: Release, actor: User | undefined, expectedVersi
   for (const format of Object.keys(FORMAT_INFO) as OutputFormat[]) {
     if (format === 'turtle') continue;
     try {
-      files[`ontology.${FORMAT_INFO[format].extension}`] = await serialize(stamped, format, { name: project.slug });
+      files[`ontology.${FORMAT_INFO[format].extension}`] = await serialize(stamped, format, { name: project.slug, url: versionUrl(project, r.version) });
     } catch (err) {
       console.warn(`[release] could not serialise ${format}: ${(err as Error).message}`);
     }

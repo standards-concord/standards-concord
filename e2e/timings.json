@@ -40,6 +40,7 @@
   "requirements.spec.ts": 18,
   "role-rings.spec.ts": 16,
   "roles.spec.ts": 44,
+  "rule-values.spec.ts": 60,
   "rules-together.spec.ts": 60,
   "security.spec.ts": 3,
   "sign-in-with-solid.spec.ts": 12,

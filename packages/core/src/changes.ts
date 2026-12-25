@@ -8,6 +8,7 @@
 import type { Store, Term } from 'n3';
 import { derivesFrom } from './codemodel.js';
 import { patternProblem } from './patterns.js';
+import { addressPatternProblem } from './addressPatterns.js';
 import { compare, valueSpace } from './valuespace.js';
 import type { ChangeOp, DatatypeDefinition, FieldRule, IRI, PropertyCharacteristic, Restriction, RuleMessage, TermAnnotations } from './types.js';
 import { LICENSE_STATUS_IRI, isLicenseStatus, licenseStatusOf } from './licence.js';
@@ -19,8 +20,9 @@ import { sameOrder } from './codeSort.js';
 import { isReused, usesOfReused, usesText } from './reuse.js';
 import { rehomeRules, removeRuleClass, ruleHolder, setProfile, tidyRuleClasses, undeclareUnused, writeMark } from './profile.js';
 import { RULE_DATATYPE, choicesOfDatatype, datatypesOf, isDatatypeValue, isKnownDatatype } from './datatypeChoices.js';
-import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, RULE_NODE_KIND, RULE_NOTE_PROPERTIES, checkedMessages, messageText, isRuleNote, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
-import { checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, fieldRuleMessages, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule, removeFieldRule, setFieldRuleMessages } from './fieldRuleEdits.js';
+import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS, RULE_MESSAGE, RULE_NODE_KIND, RULE_NOTE_PROPERTIES, RULE_PATTERN, checkedMessages, messageText, isRuleNote, readRuleNotes, sameMessages, watchAxiomNotes, writeRuleNotes } from './ruleNotes.js';
+import { ruleValue } from './ruleValues.js';
+import { checkRuleValue, checkedFieldRule, dropCodeFromFieldRules, dropComparisonsWith, fieldRuleMessages, fieldRulesWithCode, findFieldRules, inFieldRule, keepOldCode, placeFieldRule, removeFieldRule, setFieldRuleMessages } from './fieldRuleEdits.js';
 import { fieldRuleOf } from './fieldRuleGraph.js';
 import {
   ANY_LINK, ANY_TEXT, EITHER_VOCABULARY, allowBeside, codesAllowed, declareEitherVocabulary, disallow, eitherRules, eitherRulesNaming, isEither, isTextKind, removeEitherRule,
@@ -354,9 +356,11 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     }
     if (text && r.oneOf) fail(`<${r.property}> holds text, so its values can't be codes`);
     if (text && (r.filler ? r.kind === 'value' || !isDatatype(g, r.filler) : r.kind === 'value' && r.literal === undefined)) fail(`<${r.property}> holds text, so its values need a datatype`);
+    if (r.kind === 'value' && r.literal !== undefined && !text) checkRuleValue(g, r);
     listOnly(r);
     const datatypes = datatypesIn(g, r);
     if (datatypes.length) {
+      if (r.kind !== 'only') fail('only an "only" restriction can list datatypes');
       if (datatypes.length < r.oneOf!.length) fail('a rule can list codes or datatypes, not both: give each a rule of its own');
       const slip = datatypes.find((d) => !isKnownDatatype(s, d));
       if (slip) fail(`<${slip}> is not a datatype that exists`);
@@ -368,7 +372,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     }
     for (const code of r.oneOf ?? []) {
       const kinds = g.kindsOf(code);
-      if (!kinds.has('concept') && !kinds.has('individual')) fail(`<${code}> is not a code in this ontology, so a rule can't allow it: add it to a code list first`);
+      if (!kinds.has('concept') && !kinds.has('individual') && !isPropertyValue(g, code)) fail(`<${code}> is not a code in this ontology, so a rule can't allow it: add it to a code list first`);
     }
     return r;
   };
@@ -381,15 +385,16 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     add(holder, P.subClassOf, node);
     setNotes(holder, node, { ...r, datatypes: datatypesIn(g, r) });
   };
-  const setNotes = (holder: string, node: Term, notes: Pick<Restriction, 'messages' | 'nodeKind'> & { datatypes?: string[] }) => {
+  const setNotes = (holder: string, node: Term, notes: Pick<Restriction, 'messages' | 'nodeKind' | 'addressPattern'> & { datatypes?: string[] }) => {
     writeRuleNotes(s, holder, node, notes);
     if (notes.messages?.length) usedAnnotations.add(RULE_MESSAGE);
     if (notes.nodeKind) usedAnnotations.add(RULE_NODE_KIND);
+    if (notes.addressPattern !== undefined) usedAnnotations.add(RULE_PATTERN);
     if (notes.datatypes?.length) usedAnnotations.add(RULE_DATATYPE);
   };
   const newFieldRule = (given: FieldRule): FieldRule => checkedFieldRule(g, given, ex, { known: (iri) => { requireKnown(iri, 'property'); }, warnings });
   const listOnly = (r: Restriction) => {
-    if (r.filler && r.kind !== 'only' && r.kind !== 'value' && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
+    if (r.filler && r.kind !== 'only' && r.kind !== 'value' && isEither(s, r.property) && g.term(r.filler)?.kind === 'conceptScheme') fail(`<${r.filler}> is a code list, so it needs an "only" restriction`);
   };
   const setCodeList = (property: string, scheme: string | null, onClass?: string) => {
     const either = isEither(s, property);
@@ -478,7 +483,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (!looksLikeIRI(iri) || !isSafeNamespace(iri)) fail(`<${iri.slice(0, 200)}> is not an absolute http(s) or urn IRI`);
       if (iri.startsWith(g.namespace)) fail(`<${iri}> is in this ontology's own namespace; add it as a new code instead`);
       if ([NS.owl, NS.rdf, NS.rdfs, NS.xsd, NS.skos].some((n) => iri.startsWith(n))) fail(`<${iri}> is part of a language this ontology is written in, so it can't be a code`);
-      if (g.isDeclared(iri)) fail(`<${iri}> is already declared in this ontology`);
+      if (g.isDeclared(iri)) fail(`<${iri}> is already declared in this ontology${isPropertyValue(g, iri) ? '. It is a property: a rule on a class can list properties as the values it allows, without a code list' : ''}`);
       const scheme = requireScheme(ex(op.scheme));
       if (!op.label?.trim()) fail('label is required');
       checkNotation([scheme], op.notation);
@@ -849,15 +854,20 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const r = normaliseRestriction(g, ruleOnly(op.restriction), ex, (iri) => iri);
       const found = findRestriction(g, iri, r);
       if (!found) return void fail('restriction not found on class');
-      const { messages, nodeKind } = op.set ?? {};
-      if (messages === undefined && nodeKind === undefined) fail('set needs messages or nodeKind');
+      const { messages, nodeKind, addressPattern } = op.set ?? {};
+      if (messages === undefined && nodeKind === undefined && addressPattern === undefined) fail('set needs messages or nodeKind, or addressPattern');
+      if (nodeKind === null && typeof addressPattern === 'string') fail('a pattern is about the web address of each value, so it needs nodeKind "iri"');
       const now = readRuleNotes(s, found.holder, found.node);
       if (op.expect?.messages && !sameMessages(op.expect.messages, now.messages ?? [])) fail(`the rule's message has changed since this edit was proposed`);
+      if (op.expect?.addressPattern !== undefined && op.expect.addressPattern !== (now.addressPattern ?? null)) fail(`how the rule wants addresses to look has changed since this edit was proposed`);
       const next = {
         messages: messages === undefined ? now.messages : checkedMessages(messages),
-        nodeKind: nodeKind === undefined ? now.nodeKind : nodeKind ?? undefined,
+        // Asking how an address looks asks for one, and a rule that stops asking for one no longer says how it looks.
+        nodeKind: addressPattern ? ('iri' as const) : nodeKind === undefined ? now.nodeKind : nodeKind ?? undefined,
+        addressPattern: nodeKind === null || addressPattern === null ? undefined : addressPattern ?? now.addressPattern,
       };
       if (nodeKind) checkAddress(g, { ...r, nodeKind });
+      if (addressPattern !== undefined && addressPattern !== null) checkAddress(g, { ...r, nodeKind: 'iri', addressPattern });
       if (found.either) writeEitherNotes(s, found.node, { kind: r.kind, filler: r.filler, ...next });
       else setNotes(found.holder, found.node, next);
       touched.add(iri);
@@ -1161,7 +1171,10 @@ export function writeDatatype(g: OntologyGraph, d: DatatypeDefinition): Term {
 }
 
 /** A rule without what is said about it, which plays no part in finding it. */
-const ruleOnly = ({ messages: _m, nodeKind: _n, ...r }: Restriction): Restriction => r;
+const ruleOnly = ({ messages: _m, nodeKind: _n, addressPattern: _p, ...r }: Restriction): Restriction => r;
+
+/** Whether an address is that of a property here, so that a rule can list it as a value: OWL 2 DL lets a property and an individual share a name. */
+const isPropertyValue = (g: OntologyGraph, iri: string) => [...g.kindsOf(iri)].some((k) => k.endsWith('Property')) && !isBuiltinTerm(iri);
 
 /** Only something the data links to can have a web address. */
 function checkAddress(g: OntologyGraph, r: Restriction): void {
@@ -1169,6 +1182,10 @@ function checkAddress(g: OntologyGraph, r: Restriction): void {
   const kinds = g.kindsOf(r.property);
   const text = TEXT_ANNOTATIONS.has(r.property) || (kinds.has('datatypeProperty') && !kinds.has('objectProperty'));
   if (text || r.literal !== undefined || (r.filler && isDatatype(g, r.filler)) || r.anyOf?.every((k) => isTextKind(g.store, k))) fail(`<${r.property}> holds plain values here, so they can't be asked to have a web address`);
+  if (r.addressPattern === undefined) return;
+  if (kinds.has('eitherProperty')) fail(`<${r.property}> takes links or text, so a rule can't say how its web addresses look: the text would be held to it too`);
+  const problem = typeof r.addressPattern === 'string' ? addressPatternProblem(r.addressPattern) : 'The pattern must be text.';
+  if (problem) fail(`can't use the pattern for web addresses. ${problem}`);
 }
 
 function normaliseRestriction(
@@ -1179,7 +1196,8 @@ function normaliseRestriction(
   if (!['some', 'only', 'min', 'max', 'exactly', 'value'].includes(r.kind)) fail(`unknown restriction kind "${r.kind}"`);
   if (r.filler) out.filler = requireKnown(ex(r.filler), 'restriction filler');
   if (r.oneOf !== undefined) {
-    if (r.kind !== 'only') fail(`only an "only" restriction can list the codes it allows (oneOf)`);
+    if (r.kind === 'value') fail('a "value" restriction names one value (filler), not a list of codes (oneOf)');
+    if (r.kind !== 'only' && isEither(g.store, out.property)) fail(`<${out.property}> takes links or text, so only an "only" restriction can list codes for it (oneOf)`);
     if (out.filler || r.literal !== undefined) fail('give the codes a restriction allows (oneOf) or a filler, not both');
     if (!Array.isArray(r.oneOf) || !r.oneOf.length || r.oneOf.some((c) => typeof c !== 'string' || !c.trim())) fail('list at least one code that the restriction allows, and no empty ones');
     if (r.oneOf.length > 1000) fail('a restriction can list at most 1,000 codes; use a code list of its own for more');
@@ -1196,7 +1214,8 @@ function normaliseRestriction(
     if (kinds.length > 1) out.anyOf = kinds;
     else out.filler = kinds[0];
   }
-  if (r.literal !== undefined) out.literal = r.literal;
+  if ((r.datatype !== undefined || r.language !== undefined) && r.literal === undefined) fail('a datatype or a language goes with a literal');
+  if (r.literal !== undefined) Object.assign(out, { literal: r.literal, ...(r.datatype && { datatype: ex(r.datatype) }), ...(r.language && { language: r.language }) });
   if (r.strength !== undefined) {
     if (r.strength !== 'should' && r.strength !== 'may') fail(`unknown strength "${String(r.strength)}": leave it out for a must, or use "should" or "may" for advice`);
     out.strength = r.strength;
@@ -1220,8 +1239,9 @@ function normaliseRestriction(
   }
   const messages = r.messages && checkedMessages(r.messages);
   if (messages?.length) out.messages = messages;
-  if (r.nodeKind) {
-    out.nodeKind = r.nodeKind;
+  if (r.nodeKind || r.addressPattern !== undefined) {
+    out.nodeKind = r.nodeKind ?? 'iri';
+    if (r.addressPattern !== undefined) out.addressPattern = r.addressPattern;
     checkAddress(g, out);
   }
   return out;
@@ -1245,6 +1265,9 @@ function choiceClass(s: Store, codes: string[]): Term {
   return node;
 }
 
+/** Whether a rule says of a property's values that they are, or how many are, among these. */
+const isRuleChoice = (s: Store, set: Term) => ['allValuesFrom', 'someValuesFrom', 'onClass'].some((p) => subjects(s, NS.owl + p, set).length > 0);
+
 /** Every place a rule lists this code among those it allows: the RDF list cell, the list's owl:oneOf class and the class the rule is about. */
 function choicesNaming(g: OntologyGraph, code: string): { cell: Term; set: Term; owner?: string }[] {
   const s = g.store;
@@ -1256,7 +1279,7 @@ function choicesNaming(g: OntologyGraph, code: string): { cell: Term; set: Term;
       head = before;
     }
     const set = subjects(s, NS.owl + 'oneOf', head)[0];
-    if (!set || !subjects(s, NS.owl + 'allValuesFrom', set).length || inFieldRule(g, set)) return [];
+    if (!set || !isRuleChoice(s, set) || inFieldRule(g, set)) return [];
     let at: Term | undefined = set;
     for (const seen = new Set<string>(); at?.termType === 'BlankNode' && !seen.has(at.value); ) {
       seen.add(at.value);
@@ -1331,16 +1354,18 @@ export function writeRestriction(g: OntologyGraph, r: Restriction): Term {
   add('onProperty', nn(r.property));
   const card = () => typedLit(String(r.cardinality), NS.xsd + 'nonNegativeInteger');
   const dataFiller = r.filler !== undefined && isDatatype(g, r.filler);
+  /** What a rule counts: things of a class, or codes. */
+  const counted = () => (r.oneOf ? choiceClass(s, r.oneOf) : g.term(r.filler!)?.kind === 'conceptScheme' ? codeListClass(g, r.filler!) : nn(r.filler!));
   const qual = (unq: string, q: string) => {
-    if (r.filler && r.filler !== T.Thing && r.filler !== NS.rdfs + 'Literal') {
+    if (r.oneOf || (r.filler && r.filler !== T.Thing && r.filler !== NS.rdfs + 'Literal')) {
       add(q, card());
-      add(dataFiller ? 'onDataRange' : 'onClass', nn(r.filler));
+      add(dataFiller ? 'onDataRange' : 'onClass', counted());
     } else add(unq, card());
   };
   switch (r.kind) {
-    case 'some': add('someValuesFrom', nn(r.filler!)); break;
+    case 'some': add('someValuesFrom', counted()); break;
     case 'only': add('allValuesFrom', r.oneOf ? (datatypesIn(g, r).length ? nn(T.Thing) : choiceClass(s, r.oneOf)) : g.term(r.filler!)?.kind === 'conceptScheme' ? codeListClass(g, r.filler!) : nn(r.filler!)); break;
-    case 'value': add('hasValue', r.literal !== undefined ? literal(r.literal) : nn(r.filler!)); break;
+    case 'value': add('hasValue', ruleValue(r)); break;
     case 'min': qual('minCardinality', 'minQualifiedCardinality'); break;
     case 'max': qual('maxCardinality', 'maxQualifiedCardinality'); break;
     case 'exactly': qual('cardinality', 'qualifiedCardinality'); break;

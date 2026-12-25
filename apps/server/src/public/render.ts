@@ -1,4 +1,4 @@
-import { allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName, type WorkedExample } from '@concord/core';
+import { addressPatternText, allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName, type WorkedExample } from '@concord/core';
 import type { ClassView, ConceptView, DatatypeView, FieldRule, IndividualView, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from '@concord/core/types';
 import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
@@ -196,8 +196,8 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const refs = (iris: string[]) => iris.map(ref).join('<span class="sep">, </span>');
   const messagesHtml = (messages: RuleMessage[] = []) => messages.map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('');
   const restriction = (r: Restriction) => {
-    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">one of</span> ${refs(r.oneOf)}` : r.anyOf ? r.anyOf.map(ref).join(' <span class="kw">or</span> ') : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
-    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${messagesHtml(r.messages)}`;
+    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">${r.kind === 'only' ? 'one of' : 'of these:'}</span> ${refs(r.oneOf)}` : r.anyOf ? r.anyOf.map(ref).join(' <span class="kw">or</span> ') : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
+    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.addressPattern ? ` <span class="muted">(each web address has to ${esc(addressPatternText(r.addressPattern))})</span>` : r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${messagesHtml(r.messages)}`;
   };
 
   /** A rule between properties as a sentence, with the names in it linked. */
@@ -557,6 +557,7 @@ curl -L -H 'Accept-Profile: &lt;http://www.w3.org/ns/shacl#&gt;' ${esc(exampleTa
   ${input.links.app ? `<p>Or <a href="${esc(input.links.app)}/validate?version=${esc(encodeURIComponent(input.kind === 'release' ? input.version : 'draft'))}">upload a file in the validator</a> (you need to sign in).</p>` : ''}
 </section>
 ${input.code ? codeSection(input.code) : ''}
+${jsonSection(input)}
 ${agentSection(input)}
 <section class="block">
   <h2>Cite this ${input.kind === 'release' ? 'version' : 'draft'}</h2>
@@ -792,6 +793,21 @@ const data = new ${esc(code.datasetClass)}(store, DataFactory);${esc(loop)}</cod
   <pre class="code"><code>npm install ${esc(code.packageUrl)}</code></pre>
   <pre class="code"><code>import { ${esc(code.datasetClass)}${code.exampleClass ? `, ${esc(code.exampleClass)}` : ''} } from &quot;${esc(code.packageName)}&quot;;</code></pre>
   <p class="muted small">The package name stays the same for every version and fork, so moving an app from a fork to a release only changes the URL in <code>package.json</code>. The TypeScript source and declarations are at <a href="${esc(code.moduleUrl.replace(/\.js$/, '.ts'))}"><code>.ts</code></a> and <a href="${esc(code.moduleUrl.replace(/\.js$/, '.d.ts'))}"><code>.d.ts</code></a>.</p>
+</section>`;
+}
+
+/** How to write data as plain JSON and check it with JSON Schema (packages/core/src/jsonSchema.ts). */
+function jsonSection(input: OntologyPageInput): string {
+  const { pageUrl, code } = input;
+  return `<section class="block" id="sec-json">
+  <h2>Use with JSON</h2>
+  <p>You can write your data as ordinary JSON, with the names of the classes above. Two files go with it. The JSON-LD context says what the names mean, and the JSON Schema checks the data in most programming languages. A document starts like this:</p>
+  <pre class="code"><code>{
+  &quot;@context&quot;: &quot;${esc(pageUrl)}.context.jsonld&quot;,
+  &quot;@id&quot;: &quot;https://example.org/1&quot;,
+  &quot;@type&quot;: &quot;${esc(code?.exampleClass ?? 'Thing')}&quot;
+}</code></pre>
+  <p>Check it against <a href="${esc(pageUrl)}.schema.json"><code>${esc(pageUrl)}.schema.json</code></a> (JSON Schema, draft 2020-12). A JSON Schema can’t look up the records that data links to, so the top of the file lists what only the full check, under “Validate data”, can find.</p>
 </section>`;
 }
 

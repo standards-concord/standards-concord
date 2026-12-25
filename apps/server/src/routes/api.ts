@@ -91,6 +91,7 @@ import { approveRequest, denyRequest, describeRequest, disconnect, listConnectio
 import { createAgentToken, createUser, deleteAgentToken, destroySession, getUser, listActivity, logActivity, listAgentTokens, personas, publicReporter } from '../services/users.js';
 import { claimPublicReport, convertPublicReport, dismissPublicReport, getPublicReport, listPublicReports, releasePublicReport, removePublicReport } from '../public/report.js';
 import { examplesFor } from '../public/examples.js';
+import { versionUrl } from '../public/w3id.js';
 import { approveHold, isHeld, listHolds, readOntology } from '../public/holds.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { keepAlive } from '../keepAlive.js';
@@ -455,7 +456,7 @@ export function apiRouter(): Router {
       graph = await readOntology(p, ref, req.user);
     }
     if (revision) res.set('X-Concord-Revision', revision);
-    const text = await serialize(graph, format, { name: p.slug });
+    const text = await serialize(graph, format, { name: p.slug, url: versionUrl(p, ref && ref !== 'working' ? ref : 'draft') });
     const info = FORMAT_INFO[format];
     res.type(`${info.mediaType}; charset=utf-8`);
     if (req.query.download) res.attachment(`${p.slug}-${ref && ref !== 'working' ? ref : 'working'}.${info.extension}`);

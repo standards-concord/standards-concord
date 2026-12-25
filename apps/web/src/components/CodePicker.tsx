@@ -4,8 +4,8 @@ import { inCodeOrder } from '@concord/core/code-sort';
 import { useOntology } from '../pages/ontology/Layout';
 import { Field, Input } from './ui';
 
-/** Tick boxes for choosing some of the codes (or datatypes, by address) given. `chosen` can also hold some that aren't among them; those are kept. */
-export function CodePicker({ legend, codes, noun = 'codes', chosen, onChange }: { legend: string; codes: (Pick<ConceptView, 'iri'> & Partial<ConceptView>)[]; noun?: 'codes' | 'datatypes'; chosen: string[]; onChange: (iris: string[]) => void }) {
+/** Tick boxes for choosing some of the codes (or datatypes or properties, by address) given. `chosen` can also hold some that aren't among them; those are kept. */
+export function CodePicker({ legend, codes, noun = 'codes', chosen, onChange }: { legend: string; codes: (Pick<ConceptView, 'iri'> & Partial<ConceptView>)[]; noun?: 'codes' | 'datatypes' | 'properties'; chosen: string[]; onChange: (iris: string[]) => void }) {
   const { label } = useOntology();
   const id = useId();
   const [filter, setFilter] = useState('');

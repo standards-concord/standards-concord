@@ -331,7 +331,7 @@ async function streamQuads(text: string, format: DataFormat, baseIRI: string | u
           },
         } as never)) as unknown as JsonLdQuad[];
       } catch (err) {
-        if (remote) throw new DataError(400, `Remote JSON-LD contexts are not fetched (${remote}). Put the context inline in the document.`);
+        if (remote) throw new DataError(400, `Remote JSON-LD contexts are not fetched (${remote}). Put the context inline in the document, or name the context of the version you check against.`);
         throw err;
       }
       doc = undefined;

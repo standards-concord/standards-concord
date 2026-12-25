@@ -53,6 +53,53 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.74.1',
+    date: '2026-12-25',
+    title: 'Checking data right after someone else’s was too large',
+    changes: [
+      {
+        id: 'validate-after-too-large',
+        type: 'fix',
+        title: 'One person’s oversized data no longer fails the next person’s check',
+        detail: 'Now and then, data checked just after a file that needed too much memory came back as a server error. It is now checked as usual.',
+        roles: ['agent'],
+      },
+    ],
+  },
+  {
+    version: '0.74.0',
+    date: '2026-12-25',
+    title: 'Check plain JSON, and ask for an exact value',
+    changes: [
+      {
+        id: 'json-schema',
+        type: 'feat',
+        title: 'Check plain JSON data without RDF tools',
+        detail: 'Every version now has a JSON Schema, which checks JSON data in any programming language, and a context that says what its short names mean. The schema knows the rules between properties, properties that take a link or text, and the order of your codes.',
+        roles: ['steward', 'odi', 'agent'],
+        to: '{o}/source?format=jsonschema',
+        ask: 'Would the people who send you data use it?',
+      },
+      {
+        id: 'exact-value-rules',
+        type: 'fix',
+        title: 'A rule can ask for a number, a date or yes or no',
+        detail: 'A rule that a property has a given value, such as 4, refused all data unless the property held text. It now takes the value as the property holds it. Ontologies that already have such a rule are put right too.',
+        roles: ['steward', 'agent'],
+        to: '{o}/validate',
+      },
+      {
+        id: 'address-and-code-rules',
+        type: 'feat',
+        title: 'More rules without code',
+        detail: 'A rule can now say how web addresses must start, that a yes or no must always be yes, and how many codes of one list a record needs. The list of allowed values can also name properties.',
+        roles: ['steward'],
+        to: '{o}/browse',
+        ask: 'Is there a rule you still have to write by hand?',
+      },
+    ],
+  },
+  {
     version: '0.73.0',
     date: '2026-12-24',
     title: 'Clearer decisions, and nothing left waiting unseen',

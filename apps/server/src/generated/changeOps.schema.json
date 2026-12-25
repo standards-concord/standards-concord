@@ -490,7 +490,7 @@
          "type": "string",
          "format": "iri-or-curie"
         },
-        "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
+        "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
        },
        "anyOf": {
         "type": "array",
@@ -502,7 +502,16 @@
        },
        "literal": {
         "type": "string",
-        "description": "For `value` restrictions on datatype properties."
+        "description": "For `value` restrictions on datatype properties: the value as data writes it (\"true\", \"5\"), of the property's datatype."
+       },
+       "datatype": {
+        "type": "string",
+        "format": "iri-or-curie",
+        "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+       },
+       "language": {
+        "type": "string",
+        "description": "The language of `literal`, for a property that holds text in a language."
        },
        "cardinality": {
         "type": "number"
@@ -537,6 +546,10 @@
        "nodeKind": {
         "const": "iri",
         "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+       },
+       "addressPattern": {
+        "type": "string",
+        "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
        },
        "fillerExpression": {
         "type": "string",
@@ -1650,7 +1663,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
+       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
       },
       "anyOf": {
        "type": "array",
@@ -1662,7 +1675,16 @@
       },
       "literal": {
        "type": "string",
-       "description": "For `value` restrictions on datatype properties."
+       "description": "For `value` restrictions on datatype properties: the value as data writes it (\"true\", \"5\"), of the property's datatype."
+      },
+      "datatype": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+      },
+      "language": {
+       "type": "string",
+       "description": "The language of `literal`, for a property that holds text in a language."
       },
       "cardinality": {
        "type": "number"
@@ -1697,6 +1719,10 @@
       "nodeKind": {
        "const": "iri",
        "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "addressPattern": {
+       "type": "string",
+       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
       },
       "fillerExpression": {
        "type": "string",
@@ -1756,7 +1782,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
+       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
       },
       "anyOf": {
        "type": "array",
@@ -1768,7 +1794,16 @@
       },
       "literal": {
        "type": "string",
-       "description": "For `value` restrictions on datatype properties."
+       "description": "For `value` restrictions on datatype properties: the value as data writes it (\"true\", \"5\"), of the property's datatype."
+      },
+      "datatype": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+      },
+      "language": {
+       "type": "string",
+       "description": "The language of `literal`, for a property that holds text in a language."
       },
       "cardinality": {
        "type": "number"
@@ -1803,6 +1838,10 @@
       "nodeKind": {
        "const": "iri",
        "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "addressPattern": {
+       "type": "string",
+       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
       },
       "fillerExpression": {
        "type": "string",
@@ -1863,7 +1902,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
+       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
       },
       "anyOf": {
        "type": "array",
@@ -1875,7 +1914,16 @@
       },
       "literal": {
        "type": "string",
-       "description": "For `value` restrictions on datatype properties."
+       "description": "For `value` restrictions on datatype properties: the value as data writes it (\"true\", \"5\"), of the property's datatype."
+      },
+      "datatype": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+      },
+      "language": {
+       "type": "string",
+       "description": "The language of `literal`, for a property that holds text in a language."
       },
       "cardinality": {
        "type": "number"
@@ -1910,6 +1958,10 @@
       "nodeKind": {
        "const": "iri",
        "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "addressPattern": {
+       "type": "string",
+       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
       },
       "fillerExpression": {
        "type": "string",
@@ -1952,6 +2004,16 @@
          "type": "null"
         }
        ]
+      },
+      "addressPattern": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
       }
      },
      "additionalProperties": false
@@ -1976,10 +2038,20 @@
         ],
         "additionalProperties": false
        }
+      },
+      "addressPattern": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
       }
      },
      "additionalProperties": false,
-     "description": "The messages when the edit was proposed. Applying fails if they have changed since."
+     "description": "The messages and the pattern (null for none) when the edit was proposed. Applying fails if they have changed since."
     }
    },
    "required": [

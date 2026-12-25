@@ -367,6 +367,7 @@ ex:org a vol:Organisation ; vol:offersOpportunity ex:opp . ex:role a vol:Role .`
       const over = await post('/def/volunteering', VALID);
       expect([over.status, over.body.error]).toEqual([413, expect.stringMatching(/more memory than the validator allows/)]);
       POOL_LIMITS.rssMb = before.rssMb;
+      // The next person's data never goes to that worker, which could be stopped at any moment: they got a 500.
       // A worker past recycleMb after its job is stopped, so it doesn't keep what it grew to.
       POOL_LIMITS.recycleMb = 1;
       expect((await post('/def/volunteering', VALID)).status).toBe(200);

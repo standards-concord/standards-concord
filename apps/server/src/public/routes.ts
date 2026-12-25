@@ -20,7 +20,7 @@ import { PAGE_GENERATOR, renderOntologyPage, type OntologyPageInput } from './re
 import { publishedRequirements, requirementsFor, validSnapshot, type PublishedRequirements } from './requirements.js';
 import { examplesFor, examplesSnapshot, liveExamples, visibleExamples } from './examples.js';
 import { fragment, termAnchors } from './anchors.js';
-import { persistentIdRules, PUBLIC_BASE } from './w3id.js';
+import { persistentIdRules, PUBLIC_BASE, versionUrl } from './w3id.js';
 import { catalogueEntries, catalogueJsonLd, catalogueTurtle, renderCatalogue } from './catalogue.js';
 import { renderAgentSkill, SKILL_FILE } from './skill.js';
 
@@ -33,6 +33,7 @@ export { PUBLIC_BASE };
  *   /def/<slug>/<version>       a version IRI, e.g. /def/volunteering/1.0.0
  *   /def/<slug>/draft           the unreleased working draft
  *   /def/<slug>/<version>.ttl   a specific serialisation (also .jsonld, .owl, .nt, .omn, .linkml.yaml, .shacl.ttl, .shaclc, .html)
+ *   /def/<slug>/<version>.schema.json    JSON Schema for data written as JSON-LD with <version>.context.jsonld
  *   /def/<slug>/<version>.js    JavaScript classes for every SHACL node shape (@rdfjs/wrapper), to import from a browser
  *                               (?deps=bare imports "@rdfjs/wrapper" by name instead of from a CDN); also .ts and .d.ts
  *   /def/<slug>/<version>.tgz   the same classes as an npm package: npm install <this URL>
@@ -51,7 +52,7 @@ export { PUBLIC_BASE };
  */
 
 /** Formats offered for download and by content negotiation, in display order. */
-const DOWNLOAD_ORDER: OutputFormat[] = ['turtle', 'jsonld', 'rdfxml', 'ntriples', 'manchester', 'linkml', 'shacl', 'shaclc', 'javascript', 'typescript'];
+const DOWNLOAD_ORDER: OutputFormat[] = ['turtle', 'jsonld', 'rdfxml', 'ntriples', 'manchester', 'linkml', 'shacl', 'shaclc', 'javascript', 'typescript', 'jsonschema', 'context'];
 
 /** What a /def URL can return: a serialisation, the HTML page, type declarations or an npm package. */
 export type PublicFormat = OutputFormat | 'html' | 'dts' | 'npm';
@@ -63,8 +64,8 @@ const EXTRA_INFO: Record<'dts' | 'npm', { label: string; mediaType: string; exte
 
 /**
  * Media types answered by content negotiation: exactly the types we produce and
- * send back, with no aliases (SHACL, LinkML, the declarations and the npm
- * package are by extension only). HTML is first, so a bare Accept or *\/* gets
+ * send back, with no aliases (SHACL, LinkML, the context for data, the
+ * declarations and the npm package are by extension only). HTML is first, so a bare Accept or *\/* gets
  * the page.
  */
 export const NEGOTIABLE: Record<string, PublicFormat> = {
@@ -77,6 +78,7 @@ export const NEGOTIABLE: Record<string, PublicFormat> = {
   'text/shaclc': 'shaclc',
   'text/javascript': 'javascript',
   'application/typescript': 'typescript',
+  'application/schema+json': 'jsonschema',
 };
 
 /** File extensions, longest first so ".shacl.ttl" wins over ".ttl". */
@@ -89,6 +91,8 @@ const EXTENSIONS: [string, PublicFormat][] = [
   ['mjs', 'javascript'],
   ['js', 'javascript'],
   ['tgz', 'npm'],
+  ['context.jsonld', 'context'],
+  ['schema.json', 'jsonschema'],
   ['jsonld', 'jsonld'],
   ['html', 'html'],
   ['ttl', 'turtle'],
@@ -408,6 +412,17 @@ export async function refreshReleasePages(): Promise<boolean> {
         const recorded = await examplesSnapshot(project, release.version);
         const examples = await visibleExamples(project, recorded ?? (project.demo ? (await liveExamples(project, graph)).filter((e) => requirements.useCases.some((u) => u.id === e.source)) : []));
         const files = await releasePageFiles(project, release, graph, requirements, examples);
+        // The page links to every format beside it, and a release from before one was added has no file of it.
+        for (const format of DOWNLOAD_ORDER) {
+          const name = `ontology.${FORMAT_INFO[format].extension}`;
+          if (format === 'turtle' || (await ontologyStore.readReleaseFile(project, release.version, name)) !== undefined) continue;
+          // As when it was published, a format that can't be written is left out, and the page is still refreshed.
+          try {
+            files[name] = await serialize(graph, format, { name: project.slug, url: versionUrl(project, release.version) });
+          } catch (err) {
+            console.warn(`[public] could not write ${name} for ${project.slug} ${release.version}: ${(err as Error).message}`);
+          }
+        }
         // Existing snapshots and query files are history; only the rendered page is refreshed.
         if (recorded !== undefined) for (const name of Object.keys(files)) if (name === 'examples.json' || name.startsWith('examples/')) delete files[name];
         if (!writeSnapshot) delete files[REQUIREMENTS_SNAPSHOT];
@@ -634,7 +649,7 @@ export async function sendFormat(req: Request, res: Response, o: SendFormatOptio
   }
   const info = FORMAT_INFO[o.format];
   // ?syntax=extended keeps shape names and labels, in shaclc-write's extended SHACLC.
-  const text = o.format === 'shaclc' && req.query.syntax === 'extended' ? await toShaclc(o.graph, { extended: true }) : await serialize(o.graph, o.format, { name: o.project.slug });
+  const text = o.format === 'shaclc' && req.query.syntax === 'extended' ? await toShaclc(o.graph, { extended: true }) : await serialize(o.graph, o.format, { name: o.project.slug, url: o.self });
   res.type(`${info.mediaType}; charset=utf-8`);
   res.set('Content-Disposition', `inline; filename="${fileBase}.${info.extension}"`);
   res.send(text);

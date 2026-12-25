@@ -71,6 +71,8 @@ export const THING = 'urn:concord:thing';
 const RESERVED_MEMBERS = new Set([
   'constructor', 'dataset', 'factory', 'original', '_dataset', '_factory', 'termType', 'value', 'equals', 'language', 'direction',
   'datatype', 'subject', 'predicate', 'object', 'graph', 'type', 'toString', 'valueOf', 'prototype', '__proto__',
+  // Every object has these already, so a class (or JSON read with the context) can't have them as names of its own.
+  'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString',
 ]);
 
 /**

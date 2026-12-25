@@ -8,6 +8,7 @@ import type {
   ClassView, DatatypeView, FieldChange, IndividualView, OntologyDiff, OntologyMetadata, PropertyView, Restriction, RuleStrength, TermChange, TermView,
 } from './types.js';
 import { compactIRI } from './ns.js';
+import { addressPatternText } from './addressPatterns.js';
 import { canonical, objects } from './rdf.js';
 import { creditProperty } from './credits.js';
 import { storeRevision } from './storeRevision.js';
@@ -23,7 +24,7 @@ import { graphRuleWords } from './fieldRuleGraph.js';
 /** Stable string for a restriction, using full IRIs (also used by classification). */
 export function restrictionString(r: Restriction): string {
   const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${[...r.oneOf].sort().map((c) => `<${c}>`).join(' ')}}` : r.anyOf ? `any of {${r.anyOf.map((k) => `<${k}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
-  return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '', r.strength ? `(${r.strength})` : '']
+  return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? `${JSON.stringify(r.literal)}${r.language ? `@${r.language}` : r.datatype ? `^^<${r.datatype}>` : ''}` : '', r.strength ? `(${r.strength})` : '']
     .filter((x) => x !== '').join(' ');
 }
 
@@ -70,7 +71,7 @@ function fieldValues(t: TermView, words: FieldRuleWords): Partial<Record<FieldNa
       ruleMessages: [...c.restrictions.map((r) => ({ of: restrictionString(r), r })), ...between.map((r) => ({ of: fieldRuleText(r, words), r }))]
         .flatMap(({ of, r }) => (r.messages ?? []).map((m) => `${of}: ${messageText(m)}`)),
       // Asked of the property's values, whichever of the class's rules says it.
-      ruleAddresses: c.restrictions.filter((r) => r.nodeKind).map((r) => `<${r.property}>${r.strength ? ` (${r.strength})` : ''}`),
+      ruleAddresses: c.restrictions.filter((r) => r.nodeKind).flatMap((r) => ['', ...(r.addressPattern !== undefined ? [` to ${addressPatternText(r.addressPattern)}`] : [])].map((asked) => `<${r.property}>${asked}${r.strength ? ` (${r.strength})` : ''}`)),
       superClassExpressions: c.superClassExpressions ?? [],
       equivalentExpressions: c.equivalentExpressions ?? [],
     });

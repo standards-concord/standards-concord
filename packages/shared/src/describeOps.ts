@@ -1,6 +1,7 @@
 /**
  * Each edit of a change request in plain words, for the change request page and for release notes, so both say the same.
  */
+import { addressPatternText } from '@concord/core/address-patterns';
 import { type FieldRuleWords, fieldRuleText, fieldRuleWords } from '@concord/core/field-rules';
 import { expandIRI } from '@concord/core/names';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
@@ -161,16 +162,16 @@ export function restrictionText(r: Restriction, label: Labeler): string {
     case 'min':
     case 'max':
     case 'exactly':
-      return `${p} ${r.kind} ${r.cardinality ?? 0}${r.filler ? ` ${f}` : ''}`;
+      return `${p} ${r.kind} ${r.cardinality ?? 0}${r.filler ? ` ${f}` : r.oneOf ? ` of ${r.oneOf.map(label).join(', ')}` : ''}`;
     default:
       return `${p} ${r.kind} ${f}`;
   }
 }
 
 /** What a rule tells people, and what it asks of its values' names, one line each. */
-export function ruleNotes({ messages, nodeKind, anyOf }: { messages?: RuleMessage[]; nodeKind?: 'iri' | null; anyOf?: string[] }, either = !!anyOf): string[] {
+export function ruleNotes({ messages, nodeKind, addressPattern, anyOf }: { messages?: RuleMessage[]; nodeKind?: 'iri' | null; addressPattern?: string | null; anyOf?: string[] }, either = !!anyOf): string[] {
   return [
-    ...(nodeKind ? [either ? 'Each link must have a web address' : 'Each value must have a web address'] : []),
+    ...(addressPattern ? [`Each web address must ${addressPatternText(addressPattern)}`] : nodeKind ? [either ? 'Each link must have a web address' : 'Each value must have a web address'] : []),
     ...(messages ?? []).map((m) => `Message${m.language && m.language !== 'en' ? ` in ${languageName(m.language)}` : ''}: “${m.text}”`),
   ];
 }
@@ -278,10 +279,10 @@ export function describeOp(op: ChangeOp, label: Labeler): { verb: string; tone: 
     case 'removeRestriction':
       return { verb: 'Remove restriction from', tone: 'remove', title: label(op.classIri), lines: [restrictionText(op.restriction, label)] };
     case 'updateRestriction': {
-      const { messages, nodeKind } = op.set ?? {};
+      const { messages, nodeKind, addressPattern } = op.set ?? {};
       return {
         verb: 'Change a rule of', tone: 'modify', title: label(op.classIri),
-        lines: [restrictionText(op.restriction, label), ...ruleNotes({ messages, nodeKind }), ...(messages && !messages.length ? ['No message of its own'] : []), ...(nodeKind === null ? ['Values no longer need a web address'] : [])],
+        lines: [restrictionText(op.restriction, label), ...ruleNotes({ messages, nodeKind, addressPattern }), ...(messages && !messages.length ? ['No message of its own'] : []), ...(nodeKind === null ? ['Values no longer need a web address'] : addressPattern === null ? ['Web addresses no longer have to look a certain way'] : [])],
       };
     }
     case 'addFieldRule':
