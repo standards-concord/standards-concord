@@ -9,6 +9,16 @@ import { PROPOSED } from './DefineTerms';
 import { OrderTick } from './OrderTick';
 import { InlineError } from './ui';
 
+const CHARACTERISTIC: Record<string, string> = { functional: 'it can have only one value', inverseFunctional: 'each of its values belongs to one record only' };
+
+/** What the ontology already says of a property that can't be said of a list, in words for the form. The server checks the rest. */
+function whyNot(term: PropertyView, label: (iri: string) => string): string | undefined {
+  const [first] = term.characteristics;
+  const related = term.inverseOf ?? term.superProperties[0];
+  const because = first ? `the ontology says that ${CHARACTERISTIC[first] ?? `it is ${first}`}` : related && `it is the ${term.inverseOf ? 'inverse' : 'sub-property'} of “${label(related)}”`;
+  return because && `The values of this property can’t be kept in order, because ${because}. Take that away first, if the order matters.`;
+}
+
 /** Proposes that the order of a property's values matters, or that it doesn't. */
 export function OrderForm({ term, onCancel, onProposed }: { term: PropertyView; onCancel: () => void; onProposed: (c: ChangeRequestDetail) => void }) {
   const { id, label } = useOntology();
@@ -17,7 +27,8 @@ export function OrderForm({ term, onCancel, onProposed }: { term: PropertyView; 
   const [reason, setReason] = useState('');
   const { ref, alive } = useFormLifetime();
   const name = `“${label(term.iri)}”`;
-  const valid = ordered !== was;
+  const problem = ordered && !was ? whyNot(term, label) : undefined;
+  const valid = ordered !== was && !problem;
   const save = useAction(async (submit: boolean) => {
     const title = ordered ? `Keep the values of ${name} in order` : `Stop keeping the values of ${name} in order`;
     const cr = await api.createChangeRequest(id, { title, description: reason.trim() || `${title}.`, kind: 'feature', ops: [{ op: 'setOrdered', iri: term.iri, ordered }], submit });
@@ -28,6 +39,7 @@ export function OrderForm({ term, onCancel, onProposed }: { term: PropertyView; 
       <h2 className="text-lg font-semibold">The order of the values of {name}</h2>
       <p className="text-sm text-muted">{PROPOSED}</p>
       <OrderTick checked={ordered} onChange={setOrdered} />
+      {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
       {valid && (
         <p role="status" className="text-sm text-muted">
           {ordered
