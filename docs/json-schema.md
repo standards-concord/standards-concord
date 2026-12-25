@@ -52,7 +52,8 @@ The document is one record, or several in `@graph`. `#/$defs/<Class>` in the sch
 | Any other condition | `if` and `then`, with `contains` for what a list includes |
 | Types a record has to state, or not | `contains` on `@type`, or `not` |
 | Kinds of a class | `Any<Class>`: the record is checked by the rules of the type it says it has |
-| One value compared with another (before, the same as) | The description only, and the `$comment` at the top. JSON Schema can't compare two values |
+| [Values of a linked record](rules-between-fields.md#a-value-of-a-linked-record) | The property's values in a record that is written in place. An address passes, as it says nothing of the record |
+| One value compared with another (before, the same as), in this record or a linked one | The description only, and the `$comment` at the top. JSON Schema can't compare two values |
 | Advice ("should" and "may") | The description only. It never fails data. |
 
 An empty list says the same as leaving the property out, in the schema as in RDF. A rule between properties can name one that nothing else says the class has. The schema and the context have a name for it, which the TypeScript classes don't.

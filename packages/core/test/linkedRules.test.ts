@@ -184,6 +184,15 @@ describe('rules about a linked record', () => {
     expect(graph.classView(P).restrictions).toHaveLength(1);
   });
 
+  it('counts as a use of a reused property, as a link and at the end of one', () => {
+    const S = 'https://schema.org/';
+    const reuse = (n: string, kind: 'objectProperty' | 'datatypeProperty'): ChangeOp => ({ op: 'reuseTerm', iri: S + n, kind, label: n });
+    const g = apply(base(), reuse('about', 'objectProperty'), reuse('dateCreated', 'datatypeProperty'), reuse('endDate', 'datatypeProperty'), add({ kind: 'compare', link: S + 'about', property: S + 'dateCreated', compare: 'lessThan', other: S + 'endDate' }));
+    for (const n of ['about', 'dateCreated', 'endDate']) expect(() => apply(g, { op: 'stopReusingTerm', iri: S + n } as ChangeOp), n).toThrow(/a rule/);
+    const without = apply(g, { op: 'removeFieldRule', classIri: P, rule: rules(g)[0] });
+    expect(() => apply(without, { op: 'stopReusingTerm', iri: S + 'dateCreated' } as ChangeOp)).not.toThrow();
+  });
+
   it('is a difference when versions of a term are compared, and nothing for lint to say', async () => {
     const [g, h] = [base(), apply(base(), add(inTime))];
     expect(JSON.stringify(await compareGraphs(g, h))).toContain('Purchase');

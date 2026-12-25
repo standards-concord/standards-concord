@@ -56,7 +56,7 @@ A field has the name of the property in Rust's own style (`startDateTime` is `st
 
 Reading fails where the JSON has the wrong shape: a value that has to be there is missing, or is text where a number belongs. A whole number that is too big for its type also fails, and is never rounded. A whole number has to be written without a fraction, so `4.0` fails where the JSON Schema takes it.
 
-`check()` finds the rest, in the record and in every record inside it: bounds, lengths, patterns, counts, the codes and values that a rule allows, linked records of the wrong class, rules between properties, the types that a record has to state, and names that JSON-LD would drop. Each problem has a place (`/hasRole/0/title`), a message, which is the rule's own where it has one, and a level: `Must`, `Should` or `May`. Only a `Must` means that the data does not follow the model.
+`check()` finds the rest, in the record and in every record inside it: bounds, lengths, patterns, counts, the codes and values that a rule allows, linked records of the wrong class, rules between properties and about the values of a linked record written in place, the types that a record has to state, and names that JSON-LD would drop. Each problem has a place (`/hasRole/0/title`), a message, which is the rule's own where it has one, and a level: `Must`, `Should` or `May`. Only a `Must` means that the data does not follow the model.
 
 It agrees with the JSON Schema, and goes further in three things: it compares one property with another, it checks a record inside another by the rules of every type it has, and it lists the advice that data does not follow.
 

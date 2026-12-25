@@ -131,7 +131,8 @@ uses `skos:prefLabel`, falling back to `rdfs:label` for legacy graphs.
   clears it (docs/rules-about-values.md).
 - `addFieldRule`/`removeFieldRule { classIri, rule }` and `updateFieldRule { classIri, rule, set: { messages }, expect? }`:
   a rule between properties of the same record (docs/rules-between-fields.md). `rule` is one of
-  `{ kind: 'compare', property, compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint', other }`,
+  `{ kind: 'compare', property, compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint', other, link? }`,
+  `{ kind: 'linked', link, property, values, datatype? }` (with `link`, `property` is of the record it leads to),
   `{ kind: 'group', count: 'atLeastOne' | 'exactlyOne' | 'atMostOne', properties }` and
   `{ kind: 'condition', when: test, then: test }`, where a test is `{ property, is: 'given' | 'notGiven' }` or
   `{ property, is: 'oneOf', values, datatype? }`. Each can have a `strength` and `messages`. To change what a rule

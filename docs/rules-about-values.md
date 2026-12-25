@@ -57,5 +57,5 @@ OWL 2 DL allows one name for a property and for an individual, and reads the two
 ## Still not possible
 
 - A condition within one property, such as "a cash-out code only if the purpose is a refinance", where both are values of `dcterms:type`. [Rules between fields](rules-between-fields.md) are about two properties. Give one of them a property of its own.
-- A comparison across records, which needs SPARQL.
+- A comparison across records, beyond [one link](rules-between-fields.md#a-value-of-a-linked-record), which needs SPARQL.
 - A rule about `rdf:type`. The class already says that.

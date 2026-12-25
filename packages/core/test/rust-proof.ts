@@ -249,7 +249,8 @@ for (const [name, graph] of examples) {
   // JSON Schema can't compare two properties, so the shapes say whether Rust missed a pair.
   if (dataModel(graph).classes.some((c) => c.fields.some((f) => f.rule.kind === 'compare'))) {
     const comparing = new Set(dataModel(graph).classes.filter((c) => c.fields.some((f) => f.rule.kind === 'compare' && !f.rule.strength)).map((c) => c.name));
-    const passed = all.filter((x, i) => x.good && comparing.has(String(x.doc['@type'])) && answers[i].problems && !answers[i].problems!.some((p) => p.startsWith('must'))).filter((_, i, xs) => i % Math.ceil(xs.length / 200) === 0);
+    // The SHACL engine can't put a year of 19 digits in order with any other, for a comparison of any kind. Rust can.
+    const passed = all.filter((x, i) => x.good && !/\d{19}-\d\d-/.test(JSON.stringify(x.doc)) && comparing.has(String(x.doc['@type'])) && answers[i].problems && !answers[i].problems!.some((p) => p.startsWith('must'))).filter((_, i, xs) => i % Math.ceil(xs.length / 200) === 0);
     const checks = await checksOf(graph);
     for (const x of passed) {
       const missed = (await checks.shacl(Object.fromEntries(Object.entries(x.doc).filter(([k]) => k !== '@context')))).filter((r) => / (LessThan|LessThanOrEquals|Equals|Disjoint)$|^\W*Or$/.test(r));
