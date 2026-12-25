@@ -700,16 +700,18 @@
             "enum": [
              "given",
              "notGiven",
-             "oneOf"
+             "oneOf",
+             "includes",
+             "excludes"
             ],
-            "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+            "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
            },
            "values": {
             "type": "array",
             "items": {
              "type": "string"
             },
-            "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+            "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
            },
            "datatype": {
             "type": "string",
@@ -735,16 +737,18 @@
             "enum": [
              "given",
              "notGiven",
-             "oneOf"
+             "oneOf",
+             "includes",
+             "excludes"
             ],
-            "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+            "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
            },
            "values": {
             "type": "array",
             "items": {
              "type": "string"
             },
-            "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+            "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
            },
            "datatype": {
             "type": "string",
@@ -790,6 +794,61 @@
          "kind",
          "when",
          "then"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "const": "types"
+         },
+         "is": {
+          "type": "string",
+          "enum": [
+           "includes",
+           "excludes"
+          ]
+         },
+         "types": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "format": "iri-or-curie"
+          }
+         },
+         "strength": {
+          "type": "string",
+          "enum": [
+           "should",
+           "may"
+          ],
+          "description": "Missing for a must."
+         },
+         "messages": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "text": {
+             "type": "string"
+            },
+            "language": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "text"
+           ],
+           "additionalProperties": false
+          },
+          "description": "What to tell the person whose data breaks the rule, once per language."
+         }
+        },
+        "required": [
+         "kind",
+         "is",
+         "types"
         ],
         "additionalProperties": false
        }
@@ -2208,16 +2267,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2243,16 +2304,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2298,6 +2361,61 @@
         "kind",
         "when",
         "then"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "types"
+        },
+        "is": {
+         "type": "string",
+         "enum": [
+          "includes",
+          "excludes"
+         ]
+        },
+        "types": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "format": "iri-or-curie"
+         }
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "is",
+        "types"
        ],
        "additionalProperties": false
       }
@@ -2457,16 +2575,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2492,16 +2612,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2547,6 +2669,61 @@
         "kind",
         "when",
         "then"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "types"
+        },
+        "is": {
+         "type": "string",
+         "enum": [
+          "includes",
+          "excludes"
+         ]
+        },
+        "types": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "format": "iri-or-curie"
+         }
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "is",
+        "types"
        ],
        "additionalProperties": false
       }
@@ -2706,16 +2883,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2741,16 +2920,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2796,6 +2977,61 @@
         "kind",
         "when",
         "then"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "types"
+        },
+        "is": {
+         "type": "string",
+         "enum": [
+          "includes",
+          "excludes"
+         ]
+        },
+        "types": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "format": "iri-or-curie"
+         }
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "is",
+        "types"
        ],
        "additionalProperties": false
       }

@@ -53,6 +53,39 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.75.0',
+    date: '2026-12-25',
+    title: 'Rust types, and rules about lists and types',
+    changes: [
+      {
+        id: 'rust-types',
+        type: 'feat',
+        title: 'Download an ontology as Rust types',
+        detail: 'Every version, draft and fork can be downloaded as one Rust file. Its types read and write JSON, and its check says in plain English what is wrong with a record, keeping what must be fixed apart from advice.',
+        roles: ['steward', 'odi', 'agent'],
+        to: '{o}/source?format=rust',
+        ask: 'Would you use these types in a Rust project?',
+      },
+      {
+        id: 'list-and-type-rules',
+        type: 'feat',
+        title: 'Rules about what a list includes, and about a record’s types',
+        detail: 'A rule can now say that when a list includes one value it must, or must not, include another. Another new rule asks records of a class to state a second type, or never to state one.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/classes',
+        ask: 'Is there a rule about your data that you still can’t write?',
+      },
+      {
+        id: 'json-schema-real-dates',
+        type: 'fix',
+        title: 'The JSON Schema refuses days that don’t exist',
+        detail: 'A date with a time on 29 February in an ordinary year used to pass the JSON Schema. It is now refused, as it already was in Concord’s own check.',
+        roles: ['agent'],
+        to: '{o}/source?format=jsonschema',
+      },
+    ],
+  },
+  {
     version: '0.74.0',
     date: '2026-12-25',
     title: 'Check plain JSON, and ask for an exact value',
