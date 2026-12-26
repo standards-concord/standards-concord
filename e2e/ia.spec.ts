@@ -155,7 +155,7 @@ test.describe('progressive disclosure', () => {
     const asks = page.getByTestId('overview-asks');
     await expect(asks.getByRole('heading', { name: /waiting for you/ })).toBeVisible();
     const first = asks.getByRole('link').first();
-    await expect(first).toHaveText(/^(Review|Vote on|Merge|Revise|Look at) #\d+: /);
+    await expect(first).toHaveText(/^(Review|Vote on|Merge|Revise|Approve|Look at) #\d+: /);
     await first.click();
     await expect(page).toHaveURL(new RegExp(`/o/${demo.id}/changes/`));
   });

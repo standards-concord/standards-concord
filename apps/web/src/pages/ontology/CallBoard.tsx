@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft, Lightbulb, MessageSquare } from 'lucide-react';
-import { api } from '../../api';
+import type { Meeting } from '@concord/shared';
+import { api, ApiError } from '../../api';
 import { useAsync } from '../../lib/hooks';
 import { usePageTitle } from '../../lib/pageTitle';
 import { boardTerms, nowDiscussing, type BoardTerm } from '../../lib/callBoard';
@@ -10,28 +11,46 @@ import { MeetingStatus } from './Meetings';
 
 /** How often the board asks for new lines and points while the call is on (as the meeting page does). */
 const LIVE_POLL_MS = 2000;
+/** Failed asks in a row before the board says it is reconnecting. */
+const RECONNECT_AFTER = 3;
 const KIND_LABEL: Record<BoardTerm['kind'], string> = { class: 'Class', property: 'Property', code: 'Code' };
+/** Answers that mean the board can't follow this call any more: show why (sign in again, or not here) instead. */
+const GONE = [401, 403, 404];
+
+function footerText(m: Meeting) {
+  if (m.status === 'scheduled') return 'Concord joins when the call starts.';
+  if (m.status !== 'live') return 'Concord has left the call.';
+  if (m.bot?.status === 'joining') return 'Concord is joining the call.';
+  return m.postPromptsToChat ? 'Concord shows its points here and posts them in the call’s chat.' : 'Concord shows its points here only, not in the call’s chat.';
+}
 
 /**
  * The call board: one page, sized for a video tile, that follows a call as it happens. It is what Concord will
- * share as its screen in calls (docs/call-board.md); for now a facilitator can open it and share it themselves.
- * It shows the term being talked about, the last few lines heard, and the points the co-lead bot raised.
+ * share as its screen in calls (docs/call-board.md); for now someone in the call shares its tab. It shows the term
+ * being talked about, the last few lines heard and the points the co-lead bot raised, then what the call agreed.
  */
 export function CallBoardPage() {
   const { id = '', meetingId = '' } = useParams();
   const m = useAsync(() => api.meeting(meetingId), [meetingId]);
-  const ontology = useAsync(() => api.ontology(id), [id]);
-  const view = useAsync(() => api.view(id, 'working'), [id]);
+  // The ontology the call belongs to, once the call is known: its terms are what the board looks for.
+  const ontologyId = m.data?.ontologyId;
+  const ontology = useAsync(() => (ontologyId ? api.ontology(ontologyId) : new Promise<never>(() => {})), [ontologyId]);
+  const view = useAsync(() => (ontologyId ? api.view(ontologyId, 'working') : new Promise<never>(() => {})), [ontologyId]);
   usePageTitle('item', m.data ? `Call board: ${m.data.title}` : undefined);
-  const live = m.data?.status === 'live';
-  const processing = m.data?.status === 'processing';
+  const status = m.data?.status;
+  const live = status === 'live';
+  const processing = status === 'processing';
+  const scheduled = status === 'scheduled';
+  const [failures, setFailures] = useState(0);
+  // Why the board can no longer follow the call, when an ask said so.
+  const [lost, setLost] = useState<unknown>();
 
   // While the call is on, ask for what's new every couple of seconds. The lines the board has are the cursor, so
   // asking twice never shows a line twice; a reply that comes back after the board has moved on is dropped.
   const transcriptLength = useRef(0);
   transcriptLength.current = m.data?.transcript.length ?? 0;
   useEffect(() => {
-    if (!live) return;
+    if (!live || lost) return;
     let asking = false;
     let gone = false;
     const t = setInterval(async () => {
@@ -40,10 +59,14 @@ export function CallBoardPage() {
       try {
         const u = await api.meetingUpdates(meetingId, transcriptLength.current);
         if (gone || u.meeting.id !== meetingId) return;
+        setFailures(0);
         m.setData((p) => ({ ...u.meeting, transcript: [...(p?.transcript ?? []).slice(0, u.from), ...u.lines] }));
         if (u.meeting.status !== 'live') void m.reload();
-      } catch {
-        // Tried again on the next tick.
+      } catch (err) {
+        if (gone) return;
+        // Signed out, taken out of the group, or the call deleted: say so, rather than go on showing the last lines.
+        if (err instanceof ApiError && GONE.includes(err.status)) setLost(err);
+        else setFailures((n) => n + 1);
       } finally {
         asking = false;
       }
@@ -53,31 +76,41 @@ export function CallBoardPage() {
       clearInterval(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, meetingId]);
+  }, [live, lost, meetingId]);
 
-  // Once the call ends, check now and then for its summary.
+  // Before the call, check now and then for it starting; after it, for its summary.
   useEffect(() => {
-    if (!processing) return;
-    const t = setInterval(() => void m.reload(), 4000);
+    if (!processing && !scheduled) return;
+    const t = setInterval(() => void m.reload(), scheduled ? 15_000 : 4000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [processing]);
+  }, [processing, scheduled]);
 
   const terms = useMemo(() => boardTerms(view.data), [view.data]);
-  const transcript = m.data?.transcript;
-  const discussing = useMemo(() => (transcript ? nowDiscussing(transcript, terms) : undefined), [transcript, terms]);
+  // Only the last few lines matter, and the transcript is a new array after every ask: look again only when they change.
+  const tail = (m.data?.transcript ?? []).slice(-6);
+  const tailKey = tail.map((l) => `${l.speaker}\u0000${l.text}`).join('\u0001');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const discussing = useMemo(() => nowDiscussing(tail, terms), [tailKey, terms]);
 
-  if (m.error && !m.data)
+  if (lost || (m.error && !m.data))
     return (
       <div className="p-6">
-        <ErrorCard error={m.error} onRetry={m.reload} back={`/o/${id}/meetings`} />
+        <ErrorCard error={lost ?? m.error} onRetry={lost ? undefined : m.reload} back={`/o/${id}/meetings`} />
       </div>
     );
   if (!m.data) return <Loading className="py-24" />;
   const mt = m.data;
+  // A call opened under another ontology's address isn't shown under that ontology's name and terms.
+  if (ontology.data && ontology.data.id !== id && ontology.data.slug !== id)
+    return (
+      <div className="p-6">
+        <ErrorCard error={new ApiError(404, 'Not here')} back={`/o/${id}/meetings`} />
+      </div>
+    );
   const recent = mt.transcript.slice(-3);
   const points = [...mt.facilitatorPrompts].reverse().slice(0, 3);
-  const ended = !live && mt.status !== 'scheduled';
+  const ended = !live && !scheduled;
 
   return (
     // Sized to the window and never scrolling: a shared screen shows only what fits.
@@ -93,55 +126,67 @@ export function CallBoardPage() {
         </Link>
       </header>
 
-      <main className="grid min-h-0 flex-1 gap-5 px-8 py-5 lg:grid-cols-3">
-        <div className="flex min-h-0 flex-col gap-5 lg:col-span-2">
-          <section aria-labelledby="board-discussing" className="shrink-0 rounded-2xl border border-line bg-surface p-5">
-            <h2 id="board-discussing" className="text-sm font-semibold tracking-wide text-muted uppercase">
-              Now discussing
-            </h2>
-            {discussing ? (
-              <div className="mt-3" data-testid="board-term">
-                <p className="text-4xl font-semibold first-letter:uppercase">{discussing.label}</p>
-                <p className="mt-1 text-sm font-medium text-accent">{KIND_LABEL[discussing.kind]} in the ontology</p>
-                <p className="mt-2 line-clamp-3 text-xl leading-snug">{discussing.definition ?? 'No definition yet.'}</p>
-              </div>
-            ) : (
-              <p className="mt-3 text-xl text-muted">{ended ? 'The call has ended.' : 'Nothing from the ontology mentioned yet.'}</p>
-            )}
-          </section>
-
-          {ended && mt.analysis ? (
+      <main id="main" tabIndex={-1} className="grid min-h-0 flex-1 grid-cols-3 gap-5 px-8 py-5 outline-none">
+        <div className="col-span-2 flex min-h-0 flex-col gap-5">
+          {ended ? (
             <section aria-labelledby="board-summary" className="min-h-0 overflow-hidden rounded-2xl border border-line bg-surface p-5">
               <h2 id="board-summary" className="text-sm font-semibold tracking-wide text-muted uppercase">
                 What the call agreed
               </h2>
-              <p className="mt-3 line-clamp-4 text-lg leading-snug">{mt.analysis.summary}</p>
-              {!!mt.analysis.decisions.length && (
-                <ul className="mt-3 list-disc space-y-1 pl-6 text-lg">
-                  {mt.analysis.decisions.map((d, i) => (
-                    <li key={i}>{d}</li>
-                  ))}
-                </ul>
+              {mt.analysis ? (
+                <>
+                  <p className="mt-3 line-clamp-4 text-lg leading-snug">{mt.analysis.summary}</p>
+                  {!!mt.analysis.decisions.length && (
+                    <ul className="mt-3 list-disc space-y-1 pl-6 text-lg" aria-label="Decisions">
+                      {mt.analysis.decisions.slice(0, 4).map((d, i) => (
+                        <li key={i} className="line-clamp-2">
+                          {d}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {mt.analysis.decisions.length > 4 && <p className="mt-2 text-sm text-muted">And {mt.analysis.decisions.length - 4} more on the meeting’s page.</p>}
+                </>
+              ) : (
+                <p className="mt-3 text-lg text-muted">{processing ? 'Reading the call…' : 'Nothing was recorded from this call.'}</p>
               )}
             </section>
           ) : (
-            <section aria-labelledby="board-heard" className="min-h-0 overflow-hidden rounded-2xl border border-line bg-surface p-5">
-              <h2 id="board-heard" className="text-sm font-semibold tracking-wide text-muted uppercase">
-                Just said
-              </h2>
-              {recent.length ? (
-                <ol className="mt-3 space-y-3" aria-label="Last lines heard">
-                  {recent.map((l, i) => (
-                    <li key={mt.transcript.length - recent.length + i} className="line-clamp-2 text-lg leading-snug">
-                      <span className="font-semibold">{l.speaker}: </span>
-                      {l.text}
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="mt-3 text-lg text-muted">{processing ? 'Reading the call…' : 'Waiting for people to speak.'}</p>
-              )}
-            </section>
+            <>
+              <section aria-labelledby="board-discussing" className="shrink-0 rounded-2xl border border-line bg-surface p-5">
+                <h2 id="board-discussing" className="text-sm font-semibold tracking-wide text-muted uppercase">
+                  Now discussing
+                </h2>
+                {discussing ? (
+                  <div className="mt-3" data-testid="board-term">
+                    <p className="text-4xl font-semibold first-letter:uppercase" data-testid="board-term-name">
+                      {discussing.label}
+                    </p>
+                    <p className="mt-1 text-sm font-medium text-accent">{KIND_LABEL[discussing.kind]} in the ontology</p>
+                    <p className="mt-2 line-clamp-3 text-xl leading-snug">{discussing.definition ?? 'No definition yet.'}</p>
+                  </div>
+                ) : (
+                  <p className="mt-3 text-xl text-muted">{view.error ? 'The ontology’s terms couldn’t be loaded.' : 'Nothing from the ontology mentioned yet.'}</p>
+                )}
+              </section>
+              <section aria-labelledby="board-heard" className="min-h-0 overflow-hidden rounded-2xl border border-line bg-surface p-5">
+                <h2 id="board-heard" className="text-sm font-semibold tracking-wide text-muted uppercase">
+                  Just said
+                </h2>
+                {recent.length ? (
+                  <ol className="mt-3 space-y-3" aria-label="Last lines heard">
+                    {recent.map((l, i) => (
+                      <li key={mt.transcript.length - recent.length + i} className="line-clamp-2 text-lg leading-snug">
+                        <span className="font-semibold">{l.speaker}: </span>
+                        {l.text}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="mt-3 text-lg text-muted">{scheduled ? 'The call hasn’t started.' : 'Waiting for people to speak.'}</p>
+                )}
+              </section>
+            </>
           )}
         </div>
 
@@ -154,7 +199,10 @@ export function CallBoardPage() {
               {points.map((p, i) => (
                 <li key={mt.facilitatorPrompts.length - i} className="flex gap-3 text-lg leading-snug">
                   {p.posted ? <MessageSquare className="mt-1 size-5 shrink-0 text-accent" aria-hidden /> : <Lightbulb className="mt-1 size-5 shrink-0 text-warn" aria-hidden />}
-                  <span>{p.text}</span>
+                  <span className="line-clamp-4">
+                    <span className="sr-only">{p.posted ? 'Posted in the chat: ' : 'Not posted in the chat: '}</span>
+                    {p.text}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -165,10 +213,14 @@ export function CallBoardPage() {
       </main>
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-8 py-3 text-sm text-muted">
-        <span data-testid="board-mode">
-          {ended ? 'Concord has left the call.' : mt.postPromptsToChat ? 'Chat: Concord posts its points in the call’s chat.' : 'Listening: Concord’s points go to the facilitator.'}
-        </span>
-        <span>Preview: share this tab in your call. Concord will share it itself in a later release.</span>
+        <span data-testid="board-mode">{footerText(mt)}</span>
+        {failures >= RECONNECT_AFTER ? (
+          <span role="status" className="text-warn">
+            Reconnecting…
+          </span>
+        ) : (
+          <span>Preview: share this tab in your call. Concord will share it itself in a later release.</span>
+        )}
       </footer>
     </div>
   );

@@ -349,7 +349,7 @@ export function MeetingDetailPage() {
           )}
           {live && (
             <LinkButton to={`/o/${id}/meetings/${mt.id}/board`} target="_blank" rel="noopener" icon={Presentation}>
-              Open the call board
+              Open the call board<span className="sr-only"> (opens in a new tab)</span>
             </LinkButton>
           )}
           {live && mayRun && (
