@@ -53,6 +53,29 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.78.1',
+    date: '2026-12-26',
+    title: 'New ontologies get an address that works',
+    changes: [
+      {
+        id: 'concord-iris',
+        type: 'fix',
+        title: 'New ontologies get an address under w3id.org/concord',
+        detail: 'A new ontology’s IRI is now https://w3id.org/concord/ followed by its short name, which already leads to its public page here, so there is nothing to register. The old default pointed at an address that never reached Concord. Ontologies you already have keep their IRIs.',
+        roles: ['steward'],
+        to: '/',
+      },
+      {
+        id: 'w3id-rules',
+        type: 'fix',
+        title: 'Redirect rules that w3id.org accepts',
+        detail: 'For an ontology with its own w3id.org address, the redirect rules on the public page’s Download and cite tab now follow w3id.org’s rules: no Options line, and a place for the maintainer’s name and GitHub username, which w3id.org asks for.',
+        roles: ['steward'],
+        to: '/',
+      },
+    ],
+  },
+  {
     version: '0.78.0',
     date: '2026-12-26',
     pr: 61,
