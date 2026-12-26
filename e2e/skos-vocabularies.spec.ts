@@ -168,3 +168,27 @@ test('a term proposed in such a vocabulary is written in its style, as skos:Conc
   await expect(added.filter({ hasText: 'skos:prefLabel "Breach Notification"' })).toHaveCount(1);
   await expect(added.filter({ hasText: /owl:Class|rdfs:label/ })).toHaveCount(0);
 });
+
+test('a property with an OWL type under one of the vocabulary’s plain properties still gets a reasoner verdict', async ({ page }) => {
+  // Review round 2: Concord writes a new property in such a vocabulary with its OWL type, and DPV adds most properties
+  // under one of its own plain rdf:Property terms. The reasoner refused a sub-property link between the two kinds, so it
+  // gave no verdict and the change request failed its checks. A file in that shape shows the same on the health chip.
+  const u = letters();
+  const ns = `https://example.org/privacy-${u}#`;
+  await signIn(page, { name: `Editor ${u}`, role: 'steward' });
+  const { id } = await json(await page.request.post('/api/ontologies', {
+    data: {
+      title: `Privacy ${u}`, description: 'Terms about processing data.', prefix: `p${u}`,
+      turtle: `${vocabulary(ns, `https://example.org/privacy-${u}`)}
+p:hasMeasure a rdf:Property, owl:ObjectProperty, skos:Concept ; skos:prefLabel "has measure"@en ; skos:inScheme p:entities-properties ;
+  rdfs:subPropertyOf p:hasEntity ; skos:broader p:hasEntity ; dcam:domainIncludes p:Entity ; dcam:rangeIncludes p:Measure ; skos:definition "Indicates a measure"@en .`,
+    },
+  }));
+  await page.goto(`/o/${id}`);
+  const chip = page.getByRole('button', { name: /^Health: / });
+  await expect(chip).not.toContainText(/Checks incomplete|Needs fixing/);
+  await chip.click();
+  const panel = page.getByRole('dialog', { name: /^Health: / });
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Reasoner' })).not.toContainText('No verdict');
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Overall validation' })).toContainText(/Passed$/);
+});

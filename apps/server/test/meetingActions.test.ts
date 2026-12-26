@@ -49,6 +49,16 @@ Action items:
 - Ana Lopez to share the list.
 - Ben and Chloé to review the draft by 15 January.
 
+- Publish to staging.
+- Glossary: Ben to draft.
+- Update will follow next week.
+- Ask Mei to check it by Mark.
+- Hand over by marketing.
+
+Action Ben: send the minutes.
+Action item 2: book the room.
+Actions for next time: agree the scope.
+
 ## Next steps
 - Publish the draft.`;
   const a = heuristicAnalysis(parseTranscript(minutes), []);
@@ -61,6 +71,16 @@ Action items:
     { action: 'Remember to send the agenda.' },
     { action: 'Ana Lopez to share the list.', owner: 'Ana Lopez' },
     { action: 'Ben and Chloé to review the draft by 15 January.', owner: 'Ben and Chloé', due: 'by 15 January' },
+    // Review round 2: none of these names a person who was there, or a date.
+    { action: 'Publish to staging.' },
+    { action: 'Glossary: Ben to draft.' },
+    { action: 'Update will follow next week.' },
+    { action: 'Ask Mei to check it by Mark.' },
+    { action: 'Hand over by marketing.' },
+    // And these labels are read again, as the first version read them.
+    { action: 'send the minutes.', owner: 'Ben' },
+    { action: 'book the room.' },
+    { action: 'agree the scope.' },
     { action: 'Publish the draft.' },
   ]);
   expect(a.competencyQuestions.map((q) => q.question)).toContain('which of the datasets include a licence field today?');

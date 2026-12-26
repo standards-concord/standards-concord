@@ -171,7 +171,8 @@ const labelKey = (label: string) =>
     .trim();
 const isHeading = (label: string) => {
   const k = labelKey(label);
-  return HEADINGS.has(k) || /\b(decisions|actions|action items|next steps|to ?dos?|follow[ -]?ups|apologies|attendees|agenda|minutes|business|meeting)$/.test(k);
+  // "Action Ben: …" and "Action item 2: …" label an action, not a speaker.
+  return HEADINGS.has(k) || /\b(decisions|actions|action items|next steps|to ?dos?|follow[ -]?ups|apologies|attendees|agenda|minutes|business|meeting)$/.test(k) || /^actions?(?: items?)?\b/.test(k);
 };
 /** Whether "Label: text" reads as someone speaking. A label that isn't shaped like a name counts when it comes up again and again. */
 function isSpeaker(label: string, times: number) {
@@ -379,16 +380,17 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
   const NAME = "\\p{Lu}[\\p{L}\\p{M}'-]+(?:\\s+\\p{Lu}[\\p{L}\\p{M}'-]+)?";
   const NAMES = new RegExp(`^(${NAME}(?:\\s*(?:,|and|&)\\s*${NAME})*)(?::\\s|\\s+(?:to|will|is going to)\\s)`, 'u');
   const NAMED_DOER = new RegExp(`^(${NAME})\\s+\\p{L}+s\\s`, 'u');
-  // Words that start an instruction, not a name, before "to" ("Remember to …") or as a heading ("Decision: …").
-  const NOT_A_NAME = /^(?:We|They|Someone|Everyone|All|Remember|Need|Needs|Try|Decide|Agree|Continue|Plan|Want|Go|Going|Make|Ask|Note|Decision|Question|Action)$/;
+  // An owner is someone who was there: "Publish to staging", "Update will follow" and "Glossary: Ben to draft" name nobody.
+  const known = (names: string) => names.split(/\s*(?:,|\band\b|&)\s*/).every((n) => people.has(n.split(/\s+/)[0].toLowerCase()));
   // A date or event after "by" or "before": "by 20 January", "by Friday", "before the next call" (not "by hand").
-  const DUE = /\b((?:by|before)\s+(?:the\s+)?(?:next\b|end\b|start\b|\d|(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|tomorrow|today|tonight|eod\b|eow\b|q[1-4]\b|(?:this|that)\s+week|call\b|meeting\b|release\b|deadline\b)[^,.;]{0,40})$/i;
-  const action = (text: string) => {
+  // (Whole month names, so "by Mark" and "by marketing" aren't dates.)
+  const DUE = /\b((?:by|before)\s+(?:the\s+)?(?:next\b|end\b|start\b|\d|(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|tomorrow\b|today\b|tonight\b|eod\b|eow\b|q[1-4]\b|(?:this|that)\s+week\b|call\b|meeting\b|release\b|deadline\b)[^,.;]{0,40})$/i;
+  const action = (text: string, given?: string) => {
     const t = text.replace(/^[-*•\d.)\s]+/, '').trim();
-    // "Ben to draft the table", "Ana Lopez will email", "Ben and Ana: review it"; "Ben drafts the table" if Ben was there.
+    // "Ben to draft the table", "Ana Lopez will email", "Ben and Ana: review it", "Ben drafts the table"; "Action Ben: …".
     const listed = NAMES.exec(t)?.[1];
     const doer = NAMED_DOER.exec(t)?.[1];
-    const owner = listed && !NOT_A_NAME.test(listed.split(/\s+/)[0]) ? listed : doer && people.has(doer.toLowerCase()) ? doer : undefined;
+    const owner = [given, listed, doer].find((n) => n && known(n));
     const due = DUE.exec(t.replace(/[.;]$/, ''))?.[1];
     if (t) actions.push({ action: t, ...(owner && { owner }), ...(due && { due }) });
   };
@@ -398,10 +400,12 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
     const heading = l.speaker === NOTES_SPEAKER && isHeading(l.text.split(':')[0].replace(/^[\s#\d.)*-]+/, ''));
     const decision = heading && /^[\s#\d.)*-]*(?:decisions?|agreed|resolved)\b[^:]*:\s*(.+)$/i.exec(l.text)?.[1];
     // Only in the notes: someone saying "Follow-up question: …" in a call is asking it, not listing an action.
-    const todo = !by && /^[\s#\d.)*•-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\s*(?:\([^)]*\))?\s*:\s*(.+)$/i.exec(l.text)?.[1];
+    // "Action: …", "Action Ben: …", "Action item 1: …", "Actions for next time: …".
+    const todoMatch = by ? null : /^[\s#\d.)*•-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\b([^:?]{0,30}):\s*(.+)$/i.exec(l.text);
+    const todo = todoMatch?.[2];
     if (decision) decisions.push(decision);
     else if (underDecisions && !by && !heading) decisions.push(l.text.replace(/^[-*•\d.)\s]+/, ''));
-    if (todo) action(todo);
+    if (todo) action(todo, todoMatch![1].replace(/\(|\)|\d+|\bfor\b.*$/gi, '').trim() || undefined);
     else if (underActions && !by && !heading) action(l.text);
     underDecisions = heading ? /decisions?|agreed|resolved/i.test(l.text.split(':')[0]) : underDecisions && !by;
     underActions = heading ? /^[\s#\d.)*-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\s*:?\s*$/i.test(l.text) : underActions && !by;
@@ -432,7 +436,8 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
     disagreements: [],
     openQuestions: open.slice(0, 8),
     decisions: decisions.slice(0, 8),
-    actions: actions.slice(0, 12),
+    // Minutes can list many: keep them all, up to a long call's worth.
+    actions: actions.slice(0, 40),
   };
 }
 

@@ -419,10 +419,6 @@ export class OntologyGraph {
   }
 
   /**
-   * The kinds the view lists an IRI under: kindsOf, plus "object property" for an rdf:Property whose kind nothing
-   * settles (shown there as a guess). For finding and editing terms; checks and shapes use kindsOf, without the guess.
-   */
-  /**
    * How the vocabulary writes its own terms. 'rdfs-skos' when its classes are mostly rdfs:Class and skos:Concept with no
    * owl:Class (the Data Privacy Vocabulary's style), so new terms can be written the same way; otherwise 'owl'.
    */
@@ -445,6 +441,10 @@ export class OntologyGraph {
     return { kind, domainBy: pick(P.domain, DOMAIN_HINTS), rangeBy: pick(P.range, RANGE_HINTS.slice(1)) };
   }
 
+  /**
+   * The kinds the view lists an IRI under: kindsOf, plus "object property" for an rdf:Property whose kind nothing
+   * settles (shown there as a guess). For finding and editing terms; checks and shapes use kindsOf, without the guess.
+   */
   listedKinds(iri: string): Set<TermView['kind']> {
     const kinds = this.kindsOf(iri);
     if (hasType(this.store, iri, T.RdfProperty) && !kinds.has('objectProperty') && !kinds.has('datatypeProperty') && !kinds.has('annotationProperty') && !kinds.has('eitherProperty')) kinds.add('objectProperty');

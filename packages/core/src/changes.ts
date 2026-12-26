@@ -860,13 +860,15 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (supers.includes(iri)) fail('a class cannot be its own superclass');
       // A class that is also a concept keeps skos:broader in step with its parents (when it had them both, as an RDFS and
       // SKOS vocabulary's terms do), so a parent it left isn't still its broader concept.
-      const keepBroader = hasType(s, iri, T.Concept) && [...asserted].some((p) => s.countQuads(nn(iri), nn(P.broader), nn(p), null));
+      // (Or that had no parent, in such a vocabulary.)
+      const keepBroader = hasType(s, iri, T.Concept) && ([...asserted].some((p) => s.countQuads(nn(iri), nn(P.broader), nn(p), null)) || (!asserted.size && skosStyle()));
       if (keepBroader) for (const p of asserted) if (!supers.includes(p)) s.removeQuad(nn(iri), nn(P.broader), nn(p), defaultGraph());
       removeAll(iri, P.subClassOf, (t) => t.termType === 'NamedNode');
       for (const sc of supers) {
         add(iri, P.subClassOf, nn(sc));
         if (keepBroader) broaderTo(iri, sc);
       }
+      if (keepBroader && !asserted.size && !objects(s, iri, P.inScheme).length) inParentsScheme(iri, supers);
       touched.add(iri);
       break;
     }
@@ -878,13 +880,16 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       if (!either && !kinds.has('objectProperty') && !kinds.has('datatypeProperty')) fail(`<${iri}> is not an object or datatype property`);
       // A property that gives its domain or range only by "includes" (dcam:, schema:) keeps doing so, and the old values
       // go whichever way they were given, so a changed domain isn't left beside the one it replaces.
-      const by = (rdfs: string, hints: string[]) => {
+      // One that gives neither is given them as the vocabulary gives its own (termStyle), so one rdfs:domain doesn't turn
+      // the style of every later property.
+      const by = (rdfs: string, hints: string[], styled: string[]) => {
         const own = hints.filter((p) => s.countQuads(nn(iri), nn(p), null, null));
-        return { all: [rdfs, ...hints], write: own.length && !s.countQuads(nn(iri), nn(rdfs), null, null) ? own : [rdfs] };
+        const hasRdfs = s.countQuads(nn(iri), nn(rdfs), null, null) > 0;
+        return { all: [rdfs, ...hints], write: own.length && !hasRdfs ? own : hasRdfs ? [rdfs] : styled };
       };
       if (op.domain) {
         const domain = op.domain.map(ex).map(requireClass);
-        const { all, write } = by(P.domain, DOMAIN_HINTS);
+        const { all, write } = by(P.domain, DOMAIN_HINTS, skosStyle() ? styleOf().domainBy : [P.domain]);
         for (const p of all) removeAll(iri, p);
         for (const d of domain) for (const p of write) add(iri, p, nn(d));
       }
@@ -898,7 +903,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
           if (settled.has('objectProperty') && dt) fail(`object property range <${r}> is a datatype`);
           if (settled.has('datatypeProperty') && !dt) fail(`datatype property range <${r}> must be a datatype`);
         }
-        const { all, write } = by(P.range, RANGE_HINTS.slice(1));
+        const { all, write } = by(P.range, RANGE_HINTS.slice(1), skosStyle() ? styleOf().rangeBy : [P.range]);
         for (const p of all) removeAll(iri, p);
         for (const r of range) for (const p of write) add(iri, p, nn(r));
       }

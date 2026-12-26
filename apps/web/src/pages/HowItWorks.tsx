@@ -286,7 +286,8 @@ export function HowItWorksPage() {
             </li>
             <li>
               The OWL consistency check still gives an answer, and it names the properties it had to leave out of the reasoning because only <code>rdf:Property</code> says
-              what they are, rather than skipping them silently. A rule (such as “at most one”) on one of those can’t be checked until it is given an OWL type.
+              what they are, rather than skipping them silently. It leaves out with them a rule (such as “at most one”) on one of those, and its links to other
+              properties; the SHACL shapes still check the rule.
             </li>
           </ul>
         </Section>

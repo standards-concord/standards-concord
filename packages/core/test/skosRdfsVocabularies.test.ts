@@ -207,6 +207,13 @@ ex:z a skos:Concept, rdfs:Datatype ; skos:prefLabel "Z"@en ; skos:inScheme ex:b 
     ['a functional object property', [prop('hasMainMeasure', { characteristics: ['functional'] } as Partial<ChangeOp>)]],
     ['a property with an inverse', [prop('hasMeasure'), { op: 'addObjectProperty', localName: 'isMeasureOf', label: 'is measure of', definition: 'The other way', domain: [ex('Measure')], range: [ex('Entity')], inverseOf: ex('hasMeasure') }]],
     ['a property whose values come from a code list', [prop('hasLevel', { range: undefined, codeList: ex('measures-classes') } as Partial<ChangeOp>)]],
+    // Review round 2: a new property under one of the vocabulary's own plain ones, the usual way to add one to DPV.
+    ['an object property under a plain one', [prop('hasMeasure', { subPropertyOf: [ex('hasEntity')] } as Partial<ChangeOp>)]],
+    ['a datatype property under a plain one', [{ op: 'addDatatypeProperty', localName: 'hasNickname', label: 'has nickname', definition: 'A nickname', domain: [ex('Entity')], range: ['http://www.w3.org/2001/XMLSchema#string'], subPropertyOf: [ex('hasName')] }]],
+    // And a rule on, or an inverse of, one of its own plain properties: left out of the reasoning, which says so, rather
+    // than the reasoner refusing the whole graph.
+    ['a class with an "at most 1" rule on one of its plain properties', [{ op: 'addClass', localName: 'Audit', label: 'Audit', definition: 'An audit', subClassOf: [ex('Measure')], restrictions: [{ property: ex('hasEntity'), kind: 'max', cardinality: 1 }] }]],
+    ['an inverse of one of its plain properties', [{ op: 'addObjectProperty', localName: 'isEntityOf', label: 'is entity of', definition: 'The other way', domain: [ex('Entity')], range: [ex('Measure')], inverseOf: ex('hasEntity') }]],
     ['a property, then a class with an "at most 1" rule on it', [prop('hasMeasure'), { op: 'addClass', localName: 'Audit', label: 'Audit', definition: 'An audit', subClassOf: [ex('Measure')], restrictions: [{ property: ex('hasMeasure'), kind: 'max', cardinality: 1 }] }]],
   ])('a change that adds %s still passes validation', async (_, ops) => {
     const { graph } = await importOntology(DPV_LIKE, opts);
@@ -248,6 +255,13 @@ ex:Plain a rdfs:Class ; skos:prefLabel "Plain"@en ; skos:definition "Not a conce
     ]).graph;
     const broader = after.store.getQuads(ex('Dar'), 'http://www.w3.org/2004/02/skos/core#broader', null, null).map((q) => q.object.value);
     expect(broader).toEqual([ex('Entity')]);
+    // Review round 2: one added with no parent and given one later got neither broader nor a scheme.
+    const later = applyChangeOps(g, [
+      { op: 'addClass', localName: 'Orphan', label: 'Orphan', definition: 'An o' },
+      { op: 'setSuperClasses', iri: ex('Orphan'), superClasses: [ex('Measure')] },
+    ]).graph;
+    expect(later.store.getQuads(ex('Orphan'), 'http://www.w3.org/2004/02/skos/core#broader', null, null).map((q) => q.object.value)).toEqual([ex('Measure')]);
+    expect(later.store.getQuads(ex('Orphan'), 'http://www.w3.org/2004/02/skos/core#inScheme', null, null).map((q) => q.object.value)).toEqual([ex('measures-classes')]);
   });
 
   // Review of the first version: giving such a property a new domain wrote rdfs:domain beside the old domainIncludes,
@@ -260,6 +274,14 @@ ex:Plain a rdfs:Class ; skos:prefLabel "Plain"@en ; skos:definition "Not a conce
     expect(about('http://purl.org/dc/dcam/rangeIncludes')).toEqual([ex('Measure')]);
     expect(about('http://www.w3.org/2000/01/rdf-schema#domain')).toEqual([]);
     expect(about('http://www.w3.org/2000/01/rdf-schema#range')).toEqual([]);
+    // Review round 2: one that gave neither got rdfs:domain, which then turned the style of every later new property.
+    const none = applyChangeOps(g, [
+      { op: 'addObjectProperty', localName: 'hasThing', label: 'has thing', definition: 'Indicates a thing' },
+      { op: 'setDomainRange', iri: ex('hasThing'), domain: [ex('Entity')] },
+    ]).graph;
+    expect(none.store.getQuads(ex('hasThing'), 'http://purl.org/dc/dcam/domainIncludes', null, null).map((q) => q.object.value)).toEqual([ex('Entity')]);
+    expect(none.store.getQuads(ex('hasThing'), 'http://www.w3.org/2000/01/rdf-schema#domain', null, null)).toEqual([]);
+    expect(none.termStyle().domainBy).toEqual(['http://purl.org/dc/dcam/domainIncludes']);
   });
 
   // Review of the first version: such a property's domain and range were read from the concept's view, which has none,
@@ -268,7 +290,17 @@ ex:Plain a rdfs:Class ; skos:prefLabel "Plain"@en ; skos:definition "Not a conce
     const g = await OntologyGraph.fromTurtle(DPV_LIKE);
     const gave = applyChangeOps(g, [{ op: 'addObjectProperty', localName: 'hasMeasure', label: 'has measure', definition: 'Indicates a measure', domain: [ex('Measure')], range: [ex('Measure')] }]).graph;
     const narrowed = applyChangeOps(gave, [{ op: 'setDomainRange', iri: ex('hasMeasure'), domain: [ex('OrganisationalMeasure')] }]).graph;
-    expect(classifyChange(diffOntologies(gave, narrowed), gave, narrowed).level).not.toBe('patch');
+    // Review round 2: hints constrain no data, so other hints are a minor change, not "domain narrowed" (major), whether
+    // a hint is added, removed or replaced.
+    const hinted = classifyChange(diffOntologies(gave, narrowed), gave, narrowed);
+    expect(hinted.level).toBe('minor');
+    expect(hinted.reasons.map((r) => r.rule)).toEqual(['domain-range-hint-changed']);
+    const more = applyChangeOps(gave, [{ op: 'setDomainRange', iri: ex('hasMeasure'), domain: [ex('Measure'), ex('Entity')] }]).graph;
+    expect(classifyChange(diffOntologies(gave, more), gave, more).level).toBe('minor');
+    // A real rdfs:domain is still versioned as one.
+    const owl = await OntologyGraph.fromTurtle(DPV_LIKE + 'ex:owlProp a owl:ObjectProperty ; skos:prefLabel "o"@en ; skos:definition "o"@en ; rdfs:domain ex:Measure .\n');
+    const owlNarrowed = applyChangeOps(owl, [{ op: 'setDomainRange', iri: ex('owlProp'), domain: [ex('OrganisationalMeasure')] }]).graph;
+    expect(classifyChange(diffOntologies(owl, owlNarrowed), owl, owlNarrowed).level).toBe('major');
     const added = applyChangeOps(g, [{ op: 'addClass', localName: 'Dar', label: 'Dar', definition: 'A d', subClassOf: [ex('Measure')] }]).graph;
     const reasons = classifyChange(diffOntologies(g, added), g, added).reasons.filter((r) => r.iri === ex('Dar'));
     expect(reasons.map((r) => r.rule)).toEqual(['term-added']);

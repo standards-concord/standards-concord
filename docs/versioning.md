@@ -171,6 +171,7 @@ Levels follow [classify.ts, `CLASSIFICATION_RULES`](../packages/core/src/classif
 | `profile-cleared` | Ontology no longer a profile | major (minor when it has no such rules) | [classify.ts](../packages/core/src/classify.ts) |
 | `datatype-range-changed` | Any datatype-property range change | major | [328–331](../packages/core/src/classify.ts#L328-L331) |
 | `domain-range-broadened` | Domain or eligible range broadened | minor | [334](../packages/core/src/classify.ts#L334) |
+| `domain-range-hint-changed` | Other "domain includes" or "range includes" hints, on a property that gives no domain or range of its own (DPV's style) | minor | [classify.ts](../packages/core/src/classify.ts) |
 | `domain-narrowed` | Domain narrowed | major | [335](../packages/core/src/classify.ts#L335) |
 | `range-narrowed` | Eligible range narrowed | major | [335](../packages/core/src/classify.ts#L335) |
 | `domain-range-replaced` | Domain or eligible range judged replaced | major | [336](../packages/core/src/classify.ts#L336) |

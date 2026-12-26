@@ -88,6 +88,7 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'property-characteristic-removed', level: 'major', description: 'A property characteristic was removed: entailments are retracted.' },
   { id: 'value-kinds-widened', level: 'minor', description: 'A property that takes links or text, or a rule about one, allows more kinds of value than it did: existing data stays valid.' },
   { id: 'value-kinds-narrowed', level: 'major', description: 'A property that takes links or text, or a rule about one, no longer allows some kinds of value it did: existing data may fail validation.' },
+  { id: 'domain-range-hint-changed', level: 'minor', description: 'A property that gives its domain or range only as "domain includes" or "range includes" hints (DCMI\'s or schema.org\'s) has other hints: they constrain no data and change no inference, but say how it is meant to be used.' },
   { id: 'domain-narrowed', level: 'major', description: 'A property domain was replaced by a subclass of the old domain (or added where there was none).' },
   { id: 'range-narrowed', level: 'major', description: 'A property range was replaced by a subclass of the old range (or added where there was none).' },
   { id: 'domain-range-replaced', level: 'major', description: 'A property domain/range was replaced by an unrelated class.' },
@@ -567,6 +568,11 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
         case 'domain': case 'range': {
           const beforeSet = constraintSet(t, f.field, before, 'before', renameMap);
           const afterSet = constraintSet(t, f.field, after, 'after', renameMap);
+          // Hints on both sides: another value widens nothing and narrows nothing, so not the OWL verdicts below.
+          if (before && after && onlyHints(t.iri, f.field, before) && onlyHints(t.iri, f.field, after)) {
+            emit('domain-range-hint-changed', t.iri, `${f.field === 'domain' ? 'meant for' : 'values usually'} of ${name}: ${list(beforeSet) || '∅'} → ${list(afterSet) || '∅'}`);
+            break;
+          }
           if (t.kind === 'datatypeProperty' && f.field === 'range') {
             emit('datatype-range-changed', t.iri, `range of ${name}: ${list(beforeSet) || '∅'} → ${list(afterSet) || '∅'}`);
             break;
@@ -626,16 +632,30 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
 }
 
 /**
+ * Whether a property gives no domain (or range) of its own in this graph, so that the diff read its "includes" hints, if
+ * any, in its place (diff.ts). On both sides of a change, only the hints changed.
+ */
+function onlyHints(iri: string, field: 'domain' | 'range', g: OntologyGraph): boolean {
+  const v = propertyViewOf(g, iri);
+  if (!v) return false;
+  return !(field === 'domain' ? v.domain.length || v.domainExpressions?.length : v.range.length || v.rangeExpressions?.length || v.codeList);
+}
+
+/** The property view, also for a property that is a SKOS concept too (term() gives the concept's). */
+function propertyViewOf(g: OntologyGraph, iri: string) {
+  const kinds = g.listedKinds(iri);
+  const pk = (['objectProperty', 'datatypeProperty', 'eitherProperty', 'annotationProperty'] as const).find((k) => kinds.has(k));
+  return pk ? g.propertyView(iri, pk) : undefined;
+}
+
+/**
  * The domain/range set of a property before/after the change. Uses the graph when
  * given; otherwise falls back to the diff's removed/added values (unchanged values unknown).
  */
 function constraintSet(t: TermChange, field: 'domain' | 'range', g: OntologyGraph | undefined, side: 'before' | 'after', renameMap: Map<string, string>): string[] {
   const norm = (v: string) => renameMap.get(v) ?? v;
   if (g) {
-    // The property view, also for a property that is a SKOS concept too (term() gives the concept's).
-    const kinds = g.listedKinds(t.iri);
-    const pk = (['objectProperty', 'datatypeProperty', 'eitherProperty', 'annotationProperty'] as const).find((k) => kinds.has(k));
-    const v = pk ? g.propertyView(t.iri, pk) : g.term(t.iri);
+    const v = propertyViewOf(g, t.iri) ?? g.term(t.iri);
     if (!v || !('domain' in v)) return [];
     const exprs = (field === 'domain' ? v.domainExpressions : v.rangeExpressions) ?? [];
     // As the diff reads them: "includes" stand in for a domain or range the property doesn't give.

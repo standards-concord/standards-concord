@@ -5,7 +5,7 @@ import type { ChangeRequest, UseCase } from '@concord/shared';
 /** By default, at most this much of a digest names the terms past its first maxTerms (about 15,000 tokens). */
 const MAX_NAMED_CHARS = 60_000;
 /**
- * For calls that run often and don't propose terms (each interview turn, each triage): enough to name a few hundred
+ * For calls that run often and don't propose terms (each interview turn, each triage): enough to name about 150
  * more, without adding about 15,000 tokens to every one.
  */
 export const FEW_NAMED_CHARS = 8_000;
