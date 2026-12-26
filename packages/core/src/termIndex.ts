@@ -4,7 +4,7 @@
  * the web app can answer these from the view it already holds instead of
  * asking the server on every click. The server's routes use the same code.
  */
-import { fieldRuleCodes, fieldRuleProperties, fieldRuleText } from './fieldRules.js';
+import { fieldRuleCodes, fieldRuleProperties, fieldRuleText, fieldRuleTypes } from './fieldRules.js';
 import { compactIRI, localName } from './ns.js';
 import type { DatatypeDefinition, OntologyView, TermView } from './types.js';
 
@@ -51,7 +51,7 @@ export function usedBy(all: TermView[], iri: string, compact: (i: string) => str
       if (t.superClasses.includes(iri)) out.push({ iri: t.iri, label: t.label, via: 'subclass of' });
       if (t.disjointWith.includes(iri)) out.push({ iri: t.iri, label: t.label, via: 'disjoint with' });
       for (const r of t.restrictions) if (r.property === iri || r.filler === iri || r.oneOf?.includes(iri) || r.anyOf?.includes(iri)) out.push({ iri: t.iri, label: t.label, via: `restriction ${compact(r.property)} ${r.kind}` });
-      for (const r of t.fieldRules ?? []) if (fieldRuleProperties(r).includes(iri) || fieldRuleCodes(r).includes(iri)) out.push({ iri: t.iri, label: t.label, via: `rule “${fieldRuleText(r, { label: compact, isTime: () => undefined })}”` });
+      for (const r of t.fieldRules ?? []) if (fieldRuleProperties(r).includes(iri) || fieldRuleCodes(r).includes(iri) || fieldRuleTypes(r).includes(iri)) out.push({ iri: t.iri, label: t.label, via: `rule “${fieldRuleText(r, { label: compact, isTime: () => undefined })}”` });
     } else if (t.kind === 'individual') {
       if (t.types.includes(iri)) out.push({ iri: t.iri, label: t.label, via: 'instance of' });
     } else if (t.kind === 'concept') {

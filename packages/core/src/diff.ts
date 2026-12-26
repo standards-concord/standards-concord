@@ -8,6 +8,7 @@ import type {
   ClassView, DatatypeView, FieldChange, IndividualView, OntologyDiff, OntologyMetadata, PropertyView, Restriction, RuleStrength, TermChange, TermView,
 } from './types.js';
 import { compactIRI } from './ns.js';
+import { addressPatternText } from './addressPatterns.js';
 import { canonical, objects } from './rdf.js';
 import { creditProperty } from './credits.js';
 import { storeRevision } from './storeRevision.js';
@@ -16,6 +17,7 @@ import { CODE_ORDER, P, PROFILE, RULES_FOR, RULE_SEVERITY } from './graph.js';
 import { RULE_DATATYPE } from './datatypeChoices.js';
 import { ANNOTATED_SOURCE, RULE_NOTE_PROPERTIES, isRuleNote, messageText } from './ruleNotes.js';
 import { EITHER_VOCABULARY } from './eitherRules.js';
+import { ORDERED } from './orderedLists.js';
 import type { OntologyGraph } from './graph.js';
 import { type FieldRuleWords, fieldRuleText, orderCodes } from './fieldRules.js';
 import { graphRuleWords } from './fieldRuleGraph.js';
@@ -23,7 +25,7 @@ import { graphRuleWords } from './fieldRuleGraph.js';
 /** Stable string for a restriction, using full IRIs (also used by classification). */
 export function restrictionString(r: Restriction): string {
   const filler = r.filler ? `<${r.filler}>` : r.oneOf ? `{${[...r.oneOf].sort().map((c) => `<${c}>`).join(' ')}}` : r.anyOf ? `any of {${r.anyOf.map((k) => `<${k}>`).join(' ')}}` : r.fillerExpression ? `{${r.fillerExpression}}` : '';
-  return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? JSON.stringify(r.literal) : '', r.strength ? `(${r.strength})` : '']
+  return [r.kind, `<${r.property}>`, r.cardinality ?? '', filler, r.literal !== undefined ? `${JSON.stringify(r.literal)}${r.language ? `@${r.language}` : r.datatype ? `^^<${r.datatype}>` : ''}` : '', r.strength ? `(${r.strength})` : '']
     .filter((x) => x !== '').join(' ');
 }
 
@@ -70,7 +72,7 @@ function fieldValues(t: TermView, words: FieldRuleWords): Partial<Record<FieldNa
       ruleMessages: [...c.restrictions.map((r) => ({ of: restrictionString(r), r })), ...between.map((r) => ({ of: fieldRuleText(r, words), r }))]
         .flatMap(({ of, r }) => (r.messages ?? []).map((m) => `${of}: ${messageText(m)}`)),
       // Asked of the property's values, whichever of the class's rules says it.
-      ruleAddresses: c.restrictions.filter((r) => r.nodeKind).map((r) => `<${r.property}>${r.strength ? ` (${r.strength})` : ''}`),
+      ruleAddresses: c.restrictions.filter((r) => r.nodeKind).flatMap((r) => ['', ...(r.addressPattern !== undefined ? [` to ${addressPatternText(r.addressPattern)}`] : [])].map((asked) => `<${r.property}>${asked}${r.strength ? ` (${r.strength})` : ''}`)),
       superClassExpressions: c.superClassExpressions ?? [],
       equivalentExpressions: c.equivalentExpressions ?? [],
     });
@@ -93,6 +95,7 @@ function fieldValues(t: TermView, words: FieldRuleWords): Partial<Record<FieldNa
       superProperties: p.superProperties,
       inverseOf: one(p.inverseOf),
       characteristics: p.characteristics,
+      ordered: p.ordered ? ['yes'] : [],
     });
   }
   return base;
@@ -104,7 +107,7 @@ function allTerms(g: OntologyGraph): Map<string, TermView> {
   const credit = creditProperty(g);
   for (const t of [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...v.annotationProperties, ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes]) {
     // Declared by Concord along with rule classes and the profile mark: not a change anyone made.
-    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, ...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, PROFILE.p, ...EITHER_VOCABULARY, ...(credit === P.contributor ? [] : [credit])].includes(t.iri)) continue;
+    if (t.kind === 'annotationProperty' && !t.label && [RULES_FOR, RULE_SEVERITY, ...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, ORDERED, PROFILE.p, ...EITHER_VOCABULARY, ...(credit === P.contributor ? [] : [credit])].includes(t.iri)) continue;
     m.set(`${t.kind} ${t.iri}`, t);
   }
   return m;

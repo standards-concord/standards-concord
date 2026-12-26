@@ -490,7 +490,7 @@
          "type": "string",
          "format": "iri-or-curie"
         },
-        "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
+        "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
        },
        "anyOf": {
         "type": "array",
@@ -502,7 +502,16 @@
        },
        "literal": {
         "type": "string",
-        "description": "For `value` restrictions on datatype properties."
+        "description": "For `value` restrictions on datatype properties: the value as data writes it (\"true\", \"5\"), of the property's datatype."
+       },
+       "datatype": {
+        "type": "string",
+        "format": "iri-or-curie",
+        "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+       },
+       "language": {
+        "type": "string",
+        "description": "The language of `literal`, for a property that holds text in a language."
        },
        "cardinality": {
         "type": "number"
@@ -537,6 +546,10 @@
        "nodeKind": {
         "const": "iri",
         "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+       },
+       "addressPattern": {
+        "type": "string",
+        "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
        },
        "fillerExpression": {
         "type": "string",
@@ -574,6 +587,10 @@
           ]
          },
          "other": {
+          "type": "string",
+          "format": "iri-or-curie"
+         },
+         "link": {
           "type": "string",
           "format": "iri-or-curie"
          },
@@ -687,16 +704,18 @@
             "enum": [
              "given",
              "notGiven",
-             "oneOf"
+             "oneOf",
+             "includes",
+             "excludes"
             ],
-            "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+            "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
            },
            "values": {
             "type": "array",
             "items": {
              "type": "string"
             },
-            "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+            "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
            },
            "datatype": {
             "type": "string",
@@ -722,16 +741,18 @@
             "enum": [
              "given",
              "notGiven",
-             "oneOf"
+             "oneOf",
+             "includes",
+             "excludes"
             ],
-            "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+            "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
            },
            "values": {
             "type": "array",
             "items": {
              "type": "string"
             },
-            "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+            "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
            },
            "datatype": {
             "type": "string",
@@ -777,6 +798,121 @@
          "kind",
          "when",
          "then"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "const": "types"
+         },
+         "is": {
+          "type": "string",
+          "enum": [
+           "includes",
+           "excludes"
+          ]
+         },
+         "types": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "format": "iri-or-curie"
+          }
+         },
+         "strength": {
+          "type": "string",
+          "enum": [
+           "should",
+           "may"
+          ],
+          "description": "Missing for a must."
+         },
+         "messages": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "text": {
+             "type": "string"
+            },
+            "language": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "text"
+           ],
+           "additionalProperties": false
+          },
+          "description": "What to tell the person whose data breaks the rule, once per language."
+         }
+        },
+        "required": [
+         "kind",
+         "is",
+         "types"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "const": "linked"
+         },
+         "link": {
+          "type": "string",
+          "format": "iri-or-curie"
+         },
+         "property": {
+          "type": "string",
+          "format": "iri-or-curie"
+         },
+         "values": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "datatype": {
+          "type": "string",
+          "format": "iri-or-curie"
+         },
+         "strength": {
+          "type": "string",
+          "enum": [
+           "should",
+           "may"
+          ],
+          "description": "Missing for a must."
+         },
+         "messages": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "text": {
+             "type": "string"
+            },
+            "language": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "text"
+           ],
+           "additionalProperties": false
+          },
+          "description": "What to tell the person whose data breaks the rule, once per language."
+         }
+        },
+        "required": [
+         "kind",
+         "link",
+         "property",
+         "values"
         ],
         "additionalProperties": false
        }
@@ -889,6 +1025,10 @@
       ]
      }
     },
+    "ordered": {
+     "type": "boolean",
+     "description": "The order of the values matters: data holds them in one list."
+    },
     "localName": {
      "type": "string",
      "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
@@ -976,6 +1116,10 @@
     "functional": {
      "type": "boolean"
     },
+    "ordered": {
+     "type": "boolean",
+     "description": "The order of the values matters: data holds them in one list."
+    },
     "localName": {
      "type": "string",
      "description": "Local name, e.g. \"VolunteerRole\". The engine mints `${namespace}${localName}`."
@@ -1052,6 +1196,9 @@
       "type": "string",
       "format": "iri-or-curie"
      }
+    },
+    "ordered": {
+     "type": "boolean"
     },
     "localName": {
      "type": "string",
@@ -1650,7 +1797,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
+       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
       },
       "anyOf": {
        "type": "array",
@@ -1662,7 +1809,16 @@
       },
       "literal": {
        "type": "string",
-       "description": "For `value` restrictions on datatype properties."
+       "description": "For `value` restrictions on datatype properties: the value as data writes it (\"true\", \"5\"), of the property's datatype."
+      },
+      "datatype": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+      },
+      "language": {
+       "type": "string",
+       "description": "The language of `literal`, for a property that holds text in a language."
       },
       "cardinality": {
        "type": "number"
@@ -1697,6 +1853,10 @@
       "nodeKind": {
        "const": "iri",
        "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "addressPattern": {
+       "type": "string",
+       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
       },
       "fillerExpression": {
        "type": "string",
@@ -1756,7 +1916,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
+       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
       },
       "anyOf": {
        "type": "array",
@@ -1768,7 +1928,16 @@
       },
       "literal": {
        "type": "string",
-       "description": "For `value` restrictions on datatype properties."
+       "description": "For `value` restrictions on datatype properties: the value as data writes it (\"true\", \"5\"), of the property's datatype."
+      },
+      "datatype": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+      },
+      "language": {
+       "type": "string",
+       "description": "The language of `literal`, for a property that holds text in a language."
       },
       "cardinality": {
        "type": "number"
@@ -1803,6 +1972,10 @@
       "nodeKind": {
        "const": "iri",
        "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "addressPattern": {
+       "type": "string",
+       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
       },
       "fillerExpression": {
        "type": "string",
@@ -1863,7 +2036,7 @@
         "type": "string",
         "format": "iri-or-curie"
        },
-       "description": "For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md)."
+       "description": "Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or properties that are counted, where the property may have other values too (docs/rules-about-values.md)."
       },
       "anyOf": {
        "type": "array",
@@ -1875,7 +2048,16 @@
       },
       "literal": {
        "type": "string",
-       "description": "For `value` restrictions on datatype properties."
+       "description": "For `value` restrictions on datatype properties: the value as data writes it (\"true\", \"5\"), of the property's datatype."
+      },
+      "datatype": {
+       "type": "string",
+       "format": "iri-or-curie",
+       "description": "The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out."
+      },
+      "language": {
+       "type": "string",
+       "description": "The language of `literal`, for a property that holds text in a language."
       },
       "cardinality": {
        "type": "number"
@@ -1910,6 +2092,10 @@
       "nodeKind": {
        "const": "iri",
        "description": "For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node."
+      },
+      "addressPattern": {
+       "type": "string",
+       "description": "With `nodeKind`: a SHACL pattern that the address of every value has to match, such as \"^https://\" (docs/rules-about-values.md)."
       },
       "fillerExpression": {
        "type": "string",
@@ -1952,6 +2138,16 @@
          "type": "null"
         }
        ]
+      },
+      "addressPattern": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
       }
      },
      "additionalProperties": false
@@ -1976,10 +2172,20 @@
         ],
         "additionalProperties": false
        }
+      },
+      "addressPattern": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
       }
      },
      "additionalProperties": false,
-     "description": "The messages when the edit was proposed. Applying fails if they have changed since."
+     "description": "The messages and the pattern (null for none) when the edit was proposed. Applying fails if they have changed since."
     }
    },
    "required": [
@@ -2023,6 +2229,10 @@
          ]
         },
         "other": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "link": {
          "type": "string",
          "format": "iri-or-curie"
         },
@@ -2136,16 +2346,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2171,16 +2383,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2226,6 +2440,121 @@
         "kind",
         "when",
         "then"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "types"
+        },
+        "is": {
+         "type": "string",
+         "enum": [
+          "includes",
+          "excludes"
+         ]
+        },
+        "types": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "format": "iri-or-curie"
+         }
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "is",
+        "types"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "linked"
+        },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "property": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "values": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "datatype": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "link",
+        "property",
+        "values"
        ],
        "additionalProperties": false
       }
@@ -2275,6 +2604,10 @@
          "type": "string",
          "format": "iri-or-curie"
         },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
         "strength": {
          "type": "string",
          "enum": [
@@ -2385,16 +2718,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2420,16 +2755,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2475,6 +2812,121 @@
         "kind",
         "when",
         "then"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "types"
+        },
+        "is": {
+         "type": "string",
+         "enum": [
+          "includes",
+          "excludes"
+         ]
+        },
+        "types": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "format": "iri-or-curie"
+         }
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "is",
+        "types"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "linked"
+        },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "property": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "values": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "datatype": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "link",
+        "property",
+        "values"
        ],
        "additionalProperties": false
       }
@@ -2524,6 +2976,10 @@
          "type": "string",
          "format": "iri-or-curie"
         },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
         "strength": {
          "type": "string",
          "enum": [
@@ -2634,16 +3090,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2669,16 +3127,18 @@
            "enum": [
             "given",
             "notGiven",
-            "oneOf"
+            "oneOf",
+            "includes",
+            "excludes"
            ],
-           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value)."
+           "description": "given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is."
           },
           "values": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
+           "description": "For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data."
           },
           "datatype": {
            "type": "string",
@@ -2724,6 +3184,121 @@
         "kind",
         "when",
         "then"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "types"
+        },
+        "is": {
+         "type": "string",
+         "enum": [
+          "includes",
+          "excludes"
+         ]
+        },
+        "types": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "format": "iri-or-curie"
+         }
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "is",
+        "types"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "const": "linked"
+        },
+        "link": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "property": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "values": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "datatype": {
+         "type": "string",
+         "format": "iri-or-curie"
+        },
+        "strength": {
+         "type": "string",
+         "enum": [
+          "should",
+          "may"
+         ],
+         "description": "Missing for a must."
+        },
+        "messages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "language": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         },
+         "description": "What to tell the person whose data breaks the rule, once per language."
+        }
+       },
+       "required": [
+        "kind",
+        "link",
+        "property",
+        "values"
        ],
        "additionalProperties": false
       }
@@ -2863,6 +3438,28 @@
     "op",
     "iri",
     "characteristics"
+   ],
+   "additionalProperties": false
+  },
+  "setOrdered": {
+   "description": "Says that the order of a property's values matters, so that data holds them in one list, or that it doesn't. Fails if that is so already.",
+   "type": "object",
+   "properties": {
+    "op": {
+     "const": "setOrdered"
+    },
+    "iri": {
+     "type": "string",
+     "format": "iri-or-curie"
+    },
+    "ordered": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "op",
+    "iri",
+    "ordered"
    ],
    "additionalProperties": false
   },

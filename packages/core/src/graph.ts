@@ -21,6 +21,8 @@ import { eitherFieldRules } from './eitherFieldRules.js';
 import { heldRuleKey, orderCodes } from './fieldRules.js';
 import { eitherRules, isEither, valueKinds } from './eitherRules.js';
 import { datatypesOf } from './datatypeChoices.js';
+import { isOrderedProperty } from './orderedLists.js';
+import { literalSaid } from './ruleValues.js';
 import { inCodeOrder } from './codeSort.js';
 import { writeTurtle } from './turtle.js';
 import { allTerms, searchTerms } from './termIndex.js';
@@ -594,11 +596,11 @@ export class OntologyGraph {
     const setFiller = (f: Term | undefined) => {
       if (!f) return;
       // A list this ontology doesn't declare stays an expression: read as a filler it would pass for a class.
-      const found = r.kind === 'only' ? this.codeListOf(f) : undefined;
+      const found = this.codeListOf(f);
       const list = found && hasType(s, found, T.ConceptScheme) ? found : undefined;
       if (f.termType === 'NamedNode' || list) r.filler = list ?? f.value;
       else {
-        const codes = r.kind === 'only' ? this.choiceOf(f) : undefined;
+        const codes = this.choiceOf(f);
         if (!codes || about === undefined) r.fillerExpression = manchesterExpr(s, f, this.prefixes);
         if (codes) r.oneOf = codes;
       }
@@ -613,7 +615,7 @@ export class OntologyGraph {
     else if (one('hasValue')) {
       r.kind = 'value';
       const v = one('hasValue')!;
-      if (v.termType === 'Literal') r.literal = v.value;
+      if (v.termType === 'Literal') Object.assign(r, literalSaid(v as Literal));
       else r.filler = v.value;
     } else {
       const cards: [string, Restriction['kind']][] = [
@@ -644,6 +646,7 @@ export class OntologyGraph {
       domain: named(dom),
       range: kind === 'eitherProperty' ? valueKinds(s, iri) : named(rng),
       codeList,
+      ordered: isOrderedProperty(s, iri) || undefined,
       domainExpressions: nonEmpty(dom.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
       rangeExpressions: codeList ? undefined : nonEmpty(rng.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
       superProperties: named(objects(s, iri, P.subPropertyOf)),

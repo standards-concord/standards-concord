@@ -60,7 +60,7 @@ function appCommit() {
 }
 const commit = appCommit();
 
-const EXT = { turtle: 'ttl', ntriples: 'nt', rdfxml: 'owl', jsonld: 'jsonld', manchester: 'omn', linkml: 'linkml.yaml', shacl: 'shacl.ttl' };
+const EXT = { turtle: 'ttl', ntriples: 'nt', rdfxml: 'owl', jsonld: 'jsonld', manchester: 'omn', linkml: 'linkml.yaml', shacl: 'shacl.ttl', jsonschema: 'schema.json', context: 'context.jsonld', rust: 'rs' };
 
 function fail(message) {
   console.error(`::error::${message}`);

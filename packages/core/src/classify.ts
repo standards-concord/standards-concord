@@ -83,6 +83,8 @@ export const CLASSIFICATION_RULES: ClassificationRule[] = [
   { id: 'field-rule-added', level: 'major', description: 'A rule between the properties of a record (one before another, at least one of several, one needed when another has a value) was added to an existing class: existing data may fail validation.' },
   { id: 'field-rule-removed', level: 'major', description: 'A rule between the properties of a record was removed from an existing class: data can no longer be relied on to follow it.' },
   { id: 'property-characteristic-added', level: 'major', description: 'A property was made functional, inverse-functional, transitive, symmetric, asymmetric, reflexive or irreflexive.' },
+  { id: 'order-kept', level: 'major', description: 'The order of a property\'s values now matters, so data has to hold them in one list: existing data that gives them one by one fails validation.' },
+  { id: 'order-dropped', level: 'major', description: 'The order of a property\'s values no longer matters, so data gives them one by one: existing data that holds them in a list fails validation, and code that read a list finds none.' },
   { id: 'property-characteristic-removed', level: 'major', description: 'A property characteristic was removed: entailments are retracted.' },
   { id: 'value-kinds-widened', level: 'minor', description: 'A property that takes links or text, or a rule about one, allows more kinds of value than it did: existing data stays valid.' },
   { id: 'value-kinds-narrowed', level: 'major', description: 'A property that takes links or text, or a rule about one, no longer allows some kinds of value it did: existing data may fail validation.' },
@@ -553,7 +555,9 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
           break;
         case 'ruleAddresses':
           for (const [values, now] of [[f.added, 'now'], [f.removed, 'no longer']] as const) for (const x of values) {
-            emit(isAdvice(x) ? 'advice-changed' : now === 'now' ? 'address-required' : 'address-not-required', t.iri, `${isAdvice(x) ? 'advice on ' : ''}${name} ${now} asks for a web address for each value of ${pretty(x)}`);
+            const looks = /^(<[^>\s]+>) to (.+)$/.exec(bare(x).trim());
+            if (looks) emit(isAdvice(x) ? 'advice-changed' : now === 'now' ? 'address-required' : 'address-not-required', t.iri, `${isAdvice(x) ? 'advice on ' : ''}${name} ${now} asks each web address of ${pretty(looks[1])} to ${looks[2]}`);
+            else emit(isAdvice(x) ? 'advice-changed' : now === 'now' ? 'address-required' : 'address-not-required', t.iri, `${isAdvice(x) ? 'advice on ' : ''}${name} ${now} asks for a web address for each value of ${pretty(x)}`);
           }
           break;
         case 'domain': case 'range': {
@@ -595,6 +599,10 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
         case 'characteristics':
           for (const a of f.added) emit('property-characteristic-added', t.iri, `${name} is now ${a}`);
           for (const r of f.removed) emit('property-characteristic-removed', t.iri, `${name} is no longer ${r}`);
+          break;
+        case 'ordered':
+          if (f.added.length) emit('order-kept', t.iri, `the values of ${name} are now kept in order, in a list`);
+          else emit('order-dropped', t.iri, `the values of ${name} are no longer kept in order`);
           break;
         case 'types': case 'facts':
           if (f.added.length) emit('individual-assertion-added', t.iri, `${f.field} added to ${name}: ${list(f.added)}`);

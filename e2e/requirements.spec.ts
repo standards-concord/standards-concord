@@ -57,9 +57,12 @@ test.describe('requirements', () => {
     await layout.getByRole('button', { name: 'Conversation' }).click();
 
     // Finishing keeps it private and asks what should happen to it. Making it public submits it for triage.
+    // (The offline interviewer hadn't asked for questions yet, so it says there are none to check it with.)
     await page.getByRole('button', { name: 'Finish' }).click();
+    await page.getByRole('dialog', { name: 'Finish without any questions?' }).getByRole('button', { name: 'Finish anyway' }).click();
     await expect(page.getByRole('heading', { name: 'What happens to this use case?' })).toBeVisible({ timeout: 30_000 });
     await page.getByRole('radiogroup', { name: 'Who can see this use case?' }).getByRole('radio', { name: /Public/ }).click();
+    await page.getByRole('dialog', { name: 'Make this use case public?' }).getByRole('button', { name: 'Make it public' }).click();
     await expect(page.getByText(/It is public and will be triaged/)).toBeVisible();
     await page.getByRole('button', { name: 'View use case' }).click();
     await expect(page).toHaveURL(/\/use-cases\/[^/]+$/, { timeout: 30_000 });
@@ -111,6 +114,8 @@ test.describe('requirements', () => {
     await answer(page).press('Enter');
     await expect(page.getByRole('main').getByText('Track DBS checks').first()).toBeVisible();
     await page.getByRole('button', { name: 'Finish' }).click();
+    // It has no questions yet, so it asks first.
+    await page.getByRole('dialog', { name: 'Finish without any questions?' }).getByRole('button', { name: 'Finish anyway' }).click();
     await expect(page.getByRole('heading', { name: 'What happens to this use case?' })).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'View use case' }).click();
     await expect(page).toHaveURL(/\/use-cases\/[^/]+$/, { timeout: 30_000 });

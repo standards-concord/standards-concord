@@ -6,6 +6,7 @@ import type { Term } from 'n3';
 import { NS, RDF_TYPE } from './ns.js';
 import { objects } from './rdf.js';
 import { HAS_FIELD_RULE, HAS_RULE, RANGE_INCLUDES } from './eitherRules.js';
+import { PATH } from './fieldRuleGraph.js';
 import { ANNOTATED_SOURCE, ANNOTATED_TARGET, RULE_COMPARISONS } from './ruleNotes.js';
 import { ANNOTATION_PREDICATES, MAPPING_PROPERTIES, type OntologyGraph, P, T } from './graph.js';
 
@@ -74,7 +75,7 @@ export function usesOfReused(g: OntologyGraph, iri: string): ReuseUse[] {
   for (const q of s.getQuads(null, null, iri, null)) {
     if (q.subject.value === iri || rules.includes(q.subject.value)) continue;
     // A comparison between two properties is on the annotation of its rule.
-    if (RULE_COMPARISONS.includes(q.predicate.value) && s.countQuads(q.subject, ANNOTATED_TARGET, null, null)) {
+    if ([...RULE_COMPARISONS, PATH].includes(q.predicate.value) && s.countQuads(q.subject, ANNOTATED_TARGET, null, null)) {
       add(objects(s, q.subject as Term, ANNOTATED_SOURCE)[0]?.value, 'a rule');
       continue;
     }

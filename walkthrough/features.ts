@@ -86,7 +86,7 @@ async function shell(c: Ctx, cmd: string, cwd: string | undefined, cwdLabel: str
 }
 const inRepo = (c: Ctx, cmd: string) => shell(c, cmd, repo(c), `~/concord/${c.ontology.slug}`);
 /** Every format a release writes (releases.ts), each under releases/<version>/. */
-const RELEASE_FILES = ['ontology.ttl', 'ontology.jsonld', 'ontology.owl', 'ontology.nt', 'ontology.omn', 'ontology.linkml.yaml', 'ontology.shacl.ttl', 'ontology.shaclc', 'ontology.js', 'ontology.ts', 'index.html'];
+const RELEASE_FILES = ['ontology.ttl', 'ontology.jsonld', 'ontology.owl', 'ontology.nt', 'ontology.omn', 'ontology.linkml.yaml', 'ontology.shacl.ttl', 'ontology.shaclc', 'ontology.js', 'ontology.ts', 'ontology.schema.json', 'ontology.context.jsonld', 'ontology.rs', 'index.html'];
 
 async function openTerminal(c: Ctx, disclosure: string) {
   await c.term.open(disclosure);

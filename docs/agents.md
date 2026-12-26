@@ -44,7 +44,7 @@ An agent proposes a change to a standard in one of two ways. Both open an ordina
 ```
 
 - Operations apply in order, so a later one can use a term an earlier one adds. If any is wrong, the answer says which and why, and nothing is saved.
-- `addFieldRule` says what holds between two or more properties of the same record, such as `{ "kind": "compare", "property": "vol:startsAt", "compare": "lessThan", "other": "vol:endsAt" }` ([all of them](rules-between-fields.md#what-can-be-said)).
+- `addFieldRule` says what holds between two or more properties of the same record, such as `{ "kind": "compare", "property": "vol:startsAt", "compare": "lessThan", "other": "vol:endsAt" }` ([all of them](rules-between-fields.md#what-can-be-said)). It also says which values go together in one property, and which types a record has to state: `{ "kind": "types", "is": "includes", "types": ["cred:VerifiableCredential"] }`. A rule can follow one link to another record: `{ "kind": "compare", "link": "v:appraisal", "property": "v:completedOn", "compare": "lessThan", "other": "v:closingOn" }`, where `property` is the linked record's and `other` is this one's, or `{ "kind": "linked", "link": "v:application", "property": "v:status", "values": ["v:approved"] }`.
 - `dryRun: true` saves nothing. It returns the resulting diff, warnings, the results of the checks, whether the change is a patch, minor or major one, and the lowest version number the next release would then have.
 - The change goes straight to review, as with `propose_change`. With `submit: false` it stays a draft.
 - The change request says its edits were drafted by "AI (connected agent)" and names the agent. Releases count it as AI-drafted.
@@ -72,7 +72,7 @@ After changing the `ChangeOp` type in `packages/core/src/types.ts`, run `node sc
 
 Need a term the standard doesn't have yet? Fork it, add the term, and keep building while the change is reviewed. A fork is your own pre-release of the ontology:
 
-- It resolves at `https://<host>/def/<ontology>/forks/<fork>` (content negotiated, Turtle unless the client asks for HTML, or by extension: `.ttl`, `.jsonld`, `.owl`, `.nt`, `.omn`, `.linkml.yaml`, `.shacl.ttl`), so applications can import it directly. It always serves the fork's latest revision, with CORS open.
+- It resolves at `https://<host>/def/<ontology>/forks/<fork>` (content negotiated, Turtle unless the client asks for HTML, or by extension: `.ttl`, `.jsonld`, `.owl`, `.nt`, `.omn`, `.linkml.yaml`, `.shacl.ttl`, `.schema.json`, `.context.jsonld`, `.rs`), so applications can import it directly. It always serves the fork's latest revision, with CORS open.
 - New terms keep the standard's namespace (`vol:VolunteeringActivity`, not a fork-specific IRI), so data written against the fork stays valid when the term lands. Moving back to the main ontology means changing the import URL.
 - It is stamped as a pre-release: `owl:versionIRI` is the fork's URL, `owl:versionInfo` is like `1.0.0-fork.volunteer-hours.2`, and `owl:priorVersion` is the release it came from.
 - Proposing the fork opens one change request with all its edits, which goes through the ontology's normal governance. Proposing again after more edits updates that request.

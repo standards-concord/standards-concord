@@ -35,6 +35,8 @@ export interface CodeProperty {
   either?: { nodes: string[]; datatypes: string[] };
   minCount?: number;
   maxCount?: number;
+  /** The values are in an order: an array over an RDF list, however many there can be. */
+  ordered?: true;
 }
 
 export interface CodeClass {
@@ -71,6 +73,8 @@ export const THING = 'urn:concord:thing';
 const RESERVED_MEMBERS = new Set([
   'constructor', 'dataset', 'factory', 'original', '_dataset', '_factory', 'termType', 'value', 'equals', 'language', 'direction',
   'datatype', 'subject', 'predicate', 'object', 'graph', 'type', 'toString', 'valueOf', 'prototype', '__proto__',
+  // Every object has these already, so a class (or JSON read with the context) can't have them as names of its own.
+  'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString',
 ]);
 
 /**
@@ -116,7 +120,7 @@ function allocate(wanted: string, taken: Set<string>, reserved: Set<string>): st
 
 /** Same accessor type: same arity (set, required or optional) and same value type. */
 const typeKey = (p: Omit<CodeProperty, 'name' | 'path'>) =>
-  `${p.maxCount === 1 ? ((p.minCount ?? 0) >= 1 ? 'one' : 'opt') : 'set'}|${p.node ?? ''}|${p.datatype ?? ''}|${p.iri ?? false}${p.either ? `|${JSON.stringify(p.either)}` : ''}`;
+  `${p.ordered ? 'list' : p.maxCount === 1 ? ((p.minCount ?? 0) >= 1 ? 'one' : 'opt') : 'set'}|${p.node ?? ''}|${p.datatype ?? ''}|${p.iri ?? false}${p.either ? `|${JSON.stringify(p.either)}` : ''}`;
 
 /** Whether datatype `a` is `b` or derived from it, through the ontology's own datatypes (`bases`) and XML Schema's. */
 export function derivesFrom(a: string, b: string, bases: Map<string, string[]> = new Map()): boolean {
@@ -253,11 +257,13 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
       ...(t.iri ? { iri: true } : {}),
       ...(t.datatype ? { datatype: t.datatype } : {}),
       ...(t.either ? { either: t.either } : {}),
+      ...(preferred.ordered && { ordered: true as const }),
       minCount: Math.max(preferred.minCount ?? 0, other.minCount ?? 0) || undefined,
       maxCount: max === Infinity ? undefined : max,
     };
   };
 
+  const inOrder = (path: string) => derived.ordered.has(path) && { ordered: true as const };
   // Superclass edges between the generated classes.
   const supersOf = (iri: string) =>
     byIri.get(iri)!.superClasses.map((c) => byClass.get(c)?.iri).filter((x): x is string => x !== undefined && x !== iri);
@@ -332,11 +338,11 @@ export function codeModel(derived: DerivedShapes, info: Map<string, PropertyInfo
         const prev = out.get(ps.path);
         // Advice only says the property is used: data that doesn't follow it must still be readable.
         if (ps.strength) {
-          if (!prev) out.set(ps.path, { path: ps.path, ...rangeType(ps.path) });
+          if (!prev) out.set(ps.path, { path: ps.path, ...rangeType(ps.path), ...inOrder(ps.path) });
           continue;
         }
         const type = statedType(ps) ?? (prev ? {} : rangeType(ps.path));
-        const own: Raw = { path: ps.path, ...type, minCount: ps.minCount, maxCount: ps.maxCount };
+        const own: Raw = { path: ps.path, ...type, ...inOrder(ps.path), minCount: ps.minCount, maxCount: ps.maxCount };
         // A type that only comes from the global range never widens an inherited one: the inherited type is
         // preferred unless the range is narrower. A restriction on this class is preferred over what it inherits.
         out.set(ps.path, !prev ? own : ps.fromRange || !statedType(ps) ? merge(prev, own, where) : merge(own, prev, where));

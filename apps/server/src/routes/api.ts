@@ -11,7 +11,7 @@ import { allTerms, applyImportRules, compactIRI, exampleFiles, expandIRI, FORMAT
 import type { LicenseStatus } from '@concord/core/licence';
 import type { OutputFormat } from '@concord/core/types';
 import type { ChangeRequestKind, DemoAccountInfo, GovernancePolicy, Meeting, Membership, OntologyClock, OntologyProject, OntologySummary, Role, SessionInfo, UseCase, User } from '@concord/shared';
-import { PUBLIC_NOTICE_VERSION, ROLE_INFO } from '@concord/shared';
+import { PUBLIC_NOTICE_VERSION, ROLE_INFO, shownStatus } from '@concord/shared';
 import { adminLoginFor, adminLoginsKept, endAdminLogin, providers, requireUser, SESSION_COOKIE, sessionHandle, setSessionCookie } from '../auth.js';
 import { clock, nowFor, ontologyOffset } from '../clock.js';
 import { config } from '../config.js';
@@ -52,6 +52,7 @@ import { listTemplates } from '../services/governance.js';
 import { mediaFile, mediaIndex, mediaRedirect, MEDIA_TYPES } from '../services/media.js';
 import * as meetBot from '../services/meetBot.js';
 import * as meetings from '../services/meetings.js';
+import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange } from '../services/meetingEdits.js';
 import {
   competencyTests,
   createProject,
@@ -66,6 +67,7 @@ import {
   updateProject,
   workingValidation,
   ensureContributor,
+  getProject,
 } from '../services/ontologies.js';
 import { ontologyStore } from '../services/ontologyStore.js';
 import { admitQueryChat, boundedQueryChatRequest, queryChat } from '../services/queryChat.js';
@@ -89,6 +91,7 @@ import { approveRequest, denyRequest, describeRequest, disconnect, listConnectio
 import { createAgentToken, createUser, deleteAgentToken, destroySession, getUser, listActivity, logActivity, listAgentTokens, personas, publicReporter } from '../services/users.js';
 import { claimPublicReport, convertPublicReport, dismissPublicReport, getPublicReport, listPublicReports, releasePublicReport, removePublicReport } from '../public/report.js';
 import { examplesFor } from '../public/examples.js';
+import { versionUrl } from '../public/w3id.js';
 import { approveHold, isHeld, listHolds, readOntology } from '../public/holds.js';
 import { reasonInWorker } from '../reasoner/pool.js';
 import { keepAlive } from '../keepAlive.js';
@@ -150,7 +153,7 @@ const demoOnly = () => {
 const project = async (req: Request) => await mustFindProject(String(req.params.id));
 
 /** Change request detail plus the use cases it addresses that the viewer may see. */
-const crOut = async (c: import('@concord/shared').ChangeRequest, req: Request) => ({ ...await useCases.crForViewer(await crs.detail(c), req.user), useCases: await useCasesForCR(c, req.user) });
+const crOut = async (c: import('@concord/shared').ChangeRequest, req: Request) => ({ ...await useCases.crForViewer(await crs.detail(c, req.user), req.user), useCases: await useCasesForCR(c, req.user) });
 /** Release detail plus the use cases it closes and its requirements document. */
 const relOut = async (req: Request, r: import('@concord/shared').Release) => {
   const detail = await releases.releaseDetail(r, req.user);
@@ -214,10 +217,10 @@ export function apiRouter(): Router {
   });
   // Public lookup comes before the signed-in read gate. Neither route may be cached.
   r.get('/invites/:secret', inviteLimiter, async (req, res) => {
-    const { info, status } = await invites.lookupInvite(String(req.params.secret));
+    const { info, status } = await invites.lookupInvite(String(req.params.secret), req.user);
     // A link that no longer works says only which standard it was for, so the page can point there: not who
-    // sent it or what it granted.
-    res.status(status).json(status === 200 ? info : { ontology: info.ontology, state: info.state, error: invites.inactiveMessage(info.state) });
+    // sent it or what it granted. Someone who joined with it learns that they are already in.
+    res.status(status).json(status === 200 ? info : { ontology: info.ontology, state: info.state, error: invites.inactiveMessage(info.state), ...(info.already && { already: true }) });
   });
   r.post('/invites/:secret/accept', inviteLimiter, async (req, res) => {
     requireJson(req, 'the invitation acceptance');
@@ -453,7 +456,7 @@ export function apiRouter(): Router {
       graph = await readOntology(p, ref, req.user);
     }
     if (revision) res.set('X-Concord-Revision', revision);
-    const text = await serialize(graph, format, { name: p.slug });
+    const text = await serialize(graph, format, { name: p.slug, url: versionUrl(p, ref && ref !== 'working' ? ref : 'draft') });
     const info = FORMAT_INFO[format];
     res.type(`${info.mediaType}; charset=utf-8`);
     if (req.query.download) res.attachment(`${p.slug}-${ref && ref !== 'working' ? ref : 'working'}.${info.extension}`);
@@ -540,7 +543,8 @@ export function apiRouter(): Router {
     await requireRole(p.id, user, ['owner'], 'change the governance policy');
     const policy = req.body?.policy as GovernancePolicy;
     if (!policy?.changes?.major || !policy.releases?.major) throw new HttpError(400, 'policy is incomplete');
-    const updated = await setGovernance(p, policy, user);
+    // Holding the changes' lock: open votes are given the rules they opened with before the policy moves.
+    await crs.withOntologyLocks(p.id, async () => setGovernance(await mustFindProject(p.id), policy, user));
     // Turning autopilot off (or changing who approves and votes) changes what autopilot may say.
     await reconcileAutopilot(p.id);
     // The policy is saved whatever becomes of the open release: the next tick tries again.
@@ -603,6 +607,13 @@ export function apiRouter(): Router {
     res.json(await useCases.runQuestion(String(req.params.id), requireUser(req), String(req.params.cqId))));
   r.post('/use-cases/:id/visibility', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.setVisibility(u, user, req.body?.visibility))));
   r.post('/use-cases/:id/withdraw', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.withdrawUseCase(u, user))));
+  /** Someone it quotes takes their words back. They can't see it afterwards, so the answer is only that it is done. */
+  r.post('/use-cases/:id/withdraw-words', async (req, res) => {
+    const user = requireUser(req);
+    const u = await useCases.getUseCaseFor(String(req.params.id), user);
+    await useCases.withConsentLock(u.ontologyId, async () => useCases.withdrawWords(await useCases.getUseCaseFor(u.id, user), user));
+    res.json({ ok: true });
+  });
   r.post('/use-cases/:id/submit', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.submitUseCase(u, user))));
   r.post('/use-cases/:id/triage', async (req, res) => res.json(await consentChange(req, (u, user) => useCases.triageUseCase(u, user, req.body?.status, optStr(req.body?.note)))));
   r.post('/use-cases/:id/links', async (req, res) => {
@@ -689,7 +700,7 @@ export function apiRouter(): Router {
     res.json(shown);
   });
   r.post('/ontologies/:id/meetings/upload', async (req, res) => {
-    res.status(201).json(await meetings.uploadTranscript(await project(req), requireUser(req), optStr(req.body?.title) ?? 'Uploaded call', str(req.body?.transcript, 'transcript', 2_000_000)));
+    res.status(201).json(await meetings.uploadTranscript(await project(req), requireUser(req), optStr(req.body?.title) ?? 'Uploaded call', str(req.body?.transcript, 'transcript', 2_000_000), parseHeldOn(req.body?.heldOn)));
   });
   r.post('/ontologies/:id/meetings/bot', async (req, res) => {
     await requireRole((await project(req)).id, requireUser(req), meetings.FACILITATOR_ROLES, 'send the co-lead bot into a call');
@@ -738,7 +749,24 @@ export function apiRouter(): Router {
   r.patch('/meetings/:id', async (req, res) => {
     const b = req.body ?? {};
     const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
+    // Its title, date and transcript, put right by whoever uploaded it or runs calls.
+    if (['title', 'heldOn', 'lines'].some((k) => b[k] !== undefined)) {
+      const user = requireUser(req);
+      await meetingFor(req);
+      return void res.json(await editMeeting(String(req.params.id), user, { title: b.title === undefined ? undefined : str(b.title, 'title', 300), heldOn: parseHeldOn(b.heldOn), lines: parseLineEdits(b.lines), keepUseCases: b.keepUseCases === true }));
+    }
     res.json(await meetings.updateMeeting(String(req.params.id), requireUser(req), { postPromptsToChat: bool(b.postPromptsToChat), skip: bool(b.skip), approve: bool(b.approve) }));
+  });
+  r.post('/meetings/:id/change-preview', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json({ useCases: await previewMeetingChange(String(req.params.id), user, parseLineEdits(req.body?.lines) ?? 'all') });
+  });
+  r.delete('/meetings/:id', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    await deleteMeeting(String(req.params.id), user, { keepUseCases: req.query.keepUseCases === 'true' });
+    res.json({ ok: true });
   });
   r.post('/meetings/:id/bot/dismiss', async (req, res) => {
     res.json(await meetings.dismissBooking(String(req.params.id), requireUser(req)));
@@ -832,7 +860,7 @@ export function apiRouter(): Router {
   });
   r.post('/ontologies/:id/public-reports/:reportId/dismiss', async (req, res) => {
     const { p } = await moderator(req);
-    await dismissPublicReport(p.id, String(req.params.reportId));
+    await dismissPublicReport(p.id, String(req.params.reportId), optStr(req.body?.reason)?.trim().slice(0, 1000));
     res.json({ ok: true });
   });
 
@@ -857,7 +885,7 @@ export function apiRouter(): Router {
   /* ---------------------------- change requests ---------------------- */
   r.get('/ontologies/:id/change-requests', async (req, res) => {
     const status = optStr(req.query.status);
-    res.json((await Promise.all((await crs.listCRs((await project(req)).id)).filter((c) => !status || c.status === status).map(async (c) => await useCases.crForViewer(c, req.user)))));
+    res.json((await Promise.all((await crs.listCRs((await project(req)).id)).filter((c) => !status || shownStatus(c) === status).map(async (c) => ({ ...(await useCases.crForViewer(c, req.user)), approval: undefined })))));
   });
 
   // A request drafted from use cases is published only as an editor approved it: what it would publish, then the approval of exactly that.
@@ -918,6 +946,9 @@ export function apiRouter(): Router {
       description: termIri ? `${description}\n\nTerm: <${termIri}>` : description,
       kind: 'bug',
       origin: { type: 'bug-report' },
+      // It goes to the group at once, with the fix drafted from it. With none there is nothing to review yet: it waits
+      // for an editor instead (services/waiting.ts).
+      submit: 'with-edits',
       naturalLanguage: `Bug report${termIri ? ` about <${termIri}>` : ''}: ${title}\n\n${description}`,
     });
     res.status(201).json(await crOut(cr, req));
@@ -970,6 +1001,16 @@ export function apiRouter(): Router {
   });
   r.post('/change-requests/:id/merge', async (req, res) => res.json(await crOut(await crs.merge(await cr(req), requireUser(req)), req)));
   r.post('/change-requests/:id/withdraw', async (req, res) => res.json(await crOut(await crs.withdraw(await cr(req), requireUser(req)), req)));
+  r.post('/change-requests/:id/propose-again', async (req, res) => {
+    const user = requireUser(req);
+    const old = await cr(req);
+    await ensureContributor(await getProject(old.ontologyId), user);
+    res.status(201).json(await crOut(await crs.getCR((await crs.proposeAgain(old, user)).id), req));
+  });
+  r.post('/change-requests/:id/close', async (req, res) => {
+    const user = requireUser(req);
+    res.json(await crOut(await crs.closeWithAnswer(await cr(req), user, str(req.body?.answer, 'answer', 4000)), req));
+  });
   r.post('/change-requests/:id/revise', async (req, res) => res.json(await crOut(await crs.revise(await cr(req), requireUser(req), str(req.body?.instruction, 'instruction', 4000)), req)));
   r.post('/change-requests/:id/retriage', async (req, res) => {
     const user = requireUser(req);
@@ -1350,7 +1391,13 @@ export function apiRouter(): Router {
     const id = optStr(req.query.ontologyId);
     res.json(id ? await waiting.waitingIn(await mustFindProject(id), user) : await waiting.waitingFor(user));
   });
-  // The author has seen their change's history up to this many entries, so replies up to there aren't news.
+  // They have opened the page this news is about, so it stops being news.
+  r.post('/me/waiting/seen', async (req, res) => {
+    const user = requireUser(req);
+    await waiting.markNewsSeen(await mustFindProject(String(req.body?.ontologyId)), user, String(req.body?.id));
+    res.status(204).end();
+  });
+  // The author (or someone who took part) has seen a change's history up to this many entries, so replies up to there aren't news.
   r.post('/change-requests/:id/seen', async (req, res) => {
     await waiting.markSeen(await crs.getCR(String(req.params.id)), requireUser(req), Number(req.body?.entries));
     res.status(204).end();

@@ -16,13 +16,15 @@
     "./data-check": "./src/dataCheck.ts",
     "./cq-expected": "./src/cqExpected.ts",
     "./patterns": "./src/patterns.ts",
+    "./address-patterns": "./src/addressPatterns.ts",
     "./code-sort": "./src/codeSort.ts",
     "./licence": "./src/licence.ts",
     "./xsd-types": "./src/xsdTypes.ts"
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "rust-proof": "tsx test/rust-proof.ts"
   },
   "dependencies": {
     "@rdfjs/wrapper": "0.34.0",

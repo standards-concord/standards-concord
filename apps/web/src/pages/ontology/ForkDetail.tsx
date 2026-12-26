@@ -9,6 +9,7 @@ import { useSession } from '../../lib/session';
 import { formatDate, relativeTime } from '../../lib/format';
 import { LevelBadge, StatusPill } from '../../components/badges';
 import { Avatar, Badge, Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading, Textarea, cx } from '../../components/ui';
+import { usePageTitle } from '../../lib/pageTitle';
 import { useOntology } from './Layout';
 import { ForkStatusBadge } from './Forks';
 
@@ -20,6 +21,9 @@ const FORMAT_LABELS: Record<string, string> = {
   manchester: 'Manchester',
   linkml: 'LinkML',
   shacl: 'SHACL shapes',
+  jsonschema: 'JSON Schema',
+  context: 'JSON-LD context',
+  rust: 'Rust',
 };
 
 /** Turtle and JSON-LD up front; the other formats behind "More formats". */
@@ -172,6 +176,7 @@ export function ForkPage() {
   const { id, ontology, reload } = useOntology();
   const { session, now } = useSession();
   const state = useAsync(() => api.fork(id, forkSlug), [id, forkSlug], { keep: `fork|${id}|${forkSlug}` });
+  usePageTitle('item', state.data && `Fork ${state.data.title ?? forkSlug}`);
   const check = useAsync(() => api.checkFork(id, forkSlug), [id, forkSlug, state.data?.head, state.data?.status]);
   const [notice, setNotice] = useState<string>();
   const [syncConflicts, setSyncConflicts] = useState<ForkConflict[]>([]);

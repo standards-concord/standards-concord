@@ -87,6 +87,7 @@ process.on('message', async (job: ValidationJob) => {
     reply = { id: job.id, ok: false, status: err instanceof DataError ? err.status : undefined, message: (err as Error).message };
   }
   watchdog.postMessage(0);
-  if (Math.max(process.resourceUsage().maxRSS / 1024, process.memoryUsage.rss() / MB) > job.recycleMb) reply.recycle = true;
+  // Past the limit itself, the watchdog may already have a signal on its way: this process must not get another job.
+  if (Math.max(process.resourceUsage().maxRSS / 1024, process.memoryUsage.rss() / MB) > Math.min(job.recycleMb, job.rssMb)) reply.recycle = true;
   process.send!(reply);
 });

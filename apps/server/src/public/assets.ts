@@ -136,6 +136,7 @@ html:not(.js) .copy{display:none}
 .dialog-head h2{font-size:1.15rem;margin:0}
 .report-page{padding-top:32px;max-width:860px}
 .report-term{margin:16px 0}
+[data-report-ref],.report-page code{overflow-wrap:anywhere}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:8px}
 .stat{border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;text-decoration:none;color:var(--fg);background:var(--bg);box-shadow:var(--shadow)}
 .stat strong{display:block;font-size:1.6rem;line-height:1.1}
@@ -199,7 +200,7 @@ dl.facts ul{margin:0;padding-left:1.1em}
 .uc-ref{font-family:var(--mono);font-size:.85em;font-weight:600;background:var(--accent-soft);padding:1px 6px;border-radius:5px;text-decoration:none}
 .req-met{background:var(--ok-soft);color:var(--ok)}
 .req-partial{background:var(--warn-soft);color:var(--warn)}
-.req-open{background:var(--bg-soft);color:var(--muted);border:1px solid var(--line)}
+.req-unchecked,.req-open{background:var(--bg-soft);color:var(--muted);border:1px solid var(--line)}
 .uc-filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .uc-filters button{font:inherit;font-size:.875rem;border:1px solid var(--line-strong);background:var(--bg);color:var(--fg);border-radius:999px;padding:4px 12px;cursor:pointer}
 .uc-filters button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -348,11 +349,11 @@ export const PAGE_SCRIPT = `
     var body=dialog.querySelector('[data-report-body]');var done=dialog.querySelector('[data-report-done]');
     // Each opening of the dialog is a round: replies from an earlier round (a report sent, then the dialog
     // closed and opened for another term) are ignored rather than shown against the new one.
-    var sending=false;var round=0;var button=form.querySelector('button[type="submit"]');
+    var sending=false;var round=0;var ready=Promise.resolve();var button=form.querySelector('button[type="submit"]');
     var close=function(){dialog.close();};
     dialog.querySelectorAll('[data-close]').forEach(function(b){b.addEventListener('click',close);});
     dialog.addEventListener('click',function(e){if(e.target===dialog)close();});
-    // Closed while a report waits for its token: it isn't sent when the token lands.
+    // A report still waiting for its form token is dropped when the dialog closes.
     dialog.addEventListener('close',function(){round++;sending=false;button.disabled=false;});
     var desc=form.elements.description;
     var fail=function(msg,field){
@@ -360,17 +361,14 @@ export const PAGE_SCRIPT = `
       if(field==='description'){desc.setAttribute('aria-invalid','true');desc.setAttribute('aria-describedby',alertBox.id);desc.focus();}
     };
     var clearError=function(){alertBox.hidden=true;desc.removeAttribute('aria-invalid');desc.removeAttribute('aria-describedby');};
-    // The token request still in flight, if any: a report sent before it answers waits for it rather than
-    // going without a token (which the server can only refuse as an expired form).
-    var pending=null;
+    // Settles to the form token, or to nothing, once the server has answered.
+    var ready=Promise.resolve('');
     var fresh=function(){
       var mine=round;
       form.elements.token.value='';
       var q='?term='+encodeURIComponent(form.elements.term.value)+'&version='+encodeURIComponent(form.elements.version.value);
-      var p=pending=fetch(form.action+'/token'+q,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
-        .then(function(res){if(mine!==round)return;if(res.ok&&res.j.token)form.elements.token.value=res.j.token;else if(res.j.error)fail(res.j.error);}).catch(function(){})
-        .then(function(){if(pending===p)pending=null;});
-      return p;
+      ready=fetch(form.action+'/token'+q,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
+        .then(function(res){if(mine!==round)return;if(res.ok&&res.j.token)form.elements.token.value=res.j.token;else if(res.j.error)fail(res.j.error);}).catch(function(){});
     };
     document.querySelectorAll('[data-report]').forEach(function(a){a.addEventListener('click',function(e){
       var action;try{action=new URL(form.action,location.href);}catch(err){return;}
@@ -387,18 +385,22 @@ export const PAGE_SCRIPT = `
     });});
     form.addEventListener('submit',function(e){
       e.preventDefault();if(sending)return;
-      sending=true;button.disabled=true;var mine=round;
-      (pending&&!form.elements.token.value?pending:Promise.resolve()).then(function(){
-      if(mine!==round)return;
-      // No token came, and the reason is showing (the request was refused): don't send, and don't replace it with "expired".
-      if(!form.elements.token.value&&!alertBox.hidden)return;
       var data={};['term','version','token','website','title','description'].forEach(function(k){data[k]=form.elements[k]?form.elements[k].value:'';});
-      return fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})
-        .then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
+      sending=true;button.disabled=true;var mine=round;
+      // On a slow connection the form's token may still be on its way: sent without it, the form would seem to have expired.
+      ready.then(function(){
+        // Closed (or opened again) while waiting: send nothing.
+        if(mine!==round)return null;
+        // No token came, and the reason is showing (the request was refused): don't send, and don't replace it with "expired".
+        if(!form.elements.token.value&&!alertBox.hidden)return null;
+        data.token=form.elements.token.value;
+        return fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)});
+      })
+        .then(function(r){return r&&r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
         .then(function(res){
-          if(mine!==round)return;
+          if(!res||mine!==round)return;
           if(res.ok){
-            dialog.querySelector('[data-report-ref]').textContent=res.j.reference||'';
+            var link=dialog.querySelector('[data-report-ref]');link.textContent=link.href=res.j.status||'';
             body.hidden=true;done.hidden=false;
             // The form that had focus is gone: move to the confirmation, which screen readers announce.
             dialog.querySelector('[data-report-done-title]').focus();
@@ -408,8 +410,8 @@ export const PAGE_SCRIPT = `
             if(res.j.token)form.elements.token.value=res.j.token;else fresh();
           }
         })
-        .catch(function(){if(mine===round)fail('Could not send the report. Check your connection and try again.');});
-      }).then(function(){if(mine===round){sending=false;button.disabled=false;}});
+        .catch(function(){if(mine===round)fail('Could not send the report. Check your connection and try again.');})
+        .then(function(){if(mine===round){sending=false;button.disabled=false;}});
     });
   }
 

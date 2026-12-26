@@ -59,9 +59,12 @@ export interface BuilderModel {
 
 export interface BuilderContext {
   prefixes: Record<string, string>;
+  /** Properties whose values are in a list, because their order matters. The query reads each value in it. */
+  ordered?: ReadonlySet<IRI>;
 }
 
-const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+const RDF_TYPE = `${RDF}type`;
 const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
 
 function localName(iri: IRI): string {
@@ -226,7 +229,8 @@ export function buildSparql(model: BuilderModel, ctx: BuilderContext): BuiltQuer
       const name = unique(prefix ? `${prefix}_${varNameFor(step.property)}` : varNameFor(step.property));
       variables[step.id] = name;
       if (step.show) shown.push(name);
-      const pred = step.property === RDF_TYPE ? 'a' : compact(step.property);
+      const property = step.property === RDF_TYPE ? 'a' : compact(step.property);
+      const pred = ctx.ordered?.has(step.property) ? `${property}/${compact(`${RDF}rest`)}*/${compact(`${RDF}first`)}` : property;
       // A filtered path is required end to end: "offered by an organisation whose name
       // contains X" must not keep opportunities with another organisation, or none.
       const active = activeFilter(step);

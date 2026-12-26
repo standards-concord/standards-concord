@@ -21,7 +21,12 @@ export type OutputFormat =
   | 'shacl'
   | 'shaclc'
   | 'typescript'
-  | 'javascript';
+  | 'javascript'
+  /** JSON Schema for data written as JSON-LD with `context`, the JSON-LD context for data. */
+  | 'jsonschema'
+  | 'context'
+  /** Rust types for the same data. */
+  | 'rust';
 
 export type PropertyCharacteristic =
   | 'functional'
@@ -48,15 +53,23 @@ export interface Restriction {
   kind: RestrictionKind;
   /** Class IRI, datatype IRI (e.g. xsd:string expanded), for `only` also a code list, or for `value` an IRI/literal. */
   filler?: IRI;
-  /** For `only`, instead of a filler: the only codes (or other individuals) allowed, whichever list they are in; or the only datatypes, each meant as its own address (docs/profiles.md). */
+  /**
+   * Instead of a filler, for `only`: the only codes (or other individuals) allowed, whichever list they are in; the only properties, each
+   * meant as its own address; or the only datatypes, likewise (docs/profiles.md). For `some`, `min`, `max` and `exactly`: the codes or
+   * properties that are counted, where the property may have other values too (docs/rules-about-values.md).
+   */
   oneOf?: IRI[];
   /**
    * For `only` on a property that takes links or text, instead of a filler: the kinds of value allowed, any of them. Classes,
    * owl:Thing (a link to anything), datatypes, rdfs:Literal (any text, number or date) and code lists.
    */
   anyOf?: IRI[];
-  /** For `value` restrictions on datatype properties. */
+  /** For `value` restrictions on datatype properties: the value as data writes it ("true", "5"), of the property's datatype. */
   literal?: string;
+  /** The datatype of `literal`, missing for text. Worked out from the property's range when an edit leaves it out. */
+  datatype?: IRI;
+  /** The language of `literal`, for a property that holds text in a language. */
+  language?: string;
   cardinality?: number;
   /** Missing for a must. Advice makes no claim about the class (docs/profiles.md): data that breaks it still conforms. */
   strength?: RuleStrength;
@@ -64,6 +77,8 @@ export interface Restriction {
   messages?: RuleMessage[];
   /** For a rule on a link: every value of the property has to have an address of its own (an IRI), not be a nameless node. */
   nodeKind?: 'iri';
+  /** With `nodeKind`: a SHACL pattern that the address of every value has to match, such as "^https://" (docs/rules-about-values.md). */
+  addressPattern?: string;
   /** Addition: Manchester rendering of a complex (anonymous) filler, e.g. "(vol:A or vol:B)". */
   fillerExpression?: string;
 }
@@ -71,9 +86,12 @@ export interface Restriction {
 /** One half of a condition: what is asked of one property of the record. */
 export interface FieldTest {
   property: IRI;
-  /** given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value). */
-  is: 'given' | 'notGiven' | 'oneOf';
-  /** For oneOf: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data. */
+  /**
+   * given: it has a value. notGiven: it has none. oneOf: it has one of `values` (in `then`: it is given, and has no other value).
+   * Only in `then`: includes: at least one of its values is one of `values`, whatever the others are. excludes: none of them is.
+   */
+  is: 'given' | 'notGiven' | 'oneOf' | 'includes' | 'excludes';
+  /** For oneOf, includes and excludes: codes or other individuals (IRIs) for a property that links to things, or else values as they are written in data. */
   values?: string[];
   /** The datatype of `values`, missing for codes. Worked out from the property's range when an edit leaves it out. */
   datatype?: IRI;
@@ -82,11 +100,15 @@ export interface FieldTest {
 /** A rule between two or more properties of the same record (docs/rules-between-fields.md). */
 export type FieldRule = (
   /** The value of `property` is before or less than (lessThan), not after or not more than (lessThanOrEquals), the same as (equals) or different from (disjoint) the value of `other`. */
-  | { kind: 'compare'; property: IRI; compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint'; other: IRI }
+  | { kind: 'compare'; property: IRI; compare: 'lessThan' | 'lessThanOrEquals' | 'equals' | 'disjoint'; other: IRI; /** The property that leads to other records, when `property` is about those and not about this one. */ link?: IRI }
   /** How many of these 2 to 10 properties have a value. */
   | { kind: 'group'; count: 'atLeastOne' | 'exactlyOne' | 'atMostOne'; properties: IRI[] }
-  /** Whenever `when` is so, `then` has to be. They are about different properties. */
+  /** Whenever `when` is so, `then` has to be. They are about the same property only for "when it has one of these, it also includes, or excludes, one of those". */
   | { kind: 'condition'; when: FieldTest; then: FieldTest }
+  /** The types a record gives for itself: it has to state all of these (includes) or none of them (excludes). What follows from a stated type doesn't count. */
+  | { kind: 'types'; is: 'includes' | 'excludes'; types: IRI[] }
+  /** Each value that the records `link` leads to have for `property` is one of these. Missing values, and records that aren't in the data, break nothing. */
+  | { kind: 'linked'; link: IRI; property: IRI; values: string[]; /** Of the values. Missing for codes. */ datatype?: IRI }
 ) & {
   /** Missing for a must. */
   strength?: RuleStrength;
@@ -158,6 +180,8 @@ export interface PropertyView extends TermBase {
   rangeExpressions?: string[];
   /** Controlled values from this SKOS concept scheme; replaces the property range. */
   codeList?: IRI;
+  /** The order of the values matters, so data holds them in one list (docs/ordered-lists.md). Absent when it doesn't. */
+  ordered?: boolean;
 }
 
 export interface IndividualView extends TermBase {
@@ -306,6 +330,8 @@ export type ChangeOp =
       subPropertyOf?: IRI[];
       inverseOf?: IRI;
       characteristics?: PropertyCharacteristic[];
+      /** The order of the values matters: data holds them in one list. */
+      ordered?: boolean;
     } & NewTermFields)
   | ({
       op: 'addDatatypeProperty';
@@ -314,9 +340,11 @@ export type ChangeOp =
       range?: IRI[];
       subPropertyOf?: IRI[];
       functional?: boolean;
+      /** The order of the values matters: data holds them in one list. */
+      ordered?: boolean;
     } & NewTermFields)
   /** A property whose values may be links or text: `range` names both kinds (docs/either-properties.md). */
-  | ({ op: 'addEitherProperty'; domain?: IRI[]; range: IRI[] } & NewTermFields)
+  | ({ op: 'addEitherProperty'; domain?: IRI[]; range: IRI[]; ordered?: boolean } & NewTermFields)
   /**
    * Makes a property take links or text (`eitherProperty`), or only one of them. Its rules move with it. `range` is what the values
    * can be afterwards; without it, what they were, and any text (or a link to anything) as well.
@@ -375,9 +403,9 @@ export type ChangeOp =
       op: 'updateRestriction';
       classIri: IRI;
       restriction: Restriction;
-      set: { messages?: RuleMessage[]; nodeKind?: 'iri' | null };
-      /** The messages when the edit was proposed. Applying fails if they have changed since. */
-      expect?: { messages?: RuleMessage[] };
+      set: { messages?: RuleMessage[]; nodeKind?: 'iri' | null; addressPattern?: string | null };
+      /** The messages and the pattern (null for none) when the edit was proposed. Applying fails if they have changed since. */
+      expect?: { messages?: RuleMessage[]; addressPattern?: string | null };
     }
   /** Adds a rule between properties of a class's records, such as a start before an end. To change one, remove it and add another. */
   | { op: 'addFieldRule'; classIri: IRI; rule: FieldRule }
@@ -395,6 +423,8 @@ export type ChangeOp =
   | { op: 'addDisjointness'; classes: IRI[] }
   | { op: 'removeDisjointness'; classes: IRI[] }
   | { op: 'setCharacteristics'; iri: IRI; characteristics: PropertyCharacteristic[] }
+  /** Says that the order of a property's values matters, so that data holds them in one list, or that it doesn't. Fails if that is so already. */
+  | { op: 'setOrdered'; iri: IRI; ordered: boolean }
   | { op: 'deprecateTerm'; iri: IRI; reason: string; replacedBy?: IRI }
   | { op: 'removeTerm'; iri: IRI }
   | { op: 'renameTerm'; iri: IRI; newLocalName: string }
@@ -446,6 +476,8 @@ export interface FieldChange {
     | 'superProperties'
     | 'inverseOf'
     | 'characteristics'
+    /** Whether the order of a property's values matters. */
+    | 'ordered'
     | 'types'
     | 'facts'
     | 'deprecated'

@@ -4,6 +4,7 @@
  * report checks, OOPS! pitfalls, FAIR vocabulary best practice). Every code, its severity and its
  * source are documented in docs/lint-rules.md (a test keeps the two in step).
  */
+import { typeRuleClashes } from './typeRuleClashes.js';
 import type { Term } from 'n3';
 import type { ClassView, Issue, IssueSeverity, TermView } from './types.js';
 import { NS, OWL2_DATATYPES, RDF_TYPE, compactIRI, isBuiltinDatatype, isValidLocalName, isWellKnown, localName } from './ns.js';
@@ -12,10 +13,12 @@ import { CHARACTERISTIC_TYPES, P, T, MAPPING_PROPERTIES } from './graph.js';
 import type { OntologyGraph } from './graph.js';
 import { fieldRuleProblem, strayCodes } from './fieldRuleEdits.js';
 import { graphRuleWords } from './fieldRuleGraph.js';
-import { fieldRuleText } from './fieldRules.js';
+import { fieldRuleText, fieldRuleTypes } from './fieldRules.js';
+import { linkedTest } from './linkedRules.js';
 import { unusableCodes } from './changes.js';
 import { RDF_FIRST, RDF_REST, hasType, nn, objects, readList } from './rdf.js';
 import { deriveShapes } from './shacl.js';
+import { orderProblems } from './orderedLists.js';
 import { ANNOTATED_TARGET } from './ruleNotes.js';
 
 /** Vocabularies with domainIncludes and rangeIncludes: DCMI's (dcam:) and schema.org's. */
@@ -56,8 +59,10 @@ export const LINT_REFERENCES = {
   skosNotation: 'SKOS Reference §6 (Notations)',
   skosDefinition: 'SKOS Reference §7 (Documentation Properties)',
   profile: 'W3C Profiles Vocabulary (prof:Profile): a profile constrains the use of other vocabularies, it does not redefine them',
+  typesStated: 'SHACL §2.1.3.2 (Class-based Targets): a record is checked by the shapes of the broader classes of its type too',
   comparison: 'SHACL §4.5 (Property Pair Constraint Components): values with no order between them never satisfy a comparison',
   shapes: 'SHACL §2.1.5 (Declaring Messages for a Shape, sh:message): a shape has the messages people are shown',
+  lists: 'OWL 2 Structural Specification §2.4 (reserved vocabulary: rdf:List, rdf:first and rdf:rest are not for an ontology\'s own data)',
   propertyKind: 'OWL 2 DL: an IRI cannot be both an object and a datatype property',
 } as const;
 
@@ -185,12 +190,18 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     const text = fieldRuleText(r, graphRuleWords(graph, c));
     const problem = fieldRuleProblem(graph, r);
     if (problem) push('error', 'rule-cannot-compare', `no data can follow the rule “${text}” of ${c(k.iri)}: ${problem.replace(/<([^>]+)>/g, (_, iri) => c(iri))}`, k.iri, LINT_REFERENCES.comparison);
-    if (r.kind === 'condition') for (const t of [r.when, r.then]) {
+    for (const t of r.kind === 'condition' ? [r.when, r.then] : r.kind === 'linked' ? [linkedTest(r)] : []) {
       const stray = strayCodes(graph, t);
       for (const code of stray?.codes ?? []) push('warning', 'rule-code-not-allowed', `the rule “${text}” of ${c(k.iri)} names ${c(code)}, but it isn't in the code list ${c(stray!.list)}, which the values of ${c(t.property)} have to come from, so it can never be used`, k.iri, LINT_REFERENCES.skosScheme);
     }
   }
+  for (const x of typeRuleClashes(classes)) {
+    push('error', 'rule-types-contradict', `no record of ${c(x.cls)} can follow all its rules: ${x.asks === x.cls ? 'its own rule' : `the rule of ${c(x.asks)}`} asks that a record states the type ${c(x.type)}, and ${x.forbids === x.cls ? 'its own rule' : `the rule of ${c(x.forbids)}`} forbids it`, x.cls, LINT_REFERENCES.typesStated);
+  }
   for (const p of v.objectProperties) if (p.codeList && !schemes.has(p.codeList)) push('error', 'property-invalid-code-list', `${c(p.iri)} names a code list that is not a scheme: ${c(p.codeList)}`, p.iri, LINT_REFERENCES.skosScheme);
+
+  /* --- values kept in order ------------------------------------------------ */
+  for (const [p, problems] of orderProblems(s)) for (const problem of problems.values()) push('error', 'ordered-values-conflict', `${problem.replace(/<([^>]+)>/g, (_, iri) => c(iri))}. Remove that, or say that the order of its values doesn't matter`, p, LINT_REFERENCES.lists);
 
   /* --- naming ------------------------------------------------------------ */
   for (const t of classes.filter(local)) {
@@ -228,8 +239,8 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (!okRef(p) && p !== RDF_FIRST && p !== RDF_REST) reportUndeclared(p, `a triple about ${q.subject.termType === 'NamedNode' ? c(q.subject.value) : 'an anonymous node'}`);
   }
 
-  // The other property of a comparison is named in an annotation, which the triples above don't show as a use.
-  for (const k of classes) for (const r of k.fieldRules ?? []) if (r.kind === 'compare') reportUndeclared(r.other, `a rule of ${c(k.iri)}`);
+  // The other property of a comparison, or a type a record has to state, is named in an annotation, which the triples above don't show as a use.
+  for (const k of classes) for (const r of k.fieldRules ?? []) for (const iri of r.kind === 'compare' ? [r.other] : fieldRuleTypes(r)) reportUndeclared(iri, `a rule of ${c(k.iri)}`);
 
   /* --- property domain/range ------------------------------------------- */
   for (const p of props) {
@@ -302,7 +313,7 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       if (deprecated.has(p)) note(p, subj);
       if (q.object.termType === 'NamedNode' && deprecated.has(q.object.value) && (AXIOM_PREDICATES.includes(p) || p === RDF_TYPE || EITHER_USES.has(p))) note(q.object.value, subj);
       // The codes a rule lists keep their retired ones, as a code list does, so that data already written stays valid.
-      if (p === NS.owl + 'oneOf' && s.countQuads(null, nn(NS.owl + 'allValuesFrom'), q.subject, null)) continue;
+      if (p === NS.owl + 'oneOf' && ['allValuesFrom', 'someValuesFrom', 'onClass'].some((x) => s.countQuads(null, nn(NS.owl + x), q.subject, null))) continue;
       if (LIST_AXIOMS.includes(p)) for (const m of readList(s, q.object as Term) ?? []) if (deprecated.has(m.value)) note(m.value, subj);
     }
     for (const [dep, users] of usedIn) {

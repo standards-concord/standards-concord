@@ -65,32 +65,38 @@ export type InterviewTurn = z.infer<typeof InterviewTurnSchema>;
 export const RestrictionSchema = z.object({
   property: str.describe('CURIE of an existing property, or localName of a property added in this proposal. rdfs:label and rdfs:comment need no declaration, and take a datatype as filler'),
   kind: z.enum(['some', 'only', 'min', 'max', 'exactly', 'value']),
-  filler: opt(str).describe('CURIE/localName of a class, or an xsd datatype CURIE such as xsd:string'),
-  oneOf: opt(z.array(str)).describe('For kind only, instead of filler: the codes allowed, as CURIEs of codes already in the ontology, when just some of a code list may be used. Or the datatypes allowed, such as xsd:date, when each value of an object property is the address of a datatype'),
+  filler: opt(str).describe('CURIE/localName of a class, or an xsd datatype CURIE such as xsd:string. With some, min, max or exactly it counts only the values of that class. A code list works too: exactly 1 of a list means one value from that list, whatever other values there are'),
+  oneOf: opt(z.array(str)).describe('Instead of filler. For kind only: the codes allowed, as CURIEs of codes already in the ontology, when just some of a code list may be used. It can also list properties of the ontology, when the values are properties, or, for kind only, datatypes such as xsd:date, when each value of an object property is the address of a datatype. For some, min, max or exactly: count only the values that are one of these codes'),
+  value: opt(str).describe('Only for kind value, on a property that holds text, a number, a date or true or false: the exact value it must have, as data has it ("true", "5", "2026-01-31"). It asks for that value to be among those given, so add an exactly 1 rule if there may be no other'),
   anyOf: opt(z.array(str)).describe('For kind only, on an eitherProperty, instead of filler: the kinds of value allowed, such as schema:Place and xsd:string'),
   cardinality: opt(z.number()),
   strength: opt(z.enum(['must', 'should', 'may'])).describe('must (the default): data that breaks it fails. should: advice, data gets a warning but stays valid. may: a suggestion, noted only. To change how strongly an existing rule is meant, repeat it with the new strength'),
   message: opt(str).describe('What to tell the person whose data breaks the rule, in English and in their words, such as "Say where the visit was." Without one they see a generated text. To reword an existing rule\'s message, repeat the rule with the new one'),
   webAddress: opt(z.boolean()).describe('Only for a rule about an object property or an eitherProperty: true if every value has to have a web address (an IRI) of its own, so a nameless node fails. Repeat an existing rule with true or false to change it'),
+  addressStartsWith: opt(z.array(str)).describe('Only for a rule about an object property: how the web address of each value has to start, such as ["https://"] or ["https://a.example/", "https://b.example/"] for either. Repeat an existing rule with other starts to change them, or with [] to allow any address'),
 });
 
 const FieldTestSchema = z.object({
   property: str.describe('CURIE of an existing property, or localName of a property added in this proposal'),
-  is: z.enum(['given', 'notGiven', 'oneOf']),
-  values: opt(z.array(str)).describe('For oneOf: CURIEs of codes for a property that links to things, or else plain values as data has them ("true", "5", "2026-01-31", "closed")'),
-  datatype: opt(str).describe('Only for oneOf on an eitherProperty whose values are text, not codes: their datatype, such as xsd:string'),
+  is: z.enum(['given', 'notGiven', 'oneOf', 'includes', 'excludes']).describe('oneOf: it has one of the values (in then: and no others). Only in then: includes (one of the values is among those it has) and excludes (none of them is)'),
+  values: opt(z.array(str)).describe('For oneOf, includes and excludes: CURIEs of codes for a property that links to things, or else plain values as data has them ("true", "5", "2026-01-31", "closed")'),
+  datatype: opt(str).describe('Only for values of an eitherProperty whose values are text, not codes: their datatype, such as xsd:string'),
 });
 
-/** Flat, as models fill in one object more reliably than a choice of three. */
+/** Flat, as models fill in one object more reliably than a choice of four. */
 export const FieldRuleSchema = z.object({
-  kind: z.enum(['compare', 'group', 'condition']).describe('compare: one value against another. group: how many of several properties are given. condition: when one property is so, another has to be'),
-  property: opt(str).describe('For compare: CURIE or localName of the property whose value is compared'),
+  kind: z.enum(['compare', 'group', 'condition', 'types', 'linked']).describe('compare: one value against another. group: how many of several properties are given. condition: when one property is so, another has to be, or when a list includes one value, it has to include another, or not. types: which types a record states for itself. linked: which values a record that this one links to may have'),
+  property: opt(str).describe('For compare: CURIE or localName of the property whose value is compared. For linked: the property of the linked record'),
+  link: opt(str).describe('For linked, and for compare when property is not of this record but of one it links to: the object property that leads there. The appraisal has to be completed before the closing date: link appraisal, property completedOn, compare lessThan, other closingOn. Only one link can be followed, and the value of the linked record always comes first'),
+  values: opt(z.array(str)).describe('For linked: the values the property may have, as in a condition'),
   compare: opt(z.enum(['lessThan', 'lessThanOrEquals', 'equals', 'disjoint'])).describe('For compare: before or less than, not after or not more than, the same as, different from'),
   other: opt(str).describe('For compare: the property it is compared with, which holds the same kind of value'),
   count: opt(z.enum(['atLeastOne', 'exactlyOne', 'atMostOne'])).describe('For group'),
   properties: opt(z.array(str)).describe('For group: 2 to 10 properties'),
   when: opt(FieldTestSchema).describe('For condition: the first part'),
-  then: opt(FieldTestSchema).describe('For condition: what then has to be so, about a different property'),
+  then: opt(FieldTestSchema).describe('For condition: what then has to be so. It can be about the same property only with when.is oneOf and then.is includes or excludes: when type includes refinance, type also includes cash-out'),
+  states: opt(z.enum(['includes', 'excludes'])).describe('For types: includes if a record has to name all of these types besides its own, excludes if it may name none of them'),
+  types: opt(z.array(str)).describe('For types: 1 to 10 classes. Types that only follow from a subclass do not count, so use this only when data has to name several'),
   strength: RestrictionSchema.shape.strength,
   message: RestrictionSchema.shape.message,
 });
@@ -119,10 +125,11 @@ export const ProposedTermSchema = z.object({
   superClasses: opt(z.array(str)),
   disjointWith: opt(z.array(str)),
   restrictions: opt(z.array(RestrictionSchema)),
-  fieldRules: opt(z.array(FieldRuleSchema)).describe('For classes: rules between two or more properties of the same record, such as a start date before an end date'),
+  fieldRules: opt(z.array(FieldRuleSchema)).describe('For classes: rules between two or more properties of the same record, such as a start date before an end date, or values that go together in one property'),
   domain: opt(z.array(str)),
   range: opt(z.array(str)),
   characteristics: opt(z.array(z.enum(['functional', 'inverseFunctional', 'transitive', 'symmetric', 'asymmetric', 'reflexive', 'irreflexive']))),
+  ordered: opt(z.boolean()).describe('For properties: true when the order of its values matters, such as the steps of a recipe or the authors of a paper. Data then gives them in one list, which may hold a value twice. Such a property has no characteristics, and no rule compares it with another. false on an update takes it back'),
   base: opt(str).describe('For datatypes: the built-in datatype it narrows, such as xsd:string or xsd:decimal'),
   values: opt(z.array(str)).describe('For datatypes: the only values allowed. Give values or facets, not both'),
   facets: opt(FacetsSchema).describe('For datatypes: bounds for numbers, or lengths and a pattern for text'),

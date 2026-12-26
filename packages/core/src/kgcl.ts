@@ -9,6 +9,7 @@ import { fieldRuleText } from './fieldRules.js';
 import { datatypeText } from './termIndex.js';
 import type { ChangeOp, OntologyDiff, FieldRule, Restriction, RuleMessage } from './types.js';
 import { messageText } from './ruleNotes.js';
+import { addressPatternText } from './addressPatterns.js';
 import { compactIRI, expandIRI } from './ns.js';
 import type { OntologyGraph } from './graph.js';
 
@@ -34,11 +35,12 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
     return `# ${verb === 'create' ? 'add' : 'remove'} axiom (no KGCL form): ${cls} SubClassOf ${c(r.property)} ${r.kind}${card} ${filler}${r.strength ? ` (advice: ${r.strength})` : ''}`;
   };
   // KGCL has no words for what a rule says to people, or for how its values are named.
-  const notes = (cls: string, r: Restriction, set: { messages?: RuleMessage[]; nodeKind?: 'iri' | null }): string[] => {
+  const notes = (cls: string, r: Restriction, set: { messages?: RuleMessage[]; nodeKind?: 'iri' | null; addressPattern?: string | null }): string[] => {
     const rule = `${cls} ${c(r.property)} ${r.kind}`;
     return [
       ...(set.messages ? [`# ${set.messages.length ? 'set' : 'remove'} message of rule ${rule}${set.messages.length ? `: ${set.messages.map(messageText).join(', ')}` : ''}`] : []),
       ...(set.nodeKind !== undefined ? [`# ${set.nodeKind ? 'ask' : 'stop asking'} for a web address for each value: ${rule}`] : []),
+      ...(set.addressPattern !== undefined ? [set.addressPattern === null ? `# any web address will do: ${rule}` : `# each web address must ${addressPatternText(set.addressPattern)}: ${rule}`] : []),
     ];
   };
   // A value may have several lines, and each line here is an edit of its own.
@@ -148,6 +150,9 @@ export function toKGCL(ops: ChangeOp[], prefixes: Record<string, string>, namesp
         break;
       case 'setCharacteristics':
         out.push(`# set characteristics of ${c(op.iri)}: ${op.characteristics.join(', ') || 'none'}`);
+        break;
+      case 'setOrdered':
+        out.push(`# ${op.ordered ? 'keep' : 'stop keeping'} the values of ${c(op.iri)} in order, in a list`);
         break;
       case 'deprecateConcept':
       case 'deprecateTerm':

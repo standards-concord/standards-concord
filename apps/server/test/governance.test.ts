@@ -202,7 +202,7 @@ describe('a vote closes as soon as the result is certain', () => {
     const open = ballot(['yes', 'yes', 'no']);
     expect(open.outcome).toBe('voting');
     expect(open.vote?.settled).toBeUndefined();
-    expect(open.next).toMatch(/^Voting closes .*, or as soon as the votes still to come can't change the result\. 2 eligible voter\(s\) have not voted yet\.$/);
+    expect(open.next).toMatch(/^Voting closes .*, or as soon as the votes still to come can't change the result\. 2 people have not voted yet\.$/);
   });
 
   it('abstentions count towards quorum but not towards the share of yes', () => {

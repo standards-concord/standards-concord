@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import type { ChangeRequestStatus } from '@concord/shared';
+import { policyGaps, policyGapText, shownStatus, type ChangeRequestStatus } from '@concord/shared';
 import { Circle, CircleCheck } from 'lucide-react';
 import { scrollBehavior } from '../../lib/motion';
 import { api } from '../../api';
@@ -16,6 +16,7 @@ import { Disclosure } from '../../components/Disclosure';
 import { ValidationDetails } from '../../components/Validation';
 import { ImportsSection } from '../../components/Imports';
 import { EditOntologyDetailsDialog } from '../../components/OntologyDetails';
+import { WhoseDialog } from '../../components/WhoseStandard';
 import { LicenceDialog, LicenceText } from '../../components/LicenceSetting';
 import { ProfileDialog } from '../../components/ProfileSetting';
 import { PROFILE_HINT } from '../../lib/profile';
@@ -41,6 +42,9 @@ export function OverviewTab() {
   const [hiddenSteps, setHiddenSteps] = useLocalStorage(`concord:first-steps:${me ?? 'guest'}:${o.id}`, false);
   const [editingDetails, setEditingDetails] = useState(false);
   const [settingProfile, setSettingProfile] = useState(false);
+  const [settingWhose, setSettingWhose] = useState(false);
+  const mayEdit = !o.archivedAt && hasRole('owner', 'steward', 'editor');
+  const metadata = view.data?.metadata;
   const [settingLicence, setSettingLicence] = useState(false);
   const firstSteps = !!me && !o.archivedAt && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
   const validation = useAsync(() => api.validation(id, 'working'), [id], { keep: `validation|${id}|working` });
@@ -73,9 +77,13 @@ export function OverviewTab() {
   const inProgress = (changes.data ?? [])
     .filter((cr) => IN_PROGRESS.includes(cr.status) && (cr.status !== 'draft' || cr.authorId === me))
     .sort((a, b) => IN_PROGRESS.indexOf(a.status) - IN_PROGRESS.indexOf(b.status) || b.updatedAt.localeCompare(a.updatedAt));
-  const waiting = waitingHere.data ?? [];
+  // Never ask for something that may have been done since this list was kept.
+  const waiting = (!waitingHere.saved && waitingHere.data) || [];
   const asks = waiting.filter((w) => w.kind === 'change');
   const otherAsks = waiting.filter((w) => w.kind !== 'change');
+  // One is enough to say what kind of person is missing; Governance lists them all. The most common kind of change first.
+  const gaps = policyGaps(o.governance, members);
+  const gap = gaps.find((g) => g.kind === 'change' && g.level === 'minor') ?? gaps[0];
   const questionCount = useCases.data?.filter((u) => !u.withdrawnAt && u.status !== 'archived').reduce((n, u) => n + u.competencyQuestions.length, 0);
 
   return (
@@ -93,8 +101,8 @@ export function OverviewTab() {
               {[
                 { title: 'Describe a use case.', text: 'Say what the data needs to do, in your own words. Concord turns it into requirements.', link: 'Describe a use case', to: 'use-cases', done: (o.stats.activeUseCases ?? 0) > 0 },
                 { title: 'Propose the first terms.', text: 'Draft classes and properties from your use cases, or describe a change in plain language.', link: 'Propose a change', to: 'changes?new=1', done: (o.stats.classes ?? 0) > 0 || (changes.data ?? []).some((c) => !c.withheld && c.status !== 'withdrawn') },
-                { title: 'Bring in your working group.', text: 'Add the people who will review and decide.', link: 'Members and roles', to: 'governance#roles', done: (o.stats.members ?? 0) > 1 },
-                { title: 'Publish version 1.', text: 'A release gives the standard a permanent address and a public page.', link: 'Releases', to: 'releases', done: false },
+                { title: 'Bring in your working group.', text: gap ? `Add the people who will review and decide. Still needed: ${policyGapText(o.governance, gap)}` : 'Enough people hold roles to follow your policy.', link: 'Members and roles', to: 'governance#roles', done: !gap },
+                { title: 'Publish the first version.', text: 'A release gives the standard a permanent address and a public page.', link: 'Releases', to: 'releases', done: false },
               ].map((step, i) => (
                 <li key={step.to} className="flex items-start gap-3">
                   {step.done ? <CircleCheck className="mt-0.5 size-5 shrink-0 text-ok" aria-hidden /> : <Circle className="mt-0.5 size-5 shrink-0 text-muted" aria-hidden />}
@@ -155,6 +163,13 @@ export function OverviewTab() {
                   {me && <Button variant="ghost" size="sm" className="ml-1" onClick={() => setSettingProfile(true)}>{view.data.metadata.profile ? 'Stop being a profile' : 'Make it a profile'}</Button>}
                 </Row>
               )}
+              {metadata && (
+                <>
+                  {(metadata.publisher || mayEdit) && <Row term="Publisher">{metadata.publisher ?? <span className="text-muted">Not said yet, so the public page doesn’t say whose standard this is.</span>}</Row>}
+                  {metadata.creators.length > 0 && <Row term="Creators">{metadata.creators.join(', ')}</Row>}
+                  {metadata.contributors.length > 0 && <Row term="Contributors">{metadata.contributors.join(', ')}</Row>}
+                </>
+              )}
               {view.data && (
                 <Row term="Licence">
                   <LicenceText metadata={view.data.metadata} />
@@ -170,8 +185,9 @@ export function OverviewTab() {
                 </Row>
               )}
             </dl>
-            {(hasRole('owner', 'steward') || (firstSteps && hiddenSteps)) && <div className="mt-3 flex flex-wrap items-center gap-3">
+            {(mayEdit || hasRole('owner', 'steward') || (firstSteps && hiddenSteps)) && <div className="mt-3 flex flex-wrap items-center gap-3">
               {hasRole('owner', 'steward') && <Button variant="ghost" size="sm" onClick={() => setEditingDetails(true)}>Edit details</Button>}
+              {mayEdit && metadata && <Button variant="ghost" size="sm" onClick={() => setSettingWhose(true)}>Change publisher or credits</Button>}
               {firstSteps && hiddenSteps && <button type="button" className={proseLink} onClick={() => setHiddenSteps(false)}>Show first steps</button>}
             </div>}
           </Disclosure>
@@ -183,7 +199,7 @@ export function OverviewTab() {
               {otherAsks.length ? (waiting.length === 1 ? 'One item is waiting for you' : `${waiting.length} items are waiting for you`) : asks.length === 1 ? 'One change is waiting for you' : `${asks.length} changes are waiting for you`}
             </h2>
             <ul className="mt-3 space-y-2">
-              {[...asks.slice(0, 5), ...otherAsks].map((item) => (
+              {[...asks.slice(0, 5), ...otherAsks.slice(0, 5)].map((item) => (
                 <li key={item.id}>
                   <Link to={item.link} className="underline decoration-1 underline-offset-[0.2em] hover:decoration-2">
                     {item.action} {item.subject}
@@ -197,6 +213,11 @@ export function OverviewTab() {
             {asks.length > 5 && (
               <Link to={`/o/${id}/changes`} className="mt-3 inline-block text-sm underline underline-offset-[0.2em]">
                 See all {asks.length}
+              </Link>
+            )}
+            {otherAsks.length > 5 && (
+              <Link to="/#waiting" className="mt-3 block text-sm underline underline-offset-[0.2em]">
+                See everything waiting for you
               </Link>
             )}
           </section>
@@ -214,6 +235,8 @@ export function OverviewTab() {
           {changes.error && !changes.data ? (
             <ErrorCard className="mt-3" error={changes.error} onRetry={changes.reload} />
           ) : !changes.data ? (
+            <Loading className="mt-3" />
+          ) : inProgress.length === 0 && changes.saved ? (
             <Loading className="mt-3" />
           ) : inProgress.length === 0 ? (
             <p className="mt-2 text-sm text-muted">
@@ -255,7 +278,7 @@ export function OverviewTab() {
                         </Link>
                       </td>
                       <td className="py-2.5 pr-3 whitespace-nowrap">
-                        {cr.status === 'draft' ? <span className="text-muted">Your draft</span> : <StatusPill status={cr.status} />}
+                        {cr.status === 'draft' ? <span className="text-muted">Your draft</span> : <StatusPill status={shownStatus(cr)} />}
                       </td>
                       <td className="hidden py-2.5 pr-3 sm:table-cell">
                         <LevelBadge level={cr.classification?.level} />
@@ -300,7 +323,7 @@ export function OverviewTab() {
                     <Link to={`/o/${id}/changes`} className={proseLink}>
                       change request
                     </Link>
-                    , and errors block approval.
+                    . A change that adds an error can’t be approved. Errors that are already here don’t stop other changes or a release, so you can fix them bit by bit.
                   </>
                 }
               />
@@ -309,6 +332,7 @@ export function OverviewTab() {
         </section>
       </div>
 
+      {settingWhose && metadata && <WhoseDialog metadata={metadata} onClose={() => setSettingWhose(false)} />}
       {settingLicence && <LicenceDialog onClose={() => setSettingLicence(false)} />}
       {settingProfile && <ProfileDialog onClose={() => setSettingProfile(false)} />}
       {editingDetails && <EditOntologyDetailsDialog key={o.id} ontology={o} onClose={() => setEditingDetails(false)} onSaved={async (details) => {

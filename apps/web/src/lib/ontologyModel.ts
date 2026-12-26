@@ -1,5 +1,6 @@
 import type { OntologyView } from '@concord/shared';
 import type { ClassView, PropertyView, Restriction } from '@concord/core/types';
+import { addressPatternText } from '@concord/core/address-patterns';
 import { TEXT_ANNOTATIONS } from '@concord/core/term-rules';
 import { datatypeName, localName } from './format';
 import { choiceWords } from './valueKinds';
@@ -90,6 +91,8 @@ export interface Slot {
   advice: { rule: Restriction; on: string }[];
   /** The class that asks for every value to have a web address, if one does. */
   address?: string;
+  /** How those addresses have to look, each once. */
+  addressPatterns?: string[];
 }
 
 export interface Relation {
@@ -422,6 +425,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     const seen = new Set<string>();
     let closed = false;
     const address = contributions.find((c) => c.r?.nodeKind)?.on;
+    const addressPatterns = [...new Set(contributions.flatMap((c) => c.r?.addressPattern ?? []))];
     for (const c of contributions) {
       const r = c.r;
       if (!r) continue;
@@ -436,7 +440,7 @@ export function buildModel(view: OntologyView): OntologyModel {
           continue;
         }
         if (r.filler) range.push(r.filler);
-        if (r.oneOf) rangeExpressions.add(`one of ${r.oneOf.map((i) => codeLabels.get(i) ?? localName(i)).join(', ')}`);
+        if (r.oneOf) rangeExpressions.add(`one of ${r.oneOf.map((i) => codeLabels.get(i) ?? properties.get(i)?.label ?? localName(i)).join(', ')}`);
         else if (r.fillerExpression) rangeExpressions.add(r.fillerExpression);
         continue;
       }
@@ -450,7 +454,7 @@ export function buildModel(view: OntologyView): OntologyModel {
       if (seen.has(key)) continue;
       seen.add(key);
       const kind = r.kind as Qualified['kind'];
-      qualified.push({ kind, n: kind === 'some' || kind === 'value' ? 1 : n, filler: r.filler, expression: r.fillerExpression, literal: r.literal, on: c.on });
+      qualified.push({ kind, n: kind === 'some' || kind === 'value' ? 1 : n, filler: r.filler, expression: r.oneOf ? codesText(r.oneOf.map((i) => codeLabels.get(i) ?? properties.get(i)?.label ?? localName(i))) : r.fillerExpression, literal: r.literal, on: c.on });
     }
     range = mostSpecific(range);
     if (range.length || rangeExpressions.size) choices = [];
@@ -524,6 +528,7 @@ export function buildModel(view: OntologyView): OntologyModel {
       source: contributions.some((c) => c.domain) ? 'domain' : 'restriction',
       advice: contributions.flatMap((c) => (c.advice ? [{ rule: c.advice, on: c.on }] : [])),
       ...(address && { address }),
+      ...(addressPatterns.length && { addressPatterns }),
     };
   };
 
@@ -551,7 +556,7 @@ export function buildModel(view: OntologyView): OntologyModel {
    * that mention the property are visited, and a restriction repeated further up the hierarchy
    * is kept once (at its nearest statement).
    */
-  const keyOf = (x: Contribution) => (x.r ? `${restrictionKey(x.r)}${x.r.nodeKind ? '|address' : ''}` : x.advice ? `${x.advice.strength}|${restrictionKey(x.advice)}${x.advice.nodeKind ? '|address' : ''}` : `domain|${x.on}`);
+  const keyOf = (x: Contribution) => (x.r ? `${restrictionKey(x.r)}${x.r.nodeKind ? `|address${x.r.addressPattern ?? ''}` : ''}` : x.advice ? `${x.advice.strength}|${restrictionKey(x.advice)}${x.advice.nodeKind ? `|address${x.advice.addressPattern ?? ''}` : ''}` : `domain|${x.on}`);
   // Linear-time cycle check: an iterative depth-first search that finds a back edge.
   const hasCycle = (() => {
     const state = new Map<string, 1 | 2>();
@@ -678,6 +683,9 @@ export function buildModel(view: OntologyView): OntologyModel {
   return { classes, properties, parents, children, placedUnder, treeChildren, treeAncestors, roots, ancestors, descendants, paths, ownSlots, allSlots, incoming, unsummarised, depth };
 }
 
+/** The codes a rule counts, to come after "at most 1" or "at least one". */
+const codesText = (names: string[]) => `of ${names.join(', ')}`;
+
 /** Plain-language summary of a qualified constraint, e.g. "at least 1 Dog". */
 export function qualifiedText(q: Qualified, label: (iri: string) => string) {
   const what = q.expression ?? (q.filler ? (datatypeName(q.filler) ?? label(q.filler)) : q.literal !== undefined ? JSON.stringify(q.literal) : 'anything');
@@ -698,8 +706,9 @@ export function qualifiedText(q: Qualified, label: (iri: string) => string) {
 /** A piece of advice in words, e.g. "Should: at least 1". */
 export function adviceText(r: Restriction, label: (iri: string) => string) {
   const any = !r.filler && !r.fillerExpression && r.literal === undefined;
-  const text = r.kind === 'only' ? `only ${(r.oneOf && `one of ${r.oneOf.map(label).join(', ')}`) ?? (r.anyOf && choiceWords(r.anyOf, label)) ?? r.fillerExpression ?? label(r.filler ?? OWL_THING)}` : qualifiedText({ kind: r.kind, n: r.cardinality ?? 1, filler: r.filler, expression: r.fillerExpression, literal: r.literal, on: '' }, label);
+  const text = r.kind === 'only' ? `only ${(r.oneOf && `one of ${r.oneOf.map(label).join(', ')}`) ?? (r.anyOf && choiceWords(r.anyOf, label)) ?? r.fillerExpression ?? label(r.filler ?? OWL_THING)}` : qualifiedText({ kind: r.kind, n: r.cardinality ?? 1, filler: r.filler, expression: r.oneOf ? codesText(r.oneOf.map(label)) : r.fillerExpression, literal: r.literal, on: '' }, label);
+  const each = r.addressPattern ? `each web address has to ${addressPatternText(r.addressPattern)}` : 'each with a web address';
   const lead = r.strength === 'may' ? 'May' : 'Should';
-  if (r.nodeKind && r.kind === 'only' && r.filler === OWL_THING) return `${lead}: each with a web address`;
-  return `${lead}: ${any ? text.replace(/ anything$/, '') : text}${r.nodeKind ? ', each with a web address' : ''}`;
+  if (r.nodeKind && r.kind === 'only' && r.filler === OWL_THING) return `${lead}: ${each}`;
+  return `${lead}: ${any ? text.replace(/ anything$/, '') : text}${r.nodeKind ? `, ${each}` : ''}`;
 }

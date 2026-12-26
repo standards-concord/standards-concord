@@ -5,6 +5,7 @@ import type { FederationCheck, FederationComparison, FederationDetail, Federatio
 import { Disclosure } from '../components/Disclosure';
 import { api } from '../api';
 import { useAction, useAsync } from '../lib/hooks';
+import { usePageTitle } from '../lib/pageTitle';
 import { localName, plural } from '../lib/format';
 import { Page } from '../components/Shell';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorCard, Field, InlineError, Input, Loading, PageHeader, Select, Textarea } from '../components/ui';
@@ -104,6 +105,7 @@ export function FederationPage() {
 const versionLabel = (v: string) => (v === 'draft' ? 'Working draft' : v.startsWith('fork:') ? `Fork ${v.slice('fork:'.length)}` : `Release ${v}`);
 
 function FederationView({ fed, onChange }: { fed: FederationDetail; onChange: () => void }) {
+  usePageTitle('item', fed.title);
   const check = useAsync(() => api.federationCheck(fed.slug), [fed.slug, fed.updatedAt]);
   const save = useAction(async (members: FederationMember[]) => {
     await api.updateFederation(fed.slug, { members });

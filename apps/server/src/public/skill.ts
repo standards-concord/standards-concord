@@ -1,4 +1,4 @@
-import { LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName } from '@concord/core';
+import { LICENSE_STATUS_TEXT, addressPatternText, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName } from '@concord/core';
 import type { ClassView, ConceptView, PropertyView, Restriction, TermView } from '@concord/core/types';
 import { ownTermsView } from './anchors.js';
 import type { OntologyPageInput } from './render.js';
@@ -146,6 +146,8 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     ...(release && meta.versionIRI ? [`- This version: ${code(meta.versionIRI)}`] : []),
     `- Turtle: ${input.links.versionBase}/${input.version}.ttl (JSON-LD: ${input.links.versionBase}/${input.version}.jsonld)`,
     `- SHACL shapes that data is checked against: ${shapes}`,
+    `- For plain JSON: the JSON-LD context ${input.links.versionBase}/${input.version}.context.jsonld (name it in ${code('@context')}) and the JSON Schema ${input.links.versionBase}/${input.version}.schema.json, which checks a document in that context without a server`,
+    `- For Rust: types that read, write and check the same JSON, in one file: ${input.links.versionBase}/${input.version}.rs`,
     ...(meta.license && /^[a-z][a-z0-9+.-]*:\S+$/i.test(meta.license) ? [`- Licence of the standard: ${meta.license}`] : meta.licenseStatus ? [`- Licence of the standard: ${LICENSE_STATUS_TEXT[meta.licenseStatus]}`] : []),
     '',
   );
@@ -158,7 +160,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     '',
     fenced('sh', `curl -X POST ${input.pageUrl} \\\n  -H 'Content-Type: text/turtle' --data-binary @data.ttl`),
     '',
-    `   JSON-LD, N-Triples, N-Quads, TriG and RDF/XML work too: set ${code('Content-Type')} to match.`,
+    `   JSON-LD, N-Triples, N-Quads, TriG and RDF/XML work too: set ${code('Content-Type')} to match. JSON-LD can name this version's own context by its address, but no other. The JSON Schema is a quick first check: it can't look up linked records, so finish with this one.`,
     `2. Or, with the Concord MCP connector, call ${code('validate_data')} with ontology ${code(project.slug)} and version ${code(release ? input.version : 'draft')}.`,
     `3. Fix every violation and check again. A result with severity ${code('Warning')} or ${code('Info')} is advice: it never makes data invalid. Follow warnings unless the person you work for has a reason not to.`,
     '',
@@ -192,7 +194,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     for (const p of sorted.slice(0, SKILL_LIMITS.properties)) {
       const value = p.codeList ? `a code from ${line(c(p.codeList), 200)}` : p.range.length ? line(p.range.map(c).join(' or '), 200) : (p.rangeExpressions && line(p.rangeExpressions.join(' or '), 200)) ?? (p.kind === 'datatypeProperty' ? 'a literal' : 'a resource');
       const on = p.domain.length ? line(p.domain.map(c).join(' or '), 200) : (p.domainExpressions && line(p.domainExpressions.join(' or '), 200)) ?? 'anything';
-      const once = p.characteristics.includes('functional') ? ' At most one value.' : '';
+      const once = p.characteristics.includes('functional') ? ' At most one value.' : p.ordered ? ' In order: give the values in one list.' : '';
       out.push(`| ${cell(code(c(p.iri)))} | ${cell(nameOf(p))} | ${cell(on)} | ${cell(value)} | ${cell(line(p.definition || p.comment, 240))}${once} |`);
     }
     if (sorted.length > SKILL_LIMITS.properties) out.push('', `…and ${sorted.length - SKILL_LIMITS.properties} more properties: read them from the Turtle above.`);
@@ -271,6 +273,7 @@ export function renderAgentSkill(input: OntologyPageInput): string {
 
   function classEntry(k: ClassView): string[] {
     const codeLists = new Set((input.view.conceptSchemes ?? []).map((s) => s.iri));
+    const codes = new Set((input.view.concepts ?? []).map((k) => k.iri));
     const lines = [`#### ${code(c(k.iri))}: ${nameOf(k)}`, ''];
     if (k.definition || k.comment) lines.push(`Definition: ${line(k.definition || k.comment)}`, '');
     const supers = k.superClasses.filter((s) => s !== 'http://www.w3.org/2002/07/owl#Thing');
@@ -279,10 +282,10 @@ export function renderAgentSkill(input: OntologyPageInput): string {
     const seen = new Set<string>();
     for (const r of k.restrictions) {
       seen.add(r.property);
-      const filler = r.filler ? code(c(r.filler)) : r.oneOf ? oneOf(r.oneOf) : r.anyOf ? r.anyOf.map((k) => code(c(k))).join(' or ') : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
+      const filler = r.filler ? `${r.kind !== 'only' && codeLists.has(r.filler) ? 'code from the list ' : ''}${code(c(r.filler))}` : r.oneOf ? `${r.kind === 'only' ? '' : `of the ${r.oneOf.every((i) => codes.has(i)) ? 'codes' : 'values'} `}${oneOf(r.oneOf)}` : r.anyOf ? r.anyOf.map((k) => code(c(k))).join(' or ') : r.fillerExpression ? code(line(r.fillerExpression, 200)) : r.literal !== undefined ? code(line(JSON.stringify(r.literal), 120)) : '';
       const what =
-        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? r.oneOf ? (r.oneOf.every(isDatatype) ? 'only the address of one of the datatypes' : 'only one of the codes') : (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
-      facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : r.strength === 'should' ? ' (advised: do this unless you have a reason not to)' : r.strength === 'may' ? ' (optional suggestion)' : ''}${r.nodeKind ? '; each value needs an IRI, not a blank node' : ''}${r.messages ? `; message if broken: “${line(r.messages[0].text, 200)}”` : ''}`);
+        r.kind === 'exactly' ? `exactly ${r.cardinality}` : r.kind === 'min' ? `at least ${r.cardinality}` : r.kind === 'max' ? `at most ${r.cardinality}` : r.kind === 'some' ? 'at least one' : r.kind === 'only' ? r.oneOf ? (r.oneOf.every(isDatatype) ? 'only the address of one of the datatypes' : r.oneOf.some((i) => codes.has(i)) ? 'only one of the codes' : 'only one of') : (codeLists.has(r.filler ?? '') ? 'only codes from the list' : 'only values that are') : 'the value';
+      facts.push(`${code(c(r.property))}: ${what}${filler ? ` ${filler}` : ''}${REQUIRED(r) ? ' (required)' : r.strength === 'should' ? ' (advised: do this unless you have a reason not to)' : r.strength === 'may' ? ' (optional suggestion)' : ''}${r.addressPattern ? `; each value needs an IRI, which has to ${line(addressPatternText(r.addressPattern), 400)}` : r.nodeKind ? '; each value needs an IRI, not a blank node' : ''}${r.messages ? `; message if broken: “${line(r.messages[0].text, 200)}”` : ''}`);
     }
     for (const p of byDomain.get(k.iri) ?? []) if (!seen.has(p.iri)) facts.push(`${code(c(p.iri))}${p.range.length ? `: ${p.range.map((x) => code(c(x))).join(' or ')}` : ''}`);
     const between = (k.fieldRules ?? []).map((r) => `${line(fieldRuleText(r, fieldRuleWords(input.view, (iri) => code(c(iri)))), 800)}${r.messages ? `; message if broken: “${line(r.messages[0].text, 200)}”` : ''}`);

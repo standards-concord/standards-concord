@@ -250,7 +250,8 @@ describe('governed code list operations', () => {
     expect(cleared.size).toBe(base.size);
     expect(() => apply(base, { op: 'setCodeList', property: status, scheme: null, onClass: I('Event') })).toThrow(/has no code list/);
     expect(() => apply(base, { op: 'setCodeList', property: status, scheme: I('Statuses'), onClass: I('activity') })).toThrow(/class/);
-    expect(() => apply(base, { op: 'addRestriction', classIri: I('Event'), restriction: { property: status, kind: 'some', filler: I('Statuses') } })).toThrow(/needs an "only" restriction/);
+    // At least one code of a list is another rule, which leaves the class without a list of its own.
+    expect(lists(apply(base, { op: 'addRestriction', classIri: I('Event'), restriction: { property: status, kind: 'some', filler: I('Statuses') } })).filter((r) => r.kind === 'only')).toEqual([]);
     expect(applyChangeOps(base, [{ op: 'setCodeList', property: status, scheme: I('Statuses') }]).warnings.join()).toMatch(/another vocabulary/);
   });
 
@@ -281,7 +282,7 @@ describe('governed code list operations', () => {
     const set = (scheme: string) => applyChangeOps(base, [{ op: 'setCodeList', property: I('activity'), scheme: I(scheme), onClass: I('Talk') }]).warnings.join();
     expect(set('Statuses')).toMatch(/only codes in both lists/);
     expect(set('ActivityTypes')).not.toMatch(/both lists/);
-    expect(() => apply(base, { op: 'addClass', localName: 'Walk', label: 'walk', definition: 'A walk', restrictions: [{ property: I('activity'), kind: 'some', filler: I('Statuses') }] })).toThrow(/needs an "only" restriction/);
+    expect(() => apply(base, { op: 'addClass', localName: 'Walk', label: 'walk', definition: 'A walk', restrictions: [{ property: I('activity'), kind: 'some', filler: I('Statuses') }] })).not.toThrow();
   });
 
   it('can still remove a restriction that names a code list as if it were a class', () => {

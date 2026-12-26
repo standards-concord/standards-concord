@@ -65,6 +65,7 @@ import type {
   SessionInfo,
   TermEditInput,
   TermView,
+  TranscriptEdit,
   TranscriptLine,
   AnonymisedDraft,
   PublicUseCase,
@@ -72,6 +73,7 @@ import type {
   UseCase,
   UseCaseDetail,
   UseCaseLink,
+  UseCaseRef,
   UseCaseSections,
   UseCaseStatus,
   UseCaseVisibility,
@@ -109,7 +111,7 @@ export function onWrite(fn: () => void) {
   return () => void writeListeners.delete(fn);
 }
 
-async function request<T>(method: string, path: string, body?: Json | BodyInit, opts: { raw?: boolean; headers?: Record<string, string>; onHeaders?: (h: Headers) => void } = {}): Promise<T> {
+async function request<T>(method: string, path: string, body?: Json | BodyInit, opts: { raw?: boolean; headers?: Record<string, string>; onHeaders?: (h: Headers) => void; /** Not something the person saved. */ background?: boolean } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: opts.raw ? '*/*' : 'application/json', ...opts.headers };
   let payload: BodyInit | undefined;
   if (body !== undefined) {
@@ -155,7 +157,7 @@ async function request<T>(method: string, path: string, body?: Json | BodyInit, 
     throw new ApiError(res.status, message, parsed);
   }
   opts.onHeaders?.(res.headers);
-  if (method !== 'GET') for (const fn of writeListeners) fn();
+  if (method !== 'GET' && !opts.background) for (const fn of writeListeners) fn();
   if (opts.raw) return (await res.text()) as T;
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -335,6 +337,7 @@ export const api = {
 
   // Waiting for you
   waiting: (ontologyId?: string) => get<WaitingItem[]>(`/api/me/waiting${qs({ ontologyId })}`),
+  seenNews: (ontologyId: string, id: string) => post<void>('/api/me/waiting/seen', { ontologyId, id }),
   markSeen: (crId: string, entries: number) => post<void>(`/api/change-requests/${e(crId)}/seen`, { entries }),
   waitingFeed: () => get<WaitingFeedStatus>('/api/me/feed'),
   createWaitingFeed: () => post<WaitingFeedStatus>('/api/me/feed'),
@@ -391,7 +394,7 @@ export const api = {
   // Use cases & interviews
   useCases: (id: string) => get<UseCase[]>(`/api/ontologies/${e(id)}/use-cases`),
   useCase: (id: string) => get<UseCaseDetail>(`/api/use-cases/${e(id)}`),
-  updateUseCase: (id: string, body: { sections?: UseCaseSections; competencyQuestions?: CompetencyQuestion[]; status?: UseCaseStatus }) =>
+  updateUseCase: (id: string, body: { sections?: UseCaseSections; competencyQuestions?: CompetencyQuestion[]; terms?: UseCase['terms']; status?: UseCaseStatus }) =>
     patch<UseCaseDetail>(`/api/use-cases/${e(id)}`, body),
   setExpectedAnswer: (id: string, questionId: string, expected: CqExpected | null) =>
     put<UseCaseDetail>(`/api/use-cases/${e(id)}/competency-questions/${e(questionId)}/expected`, { expected }),
@@ -400,6 +403,8 @@ export const api = {
   setUseCaseVisibility: (id: string, visibility: UseCaseVisibility) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/visibility`, { visibility }),
   submitUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/submit`),
   withdrawUseCase: (id: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/withdraw`),
+  /** Someone it quotes takes their words back: only its author sees it afterwards. */
+  withdrawWords: (id: string) => post<{ ok: true }>(`/api/use-cases/${e(id)}/withdraw-words`),
   triageUseCase: (id: string, status: UseCaseStatus, note?: string) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/triage`, { status, note }),
   addUseCaseLink: (id: string, link: NewUseCaseLink) => post<UseCaseDetail>(`/api/use-cases/${e(id)}/links`, link),
   removeUseCaseLink: (id: string, target: string) => del<UseCaseDetail>(`/api/use-cases/${e(id)}/links/${e(target)}`),
@@ -421,7 +426,7 @@ export const api = {
 
   // Meetings
   meetings: (id: string) => get<Meeting[]>(`/api/ontologies/${e(id)}/meetings`),
-  uploadMeeting: (id: string, title: string, transcript: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/upload`, { title, transcript }),
+  uploadMeeting: (id: string, title: string, transcript: string, heldOn?: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/upload`, { title, transcript, heldOn }),
   inviteBot: (id: string, title: string, meetingUrl: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/bot`, { title, meetingUrl, postPromptsToChat }),
   scheduleFromInvite: (id: string, ics: string, postPromptsToChat = false) => post<{ meetings: Meeting[]; cancelled: number; cancelRetrying: number }>(`/api/ontologies/${e(id)}/meetings/calendar`, { ics, postPromptsToChat }),
   simulateMeeting: (id: string, title: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/simulate`, { title, postPromptsToChat }),
@@ -431,6 +436,11 @@ export const api = {
   /** A live call's news since the page's `from` transcript lines: the meeting without its transcript, and the lines from `from` on. */
   meetingUpdates: (id: string, from: number) => get<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>(`/api/meetings/${e(id)}/updates?from=${from}`),
   updateMeeting: (id: string, changes: { postPromptsToChat?: boolean; skip?: boolean; approve?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
+  /** Put a finished meeting right. `keepUseCases` leaves the use cases made from the changed lines shared. */
+  editMeeting: (id: string, changes: { title?: string; heldOn?: string; lines?: TranscriptEdit[]; keepUseCases?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
+  /** The shared use cases that a change to these lines (or without any, deleting it) sends back to their authors. */
+  previewMeetingChange: (id: string, lines?: TranscriptEdit[]) => post<{ useCases: UseCaseRef[] }>(`/api/meetings/${e(id)}/change-preview`, { lines }),
+  deleteMeeting: (id: string, keepUseCases: boolean) => del<{ ok: true }>(`/api/meetings/${e(id)}?keepUseCases=${keepUseCases}`),
   postPrompt: (id: string, index: number) => post<Meeting>(`/api/meetings/${e(id)}/prompts/${index}/post`),
   endMeeting: (id: string) => post<Meeting>(`/api/meetings/${e(id)}/end`),
   dismissBooking: (id: string) => post<Meeting>(`/api/meetings/${e(id)}/bot/dismiss`),
@@ -448,7 +458,7 @@ export const api = {
   turtleDiff: (id: string) => get<{ before: string; after: string } | { error: string }>(`/api/change-requests/${e(id)}/turtle-diff`),
   publicReports: (id: string) => get<PublicReport[]>(`/api/ontologies/${e(id)}/public-reports`),
   acceptPublicReport: (id: string, reportId: string) => post<ChangeRequestDetail>(`/api/ontologies/${e(id)}/public-reports/${e(reportId)}/accept`),
-  dismissPublicReport: (id: string, reportId: string) => post<{ ok: true }>(`/api/ontologies/${e(id)}/public-reports/${e(reportId)}/dismiss`),
+  dismissPublicReport: (id: string, reportId: string, reason?: string) => post<{ ok: true }>(`/api/ontologies/${e(id)}/public-reports/${e(reportId)}/dismiss`, { reason }),
   publication: (id: string) => get<Publication>(`/api/change-requests/${e(id)}/publication`),
   approvePublication: (id: string, fingerprint: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/approve-publication`, { fingerprint }),
   publicHolds: (id: string) => get<PublicHoldReview[]>(`/api/ontologies/${e(id)}/public-holds`),
@@ -461,6 +471,9 @@ export const api = {
   voteChangeRequest: (id: string, choice: VoteChoice, comment: string | undefined, round: number) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/votes`, { choice, comment, round }),
   merge: (id: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/merge`),
   withdraw: (id: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/withdraw`),
+  /** Copies a rejected or withdrawn change's edits into a new draft. */
+  proposeAgain: (id: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/propose-again`),
+  closeChangeRequest: (id: string, answer: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/close`, { answer }),
   revise: (id: string, instruction: string) => post<ChangeRequestDetail>(`/api/change-requests/${e(id)}/revise`, { instruction }),
 
   // Federations (Advanced features)
@@ -564,7 +577,7 @@ export const api = {
   podFeedback: () => get<PodFeedbackReport>('/api/feedback/pods'),
   // Alpha testing: the tester's own account and the app versions they've tested
   alphaMe: () => get<AlphaMe>('/api/alpha/me'),
-  alphaVisit: (body: { version: string; commit?: string; role?: string }) => post<AlphaMe>('/api/alpha/visit', body),
+  alphaVisit: (body: { version: string; commit?: string; role?: string }) => request<AlphaMe>('POST', '/api/alpha/visit', body, { background: true }),
   transcribe: (audio: Blob) => request<{ text: string }>('POST', '/api/transcribe', audio, { headers: { 'Content-Type': audio.type || 'audio/webm' } }),
 };
 

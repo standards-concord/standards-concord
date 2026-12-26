@@ -4,6 +4,7 @@ import type { MemberProfile, OntologySummary, OntologyView, Role } from '@concor
 import { api, type OntologyDetail } from '../../api';
 import { useAsync, type AsyncState } from '../../lib/hooks';
 import { prefetchKept } from '../../lib/kept';
+import { detailName, usePageTitle } from '../../lib/pageTitle';
 import { prefetchOntologyPage } from '../../lib/routeChunks';
 import { RouteBoundary } from '../../components/RouteBoundary';
 import { ADVANCED_TABS, useAdvancedFeatures } from '../../lib/advanced';
@@ -193,18 +194,23 @@ export function OntologyLayout() {
   // Pages read terms from this view rather than asking the server each time, so it is refreshed in
   // the background (the page keeps showing the copy it has meanwhile): when you move to another
   // section, since a change may have been merged there, and when you come back to the tab.
-  const { pathname } = useLocation();
+  const { pathname, key: visit } = useLocation();
   const section = pathname.split('/')[3] ?? '';
+  const tab = SECTIONS.flatMap((s) => s.tabs).find(([path]) => path === section)?.[1];
+  usePageTitle('page', section ? detailName(pathname) ?? tab : undefined);
+  usePageTitle('group', state.data?.id === id || state.data?.slug === id ? state.data.title : undefined);
   const reloadView = view.reload;
   const reloadSummary = state.reload;
-  const seenSection = useRef(section);
+  const seen = useRef({ section, visit });
   useEffect(() => {
-    if (seenSection.current === section) return;
-    seenSection.current = section;
-    void reloadView();
-    // The Overview's first steps and counts reflect what was just done on another tab.
+    const before = seen.current;
+    if (before.visit === visit) return;
+    seen.current = { section, visit };
+    if (before.section !== section) void reloadView();
+    // The Overview's first steps and counts reflect what was just done on another tab. By the visit, not the section:
+    // someone who comes straight back from a section that was still opening never left this one, as far as React knows.
     if (section === '') void reloadSummary();
-  }, [section, reloadView, reloadSummary]);
+  }, [section, visit, reloadView, reloadSummary]);
   useEffect(() => {
     const onFocus = () => void reloadView();
     window.addEventListener('focus', onFocus);
@@ -274,7 +280,7 @@ export function OntologyLayout() {
   if (state.error && !state.loading && !ctx)
     return (
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-        <ErrorCard error={state.error} onRetry={state.reload} />
+        <ErrorCard error={state.error} onRetry={state.reload} back="/" />
       </div>
     );
   if (!ctx) return <Loading className="py-24" />;

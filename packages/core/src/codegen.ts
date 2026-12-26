@@ -19,9 +19,11 @@ import { NS, RDF_TYPE, localName } from './ns.js';
 import { literal, nn, typedLit } from './rdf.js';
 import type { OntologyGraph } from './graph.js';
 import { messageText } from './ruleNotes.js';
+import { addressPatternText } from './addressPatterns.js';
 import { deriveShapes, type DerivedShapes } from './shacl.js';
 import { EITHER_HELPERS, EITHER_IMPORTS, EITHER_TYPES, eitherCode, withEither } from './eitherCode.js';
-import { primitiveOf } from './xsdTypes.js';
+import { ORDERED_HELPERS, ORDERED_TYPES, withOrder } from './orderedCode.js';
+import { writtenAs } from './xsdTypes.js';
 import { codeModel, identifierFrom, JS_KEYWORDS, RESERVED_CLASSES, THING, type CodeModel } from './codemodel.js';
 
 const SH = NS.sh;
@@ -128,6 +130,8 @@ function converterShapes(derived: DerivedShapes): { store: Store; model: CodeMod
         add(b, SH + 'datatype', nn(p.datatype));
         dts.set(p.path, p.datatype);
       }
+      // One whose values are in an order is an array, however many there have to be.
+      if (p.ordered) continue;
       if (p.minCount !== undefined) add(b, SH + 'minCount', int(p.minCount));
       if (p.maxCount !== undefined) add(b, SH + 'maxCount', int(p.maxCount));
     }
@@ -151,22 +155,6 @@ function converterShapes(derived: DerivedShapes): { store: Store; model: CodeMod
 
 /** Text for a code comment: nothing in it can end the comment or the line. */
 export const commentSafe = (s: string) => s.replace(/\*\//g, '*\u2215').replace(/[\r\n\u2028\u2029]+/g, ' ');
-
-/**
- * The datatype a value of `dt` is written as. A datatype the ontology defines is never a literal's own datatype (#27):
- * the shapes check its values as the datatype from outside the ontology it comes down to, so they are written as that.
- */
-function writtenAs(dt: string, bases: Map<string, string[]>, seen = new Set<string>()): string {
-  const own = bases.get(dt);
-  if (!own || seen.has(dt)) return dt;
-  seen.add(dt);
-  for (const b of own) {
-    const w = writtenAs(b, bases, seen);
-    // Text the ontology defines is checked as xsd:string, even on xsd:token and the like (see combineDatatypes).
-    if (!bases.has(w)) return primitiveOf(w) === XSD + 'string' ? XSD + 'string' : w;
-  }
-  return dt;
-}
 
 /** A writer for a typed literal, for datatypes the converter's built-in mappings would get wrong. */
 const LITERAL_WRITER = `/** Writes a value as a literal of the given datatype (dates in ISO 8601). */
@@ -243,6 +231,7 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
   let needsWriter = false;
   let needsLangString = false;
   let needsEither = false;
+  let needsOrdered = false;
   const bodies: string[] = [];
   for (const c of ordered) {
     const code: string = quietly(() => generator.generate(models.get(c.shapeIRI)));
@@ -291,6 +280,10 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
       text = withEither(text, p.name, p.path, eitherCode(links, other, texts, (dt) => writtenAs(dt, derived.datatypeBases)));
       needsEither = true;
     }
+    for (const p of model.byShape.get(c.shapeIRI)?.declared ?? []) if (p.ordered) {
+      text = withOrder(text, p.name, p.path);
+      needsOrdered = true;
+    }
     if (/\bILangString\b/.test(text)) needsLangString = true;
     const doc = c === thing
       ? `/** Any resource. Values whose class has no class of its own here are wrapped as ${c.name}. */`
@@ -326,13 +319,15 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
   const ontologyConst = `/** The ontology these classes were generated from. */\nexport const ontology = ${JSON.stringify(Object.fromEntries(Object.entries(ontology).filter(([, x]) => x !== undefined)), null, 2)} as const;`;
 
   if (needsEither) for (const name of EITHER_IMPORTS) wrapperImports.add(name);
-  const typeImports = [...(needsEither ? ['ITermAsValueMapping'] : []), ...(needsWriter || needsEither ? ['ITermFromValueMapping'] : []), ...(needsLangString || needsEither ? ['ILangString'] : [])];
+  if (needsOrdered && !bodies.some((x) => x.includes('SetFrom.'))) wrapperImports.delete('SetFrom');
+  const typeImports = [...(needsEither || needsOrdered ? ['ITermAsValueMapping'] : []), ...(needsWriter || needsEither || needsOrdered ? ['ITermFromValueMapping'] : []), ...(needsLangString || needsEither ? ['ILangString'] : [])];
   const imports = [
     `import { ${[...wrapperImports].sort().join(', ')} } from "@rdfjs/wrapper";`,
     ...(typeImports.length ? [`import type { ${typeImports.join(', ')} } from "@rdfjs/wrapper";`] : []),
-    ...(needsWriter || needsEither ? [`import type { DataFactory, ${needsEither ? EITHER_TYPES : ''}Term } from "@rdfjs/types";`] : []),
+    ...(needsOrdered ? [`import type { ${[...new Set([...ORDERED_TYPES, ...(needsEither ? EITHER_TYPES.split(', ').filter(Boolean) : [])])].sort().join(', ')} } from "@rdfjs/types";`]
+      : needsWriter || needsEither ? [`import type { DataFactory, ${needsEither ? EITHER_TYPES : ''}Term } from "@rdfjs/types";`] : []),
   ];
-  const ts = [header, imports.join('\n'), ontologyConst, ...(needsWriter ? [LITERAL_WRITER] : []), ...(needsEither ? [EITHER_HELPERS] : []), ...bodies, dataset].join('\n\n') + '\n';
+  const ts = [header, imports.join('\n'), ontologyConst, ...(needsWriter ? [LITERAL_WRITER] : []), ...(needsEither ? [EITHER_HELPERS] : []), ...(needsOrdered ? [ORDERED_HELPERS] : []), ...bodies, dataset].join('\n\n') + '\n';
 
   const esbuild = await import('esbuild');
   const { code } = await esbuild.transform(ts, { loader: 'ts', format: 'esm', target: 'es2022', legalComments: 'none' });
@@ -349,11 +344,12 @@ function declarations(ts: string): string {
   return ts
     .replace(/\/\*\* Writes a value as a literal[\s\S]*?\n\}\n/, '')
     .replace(/\/\*\* (?:Reads|Writes) a value that is a link in one place[\s\S]*?\n\}\n/g, '')
+    .replace(/\/\*\* (?:Reads|Writes) the values of a property[\s\S]*?\n\}\n/g, '')
     .replace(/^export class /gm, 'export declare class ')
     .replace(/^export const ontology = /m, 'export declare const ontology: ')
     .replace(/(export declare const ontology: [\s\S]*?\n\}) as const;/, '$1;')
     .replace(/^(  (?:get|set) \w+\([^)]*\)(?:: [^{\n]+?)?) \{\n[\s\S]*?\n  \}/gm, '$1;')
-    .replace(/^import type \{ DataFactory, (?:DatasetCore, Literal, )?Term \} from "@rdfjs\/types";\n/m, '')
+    .replace(/^import type \{ DataFactory, (?:(?:DatasetCore|Literal|NamedNode|Quad), )*Term \} from "@rdfjs\/types";\n/m, '')
     .replace(/^import type \{ ([^}]*) \} from "@rdfjs\/wrapper";\n/m, (_m, names: string, _at: number, whole: string) => {
       const keep = names.split(',').map((x) => x.trim()).filter((x) => x && !/^ITerm(From|As)ValueMapping$/.test(x) && (x !== 'ILangString' || /[|:<] ?ILangString\b/.test(whole.replace(/^import .*$/gm, ''))));
       return keep.length ? `import type { ${keep.join(', ')} } from "@rdfjs/wrapper";\n` : '';
@@ -377,7 +373,7 @@ const uniqueName = (name: string, taken: Set<string>) => {
 function classDoc(graph: OntologyGraph, iri: string): string {
   const about = commentSafe(`<${iri}>${labelOf(graph, iri)}`);
   const said = graph.classView(iri).restrictions.filter((r) => r.messages || r.nodeKind).map((r) => commentSafe(
-    `<${r.property}>${r.strength ? ` (advice: ${r.strength})` : ''}: ${[...(r.nodeKind ? ['each value needs a web address (an IRI).'] : []), ...(r.messages ?? []).map(messageText)].join(' ')}`));
+    `<${r.property}>${r.strength ? ` (advice: ${r.strength})` : ''}: ${[...(r.nodeKind ? [`each value needs a web address (an IRI)${r.addressPattern !== undefined ? `, which must ${addressPatternText(r.addressPattern)}` : ''}.`] : []), ...(r.messages ?? []).map(messageText)].join(' ')}`));
   // The classes read one property at a time, so what is asked of several together is only told.
   for (const r of graph.classView(iri).fieldRules ?? []) said.push(commentSafe(`${ruleSentence(graph, r)}.${r.messages ? ` ${r.messages.map(messageText).join(' ')}` : ''}`));
   return said.length ? `/**\n * ${about}\n${said.map((x) => ` * - ${x}\n`).join('')} */` : `/** ${about} */`;

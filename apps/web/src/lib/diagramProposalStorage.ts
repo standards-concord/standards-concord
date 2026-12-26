@@ -13,6 +13,7 @@ function validItem(value: unknown): value is PendingChange {
   if (!['class', 'attribute', 'relationship'].includes(String(p.kind)) || !['localName', 'label', 'definition'].every((k) => typeof p[k] === 'string')) return false;
   if (p.kind === 'class') return p.parent === undefined || typeof p.parent === 'string';
   if (!['any', 'min', 'exactly', 'max'].includes(String(p.howMany))) return false;
+  if (p.ordered !== undefined && typeof p.ordered !== 'boolean') return false;
   return p.kind === 'attribute' ? typeof p.classIri === 'string' && typeof p.range === 'string' : typeof p.from === 'string' && typeof p.to === 'string';
 }
 export function readProposalDraft(userId: string, ontologyId: string): ProposalDraft {

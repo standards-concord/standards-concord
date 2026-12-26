@@ -3,6 +3,8 @@
  * written with the prefixes from their own data, and finds where in their
  * Turtle each problem is (see turtleDoc.ts), so the editor can underline it.
  */
+import { listedProperty, valuesInLists } from './listFindings';
+import { addressPatternText } from '@concord/core/address-patterns';
 import { derivedTypes, primitiveOf } from '@concord/core/xsd-types';
 import { GENERATED_BLANK, RDF, RDF_TYPE, XSD, parseTurtle, termKey, type Placed, type RdfTerm, type Span, type TurtleDoc } from './turtleDoc';
 
@@ -237,6 +239,9 @@ export class ShapesIndex {
   /** Every sh:message text in the shapes. */
   readonly messages = new Set<string>();
 
+  /** Properties whose values are in a list, so that their order matters. */
+  readonly listed = new Set<string>();
+
   constructor(shapesTurtle: string | undefined) {
     if (!shapesTurtle) return;
     const doc = parseTurtle(shapesTurtle);
@@ -280,6 +285,15 @@ export class ShapesIndex {
         at = rest.get(at);
       }
       this.lists.set(head, items);
+    }
+    for (const shape of this.shapes.values()) {
+      const [path] = shape.params.get(`${SH}path`) ?? [];
+      const property = path?.kind === 'blank' && listedProperty(this.list(path));
+      if (!property) continue;
+      this.listed.add(property);
+      // What is asked of the values counts as asked of the property. The check that they are in a list says so itself.
+      const all = this.byPath.get(property)?.filter((s) => s.params.get(`${SH}path`)![0].kind === 'blank') ?? [];
+      this.byPath.set(property, [...all, shape]);
     }
   }
 
@@ -486,7 +500,9 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
   const fmt = (t: RdfTerm) => ({ code: formatTerm(t, prefixes) });
   const iri = (s: string) => ({ code: shortIri(s, prefixes) });
   const focusCode = focus ? formatTerm(focus, prefixes) : undefined;
-  const pathCode = path ? formatTerm(path, prefixes) : raw.path ? shortenMessage(raw.path, prefixes) : undefined;
+  // A rule about a record that this one links to has a path of the link and the property there.
+  const over = /^\(\s*<([^<>\s]+)>\s+<([^<>\s]+)>\s*\)$/.exec(raw.path ?? '');
+  const pathCode = over ? `${shortIri(over[1], prefixes)} → ${shortIri(over[2], prefixes)}` : path ? formatTerm(path, prefixes) : raw.path ? shortenMessage(raw.path, prefixes) : undefined;
   const pathPart: Part = pathCode ? { code: pathCode } : 'a value';
   const focusPart: Part = focus?.kind === 'blank' ? 'A blank node' : focus ? fmt(focus) : 'A record';
   const valuePart: Part = value?.kind === 'blank' ? 'a blank node' : value ? fmt(value) : 'the value';
@@ -500,7 +516,11 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
   const shared = !!focusKey && !!ctx.external?.has(focusKey);
   const located = findable(focus) && !shared && bySubject.has(focusKey!);
   const own = located ? bySubject.get(focusKey!)! : [];
-  const withPath = pathIri ? own.filter((t) => t.p.term.value === pathIri) : [];
+  const inList = !!pathIri && shapes.listed.has(pathIri);
+  const onRecord = pathIri ? own.filter((t) => t.p.term.value === pathIri)
+    : over ? own.filter((t) => t.p.term.value === over[1]).flatMap((t) => bySubject.get(termKey(t.o.term)) ?? []).filter((t) => t.p.term.value === over[2]) : [];
+  const inside = inList && value ? valuesInLists(onRecord, (term) => bySubject.get(termKey(term)) ?? []).filter((t) => termKey(t.o.term) === termKey(value)) : [];
+  const withPath = inside.length ? inside : onRecord;
   const distinctObjects = new Map(withPath.map((t) => [termKey(t.o.term), t]));
   let withValue = value && findable(value) ? withPath.filter((t) => termKey(t.o.term) === termKey(value)) : [];
   // An anonymous value can still be placed when it's the record's only value for that property.
@@ -529,7 +549,7 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
     else unlocated = 'Concord couldn’t find this in the text.';
   }
   // SHACL counts distinct values, so repeating a triple doesn't count twice.
-  const found = located && pathIri ? distinctObjects.size : undefined;
+  const found = located && pathIri && !inList ? distinctObjects.size : undefined;
   const foundParts: Part[] = found === undefined ? [] : [', ', { strong: String(found) }, ' found'];
 
   let parts: Part[];
@@ -566,7 +586,10 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
     return [parts, undefined];
   };
   const between = custom && BETWEEN.includes(component[0]?.toLowerCase() + component.slice(1)) ? shapes.between.get(custom) : undefined;
-  switch (between === undefined ? component : 'Between') {
+  switch (between !== undefined ? 'Between' : inList && custom && (component === 'MaxCount' || component === 'Node') ? 'List' : component) {
+    case 'List':
+      parts = [custom!];
+      break;
     case 'Between':
       parts = [between!];
       break;
@@ -628,6 +651,36 @@ export function describeFinding(raw: RawFinding, ctx: DescribeContext, bySubject
     case 'In':
       parts = value ? ['Value ', valuePart, ' isn’t one of the allowed values for ', pathPart] : fallback();
       break;
+    case 'Pattern': {
+      const param = fromShapes('pattern');
+      if (!value || param?.kind !== 'literal' || value.kind === 'blank') parts = fallback();
+      else parts = [value.kind === 'iri' ? 'The web address ' : 'Value ', valuePart, ` has to ${addressPatternText(param.value)}`];
+      break;
+    }
+    case 'HasValue': {
+      const param = fromShapes('hasValue');
+      parts = param ? [focusPart, ' must have the value ', fmt(param), ' for ', pathPart] : fallback();
+      break;
+    }
+    case 'QualifiedMinCount':
+    case 'QualifiedMaxCount': {
+      const fewest = component === 'QualifiedMinCount';
+      // A property can have several counts, each of its own codes. The author's message tells them apart.
+      const all = shapes.candidates(pathIri, `${SH}q${component.slice(1)}`);
+      const mine = all.length === 1 ? all : all.filter((s) => custom && s.params.get(`${SH}message`)?.some((m) => m.kind === 'literal' && m.value === custom));
+      const inner = mine.length === 1 ? mine[0].params.get(`${SH}qualifiedValueShape`)?.[0] : undefined;
+      const members = inner && shapes.shape(inner)?.params.get(`${SH}in`)?.[0];
+      const codes = members ? shapes.list(members) : [];
+      const n = mine.length === 1 ? mine[0].params.get(`${SH}q${component.slice(1)}`)?.[0] : undefined;
+      if (!codes.length || n?.kind !== 'literal') {
+        parts = custom ? [custom] : [focusPart, fewest ? ' has too few values of one kind for ' : ' has too many values of one kind for ', pathPart];
+        break;
+      }
+      const shown: Part[][] = codes.slice(0, 8).map((c) => [fmt(c)]);
+      if (codes.length > 8) shown.push([`${codes.length - 8} more`]);
+      parts = [focusPart, fewest ? ' needs at least ' : ' allows at most ', { strong: n.value }, ' ', pathPart, ' from ', ...joinAlternatives(shown, 'and')];
+      break;
+    }
     case 'Closed':
       parts = [focusPart, ' uses ', pathPart, ', which its shape doesn’t allow'];
       break;

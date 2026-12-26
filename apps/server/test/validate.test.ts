@@ -367,6 +367,9 @@ ex:org a vol:Organisation ; vol:offersOpportunity ex:opp . ex:role a vol:Role .`
       const over = await post('/def/volunteering', VALID);
       expect([over.status, over.body.error]).toEqual([413, expect.stringMatching(/more memory than the validator allows/)]);
       POOL_LIMITS.rssMb = before.rssMb;
+      // That worker goes too, even below recycleMb: its watchdog could stop it while it checked the next data, a 500.
+      for (let i = 0; i < 100 && poolState().threads; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(poolState().threads).toBe(0);
       // A worker past recycleMb after its job is stopped, so it doesn't keep what it grew to.
       POOL_LIMITS.recycleMb = 1;
       expect((await post('/def/volunteering', VALID)).status).toBe(200);

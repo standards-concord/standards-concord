@@ -105,7 +105,7 @@ test('codes are proposed, reviewed and merged, then used in Browse, data checks 
   await notice(page).getByRole('link', { name: /change request #/ }).click();
   await expect(page.getByRole('heading', { name: new RegExp(`Create the code list “${listName}”$`) })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Level: major/ })).toBeVisible();
-  await expect(page.getByText(/Your approval is recorded but only/)).toBeVisible();
+  await expect(page.getByText('You wrote these edits, so your approval doesn’t count.')).toBeVisible();
   await page.getByRole('group', { name: 'Your actions' }).getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Status: In review/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Merge into working draft' })).toHaveCount(0);

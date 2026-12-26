@@ -78,7 +78,7 @@ export async function derivedStatus(u: UseCase, overrides: ChangeRequest[] = [])
       resolution =
         u.status === 'closed' && u.resolution?.releaseId === rel.id
           ? u.resolution
-          : { status: 'closed', at: rel.publishedAt ?? clock.iso(), releaseId: rel.id, version: rel.version, note: `Covered by ${live.map((c) => `#${c.number}`).join(', ')}` };
+          : { status: 'closed', at: rel.publishedAt ?? clock.iso(), releaseId: rel.id, version: rel.version, note: `Released with ${live.map((c) => `#${c.number}`).join(', ')}` };
     } else status = 'addressed';
   } else if (live.every((c) => c.status === 'released' || c.status === 'merged')) status = 'addressed';
   else if (live.some((c) => ACTIVE.includes(c.status))) status = 'in-progress';
@@ -102,7 +102,7 @@ export async function syncUseCase(u: UseCase, overrides: ChangeRequest[] = []): 
     await logActivity({
       ontologyId: u.ontologyId,
       type: 'usecase.closed',
-      message: `closed ${useCaseLabel(u)} ${u.sections.name ?? ''}${u.resolution?.version ? ` (covered in ${u.resolution.version})` : ''}`.trim(),
+      message: `closed ${useCaseLabel(u)} ${u.sections.name ?? ''}${u.resolution?.version ? ` (changes released in ${u.resolution.version})` : ''}`.trim(),
       link: `/o/${u.ontologyId}/use-cases/${u.id}`,
     });
   }

@@ -41,11 +41,12 @@ const SHOWN = 6;
 
 /** Everything waiting for this person, at the top of the home page. */
 export function WaitingSection() {
-  const { data, error, reload } = useWaiting();
+  const { data, checking, error, reload } = useWaiting();
   const [all, setAll] = useState(false);
   const loc = useLocation();
   const ref = useRef<HTMLElement>(null);
-  const any = !!data?.length;
+  // Never ask for something that may just have been done.
+  const any = !!data?.length && !checking;
   const key = loc.hash === '#waiting' ? loc.key : undefined;
   useEffect(() => {
     if (!key || !any) return;
@@ -62,6 +63,7 @@ export function WaitingSection() {
         </button>
       </p>
     );
+  if (data?.length && checking) return <p role="status" className="mb-8 text-sm text-muted">Checking what is waiting for you…</p>;
   if (!any) return null;
   return (
     <section id="waiting" ref={ref} tabIndex={-1} aria-labelledby="waiting-title" className="mb-8 scroll-mt-20 outline-none" data-testid="waiting">
@@ -117,7 +119,7 @@ export function WaitingFeedCard() {
       <CardHeader level={2} icon={Rss} title="Waiting for you, as a feed" subtitle="Concord doesn’t send email. Add this private address to a feed reader, Slack or Teams to hear when something needs you." />
       <div className="space-y-3 p-5 text-sm" data-testid="waiting-feed">
         <p className="text-muted">
-          You get an entry when a review, vote, merge, release, held version or new owner is waiting for you, or someone replies to your change. Where an ontology has reminders on, you get another shortly before it closes.
+          You get an entry when a review, vote, merge, release, held version, new owner, use case or reported problem is waiting for you. You also hear when someone replies on a change you took part in, and what became of your changes and use cases. Where an ontology has reminders on, you get another shortly before it closes.
         </p>
         <p className="text-muted">Anyone with the address can read those titles, so treat it like a password. In a shared channel, everyone in it sees them.</p>
         {feed.error && !feed.data ? (

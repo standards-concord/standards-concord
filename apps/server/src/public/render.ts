@@ -1,7 +1,8 @@
-import { allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName, type WorkedExample } from '@concord/core';
+import { addressPatternText, allTerms, LICENSE_STATUS_TEXT, compactIRI, datatypeText, fieldRuleText, fieldRuleWords, inCodeOrder, localName, type WorkedExample } from '@concord/core';
 import type { ClassView, ConceptView, DatatypeView, FieldRule, IndividualView, OntologyView, PropertyView, Restriction, RuleMessage, TermView } from '@concord/core/types';
 import { aiUseSummary, type ChangeLevel, type ReleaseAiUse } from '@concord/shared';
 import { escapeHtml as esc, renderMarkdown, safeHref } from './markdown.js';
+import { notChecked } from '@concord/shared';
 import type { PublicUseCaseView, PublishedRequirements, RequirementView } from './requirements.js';
 import { PAGE_SCRIPT } from './assets.js';
 import { formatDate, publicPage } from './shell.js';
@@ -55,7 +56,7 @@ export interface OntologyPageInput {
   kind: 'release' | 'draft';
   /** '1.0.0', or 'draft' for the working draft. */
   version: string;
-  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string; aiUse?: ReleaseAiUse };
+  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string; aiUse?: ReleaseAiUse; /** Where its migration script is, if it has one. */ migrationHref?: string; /** Terms it removed that its notes don't name. */ removedUnsaid?: string[] };
   /** Every published release, newest first. */
   releases: PageRelease[];
   latestVersion?: string;
@@ -196,8 +197,8 @@ export function renderOntologyPage(input: OntologyPageInput): string {
   const refs = (iris: string[]) => iris.map(ref).join('<span class="sep">, </span>');
   const messagesHtml = (messages: RuleMessage[] = []) => messages.map((m) => `<br><span class="muted">Message: <span${m.language ? ` lang="${esc(m.language)}"` : ''}>“${esc(m.text)}”</span></span>`).join('');
   const restriction = (r: Restriction) => {
-    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">one of</span> ${refs(r.oneOf)}` : r.anyOf ? r.anyOf.map(ref).join(' <span class="kw">or</span> ') : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
-    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${messagesHtml(r.messages)}`;
+    const filler = r.filler ? ref(r.filler) : r.oneOf ? `<span class="kw">${r.kind === 'only' ? 'one of' : 'of these:'}</span> ${refs(r.oneOf)}` : r.anyOf ? r.anyOf.map(ref).join(' <span class="kw">or</span> ') : r.fillerExpression ? `<code>${esc(r.fillerExpression)}</code>` : r.literal !== undefined ? value(r.literal) : '';
+    return `${ref(r.property)} <span class="kw">${esc(r.kind)}</span>${r.cardinality !== undefined ? ` <span class="kw">${r.cardinality}</span>` : ''} ${filler}${r.strength ? ` <span class="muted">(advice: ${r.strength})</span>` : ''}${r.addressPattern ? ` <span class="muted">(each web address has to ${esc(addressPatternText(r.addressPattern))})</span>` : r.nodeKind ? ' <span class="muted">(each value needs a web address)</span>' : ''}${messagesHtml(r.messages)}`;
   };
 
   /** A rule between properties as a sentence, with the names in it linked. */
@@ -206,7 +207,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     const words = fieldRuleWords(input.view, (iri) => `\uE000${named.push(iri) - 1}\uE001`);
     const html = esc(fieldRuleText(r, words)).replace(/\uE000(\d+)\uE001/g, (_, n) => {
       const link = named[n] ? ref(named[n]) : '';
-      return n === '0' && r.kind === 'compare' && index.has(named[0]) ? link.replace(/>(\p{Ll})/u, (x) => x.toUpperCase()) : link;
+      return n === '0' && r.kind === 'compare' && !r.link && index.has(named[0]) ? link.replace(/>(\p{Ll})/u, (x) => x.toUpperCase()) : link;
     });
     return `${html}${messagesHtml(r.messages)}`;
   };
@@ -263,6 +264,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
       p.codeList
         ? row('Values from code list', ref(p.codeList))
         : row('Range', list([...p.range.map(ref), ...(p.rangeExpressions ?? []).map((e) => `<code>${esc(e)}</code>`)]) || '<span class="muted">Any (unconstrained)</span>'),
+      row('Order', p.ordered ? 'The order of its values matters. Data gives them in one list.' : ''),
       row('Subproperty of', refs(p.superProperties)),
       row('Superproperty of', refs(byName(subProperties.get(p.iri)))),
       row('Inverse of', p.inverseOf ? ref(p.inverseOf) : ''),
@@ -447,7 +449,7 @@ export function renderOntologyPage(input: OntologyPageInput): string {
     ? `<dialog class="report-dialog" id="${id('report-dialog')}" aria-labelledby="${id('report-dialog-title')}">
   <div class="dialog-head"><h2 id="${id('report-dialog-title')}">Report a problem with “<span data-report-name></span>”</h2><button class="btn btn-ghost btn-icon" type="button" data-close aria-label="Close">×</button></div>
   <div data-report-body>${reportChoices({ action: input.links.report, iri: '', version: input.kind === 'draft' ? 'draft' : input.version, memberUrl: input.links.app ?? '#', id })}</div>
-  <div data-report-done hidden><h3 tabindex="-1" data-report-done-title>Thanks for your report</h3><p>Someone from the working group will review it.</p><p class="muted">Reference: <code data-report-ref></code></p><p><button class="btn" type="button" data-close>Close</button></p></div>
+  <div data-report-done hidden><h3 tabindex="-1" data-report-done-title>Thanks for your report</h3><p>The editors have been asked to look at it.</p><p>Keep this link to see where it stands: <a data-report-ref></a></p><p class="muted">Only someone with the link can see it. It can’t be sent again.</p><p><button class="btn" type="button" data-close>Close</button></p></div>
 </dialog>`
     : '';
   const spec = `
@@ -498,7 +500,9 @@ ${reportDialog}`;
   <h2>${input.kind === 'release' ? `What changed in ${esc(input.version)}` : 'Unreleased changes'}</h2>
   ${
     input.kind === 'release'
-      ? `${input.release ? `<p><span class="level level-${input.release.level}">${LEVEL_LABEL[input.release.level]} release</span></p>` : ''}<div class="prose">${renderMarkdown(input.release?.notes) || '<p class="muted">No release notes.</p>'}</div>`
+      ? `${input.release ? `<p><span class="level level-${input.release.level}">${LEVEL_LABEL[input.release.level]} release</span></p>` : ''}<div class="prose">${renderMarkdown(input.release?.notes) || '<p class="muted">No release notes.</p>'}</div>${
+          input.release?.removedUnsaid?.length ? `<p class="notice warn">This version also removes ${input.release.removedUnsaid.map((t, i, all) => `${i ? (i === all.length - 1 ? ' and ' : ', ') : ''}<strong>${esc(t)}</strong>`).join('')}, which its notes don’t mention. Data that uses ${input.release.removedUnsaid.length === 1 ? 'it' : 'them'} will no longer fit.</p>` : ''
+        }${input.release?.migrationHref ? `<p><a href="${esc(input.release.migrationHref)}">Migration script (migration.rq)</a>: a SPARQL update to run on data made for the version before.</p>` : ''}`
       : `<p>The working draft holds changes that have been approved but not yet released.${input.links.app ? ` See them as change requests <a href="${esc(input.links.app)}">in Concord</a>.` : ''}</p>`
   }
   ${input.kind === 'release' && aiUseSummary(input.release?.aiUse) ? `<h3 id="${id('sec-ai-use')}">How AI was used in this version</h3><p>${esc(aiUseSummary(input.release?.aiUse)!)}</p>` : ''}
@@ -558,9 +562,10 @@ curl -L -H 'Accept-Profile: &lt;http://www.w3.org/ns/shacl#&gt;' ${esc(exampleTa
   <p>POST RDF data (Turtle, JSON-LD, N-Triples, N-Quads, TriG or RDF/XML) to this address to check it against the ${input.kind === 'release' ? 'version’s' : 'draft’s'} SHACL shapes and terms. The answer is a JSON report, or a SHACL validation report with <code>Accept: text/turtle</code>. Nothing is stored.</p>
   <pre class="code"><code>curl -X POST ${esc(input.pageUrl)} \
   -H 'Content-Type: text/turtle' --data-binary @data.ttl</code></pre>
-  ${input.links.app ? `<p>Or <a href="${esc(input.links.app)}/validate?version=${esc(encodeURIComponent(input.kind === 'release' ? input.version : 'draft'))}">upload a file in the validator</a>.</p>` : ''}
+  ${input.links.app ? `<p>Or <a href="${esc(input.links.app)}/validate?version=${esc(encodeURIComponent(input.kind === 'release' ? input.version : 'draft'))}">upload a file in the validator</a> (you need to sign in).</p>` : ''}
 </section>
 ${input.code ? codeSection(input.code) : ''}
+${jsonSection(input)}
 ${agentSection(input)}
 <section class="block">
   <h2>Cite this ${input.kind === 'release' ? 'version' : 'draft'}</h2>
@@ -650,7 +655,9 @@ const STATUS: Record<string, { label: string; group: StatusGroup }> = {
   rejected: { label: 'Not taken forward', group: 'parked' },
 };
 const statusOf = (s: string) => STATUS[s] ?? { label: s.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase()), group: 'open' as const };
-const REQ_STATUS: Record<string, string> = { met: 'Met', partial: 'Partly met', open: 'Open' };
+const REQ_STATUS: Record<string, string> = { met: 'Met', partial: 'Partly met', unchecked: 'Not checked', open: 'Open' };
+/** What is known about whether a closed use case is really supported. */
+const CHECKED = { questions: 'Covered: every question it asks has a test that passes.', editor: 'Covered: an editor confirmed it.' };
 const ORIGIN_LABEL: Record<string, string> = {
   meeting: 'From a working group call',
   interview: 'From an interview',
@@ -677,12 +684,14 @@ function renderUseCases(input: OntologyPageInput, reqs: PublishedRequirements, r
   const closedHere = ucs.filter((u) => statusOf(u.status).group === 'closed' && u.addressedIn === input.version).length;
 
   const doc = reqs.document;
+  // Documents from before that was checked called a requirement met once its changes were released.
+  const reqStatus = (s: string) => (doc?.covered === undefined ? notChecked(s) : s);
   const reqTable = (rows: RequirementView[]) =>
     rows.length
       ? `<h3 id="${id('sec-requirements')}">Requirements</h3><table class="table reqs"><thead><tr><th>Id</th><th>Requirement</th><th>Use cases</th><th>Status</th></tr></thead><tbody>${rows
           .map(
             (r) =>
-              `<tr id="${esc(id(`req-${anchorSafe(r.id)}`))}"><td><code>${esc(r.id)}</code></td><td>${esc(r.text)}${r.termIris?.length ? `<div class="req-terms muted small">Met by ${r.termIris.map(ref).join(', ')}</div>` : ''}</td><td>${r.useCaseIds.map(ucLink).filter(Boolean).join(', ') || '<span class="muted">None</span>'}</td><td><span class="req req-${esc(anchorSafe(r.status))}">${esc(REQ_STATUS[r.status] ?? r.status)}</span></td></tr>`,
+              `<tr id="${esc(id(`req-${anchorSafe(r.id)}`))}"><td><code>${esc(r.id)}</code></td><td>${esc(r.text)}${r.termIris?.length ? `<div class="req-terms muted small">${reqStatus(r.status) === 'met' ? 'Met by' : 'Terms for it:'} ${r.termIris.map(ref).join(', ')}</div>` : ''}</td><td>${r.useCaseIds.map(ucLink).filter(Boolean).join(', ') || '<span class="muted">None</span>'}</td><td><span class="req req-${esc(anchorSafe(reqStatus(r.status)))}">${esc(REQ_STATUS[reqStatus(r.status)] ?? r.status)}</span></td></tr>`,
           )
           .join('')}</tbody></table>`
       : '';
@@ -728,6 +737,7 @@ function renderUseCases(input: OntologyPageInput, reqs: PublishedRequirements, r
   ${u.description ? `<p>${esc(u.description)}</p>` : ''}
   ${u.actors ? `<p><strong>Who is involved.</strong> ${esc(u.actors)}</p>` : ''}
   ${scenarioList(u)}${cqList(u)}
+  ${st.group !== 'closed' ? '' : u.covered ? `<p class="small">${CHECKED[u.covered]}</p>` : doc?.covered === undefined ? '' : '<p class="small">Its changes are released. Nobody has checked yet that they answer its questions.</p>'}
   ${by || originHtml ? `<p class="uc-meta muted">${[by, originHtml].filter(Boolean).join(' · ')}${u.anonymised ? ' <span class="pill">Anonymised</span>' : ''}</p>` : ''}
 </article>`;
   };
@@ -791,6 +801,22 @@ const data = new ${esc(code.datasetClass)}(store, DataFactory);${esc(loop)}</cod
   <pre class="code"><code>npm install ${esc(code.packageUrl)}</code></pre>
   <pre class="code"><code>import { ${esc(code.datasetClass)}${code.exampleClass ? `, ${esc(code.exampleClass)}` : ''} } from &quot;${esc(code.packageName)}&quot;;</code></pre>
   <p class="muted small">The package name stays the same for every version and fork, so moving an app from a fork to a release only changes the URL in <code>package.json</code>. The TypeScript source and declarations are at <a href="${esc(code.moduleUrl.replace(/\.js$/, '.ts'))}"><code>.ts</code></a> and <a href="${esc(code.moduleUrl.replace(/\.js$/, '.d.ts'))}"><code>.d.ts</code></a>.</p>
+</section>`;
+}
+
+/** How to write data as plain JSON and check it with JSON Schema (packages/core/src/jsonSchema.ts). */
+function jsonSection(input: OntologyPageInput): string {
+  const { pageUrl, code } = input;
+  return `<section class="block" id="sec-json">
+  <h2>Use with JSON</h2>
+  <p>You can write your data as ordinary JSON, with the names of the classes above. Two files go with it. The JSON-LD context says what the names mean, and the JSON Schema checks the data in most programming languages. A document starts like this:</p>
+  <pre class="code"><code>{
+  &quot;@context&quot;: &quot;${esc(pageUrl)}.context.jsonld&quot;,
+  &quot;@id&quot;: &quot;https://example.org/1&quot;,
+  &quot;@type&quot;: &quot;${esc(code?.exampleClass ?? 'Thing')}&quot;
+}</code></pre>
+  <p>Check it against <a href="${esc(pageUrl)}.schema.json"><code>${esc(pageUrl)}.schema.json</code></a> (JSON Schema, draft 2020-12). A JSON Schema can’t look up the records that data links to, so the top of the file lists what only the full check, under “Validate data”, can find.</p>
+  <p>For a program in Rust, <a href="${esc(pageUrl)}.rs"><code>${esc(pageUrl)}.rs</code></a> has a type for each class that reads, writes and checks the same JSON. Save it in the <code>src</code> folder under a name with no dots or dashes; it needs only <code>serde</code> and <code>serde_json</code>.</p>
 </section>`;
 }
 

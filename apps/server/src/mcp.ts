@@ -12,7 +12,7 @@ import { reportGap, sparql } from './services/agents.js';
 import { admit } from './services/validationPool.js';
 import { validateDataAgainst } from './services/dataValidation.js';
 import { latestVersion } from './public/routes.js';
-import { PUBLIC_BASE } from './public/w3id.js';
+import { PUBLIC_BASE, versionUrl } from './public/w3id.js';
 import { createChangeRequest, detail, getCR } from './services/changeRequests.js';
 import { createProject, findProject, refuseArchived, stageOf } from './services/ontologies.js';
 import { draftRelease, listReleases, publishRelease, releasePlan } from './services/releases.js';
@@ -129,11 +129,11 @@ function buildServer(user: User, agentName: string) {
     'get_ontology',
     {
       title: 'Get ontology source',
-      description: `Get an ontology in a given format. Formats: ${Object.keys(FORMAT_INFO).join(', ')}. LinkML is useful for generating code (pydantic, TypeScript, JSON Schema); typescript and javascript are ready-made @rdfjs/wrapper classes for every SHACL shape (also importable from the public URL, e.g. /def/<slug>/<version>.js); shaclc is the readable form of the SHACL shapes.`,
+      description: `Get an ontology in a given format. Formats: ${Object.keys(FORMAT_INFO).join(', ')}. jsonschema is a JSON Schema for data written as JSON-LD, with context as its JSON-LD context (both also at the public URL, e.g. /def/<slug>/<version>.schema.json and .context.jsonld): use them to check JSON, to generate types in any language or to ask a model for structured output; it can\'t look up linked records, so validate_data is still the full check. LinkML is useful for generating other code (pydantic); typescript and javascript are ready-made @rdfjs/wrapper classes for every SHACL shape (also importable from the public URL, e.g. /def/<slug>/<version>.js); rust is one file of serde structs and enums for the same JSON as jsonschema, with a check() on each record; shaclc is the readable form of the SHACL shapes.`,
       inputSchema: { ontology: ontologyArg, format: z.enum(Object.keys(FORMAT_INFO) as [OutputFormat, ...OutputFormat[]]).default('turtle'), version: z.string().optional().describe('Released version such as 1.2.0; default is the working draft') },
       annotations: { readOnlyHint: true },
     },
-    ({ ontology, format, version }) => withProject(ontology, async (p) => text(await serialize(await ontologyStore.at(p, version), format, { name: p.slug }))),
+    ({ ontology, format, version }) => withProject(ontology, async (p) => text(await serialize(await ontologyStore.at(p, version), format, { name: p.slug, url: versionUrl(p, version && version !== 'working' ? version : 'draft') }))),
   );
 
   server.registerTool(
