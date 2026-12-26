@@ -397,18 +397,24 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
   for (const l of transcript) {
     const by = named(l.speaker) ? `${l.speaker}: ` : '';
     if (by) bySpeaker.set(l.speaker, [...(bySpeaker.get(l.speaker) ?? []), l.text]);
-    const heading = l.speaker === NOTES_SPEAKER && isHeading(l.text.split(':')[0].replace(/^[\s#\d.)*-]+/, ''));
+    // "Action the comments from Gareth." is an action, not a heading: only a label that ends at a colon starts with "Action".
+    const label = l.text.split(':')[0].replace(/^[\s#\d.)*-]+/, '');
+    const heading = l.speaker === NOTES_SPEAKER && isHeading(label) && (l.text.includes(':') || !/^actions?\b/i.test(label) || /^actions?(?:\s+items?)?\s*$/i.test(label.trim()));
     const decision = heading && /^[\s#\d.)*-]*(?:decisions?|agreed|resolved)\b[^:]*:\s*(.+)$/i.exec(l.text)?.[1];
     // Only in the notes: someone saying "Follow-up question: …" in a call is asking it, not listing an action.
     // "Action: …", "Action Ben: …", "Action item 1: …", "Actions for next time: …".
+    // Between the word and the colon, only nothing, a number, brackets, "for …" or the people it's for: "Follow up at 10:30
+    // with Ben" and "Follow-up question: …" are not actions labelled so.
     const todoMatch = by ? null : /^[\s#\d.)*•-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\b([^:?]{0,30}):\s*(.+)$/i.exec(l.text);
-    const todo = todoMatch?.[2];
+    const middle = todoMatch?.[1].trim() ?? '';
+    const todo = todoMatch && (!middle || /^(?:\d+|\([^)]*\)|for\b.*)$/i.test(middle) || known(middle)) ? todoMatch[2] : undefined;
     if (decision) decisions.push(decision);
     else if (underDecisions && !by && !heading) decisions.push(l.text.replace(/^[-*•\d.)\s]+/, ''));
-    if (todo) action(todo, todoMatch![1].replace(/\(|\)|\d+|\bfor\b.*$/gi, '').trim() || undefined);
+    if (todo) action(todo, middle && known(middle) ? middle : undefined);
     else if (underActions && !by && !heading) action(l.text);
     underDecisions = heading ? /decisions?|agreed|resolved/i.test(l.text.split(':')[0]) : underDecisions && !by;
-    underActions = heading ? /^[\s#\d.)*-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\s*:?\s*$/i.test(l.text) : underActions && !by;
+    // A line read as an action ("Action Ben: …") doesn't end the list it is in.
+    if (!todo) underActions = heading ? /^[\s#\d.)*-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\s*:?\s*$/i.test(l.text) : underActions && !by;
     if (todo) continue;
     for (const sentence of l.text.split(/(?<=[.!?])\s+/)) {
       const s = sentence.trim();

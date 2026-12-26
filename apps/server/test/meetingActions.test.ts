@@ -85,3 +85,28 @@ Actions for next time: agree the scope.
   ]);
   expect(a.competencyQuestions.map((q) => q.question)).toContain('which of the datasets include a licence field today?');
 });
+
+// Review round 3: an item starting "Action" was read as a heading and ended the list, a labelled action ended it too,
+// and any text before a colon made a label ("Follow up at 10:30 with Ben." became "with Ben.").
+it('keeps reading a list past items that start with "Action", and only reads short labels', () => {
+  const minutes = `Attendees: Ana, Ben, Gareth
+
+Action items:
+- Action the comments from Gareth.
+- Action Ben: send the minutes.
+- Ana to email the list by Friday.
+- Follow up at 10:30 with Ben.
+- Gareth will check the licence.
+
+Notes
+Follow-up question: who owns the glossary today?`;
+  const a = heuristicAnalysis(parseTranscript(minutes), []);
+  expect(a.actions).toEqual([
+    { action: 'Action the comments from Gareth.' },
+    { action: 'send the minutes.', owner: 'Ben' },
+    { action: 'Ana to email the list by Friday.', owner: 'Ana', due: 'by Friday' },
+    { action: 'Follow up at 10:30 with Ben.' },
+    { action: 'Gareth will check the licence.', owner: 'Gareth' },
+  ]);
+  expect(a.competencyQuestions.map((q) => q.question)).toContain('who owns the glossary today?');
+});
