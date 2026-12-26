@@ -32,6 +32,7 @@ const PAGES: Record<string, string> = {
   alpha: 'Guided walkthrough',
   feedback: 'Feedback',
   privacy: 'Privacy policy',
+  'how-it-works': 'How Concord works',
   connect: 'Connect an agent',
   appearance: 'Appearance',
   oauth: 'Allow access',

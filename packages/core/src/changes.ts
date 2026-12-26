@@ -36,7 +36,7 @@ import {
   blankNode, canonical, defaultGraph, langLit, literal, nn, objects, readList, removeAxiom, removeBlankSubtree, subjects, typedLit, writeList,
   RDF_FIRST, RDF_REST, hasType } from './rdf.js';
 import {
-  CHARACTERISTIC_TYPES, CODE_ORDER, DATATYPE_FACETS, OntologyGraph, PROFILE, type RuleClass, P, T, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
+  CHARACTERISTIC_TYPES, CODE_ORDER, DATATYPE_FACETS, OntologyGraph, PROFILE, type RuleClass, type TermStyle, P, T, DOMAIN_HINTS, RANGE_HINTS, declareSkos, declareAnnotationProperties, looksLikeIRI, restrictionKey,
 } from './graph.js';
 
 export class ChangeOpError extends Error {
@@ -82,6 +82,9 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
   const warnings: string[] = [];
   const all = new Set<string>();
   const tidyAxiomNotes = watchAxiomNotes(g.store);
+  // The vocabulary's style, from the graph as the request found it, so one request never writes two styles.
+  let style: TermStyle | undefined;
+  const styleOf = () => (style ??= graph.termStyle());
   ops.forEach((op, i) => {
     const touched = new Set<string>();
     try {
@@ -98,7 +101,7 @@ export function applyChangeOps(graph: OntologyGraph, ops: ChangeOp[], ctx: Chang
       const ruleClasses = new Map(g.ruleClasses().map((r) => [r.iri, r]));
       const noteProperties = [...new Set([...RULE_NOTE_PROPERTIES, RULE_DATATYPE, CODE_ORDER, ORDERED, ...EITHER_VOCABULARY])].filter((p) => g.store.countQuads(null, nn(p), null, null));
       const lists = orderProblems(g.store);
-      applyOne(g, op, ctx, warnings, touched);
+      applyOne(g, op, ctx, warnings, touched, styleOf);
       for (const [p, problems] of orderProblems(g.store)) for (const [k, problem] of problems) if (!lists.get(p)?.has(k)) fail(problem);
       for (const t of touched) if (ruleClasses.has(t)) failRuleClass(ruleClasses.get(t)!);
       tidyRuleClasses(g, ruleClasses.keys());
@@ -223,7 +226,7 @@ function nameVocabulary(g: OntologyGraph, iri: string): void {
   if (found && g.prefixes[found[0]] === undefined) g.prefixes[found[0]] = found[1];
 }
 
-function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: string[], touched: Set<string>): void {
+function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: string[], touched: Set<string>, styleOf: () => TermStyle): void {
   const s = g.store;
   const ex = (i: IRI) => expandIRI(i, g.prefixes);
   // No edit may add, change, rename, deprecate or remove the recorded provenance properties
@@ -293,7 +296,19 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     usedAnnotations.add(ORDERED);
     g.prefixes.linkml ??= ORDERED.replace(/[^/]+$/, '');
   };
-  const newTerm = (localName: string, kind: 'class' | 'property' | 'individual', type: string, fields: TermAnnotations & { label: string; definition?: string }) => {
+  // A vocabulary written in RDFS and SKOS gets new classes and properties in its own style (see addClass).
+  const skosStyle = () => styleOf().kind === 'rdfs-skos';
+  // skos:broader only to a parent that is itself a concept: to anything else (schema:Thing, a class that isn't one) it is
+  // a lint error.
+  const broaderTo = (iri: string, parent: string) => {
+    if (hasType(s, parent, T.Concept)) add(iri, P.broader, nn(parent));
+  };
+  // A new term goes in its parents' concept scheme when they share exactly one, as the vocabulary's own terms are.
+  const inParentsScheme = (iri: string, parents: string[]) => {
+    const schemes = [...new Set(parents.filter((p) => hasType(s, p, T.Concept)).flatMap((p) => objects(s, p, P.inScheme).map((t) => t.value)))];
+    if (schemes.length === 1) add(iri, P.inScheme, nn(schemes[0]));
+  };
+  const newTerm = (localName: string, kind: 'class' | 'property' | 'individual', type: string, fields: TermAnnotations & { label: string; definition?: string }, alsoTypes: string[] = []) => {
     if (!isValidLocalName(localName, kind)) {
       fail(`invalid local name "${localName}": ${kind === 'class' ? 'classes use UpperCamelCase' : kind === 'property' ? 'properties use lowerCamelCase' : 'individuals use letters, digits and hyphens'} with no spaces or underscores`);
     }
@@ -305,6 +320,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     const clash = findLabel(g, fields.label);
     if (clash) warnings.push(`label "${fields.label}" is already used by <${clash}>`);
     add(iri, RDF_TYPE, nn(type));
+    for (const t of alsoTypes) add(iri, RDF_TYPE, nn(t));
     if (type === T.Concept || type === T.ConceptScheme) add(iri, RDF_TYPE, nn(T.NamedIndividual));
     annotate(iri, fields);
     if (g.ontologyIRI) add(iri, P.isDefinedBy, nn(g.ontologyIRI));
@@ -649,8 +665,15 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const restrictions = (op.restrictions ?? []).map(newRestriction);
       const fieldRules = (op.fieldRules ?? []).map(newFieldRule);
       if (new Set(fieldRules.map(fieldRuleKey)).size !== fieldRules.length) fail('the same rule between properties is there twice');
-      const iri = newTerm(op.localName, 'class', T.Class, op);
-      for (const sc of supers) add(iri, P.subClassOf, nn(sc));
+      // In an RDFS and SKOS vocabulary such as DPV: rdfs:Class and skos:Concept (so the label is a skos:prefLabel), and each
+      // parent given by skos:broader as well as rdfs:subClassOf, as its own terms are.
+      const skos = skosStyle();
+      const iri = newTerm(op.localName, 'class', skos ? T.RdfsClass : T.Class, op, skos ? [T.Concept] : []);
+      for (const sc of supers) {
+        add(iri, P.subClassOf, nn(sc));
+        if (skos) broaderTo(iri, sc);
+      }
+      if (skos) inParentsScheme(iri, supers);
       for (const e of eqs) add(iri, P.equivalentClass, nn(e));
       for (const d of disj) add(iri, P.disjointWith, nn(d));
       for (const r of restrictions) addRule(iri, r);
@@ -674,10 +697,20 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const inverse = isObj && op.inverseOf ? requireKnown(ex(op.inverseOf), 'inverse property') : undefined;
       for (const other of [...supers, ...(inverse ? [inverse] : [])]) if (isEither(s, other)) fail(`<${other}> takes links or text, so it can't be a super-property or an inverse`);
       const characteristics = isObj ? (op.characteristics ?? []) : op.functional ? (['functional'] as PropertyCharacteristic[]) : [];
-      const iri = newTerm(op.localName, 'property', isObj ? T.ObjectProperty : T.DatatypeProperty, op);
-      for (const d of domain) add(iri, P.domain, nn(d));
-      for (const r of range) add(iri, P.range, nn(r));
-      for (const sp of supers) add(iri, P.subPropertyOf, nn(sp));
+      // In an RDFS and SKOS vocabulary: rdf:Property and skos:Concept, with domains and ranges given the way its own
+      // properties give them (DPV uses only dcam: and schema: domainIncludes and rangeIncludes, never rdfs:domain). It keeps
+      // its OWL type too: the reasoner can't read a functional property, an inverse, a code list or a rule on one without
+      // it, and nothing else would say whether it takes links or values.
+      const skos = skosStyle();
+      const owlType = isObj ? T.ObjectProperty : T.DatatypeProperty;
+      const iri = newTerm(op.localName, 'property', skos ? T.RdfProperty : owlType, op, skos ? [owlType, T.Concept] : []);
+      for (const d of domain) for (const p of skos ? styleOf().domainBy : [P.domain]) add(iri, p, nn(d));
+      for (const r of range) for (const p of skos ? styleOf().rangeBy : [P.range]) add(iri, p, nn(r));
+      for (const sp of supers) {
+        add(iri, P.subPropertyOf, nn(sp));
+        if (skos) broaderTo(iri, sp);
+      }
+      if (skos) inParentsScheme(iri, supers);
       if (inverse) add(iri, P.inverseOf, nn(inverse));
       for (const c of characteristics) add(iri, RDF_TYPE, nn(characteristicType(c)));
       if (op.ordered) setOrdered(iri, true);
@@ -825,8 +858,17 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const asserted = new Set(objects(s, iri, P.subClassOf).filter((t) => t.termType === 'NamedNode').map((t) => t.value));
       const supers = op.superClasses.map(ex).map((parent) => asserted.has(parent) ? parent : requireClass(parent));
       if (supers.includes(iri)) fail('a class cannot be its own superclass');
+      // A class that is also a concept keeps skos:broader in step with its parents (when it had them both, as an RDFS and
+      // SKOS vocabulary's terms do), so a parent it left isn't still its broader concept.
+      // (Or that had no parent, in such a vocabulary.)
+      const keepBroader = hasType(s, iri, T.Concept) && ([...asserted].some((p) => s.countQuads(nn(iri), nn(P.broader), nn(p), null)) || (!asserted.size && skosStyle()));
+      if (keepBroader) for (const p of asserted) if (!supers.includes(p)) s.removeQuad(nn(iri), nn(P.broader), nn(p), defaultGraph());
       removeAll(iri, P.subClassOf, (t) => t.termType === 'NamedNode');
-      for (const sc of supers) add(iri, P.subClassOf, nn(sc));
+      for (const sc of supers) {
+        add(iri, P.subClassOf, nn(sc));
+        if (keepBroader) broaderTo(iri, sc);
+      }
+      if (keepBroader && !asserted.size && !objects(s, iri, P.inScheme).length) inParentsScheme(iri, supers);
       touched.add(iri);
       break;
     }
@@ -836,10 +878,20 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const kinds = g.listedKinds(iri);
       const either = kinds.has('eitherProperty');
       if (!either && !kinds.has('objectProperty') && !kinds.has('datatypeProperty')) fail(`<${iri}> is not an object or datatype property`);
+      // A property that gives its domain or range only by "includes" (dcam:, schema:) keeps doing so, and the old values
+      // go whichever way they were given, so a changed domain isn't left beside the one it replaces.
+      // One that gives neither is given them as the vocabulary gives its own (termStyle), so one rdfs:domain doesn't turn
+      // the style of every later property.
+      const by = (rdfs: string, hints: string[], styled: string[]) => {
+        const own = hints.filter((p) => s.countQuads(nn(iri), nn(p), null, null));
+        const hasRdfs = s.countQuads(nn(iri), nn(rdfs), null, null) > 0;
+        return { all: [rdfs, ...hints], write: own.length && !hasRdfs ? own : hasRdfs ? [rdfs] : styled };
+      };
       if (op.domain) {
         const domain = op.domain.map(ex).map(requireClass);
-        removeAll(iri, P.domain);
-        for (const d of domain) add(iri, P.domain, nn(d));
+        const { all, write } = by(P.domain, DOMAIN_HINTS, skosStyle() ? styleOf().domainBy : [P.domain]);
+        for (const p of all) removeAll(iri, p);
+        for (const d of domain) for (const p of write) add(iri, p, nn(d));
       }
       if (op.range && either) setValueKinds(g, iri, checkedKinds(op.range));
       else if (op.range) {
@@ -851,8 +903,9 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
           if (settled.has('objectProperty') && dt) fail(`object property range <${r}> is a datatype`);
           if (settled.has('datatypeProperty') && !dt) fail(`datatype property range <${r}> must be a datatype`);
         }
-        removeAll(iri, P.range);
-        for (const r of range) add(iri, P.range, nn(r));
+        const { all, write } = by(P.range, RANGE_HINTS.slice(1), skosStyle() ? styleOf().rangeBy : [P.range]);
+        for (const p of all) removeAll(iri, p);
+        for (const r of range) for (const p of write) add(iri, p, nn(r));
       }
       touched.add(iri);
       break;

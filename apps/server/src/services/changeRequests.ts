@@ -43,7 +43,7 @@ import { canCastVote, isReport, policyForChange, policyRoleWord, rejectionText, 
 import { clock, nowFor, onOntologyClock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, putFenced, transaction } from '../db.js';
 import { newId } from '../ids.js';
-import { ontologyDigest, requestText } from '../llm/context.js';
+import { FEW_NAMED_CHARS, ontologyDigest, requestText } from '../llm/context.js';
 import { CHANGE_DRAFTER, REVISER, TRIAGE, UNTRUSTED_TEXT } from '../llm/prompts.js';
 import { addPass, disclosureAtMerge, drafted, editedByPerson } from './aiDisclosure.js';
 import { llm } from '../llm/provider.js';
@@ -669,7 +669,7 @@ async function analyse(project: OntologyProject, cr: ChangeRequest, after: Ontol
     messages: [
       {
         role: 'user',
-        content: `${requestText(cr)}\n\nEdits:\n${cr.ops.map((o) => `- ${describeOp(o, c)}`).join('\n')}\n\nRule-based classification: ${cr.classification?.level}\n${cr.classification?.reasons.map((r) => `- [${r.level}] ${r.rule}: ${r.message}`).join('\n')}\n\nValidation: ${v.passed ? 'passed' : 'FAILED'}; reasoner consistent=${v.reasoner.engine === 'none' ? 'unknown (nothing could be checked)' : v.reasoner.consistent}${v.reasoner.available ? '' : ' (no OWL verdict)'}, unsatisfiable=${v.reasoner.unsatisfiable.map(c).join(', ') || 'none'}; lint errors: ${lintErrors.map((i) => i.message).join('; ') || 'none'}; FAIR ${Math.round(v.fair.score * 100)}%.\n\nOntology after the change:\n${ontologyDigest(after, 250)}`,
+        content: `${requestText(cr)}\n\nEdits:\n${cr.ops.map((o) => `- ${describeOp(o, c)}`).join('\n')}\n\nRule-based classification: ${cr.classification?.level}\n${cr.classification?.reasons.map((r) => `- [${r.level}] ${r.rule}: ${r.message}`).join('\n')}\n\nValidation: ${v.passed ? 'passed' : 'FAILED'}; reasoner consistent=${v.reasoner.engine === 'none' ? 'unknown (nothing could be checked)' : v.reasoner.consistent}${v.reasoner.available ? '' : ' (no OWL verdict)'}, unsatisfiable=${v.reasoner.unsatisfiable.map(c).join(', ') || 'none'}; lint errors: ${lintErrors.map((i) => i.message).join('; ') || 'none'}; FAIR ${Math.round(v.fair.score * 100)}%.\n\nOntology after the change:\n${ontologyDigest(after, 250, FEW_NAMED_CHARS)}`,
       },
     ],
     fallback: () => fallbackAnalysis(cr, c),

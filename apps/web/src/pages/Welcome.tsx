@@ -234,6 +234,13 @@ export function WelcomePage() {
           Concord is an early prototype for designing open data standards together. We’d love you to try it for about twenty minutes and tell us honestly what works and what
           doesn’t.
         </p>
+        <p className="mt-2 text-sm text-muted">
+          Short of time?{' '}
+          <Link to="/how-it-works" className="text-accent hover:underline">
+            Read how Concord works
+          </Link>
+          , from a call’s minutes to a new version.
+        </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <LinkButton to="/alpha" primary icon={Compass}>
             Start the guided walkthrough
