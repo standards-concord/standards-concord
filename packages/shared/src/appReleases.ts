@@ -53,6 +53,22 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.78.0',
+    date: '2026-12-26',
+    title: 'A call board to share in calls',
+    changes: [
+      {
+        id: 'call-board',
+        type: 'feat',
+        title: 'A call board you can share in a call',
+        detail: 'A live call’s page has an Open the call board button. The board fills one screen with the term just mentioned and its definition, the last few lines heard and the points the co-lead bot raised, and turns to what the call agreed when it ends. Share its tab in the call; Concord will share it itself later.',
+        roles: ['steward'],
+        to: '{o}/meetings',
+        ask: 'Would the call board help your group follow a call? What would you want on it?',
+      },
+    ],
+  },
+  {
     version: '0.77.0',
     date: '2026-12-26',
     title: 'Vocabularies written in RDFS and SKOS',
