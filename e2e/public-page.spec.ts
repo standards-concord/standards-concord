@@ -1,4 +1,4 @@
-import { test, expect, signIn, demoOntology, returningVisitor, uniq } from './fixtures';
+import { test, expect, signIn, demoOntology, returningVisitor, uniq, asOwnVisitor } from './fixtures';
 
 /**
  * The public page behind the ontology IRI and every version IRI: what someone
@@ -9,6 +9,8 @@ import { test, expect, signIn, demoOntology, returningVisitor, uniq } from './fi
 const PAGE = '/def/volunteering';
 
 test.describe('Public ontology page', () => {
+  // Many of these send reports, which the server limits per visitor.
+  test.beforeEach(async ({ context }) => asOwnVisitor(context));
   test('the public reference lists own terms and folds terms from other vocabularies', async ({ page }) => {
     // The page used to present dcterms:title and friends as terms of the standard.
     await page.goto(PAGE);

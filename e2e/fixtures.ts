@@ -167,6 +167,18 @@ export async function signInAsPersona(page: Page, name: string) {
 /** A short random suffix, so a test can make uniquely named things on the shared server (and on a retry). */
 export const uniq = () => Math.random().toString(36).slice(2, 7);
 
+/**
+ * Makes a browser its own visitor to limits the server counts per network address, such as the public page's report
+ * limits (5 reports in 10 minutes and 10 a day per visitor). Every spec talks to one server from one address, so
+ * without this the reports of all the specs run before count against the next one, which then fails with 429 Too Many
+ * Requests depending only on which specs share its shard. The server believes X-Forwarded-For from loopback, as it
+ * does from the proxy in front of it; the address is from IPv6's documentation range, a new /56 network each time.
+ */
+export async function asOwnVisitor(context: BrowserContext) {
+  const hex = (n: number) => Math.floor(Math.random() * 16 ** n).toString(16).padStart(n, '0');
+  await context.setExtraHTTPHeaders({ 'X-Forwarded-For': `2001:db8:${hex(4)}:${hex(2)}00::1` });
+}
+
 /** A stand-in for the browser's speech recognition that "hears" one sentence when started. */
 export async function fakeSpeech(page: Page, heard: string) {
   await page.addInitScript((text) => {
