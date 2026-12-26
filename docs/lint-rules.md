@@ -91,7 +91,7 @@ OBO principle 12 asks for spaces and no CamelCase in *labels*. These two rules a
 | `code-duplicate-label` | warning | Two non-deprecated codes in one list share a label (case-insensitive). Codes in different lists may ("other"). | SKOS Reference §5 (Lexical Labels) |
 | `code-list-empty` | warning | A concept scheme has no concepts. | SKOS Reference §4 (Concept Schemes) |
 | `code-order-incomplete` | info | Some codes of a list have a place in its order and others don't, so the order isn't used. | SHACL §2.3.2.2 (sh:order) |
-| `code-missing-scheme` | error | A concept is in no scheme. | SKOS Reference §4 |
+| `code-missing-scheme` | error (warning for a class or property that is also a concept, as in DPV) | A concept is in no scheme. | SKOS Reference §4 |
 | `code-invalid-scheme` | error | A concept's `skos:inScheme` value is not a concept scheme. | SKOS Reference §4 |
 | `code-duplicate-notation` | error | Two concepts in one scheme share a `skos:notation`. | SKOS Reference §6 (Notations) |
 | `code-invalid-broader` | error | A concept's `skos:broader` value is not a concept that shares a scheme with it. A concept that is also a class or property (a taxonomy term, as in DPV) may have broader terms in other schemes. | SKOS Reference §8 (Semantic Relations) |

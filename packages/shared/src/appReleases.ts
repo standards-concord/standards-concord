@@ -53,6 +53,46 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.78.0',
+    date: '2026-12-26',
+    title: 'How Concord works, and minutes that give back their actions',
+    changes: [
+      {
+        id: 'how-it-works-page',
+        type: 'feat',
+        title: 'A five-minute page on how Concord works',
+        detail: 'How it works, linked from every page’s footer and the sign-in page, walks from a call’s minutes to a new version: what you do and what Concord does at each step, a made-up example of what comes back, what runs where, and what each step costs. It opens even when the rest of the site is down.',
+        roles: ['steward', 'contributor'],
+        to: '/how-it-works',
+        ask: 'After reading it, could you say what you would do first?',
+      },
+      {
+        id: 'meeting-actions',
+        type: 'feat',
+        title: 'Minutes give back their actions',
+        detail: 'Analysing an uploaded call or minutes now lists its actions as well as its decisions: who said they would do what, and by when, under Actions in the meeting’s summary.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/meetings',
+        ask: 'Did the actions match what was agreed?',
+      },
+      {
+        id: 'skos-style-terms',
+        type: 'feat',
+        title: 'New terms in an RDFS and SKOS vocabulary are written its way',
+        detail: 'In a vocabulary like DPV, a new class is written as rdfs:Class and skos:Concept with skos:prefLabel and skos:broader, and a new property as rdf:Property and skos:Concept with the domainIncludes and rangeIncludes the vocabulary uses, instead of as OWL. A term that is a class or property and a concept but in no scheme is now a warning, not an error.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse',
+      },
+      {
+        id: 'large-vocabulary-terms',
+        type: 'fix',
+        title: 'The AI sees every term of a large vocabulary',
+        detail: 'When reading a call or drafting a change, the AI was shown only a vocabulary’s first 150 or 400 terms, so in one the size of DPV it could propose a term that already existed. It now sees every term’s name and label.',
+        roles: ['steward', 'contributor'],
+      },
+    ],
+  },
+  {
     version: '0.77.0',
     date: '2026-12-26',
     title: 'Vocabularies written in RDFS and SKOS',

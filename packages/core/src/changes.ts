@@ -293,7 +293,10 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     usedAnnotations.add(ORDERED);
     g.prefixes.linkml ??= ORDERED.replace(/[^/]+$/, '');
   };
-  const newTerm = (localName: string, kind: 'class' | 'property' | 'individual', type: string, fields: TermAnnotations & { label: string; definition?: string }) => {
+  // A vocabulary written in RDFS and SKOS gets new classes and properties in its own style (see addClass).
+  const style = g.termStyle();
+  const skosStyle = style.kind === 'rdfs-skos';
+  const newTerm = (localName: string, kind: 'class' | 'property' | 'individual', type: string, fields: TermAnnotations & { label: string; definition?: string }, alsoTypes: string[] = []) => {
     if (!isValidLocalName(localName, kind)) {
       fail(`invalid local name "${localName}": ${kind === 'class' ? 'classes use UpperCamelCase' : kind === 'property' ? 'properties use lowerCamelCase' : 'individuals use letters, digits and hyphens'} with no spaces or underscores`);
     }
@@ -305,6 +308,7 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
     const clash = findLabel(g, fields.label);
     if (clash) warnings.push(`label "${fields.label}" is already used by <${clash}>`);
     add(iri, RDF_TYPE, nn(type));
+    for (const t of alsoTypes) add(iri, RDF_TYPE, nn(t));
     if (type === T.Concept || type === T.ConceptScheme) add(iri, RDF_TYPE, nn(T.NamedIndividual));
     annotate(iri, fields);
     if (g.ontologyIRI) add(iri, P.isDefinedBy, nn(g.ontologyIRI));
@@ -649,8 +653,13 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const restrictions = (op.restrictions ?? []).map(newRestriction);
       const fieldRules = (op.fieldRules ?? []).map(newFieldRule);
       if (new Set(fieldRules.map(fieldRuleKey)).size !== fieldRules.length) fail('the same rule between properties is there twice');
-      const iri = newTerm(op.localName, 'class', T.Class, op);
-      for (const sc of supers) add(iri, P.subClassOf, nn(sc));
+      // In an RDFS and SKOS vocabulary such as DPV: rdfs:Class and skos:Concept (so the label is a skos:prefLabel), and each
+      // parent given by skos:broader as well as rdfs:subClassOf, as its own terms are.
+      const iri = newTerm(op.localName, 'class', skosStyle ? T.RdfsClass : T.Class, op, skosStyle ? [T.Concept] : []);
+      for (const sc of supers) {
+        add(iri, P.subClassOf, nn(sc));
+        if (skosStyle) add(iri, P.broader, nn(sc));
+      }
       for (const e of eqs) add(iri, P.equivalentClass, nn(e));
       for (const d of disj) add(iri, P.disjointWith, nn(d));
       for (const r of restrictions) addRule(iri, r);
@@ -674,10 +683,15 @@ function applyOne(g: OntologyGraph, op: ChangeOp, ctx: ChangeContext, warnings: 
       const inverse = isObj && op.inverseOf ? requireKnown(ex(op.inverseOf), 'inverse property') : undefined;
       for (const other of [...supers, ...(inverse ? [inverse] : [])]) if (isEither(s, other)) fail(`<${other}> takes links or text, so it can't be a super-property or an inverse`);
       const characteristics = isObj ? (op.characteristics ?? []) : op.functional ? (['functional'] as PropertyCharacteristic[]) : [];
-      const iri = newTerm(op.localName, 'property', isObj ? T.ObjectProperty : T.DatatypeProperty, op);
-      for (const d of domain) add(iri, P.domain, nn(d));
-      for (const r of range) add(iri, P.range, nn(r));
-      for (const sp of supers) add(iri, P.subPropertyOf, nn(sp));
+      // In an RDFS and SKOS vocabulary: rdf:Property and skos:Concept, with domains and ranges given the way its own
+      // properties give them (DPV uses only dcam: and schema: domainIncludes and rangeIncludes, never rdfs:domain).
+      const iri = newTerm(op.localName, 'property', skosStyle ? T.RdfProperty : isObj ? T.ObjectProperty : T.DatatypeProperty, op, skosStyle ? [T.Concept] : []);
+      for (const d of domain) for (const p of skosStyle ? style.domainBy : [P.domain]) add(iri, p, nn(d));
+      for (const r of range) for (const p of skosStyle ? style.rangeBy : [P.range]) add(iri, p, nn(r));
+      for (const sp of supers) {
+        add(iri, P.subPropertyOf, nn(sp));
+        if (skosStyle) add(iri, P.broader, nn(sp));
+      }
       if (inverse) add(iri, P.inverseOf, nn(inverse));
       for (const c of characteristics) add(iri, RDF_TYPE, nn(characteristicType(c)));
       if (op.ordered) setOrdered(iri, true);

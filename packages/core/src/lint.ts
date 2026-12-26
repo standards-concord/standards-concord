@@ -158,7 +158,16 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       if (!codes.length) push('warning', 'code-list-empty', `${c(t.iri)} has no codes`, t.iri, LINT_REFERENCES.skosScheme);
       continue;
     }
-    if (!t.inScheme.length) push('error', 'code-missing-scheme', `${c(t.iri)} is in no code list`, t.iri, LINT_REFERENCES.skosScheme);
+    // A class or property that is also a concept is a term of a taxonomy (as in DPV), not a code in a governed list:
+    // SKOS asks no concept to be in a scheme, so leaving one out is only worth a word, and its broader terms may be in
+    // other lists, as SKOS allows.
+    // listedKinds: an rdf:Property is a property whether or not its range settles which kind.
+    const termKinds = graph.listedKinds(t.iri);
+    const taxonomyTerm = TAXONOMY_KINDS.some((k) => termKinds.has(k));
+    if (!t.inScheme.length) {
+      if (taxonomyTerm) push('warning', 'code-missing-scheme', `${c(t.iri)} is in no concept scheme`, t.iri, LINT_REFERENCES.skosScheme);
+      else push('error', 'code-missing-scheme', `${c(t.iri)} is in no code list`, t.iri, LINT_REFERENCES.skosScheme);
+    }
     for (const scheme of t.inScheme) {
       if (!schemes.has(scheme)) push('error', 'code-invalid-scheme', `${c(t.iri)} names a code list that is not a scheme: ${c(scheme)}`, t.iri, LINT_REFERENCES.skosScheme);
       for (const notation of objects(s, t.iri, P.notation)) {
@@ -167,11 +176,6 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
         notations.set(key, t.iri);
       }
     }
-    // A class or property that is also a concept is a term of a taxonomy (as in DPV), not a code in a governed list:
-    // its broader terms may be in other lists, as SKOS allows.
-    // listedKinds: an rdf:Property is a property whether or not its range settles which kind.
-    const termKinds = graph.listedKinds(t.iri);
-    const taxonomyTerm = TAXONOMY_KINDS.some((k) => termKinds.has(k));
     for (const parent of t.broader) {
       const p = concepts.get(parent);
       if (!p || (!taxonomyTerm && t.inScheme.length > 0 && !p.inScheme.some((i) => t.inScheme.includes(i)))) push('error', 'code-invalid-broader', `${c(t.iri)} has a broader value that is not a code in the same scheme: ${c(parent)}`, t.iri, LINT_REFERENCES.skosBroader);

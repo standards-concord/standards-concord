@@ -362,18 +362,32 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
   const cqs: MeetingAnalysis['competencyQuestions'] = [];
   const terms = new Map<string, MeetingAnalysis['terms'][number]>();
   const decisions: string[] = [];
+  const actions: NonNullable<MeetingAnalysis['actions']> = [];
   const open: string[] = [];
   const bySpeaker = new Map<string, string[]>();
-  // Minutes put decisions under a heading of their own, as well as in sentences that say so.
+  // Minutes put decisions under a heading of their own, as well as in sentences that say so. Actions the same.
   let underDecisions = false;
+  let underActions = false;
+  const action = (text: string) => {
+    const t = text.replace(/^[-*•\d.)\s]+/, '').trim();
+    // "Ben drafts the table", "Ben to draft the table", "Ben: draft the table"; "by 20 January", "before the next call".
+    const owner = /^(\p{Lu}[\p{L}\p{M}'-]+)(?::\s|\s+(?:to|will)\s|\s+\p{L}+s\s)/u.exec(t)?.[1];
+    const due = /\b((?:by|before)\s+(?:the\s+)?[^,.;]{3,40})$/i.exec(t.replace(/[.;]$/, ''))?.[1];
+    if (t) actions.push({ action: t, ...(owner && !/^(?:We|They|Someone|Everyone|All)$/.test(owner) && { owner }), ...(due && { due }) });
+  };
   for (const l of transcript) {
     const by = named(l.speaker) ? `${l.speaker}: ` : '';
     if (by) bySpeaker.set(l.speaker, [...(bySpeaker.get(l.speaker) ?? []), l.text]);
     const heading = l.speaker === NOTES_SPEAKER && isHeading(l.text.split(':')[0].replace(/^[\s#\d.)*-]+/, ''));
     const decision = heading && /^[\s#\d.)*-]*(?:decisions?|agreed|resolved)\b[^:]*:\s*(.+)$/i.exec(l.text)?.[1];
+    const todo = /^[\s#\d.)*•-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\b[^:]*:\s*(.+)$/i.exec(l.text)?.[1];
     if (decision) decisions.push(decision);
     else if (underDecisions && !by && !heading) decisions.push(l.text.replace(/^[-*•\d.)\s]+/, ''));
+    if (todo) action(todo);
+    else if (underActions && !by && !heading) action(l.text);
     underDecisions = heading ? /decisions?|agreed|resolved/i.test(l.text.split(':')[0]) : underDecisions && !by;
+    underActions = heading ? /^[\s#\d.)*-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\s*:?\s*$/i.test(l.text) : underActions && !by;
+    if (todo) continue;
     for (const sentence of l.text.split(/(?<=[.!?])\s+/)) {
       const s = sentence.trim();
       if (/^(which|what|how many|where|when|who|can we|do we know)\b.*\?$/i.test(s) && s.length > 25 && !/concord/i.test(l.speaker)) cqs.push({ question: s, askedBy: by ? l.speaker : undefined });
@@ -398,6 +412,7 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
     disagreements: [],
     openQuestions: open.slice(0, 8),
     decisions: decisions.slice(0, 8),
+    actions: actions.slice(0, 12),
   };
 }
 

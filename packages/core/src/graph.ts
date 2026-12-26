@@ -79,6 +79,7 @@ export const P = {
 /** What a property says its values are: its range, or the looser "range includes" of DCMI and schema.org. */
 /** rdfs:label and its kin, which RDFS vocabularies subclass without typing them. */
 const BUILTIN_ANNOTATION_PROPERTIES = new Set(['label', 'comment', 'seeAlso', 'isDefinedBy'].map((n) => NS.rdfs + n));
+const DOMAIN_HINTS = ['http://purl.org/dc/dcam/domainIncludes', NS.schema + 'domainIncludes', 'http://schema.org/domainIncludes'];
 const RANGE_HINTS = [NS.rdfs + 'range', 'http://purl.org/dc/dcam/rangeIncludes', NS.schema + 'rangeIncludes', 'http://schema.org/rangeIncludes'];
 
 export const T = {
@@ -416,6 +417,28 @@ export class OntologyGraph {
    * The kinds the view lists an IRI under: kindsOf, plus "object property" for an rdf:Property whose kind nothing
    * settles (shown there as a guess). For finding and editing terms; checks and shapes use kindsOf, without the guess.
    */
+  /**
+   * How the vocabulary writes its own terms. 'rdfs-skos' when its classes are mostly rdfs:Class and skos:Concept with no
+   * owl:Class (the Data Privacy Vocabulary's style), so new terms can be written the same way; otherwise 'owl'.
+   */
+  termStyle(): { kind: 'owl' | 'rdfs-skos'; domainBy: string[]; rangeBy: string[] } {
+    const ns = this.namespace;
+    const mine = (iri: string) => !!ns && iri.startsWith(ns);
+    const typed = (t: string) => this.store.getQuads(null, nn(RDF_TYPE), nn(t), null).map((q) => q.subject).filter((x) => x.termType === 'NamedNode' && mine(x.value)).map((x) => x.value);
+    const owl = new Set([...typed(T.Class), ...typed(T.ObjectProperty), ...typed(T.DatatypeProperty)]);
+    const concepts = new Set(typed(T.Concept));
+    const skosClasses = typed(T.RdfsClass).filter((i) => concepts.has(i) && !owl.has(i));
+    const kind = skosClasses.length > 0 && skosClasses.length >= owl.size ? 'rdfs-skos' : 'owl';
+    // Which predicates its own plain properties give domains and ranges with: rdfs:domain, or only the "includes" kind.
+    const props = typed(T.RdfProperty).filter((i) => !owl.has(i));
+    const used = (preds: string[]) => preds.filter((p) => props.some((i) => this.store.getQuads(nn(i), nn(p), null, null).length));
+    const pick = (rdfs: string, includes: string[]) => {
+      const u = used([rdfs, ...includes]);
+      return kind === 'rdfs-skos' && u.length && !u.includes(rdfs) ? u : [rdfs];
+    };
+    return { kind, domainBy: pick(P.domain, DOMAIN_HINTS), rangeBy: pick(P.range, RANGE_HINTS.slice(1)) };
+  }
+
   listedKinds(iri: string): Set<TermView['kind']> {
     const kinds = this.kindsOf(iri);
     if (hasType(this.store, iri, T.RdfProperty) && !kinds.has('objectProperty') && !kinds.has('datatypeProperty') && !kinds.has('annotationProperty') && !kinds.has('eitherProperty')) kinds.add('objectProperty');

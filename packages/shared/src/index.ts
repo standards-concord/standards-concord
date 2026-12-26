@@ -841,6 +841,8 @@ export interface MeetingAnalysis {
   disagreements: { topic: string; positions: { speaker: string; position: string }[] }[];
   openQuestions: string[];
   decisions: string[];
+  /** Who agreed to do what, and when it is due as the call said it ("by 20 January"). Calls analysed before actions were looked for have none. */
+  actions?: { action: string; owner?: string; due?: string }[];
 }
 
 export interface FacilitatorPrompt {

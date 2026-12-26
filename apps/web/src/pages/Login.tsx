@@ -115,6 +115,11 @@ export function LoginPage() {
         <button onClick={() => nav('/welcome')} className="mt-5 inline-flex items-center gap-1.5 text-sm text-accent hover:underline">
           <Compass className="size-4" /> Alpha tester? Start here
         </button>
+        <p className="mt-2 text-sm">
+          <Link to="/how-it-works" className="text-accent hover:underline">
+            How Concord works, in five minutes
+          </Link>
+        </p>
       </div>
     </div>
   );

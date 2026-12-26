@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Meeting, MeetingAnalysis, UseCase } from '@concord/shared';
 import { useCaseLabel } from '@concord/shared';
-import { ArrowLeft, Bot, CircleHelp, ClipboardList, Gavel, Lightbulb, MessageSquare, MessageSquareWarning, Pencil, PhoneOff, Repeat, Send, ScanSearch, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bot, CircleHelp, ClipboardList, Gavel, Lightbulb, ListChecks, MessageSquare, MessageSquareWarning, Pencil, PhoneOff, Repeat, Send, ScanSearch, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { formatDate, plural, relativeTime, titleCase } from '../../lib/format';
@@ -490,6 +490,18 @@ function SummaryView({ a, onOpen }: { a: MeetingAnalysis; onOpen?: (v: View) => 
             <ul className="list-disc space-y-1 pl-5">
               {a.decisions.map((q, i) => (
                 <li key={i}>{q}</li>
+              ))}
+            </ul>
+          </Section>
+        )}
+        {!!a.actions?.length && (
+          <Section title="Actions" icon={ListChecks}>
+            <ul className="list-disc space-y-1 pl-5">
+              {a.actions.map((x, i) => (
+                <li key={i}>
+                  {x.action}
+                  {(x.owner || x.due) && <span className="text-muted"> ({[x.owner, x.due].filter(Boolean).join(', ')})</span>}
+                </li>
               ))}
             </ul>
           </Section>

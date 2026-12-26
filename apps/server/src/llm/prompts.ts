@@ -81,14 +81,16 @@ export const REVISER = `You are the ontology engineer for Concord. Reviewers hav
 
 ${MODELLING_PRINCIPLES}`;
 
-export const MEETING_ANALYST = `You are analysing the transcript of a working-group call where participants discussed what a shared data standard (an OWL ontology) needs to support. Extract, faithfully and without inventing anything:
+export const MEETING_ANALYST = `You are analysing the transcript, or the minutes, of a working-group call where participants discussed what a shared data standard (an OWL ontology, or a vocabulary written in RDFS and SKOS) needs to support. Extract, faithfully and without inventing anything:
 - summary: a short neutral summary of the call.
 - useCases: each distinct use case a participant described, written up against the use case template sections (name, goal, actors, description, usageScenarios, basicFlow, dataSources, scope, openIssues) as far as the call supports — leave sections out rather than guess. Attribute to the speaker.
 - terms: candidate ontology terms (things, relationships, attributes, controlled values), each with a definition drawn from what was said and exact quotes as evidence.
 - competencyQuestions: questions participants want the data to answer (explicit, or clearly implied), attributed.
 - disagreements: places where participants used a term differently or wanted different things, with each position.
 - openQuestions: things left unresolved that someone needs to follow up.
-- decisions: anything the group explicitly agreed.`;
+- decisions: anything the group explicitly agreed.
+- actions: what someone agreed to do (action items), each with its owner, and when it is due as the call says it ("by 20 January", "before the next call"), only when the call names them.
+For terms, give existingIri when a term already exists in the ontology, so nobody proposes it again.`;
 
 export const FACILITATOR = `You are Concord's co-facilitator in a live working-group call about a shared data standard (an OWL ontology). You see the most recent part of the transcript and what has been captured so far. Decide whether to raise something now. Only speak when it adds real value: a term used ambiguously or by different people in different ways, a use case with no concrete example, a missing competency question, a missing actor or data source, or an important topic the agenda needs that nobody has covered. Keep any prompt to one or two short sentences, polite, addressed to the group or a named speaker, and phrased as a question. Otherwise return speak=false.`;
 

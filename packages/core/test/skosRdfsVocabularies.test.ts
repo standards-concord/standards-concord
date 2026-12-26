@@ -159,4 +159,48 @@ ex:z a skos:Concept, rdfs:Datatype ; skos:prefLabel "Z"@en ; skos:inScheme ex:b 
 <https://example.org/x> a owl:Ontology . ex:A a rdfs:Class, skos:Concept ; skos:definition "An a"@en .`);
     expect(lint(g, { strict: true }).find((i) => i.code === 'missing-label')?.message).toBe('ex:A has no rdfs:label or skos:prefLabel');
   });
+
+  // What used to go wrong: a term added to such a vocabulary was written as OWL (owl:Class, rdfs:label, rdfs:subClassOf;
+  // owl:ObjectProperty with rdfs:domain and rdfs:range), unlike every other term in it, so a group like DPV's would have
+  // had to rewrite each change before accepting it.
+  it('writes a new class in the vocabulary’s own style: rdfs:Class and skos:Concept, prefLabel, and broader', async () => {
+    const g = await OntologyGraph.fromTurtle(DPV_LIKE);
+    expect(g.termStyle().kind).toBe('rdfs-skos');
+    const after = applyChangeOps(g, [{ op: 'addClass', localName: 'DataAccessRequest', label: 'Data access request', definition: 'A request to see the data held about someone', subClassOf: [ex('Measure')] }]).graph;
+    const about = (p: string) => after.store.getQuads(ex('DataAccessRequest'), p, null, null).map((q) => q.object.value).sort();
+    expect(about('http://www.w3.org/1999/02/22-rdf-syntax-ns#type')).toEqual(['http://www.w3.org/2000/01/rdf-schema#Class', 'http://www.w3.org/2004/02/skos/core#Concept']);
+    expect(about('http://www.w3.org/2004/02/skos/core#prefLabel')).toEqual(['Data access request']);
+    expect(about('http://www.w3.org/2000/01/rdf-schema#label')).toEqual([]);
+    expect(about('http://www.w3.org/2004/02/skos/core#broader')).toEqual([ex('Measure')]);
+    expect(about('http://www.w3.org/2000/01/rdf-schema#subClassOf')).toEqual([ex('Measure')]);
+    expect(after.term(ex('DataAccessRequest'))?.kind).toBe('concept');
+    expect(codes(lint(after, { strict: true }).filter((i) => i.severity === 'error'))).toEqual([]);
+  });
+
+  it('writes a new property as rdf:Property and skos:Concept, with domains and ranges given as the vocabulary gives them', async () => {
+    const g = await OntologyGraph.fromTurtle(DPV_LIKE);
+    expect(g.termStyle()).toMatchObject({ domainBy: ['http://purl.org/dc/dcam/domainIncludes'], rangeBy: ['http://purl.org/dc/dcam/rangeIncludes'] });
+    const after = applyChangeOps(g, [{ op: 'addObjectProperty', localName: 'hasMeasure', label: 'has measure', definition: 'Indicates a measure', domain: [ex('Entity')], range: [ex('Measure')], subPropertyOf: [ex('hasEntity')] }]).graph;
+    const about = (p: string) => after.store.getQuads(ex('hasMeasure'), p, null, null).map((q) => q.object.value).sort();
+    expect(about('http://www.w3.org/1999/02/22-rdf-syntax-ns#type')).toEqual(['http://www.w3.org/1999/02/22-rdf-syntax-ns#Property', 'http://www.w3.org/2004/02/skos/core#Concept']);
+    expect(about('http://purl.org/dc/dcam/domainIncludes')).toEqual([ex('Entity')]);
+    expect(about('http://purl.org/dc/dcam/rangeIncludes')).toEqual([ex('Measure')]);
+    expect(about('http://www.w3.org/2000/01/rdf-schema#domain')).toEqual([]);
+    expect(about('http://www.w3.org/2000/01/rdf-schema#range')).toEqual([]);
+    expect(about('http://www.w3.org/2004/02/skos/core#broader')).toEqual([ex('hasEntity')]);
+    expect(about('http://www.w3.org/2004/02/skos/core#prefLabel')).toEqual(['has measure']);
+    // Its range settles its kind, as for the vocabulary's own properties.
+    expect([...after.kindsOf(ex('hasMeasure'))]).toContain('objectProperty');
+  });
+
+  it('keeps writing OWL in an OWL ontology', async () => {
+    const g = await OntologyGraph.fromTurtle(`@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> . @prefix ex: <https://example.org/x#> . <https://example.org/x> a owl:Ontology .
+ex:A a owl:Class ; rdfs:label "A"@en ; skos:definition "An a"@en .`);
+    expect(g.termStyle().kind).toBe('owl');
+    const after = applyChangeOps(g, [{ op: 'addClass', localName: 'B', label: 'B', definition: 'A b', subClassOf: ['https://example.org/x#A'] }]).graph;
+    const about = (p: string) => after.store.getQuads('https://example.org/x#B', p, null, null).map((q) => q.object.value).sort();
+    expect(about('http://www.w3.org/1999/02/22-rdf-syntax-ns#type')).toEqual(['http://www.w3.org/2002/07/owl#Class']);
+    expect(about('http://www.w3.org/2004/02/skos/core#broader')).toEqual([]);
+  });
 });

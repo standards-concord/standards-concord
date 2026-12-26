@@ -2,7 +2,13 @@ import { addressPatternText, compactIRI, datatypeText, fieldRuleText, fieldRuleW
 import type { Restriction, TermView } from '@concord/core/types';
 import type { ChangeRequest, UseCase } from '@concord/shared';
 
-/** A compact, model-friendly rendering of an ontology (Manchester-ish one-liners). */
+/** At most this much of a digest names the terms past its first maxTerms (about 15,000 tokens). */
+const MAX_NAMED_CHARS = 60_000;
+
+/**
+ * A compact, model-friendly rendering of an ontology (Manchester-ish one-liners) for the first `maxTerms`
+ * terms; the rest are named, with their labels.
+ */
 export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
   const v = graph.view();
   const c = (iri: string) => compactIRI(iri, v.prefixes);
@@ -23,7 +29,23 @@ export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
     const kind = t.kind === 'objectProperty' ? 'ObjectProperty' : t.kind === 'datatypeProperty' ? 'DataProperty' : t.kind === 'eitherProperty' ? 'EitherProperty (links or text)' : 'AnnotationProperty';
     return `${kind} ${c(t.iri)} "${t.label ?? ''}" ${t.domain.map(c).join('|') || '⊤'} → ${t.codeList ? `code list ${c(t.codeList)}` : t.range.map(c).join('|') || '⊤'}${t.characteristics.length ? ` (${t.characteristics.join(',')})` : ''}${t.ordered ? ' (values in order, in one RDF list, so SPARQL reads them with /rdf:rest*/rdf:first)' : ''}${dep}${def}`;
   };
-  const terms: TermView[] = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes];
+  // A term can be listed twice (DPV's terms are classes and SKOS concepts at once): describe it once.
+  const seen = new Set<string>();
+  const terms: TermView[] = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.eitherProperties ?? []), ...(v.datatypes ?? []), ...v.individuals, ...v.concepts, ...v.conceptSchemes].filter(
+    (t) => !seen.has(t.iri) && !!seen.add(t.iri),
+  );
+  // Past maxTerms, the rest are still named, so a model doesn't propose a term a large vocabulary already has.
+  let named = 0;
+  let size = 0;
+  const rest = terms.slice(maxTerms);
+  const names: string[] = [];
+  for (const t of rest) {
+    const n = `${c(t.iri)}${t.label ? ` "${t.label}"` : ''}`;
+    if (size + n.length > MAX_NAMED_CHARS) break;
+    names.push(n);
+    size += n.length + 2;
+    named++;
+  }
   const prefixes = Object.entries(v.prefixes)
     .map(([p, ns]) => `@prefix ${p}: <${ns}> .`)
     .join('\n');
@@ -33,7 +55,7 @@ Ontology <${v.metadata.iri}> "${v.metadata.title ?? ''}" version ${v.metadata.ve
 Namespace: ${graph.namespace}${v.metadata.profile ? '\nThis ontology is a profile: its restrictions on classes of other vocabularies hold only for data that follows it.' : ''}
 ${v.metadata.description ?? ''}
 
-${terms.slice(0, maxTerms).map(line).join('\n')}${terms.length > maxTerms ? `\n… and ${terms.length - maxTerms} more terms` : ''}`;
+${terms.slice(0, maxTerms).map(line).join('\n')}${names.length ? `\n\nAlso in the ontology (named only): ${names.join('; ')}` : ''}${rest.length > named ? `\n… and ${rest.length - named} more terms` : ''}`;
 }
 
 /**

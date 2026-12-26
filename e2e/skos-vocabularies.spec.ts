@@ -131,3 +131,31 @@ test('an rdf:Property with no range opens like any other property', async ({ pag
   await expect(details).toBeVisible();
   await expect(details.getByText('A remark on something')).toBeVisible();
 });
+
+test('a term proposed in such a vocabulary is written in its style, as skos:Concept with skos:broader', async ({ page }) => {
+  // What used to go wrong: a new term came out as OWL (owl:Class, rdfs:label, rdfs:subClassOf alone), unlike every
+  // other term in the vocabulary, so a group such as DPV's would have had to rewrite each change before accepting it.
+  const u = letters();
+  const ns = `https://example.org/privacy-${u}#`;
+  await signIn(page, { name: `Editor ${u}`, role: 'steward' });
+  const { id } = await json(await page.request.post('/api/ontologies', {
+    data: { title: `Privacy ${u}`, description: 'Terms about processing data.', prefix: `p${u}`, turtle: vocabulary(ns, `https://example.org/privacy-${u}`) },
+  }));
+  await page.goto(`/o/${id}/browse?view=diagram&hops=0`);
+  await page.getByRole('button', { name: 'Propose changes', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Proposed changes', exact: true });
+  await panel.getByRole('button', { name: 'Add class', exact: true }).click();
+  const f = page.getByRole('form', { name: 'Add class', exact: true });
+  await f.getByLabel('Label', { exact: true }).fill('Breach Notification');
+  await f.getByLabel('Definition', { exact: true }).fill('A measure for telling people about a data breach');
+  await f.getByRole('combobox', { name: 'Subclass of', exact: true }).selectOption(`${ns}OrganisationalMeasure`);
+  await f.getByRole('button', { name: 'Add to proposal', exact: true }).click();
+  await panel.getByRole('button', { name: 'Open change request', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/o/${id}/changes/[^/]+$`));
+  await page.getByRole('tab', { name: /^Diff/ }).click();
+  const added = page.getByRole('table', { name: 'Turtle diff' }).locator('[data-diff="add"]');
+  await expect(added.filter({ hasText: /rdfs:Class\s*,\s*skos:Concept|skos:Concept\s*,\s*rdfs:Class/ })).toHaveCount(1);
+  await expect(added.filter({ hasText: /skos:broader p\w*:OrganisationalMeasure/ })).toHaveCount(1);
+  await expect(added.filter({ hasText: 'skos:prefLabel "Breach Notification"' })).toHaveCount(1);
+  await expect(added.filter({ hasText: /owl:Class|rdfs:label/ })).toHaveCount(0);
+});
