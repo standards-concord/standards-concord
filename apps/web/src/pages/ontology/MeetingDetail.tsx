@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Meeting, MeetingAnalysis, UseCase } from '@concord/shared';
 import { useCaseLabel } from '@concord/shared';
-import { ArrowLeft, Bot, CircleHelp, ClipboardList, Gavel, Lightbulb, MessageSquare, MessageSquareWarning, Pencil, PhoneOff, Repeat, Send, ScanSearch, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bot, CircleHelp, ClipboardList, Gavel, Lightbulb, MessageSquare, MessageSquareWarning, Pencil, PhoneOff, Presentation, Repeat, Send, ScanSearch, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { formatDate, plural, relativeTime, titleCase } from '../../lib/format';
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorCard, InlineError, Loading, Segmented, Spinner, Toggle } from '../../components/ui';
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorCard, InlineError, LinkButton, Loading, Segmented, Spinner, Toggle } from '../../components/ui';
 import { Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
@@ -346,6 +346,11 @@ export function MeetingDetailPage() {
               <Toggle checked={!mt.calendar.skip} onChange={(v) => void update.run({ skip: !v })} disabled={update.pending} ariaLabel="Bot joins this call" />
               <span aria-hidden>{mt.calendar.skip ? 'Skipping this call' : 'Bot joins this call'}</span>
             </span>
+          )}
+          {live && (
+            <LinkButton to={`/o/${id}/meetings/${mt.id}/board`} target="_blank" rel="noopener" icon={Presentation}>
+              Open the call board
+            </LinkButton>
           )}
           {live && mayRun && (
             <Button icon={PhoneOff} loading={end.pending} onClick={() => void end.run()}>

@@ -260,10 +260,20 @@ function DemoBanner() {
   );
 }
 
+/** The call board's address: /o/<ontology>/meetings/<meeting>/board. */
+export const isCallBoard = (pathname: string) => /^\/o\/[^/]+\/meetings\/[^/]+\/board\/?$/.test(pathname);
+
 export function Shell({ children }: { children: ReactNode }) {
   const w = useWalkthrough();
   const loc = useLocation();
   const reserveGuideSpace = showWalkthroughDock(loc.pathname) && !w.open;
+  // A call board is shared into calls as it is, so it has none of the app's header, footer or guide.
+  if (isCallBoard(loc.pathname))
+    return (
+      <main id="main" tabIndex={-1} className="min-h-screen outline-none">
+        {children}
+      </main>
+    );
   // The guide is 44px high, 16px from the bottom, with 8px clear above it.
   return (
     <div className="flex min-h-screen flex-col" style={reserveGuideSpace ? { paddingBottom: 68 } : undefined}>
