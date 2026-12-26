@@ -55,6 +55,7 @@ export const APP_RELEASES: AppRelease[] = [
   {
     version: '0.78.0',
     date: '2026-12-26',
+    pr: 61,
     title: 'How Concord works, and minutes that give back their actions',
     changes: [
       {
