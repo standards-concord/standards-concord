@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import type { APIRequestContext, Route } from '@playwright/test';
 import { test, expect, expectNoCrash, signIn, signInAsPersona, demoOntology, uniq } from './fixtures';
 
 /**
@@ -7,9 +7,9 @@ import { test, expect, expectNoCrash, signIn, signInAsPersona, demoOntology, uni
  * (docs/call-board.md). Here it follows a simulated call; there is no Recall.ai bot in these tests.
  */
 
-/** Starts a simulated call in the demo ontology, as whoever is signed in on `page`. */
-async function simulate(page: Page, demoId: string, data: { title: string; delayMs: number; postPromptsToChat?: boolean }) {
-  const r = await page.request.post(`/api/ontologies/${demoId}/meetings/simulate`, { data });
+/** Starts a simulated call in the demo ontology, as whoever is signed in on `as` (a page's request, or another). */
+async function simulate(as: APIRequestContext, demoId: string, data: { title: string; delayMs: number; postPromptsToChat?: boolean }) {
+  const r = await as.post(`/api/ontologies/${demoId}/meetings/simulate`, { data });
   expect(r.ok(), `simulate: ${r.status()}`).toBeTruthy();
   return ((await r.json()) as { id: string }).id;
 }
@@ -19,7 +19,25 @@ test.describe('Call board', () => {
     await signIn(page, { name: 'E2E board facilitator', role: 'steward' });
     const demo = await demoOntology(request);
     const title = `E2E board call ${uniq()}`;
-    const id = await simulate(page, demo.id, { title, delayMs: 1500 });
+    const id = await simulate(page.request, demo.id, { title, delayMs: 2500 });
+    // The board is held at the call's first five lines, so what it shows can be checked without racing the call
+    // (it used to be caught mid-call, and a slow first load missed the moment). The call itself runs on.
+    const HELD = 5;
+    const fromBoard = (r: Route) => /\/board$/.test(r.request().frame().url());
+    const holdMeeting = async (r: Route) => {
+      if (!fromBoard(r)) return r.continue();
+      const res = await r.fetch();
+      const m = (await res.json()) as { transcript: unknown[] };
+      await r.fulfill({ response: res, json: { ...m, transcript: m.transcript.slice(0, HELD) } });
+    };
+    const holdUpdates = async (r: Route) => {
+      if (!fromBoard(r)) return r.continue();
+      const res = await r.fetch();
+      const u = (await res.json()) as { from: number; lines: unknown[] };
+      await r.fulfill({ response: res, json: { ...u, lines: u.lines.slice(0, Math.max(0, HELD - u.from)) } });
+    };
+    await page.context().route(`**/api/meetings/${id}`, holdMeeting);
+    await page.context().route(`**/api/meetings/${id}/updates*`, holdUpdates);
     try {
       await page.goto(`/o/${demo.id}/meetings/${id}`);
       await expect(page.getByText('Live', { exact: true })).toBeVisible();
@@ -36,12 +54,17 @@ test.describe('Call board', () => {
       await expect(board.getByRole('link', { name: 'Concord: home' })).toHaveCount(0);
       await expect(board.getByRole('link', { name: 'Privacy policy' })).toHaveCount(0);
 
-      // The term just mentioned is shown with its definition: "shift", said early in the call, is the demo
-      // ontology's other name for a session. One assertion, as the board moves on as the call goes.
-      await expect(board.getByTestId('board-term')).toContainText(/^session.*A scheduled occurrence of a volunteering opportunity/is, { timeout: 20_000 });
-      // The last three lines, never more, and the bot's points.
+      // The last three lines, never more, and the term just mentioned with its definition: the fifth line ends on
+      // "recurring sessions".
       const heard = board.getByRole('list', { name: 'Last lines heard' });
-      await expect(heard.getByRole('listitem')).toHaveCount(3, { timeout: 15_000 });
+      await expect(heard.getByRole('listitem')).toHaveCount(3, { timeout: 20_000 });
+      await expect(heard.getByRole('listitem').last()).toContainText('In our CRM we store shifts as recurring sessions', { timeout: 20_000 });
+      await expect(board.getByTestId('board-term')).toContainText(/^session.*A scheduled occurrence of a volunteering opportunity/is);
+      // Let the board follow the call again, and it moves on from the fifth line.
+      await page.context().unroute(`**/api/meetings/${id}/updates*`, holdUpdates);
+      await page.context().unroute(`**/api/meetings/${id}`, holdMeeting);
+      await expect(heard.getByRole('listitem').last()).not.toContainText('In our CRM', { timeout: 20_000 });
+      await expect(heard.getByRole('listitem')).toHaveCount(3);
       await expect(board.getByRole('list', { name: 'Points the co-lead bot raised' }).getByRole('listitem').first()).toBeVisible({ timeout: 30_000 });
       // Everything fits a 1280 × 720 tile: nothing scrolls, and the footer is on screen.
       await expect(board.getByTestId('board-mode')).toBeInViewport();
@@ -67,7 +90,7 @@ test.describe('Call board', () => {
   test('the board says when points also go to the call’s chat', async ({ page, request }) => {
     await signIn(page, { name: 'E2E board chat facilitator', role: 'steward' });
     const demo = await demoOntology(request);
-    const id = await simulate(page, demo.id, { title: `E2E board chat ${uniq()}`, delayMs: 60_000, postPromptsToChat: true });
+    const id = await simulate(page.request, demo.id, { title: `E2E board chat ${uniq()}`, delayMs: 60_000, postPromptsToChat: true });
     try {
       await page.goto(`/o/${demo.id}/meetings/${id}/board`);
       await expect(page.getByTestId('board-mode')).toHaveText('Concord shows its points here and posts them in the call’s chat.');
@@ -81,10 +104,12 @@ test.describe('Call board', () => {
   test('a group member can follow the board; a contributor outside the group sees none; signed out, it asks you to sign in', async ({ page, request, consoleGuard }) => {
     // The meeting's 404 is the point of this test.
     consoleGuard.allow(/status of 404/);
-    await signIn(page, { name: 'E2E board host', role: 'steward' });
     const demo = await demoOntology(request);
+    // The host runs the call from their own session, so it can be ended whoever the page is signed in as.
+    const hosted = await request.post('/api/auth/demo', { data: { name: 'E2E board host', role: 'steward' } });
+    expect(hosted.ok()).toBeTruthy();
     const title = `E2E board members ${uniq()}`;
-    const id = await simulate(page, demo.id, { title, delayMs: 60_000 });
+    const id = await simulate(request, demo.id, { title, delayMs: 60_000 });
     const url = `/o/${demo.id}/meetings/${id}/board`;
     try {
       // Gareth reviews in the demo's working group, so he can follow its calls without running them.
@@ -102,8 +127,7 @@ test.describe('Call board', () => {
       await page.goto(url);
       await expect(page).toHaveURL(/\/login\?next=/);
     } finally {
-      await signIn(page, { name: 'E2E board host', role: 'steward' });
-      await page.request.post(`/api/meetings/${id}/end`);
+      await request.post(`/api/meetings/${id}/end`);
     }
   });
 
@@ -111,7 +135,7 @@ test.describe('Call board', () => {
   test('a call opened under another ontology’s address isn’t shown there', async ({ page, request }) => {
     await signIn(page, { name: 'E2E board two groups', role: 'steward' });
     const demo = await demoOntology(request);
-    const id = await simulate(page, demo.id, { title: `E2E board elsewhere ${uniq()}`, delayMs: 60_000 });
+    const id = await simulate(page.request, demo.id, { title: `E2E board elsewhere ${uniq()}`, delayMs: 60_000 });
     try {
       const made = await page.request.post('/api/ontologies', { data: { title: `Board elsewhere ${uniq()}`, description: 'Another group, for the call board test.', prefix: `be${uniq()}` } });
       expect(made.ok(), `create ontology: ${made.status()}`).toBeTruthy();
@@ -121,6 +145,59 @@ test.describe('Call board', () => {
       await expect(page.getByRole('region', { name: 'Now discussing' })).toHaveCount(0);
     } finally {
       await page.request.post(`/api/meetings/${id}/end`);
+    }
+  });
+
+  // Review r2: these states had no test. A dropped connection used to leave the last lines up with no sign they were old.
+  test('the board says when it is reconnecting, and when it can no longer follow the call', async ({ page, request, consoleGuard }) => {
+    consoleGuard.allow(/status of 404|Failed to load resource|ERR_FAILED/);
+    await signIn(page, { name: 'E2E board flaky line', role: 'steward' });
+    const demo = await demoOntology(request);
+    const id = await simulate(page.request, demo.id, { title: `E2E board flaky ${uniq()}`, delayMs: 60_000 });
+    try {
+      await page.goto(`/o/${demo.id}/meetings/${id}/board`);
+      await expect(page.getByRole('region', { name: 'Now discussing' })).toBeVisible();
+      const updates = `**/api/meetings/${id}/updates*`;
+      // Three asks in a row fail: the board says it is reconnecting, then stops saying so once one gets through.
+      await page.route(updates, (r) => r.abort());
+      await expect(page.getByRole('status').filter({ hasText: 'Reconnecting…' })).toBeVisible({ timeout: 15_000 });
+      await page.unroute(updates);
+      await expect(page.getByText('Reconnecting…')).toHaveCount(0, { timeout: 10_000 });
+      // The call is gone (or shared no more): the board says so instead of showing the last lines.
+      await page.route(updates, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Not found' }) }));
+      await expect(page.getByRole('alert')).toContainText('This isn’t here, or isn’t shared with you.', { timeout: 10_000 });
+      await expect(page.getByRole('region', { name: 'Now discussing' })).toHaveCount(0);
+      await expect(page.getByRole('main')).toHaveCount(1);
+    } finally {
+      await page.unrouteAll();
+      await page.request.post(`/api/meetings/${id}/end`);
+    }
+  });
+
+  test('a call that hasn’t started yet says Concord joins when it starts', async ({ page, request }) => {
+    await signIn(page, { name: 'E2E board early', role: 'steward' });
+    const demo = await demoOntology(request);
+    const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const start = new Date(Date.now() + 26 * 3_600_000);
+    const title = `E2E board tomorrow ${uniq()}`;
+    const ics = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Concord e2e//EN', 'BEGIN:VEVENT',
+      `DTSTART:${stamp(start)}`, `DTEND:${stamp(new Date(start.getTime() + 3_600_000))}`, 'DTSTAMP:20261101T120000Z',
+      'ORGANIZER;CN=Organiser:mailto:priya@example.org', `UID:e2e-board-${uniq()}`,
+      'X-GOOGLE-CONFERENCE:https://meet.google.com/eee-test-abc', 'DESCRIPTION:Join with Google Meet: https://meet.google.com/eee-test-abc',
+      `SUMMARY:${title}`, 'STATUS:CONFIRMED', 'END:VEVENT', 'END:VCALENDAR', '',
+    ].join('\r\n');
+    const r = await page.request.post(`/api/ontologies/${demo.id}/meetings/calendar`, { data: { ics } });
+    expect(r.ok(), `calendar: ${r.status()} ${await r.text()}`).toBeTruthy();
+    const id = ((await r.json()) as { meetings: { id: string }[] }).meetings[0]!.id;
+    try {
+      await page.goto(`/o/${demo.id}/meetings/${id}/board`);
+      await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+      await expect(page.getByTestId('board-mode')).toHaveText('Concord joins when the call starts.');
+      await expect(page.getByRole('region', { name: 'Just said' })).toContainText('The call hasn’t started.');
+      await expectNoCrash(page);
+    } finally {
+      await page.request.delete(`/api/meetings/${id}`);
     }
   });
 });

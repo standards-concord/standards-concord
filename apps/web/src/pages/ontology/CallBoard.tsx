@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft, Lightbulb, MessageSquare } from 'lucide-react';
 import type { Meeting } from '@concord/shared';
 import { api, ApiError } from '../../api';
 import { useAsync } from '../../lib/hooks';
 import { usePageTitle } from '../../lib/pageTitle';
+import { useSession } from '../../lib/session';
 import { boardTerms, nowDiscussing, type BoardTerm } from '../../lib/callBoard';
 import { ErrorCard, Loading } from '../../components/ui';
 import { MeetingStatus } from './Meetings';
@@ -17,10 +18,14 @@ const KIND_LABEL: Record<BoardTerm['kind'], string> = { class: 'Class', property
 /** Answers that mean the board can't follow this call any more: show why (sign in again, or not here) instead. */
 const GONE = [401, 403, 404];
 
+const isGone = (err: unknown) => err instanceof ApiError && GONE.includes(err.status);
+
 function footerText(m: Meeting) {
-  if (m.status === 'scheduled') return 'Concord joins when the call starts.';
+  if (m.status === 'error') return 'Concord couldn’t follow this call.';
+  if (m.status === 'scheduled') return m.bot?.status === 'error' ? 'Concord couldn’t book its place in this call.' : 'Concord joins when the call starts.';
   if (m.status !== 'live') return 'Concord has left the call.';
   if (m.bot?.status === 'joining') return 'Concord is joining the call.';
+  if (m.bot?.status === 'error') return 'Concord couldn’t join the call. Points still show here.';
   return m.postPromptsToChat ? 'Concord shows its points here and posts them in the call’s chat.' : 'Concord shows its points here only, not in the call’s chat.';
 }
 
@@ -44,6 +49,13 @@ export function CallBoardPage() {
   const [failures, setFailures] = useState(0);
   // Why the board can no longer follow the call, when an ask said so.
   const [lost, setLost] = useState<unknown>();
+  const { refresh } = useSession();
+  // A reload of the call (before or after it) can find it gone too, not just the live ask.
+  const goneError = lost ?? (isGone(m.error) ? m.error : undefined);
+  // Signed out elsewhere: check the session, so the sign-in guard sends this tab to sign in again.
+  useEffect(() => {
+    if (goneError instanceof ApiError && goneError.status === 401) void refresh();
+  }, [goneError, refresh]);
 
   // While the call is on, ask for what's new every couple of seconds. The lines the board has are the cursor, so
   // asking twice never shows a line twice; a reply that comes back after the board has moved on is dropped.
@@ -65,7 +77,7 @@ export function CallBoardPage() {
       } catch (err) {
         if (gone) return;
         // Signed out, taken out of the group, or the call deleted: say so, rather than go on showing the last lines.
-        if (err instanceof ApiError && GONE.includes(err.status)) setLost(err);
+        if (isGone(err)) setLost(err);
         else setFailures((n) => n + 1);
       } finally {
         asking = false;
@@ -93,21 +105,19 @@ export function CallBoardPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const discussing = useMemo(() => nowDiscussing(tail, terms), [tailKey, terms]);
 
-  if (lost || (m.error && !m.data))
-    return (
-      <div className="p-6">
-        <ErrorCard error={lost ?? m.error} onRetry={lost ? undefined : m.reload} back={`/o/${id}/meetings`} />
-      </div>
-    );
-  if (!m.data) return <Loading className="py-24" />;
+  // The board has no app header, so each of these early pages is its own main landmark.
+  const alone = (body: ReactNode) => (
+    <main id="main" tabIndex={-1} className="p-6 outline-none">
+      {body}
+    </main>
+  );
+  if (goneError || (m.error && !m.data)) return alone(<ErrorCard error={goneError ?? m.error} onRetry={goneError ? undefined : m.reload} back={`/o/${id}/meetings`} />);
+  // Wait for the ontology too, so a call under another ontology's address never flashes up under this one.
+  if (!m.data || (!ontology.data && !ontology.error)) return alone(<Loading className="py-24" />);
+  if (ontology.error && !ontology.data) return alone(<ErrorCard error={ontology.error} onRetry={ontology.reload} back={`/o/${id}/meetings`} />);
   const mt = m.data;
   // A call opened under another ontology's address isn't shown under that ontology's name and terms.
-  if (ontology.data && ontology.data.id !== id && ontology.data.slug !== id)
-    return (
-      <div className="p-6">
-        <ErrorCard error={new ApiError(404, 'Not here')} back={`/o/${id}/meetings`} />
-      </div>
-    );
+  if (ontology.data && ontology.data.id !== id && ontology.data.slug !== id) return alone(<ErrorCard error={new ApiError(404, 'Not here')} back={`/o/${id}/meetings`} />);
   const recent = mt.transcript.slice(-3);
   const points = [...mt.facilitatorPrompts].reverse().slice(0, 3);
   const ended = !live && !scheduled;

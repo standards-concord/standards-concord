@@ -10,10 +10,15 @@ export interface BoardTerm {
 
 /** One name of a term, ready to look for: a cheap first test, then the whole-word pattern. */
 interface Name {
-  /** Lower-cased text the line must contain before the pattern is tried (the first word, without a final "y"). */
-  key: string;
+  /**
+   * Lower-cased pieces the line must all contain before the pattern is tried: every word, the last without a final
+   * "y". Checking every word, not just the first, keeps names that start with a common word ("has", "is") cheap.
+   */
+  keys: string[];
   re: RegExp;
   words: number;
+  /** A property name that starts with "has" or "is" ("has session"), which mostly repeats another term's name. */
+  linking: boolean;
 }
 export type BoardCandidate = BoardTerm & { names: Name[] };
 
@@ -29,10 +34,12 @@ function compile(name: string): Name | undefined {
   if (!words.length || words.join(' ').length < 3) return undefined;
   const last = words.at(-1)!;
   const yToIes = /[^aeiou]y$/.test(last);
-  const tail = yToIes ? `${escape(last.slice(0, -1))}(?:y|ies)` : `${escape(last)}(?:e?s)?`;
+  const stem = yToIes ? last.slice(0, -1) : last;
+  const tail = yToIes ? `${escape(stem)}(?:ys?|ies)` : `${escape(last)}(?:e?s)?`;
   const body = [...words.slice(0, -1).map(escape), tail].join('[\\s-]+');
-  const first = words.length === 1 && yToIes ? last.slice(0, -1) : words[0]!;
-  return { key: first, re: new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'giu'), words: words.length };
+  const keys = [...new Set([...words.slice(0, -1), stem])].sort((a, b) => b.length - a.length);
+  const linking = words.length > 1 && (words[0] === 'has' || words[0] === 'is');
+  return { keys, re: new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'gu'), words: words.length, linking };
 }
 
 /** The terms people could be talking about: classes, properties and codes with a name, each name compiled once. */
@@ -51,10 +58,14 @@ export function boardTerms(view?: OntologyView): BoardCandidate[] {
 }
 
 /**
- * How much a mention says about what is being discussed. A one-word property ("title", "person") is often just an
- * everyday word, so a class, a code or a longer name is preferred to it.
+ * How much a mention says about what is being discussed. A longer name ("volunteering activity", "start date") says
+ * most. A one-word class or code ("Session", "Data") says less, since it may be an everyday word. A one-word property
+ * ("title", "person") or a property like "has session", which mostly repeats a class's name, says least.
  */
-const weight = (term: BoardTerm, name: Name) => (term.kind === 'property' && name.words === 1 ? 0 : 1);
+const weight = (term: BoardTerm, name: Name) => {
+  if (term.kind === 'property' && (name.words === 1 || name.linking)) return 0;
+  return name.words > 1 ? 2 : 1;
+};
 
 /**
  * The term most recently talked about: in the newest of the last `lookBack` lines that names a term, the name said
@@ -65,15 +76,14 @@ export function nowDiscussing(lines: TranscriptLine[], terms: BoardCandidate[], 
   if (!terms.length) return undefined;
   let weak: BoardCandidate | undefined;
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - lookBack); i--) {
-    const text = lines[i]!.text.normalize('NFC');
-    const lower = text.toLowerCase();
+    const lower = norm(lines[i]!.text);
     let best: { term: BoardCandidate; w: number; end: number; length: number } | undefined;
     for (const term of terms) {
       for (const name of term.names) {
-        if (!lower.includes(name.key)) continue;
+        if (!name.keys.every((k) => lower.includes(k))) continue;
+        const w = weight(term, name);
         name.re.lastIndex = 0;
-        for (const m of text.matchAll(name.re)) {
-          const w = weight(term, name);
+        for (let m = name.re.exec(lower); m; m = name.re.exec(lower)) {
           const end = m.index + m[0].length;
           if (!best || w > best.w || (w === best.w && (end > best.end || (end === best.end && m[0].length > best.length)))) best = { term, w, end, length: m[0].length };
         }
