@@ -79,6 +79,15 @@ test('a vocabulary written in RDFS and SKOS keeps its hierarchy, its properties 
   await expect(procedures.getByRole('term').filter({ hasText: 'Narrower (SKOS)' })).toBeVisible();
   // Listed once, as narrower: not also under Subclasses.
   await expect(procedures.getByRole('button', { name: 'AI Governance', exact: true })).toHaveCount(1);
+
+  // A property's domainIncludes and rangeIncludes show, as hints. What used to go wrong: they showed nowhere, so the page
+  // said "Any (unconstrained)" for a property the vocabulary says is for measures and takes entities.
+  await page.goto(`/o/${id}/browse?term=${encodeURIComponent(`${ns}hasEntity`)}`);
+  const hasEntity = page.getByRole('region', { name: 'has entity' });
+  await expect(hasEntity.getByRole('term').filter({ hasText: 'Meant for' })).toBeVisible();
+  await expect(hasEntity.getByRole('definition').getByRole('button', { name: 'Measure', exact: true })).toBeVisible();
+  await expect(hasEntity.getByRole('term').filter({ hasText: 'Values are usually' })).toBeVisible();
+  await expect(hasEntity.getByRole('definition').getByRole('button', { name: 'Entity', exact: true })).toBeVisible();
 });
 
 test('signed out, the public page shows the same hierarchy and properties, and nobody signed out can start one', async ({ page, browser }) => {
@@ -130,4 +139,56 @@ test('an rdf:Property with no range opens like any other property', async ({ pag
   const details = page.getByRole('region', { name: 'remark' });
   await expect(details).toBeVisible();
   await expect(details.getByText('A remark on something')).toBeVisible();
+});
+
+test('a term proposed in such a vocabulary is written in its style, as skos:Concept with skos:broader', async ({ page }) => {
+  // What used to go wrong: a new term came out as OWL (owl:Class, rdfs:label, rdfs:subClassOf alone), unlike every
+  // other term in the vocabulary, so a group such as DPV's would have had to rewrite each change before accepting it.
+  const u = letters();
+  const ns = `https://example.org/privacy-${u}#`;
+  await signIn(page, { name: `Editor ${u}`, role: 'steward' });
+  const { id } = await json(await page.request.post('/api/ontologies', {
+    data: { title: `Privacy ${u}`, description: 'Terms about processing data.', prefix: `p${u}`, turtle: vocabulary(ns, `https://example.org/privacy-${u}`) },
+  }));
+  await page.goto(`/o/${id}/browse?view=diagram&hops=0`);
+  await page.getByRole('button', { name: 'Propose changes', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Proposed changes', exact: true });
+  await panel.getByRole('button', { name: 'Add class', exact: true }).click();
+  const f = page.getByRole('form', { name: 'Add class', exact: true });
+  await f.getByLabel('Label', { exact: true }).fill('Breach Notification');
+  await f.getByLabel('Definition', { exact: true }).fill('A measure for telling people about a data breach');
+  await f.getByRole('combobox', { name: 'Subclass of', exact: true }).selectOption(`${ns}OrganisationalMeasure`);
+  await f.getByRole('button', { name: 'Add to proposal', exact: true }).click();
+  await panel.getByRole('button', { name: 'Open change request', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/o/${id}/changes/[^/]+$`));
+  await page.getByRole('tab', { name: /^Diff/ }).click();
+  const added = page.getByRole('table', { name: 'Turtle diff' }).locator('[data-diff="add"]');
+  await expect(added.filter({ hasText: /rdfs:Class\s*,\s*skos:Concept|skos:Concept\s*,\s*rdfs:Class/ })).toHaveCount(1);
+  await expect(added.filter({ hasText: /skos:broader p\w*:OrganisationalMeasure/ })).toHaveCount(1);
+  await expect(added.filter({ hasText: 'skos:prefLabel "Breach Notification"' })).toHaveCount(1);
+  await expect(added.filter({ hasText: /owl:Class|rdfs:label/ })).toHaveCount(0);
+});
+
+test('a property with an OWL type under one of the vocabulary’s plain properties still gets a reasoner verdict', async ({ page }) => {
+  // Review round 2: Concord writes a new property in such a vocabulary with its OWL type, and DPV adds most properties
+  // under one of its own plain rdf:Property terms. The reasoner refused a sub-property link between the two kinds, so it
+  // gave no verdict and the change request failed its checks. A file in that shape shows the same on the health chip.
+  const u = letters();
+  const ns = `https://example.org/privacy-${u}#`;
+  await signIn(page, { name: `Editor ${u}`, role: 'steward' });
+  const { id } = await json(await page.request.post('/api/ontologies', {
+    data: {
+      title: `Privacy ${u}`, description: 'Terms about processing data.', prefix: `p${u}`,
+      turtle: `${vocabulary(ns, `https://example.org/privacy-${u}`)}
+p:hasMeasure a rdf:Property, owl:ObjectProperty, skos:Concept ; skos:prefLabel "has measure"@en ; skos:inScheme p:entities-properties ;
+  rdfs:subPropertyOf p:hasEntity ; skos:broader p:hasEntity ; dcam:domainIncludes p:Entity ; dcam:rangeIncludes p:Measure ; skos:definition "Indicates a measure"@en .`,
+    },
+  }));
+  await page.goto(`/o/${id}`);
+  const chip = page.getByRole('button', { name: /^Health: / });
+  await expect(chip).not.toContainText(/Checks incomplete|Needs fixing/);
+  await chip.click();
+  const panel = page.getByRole('dialog', { name: /^Health: / });
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Reasoner' })).not.toContainText('No verdict');
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Overall validation' })).toContainText(/Passed$/);
 });

@@ -182,6 +182,13 @@ export interface PropertyView extends TermBase {
   codeList?: IRI;
   /** The order of the values matters, so data holds them in one list (docs/ordered-lists.md). Absent when it doesn't. */
   ordered?: boolean;
+  /**
+   * Classes it is meant for or takes, given only by DCMI's or schema.org's "domain includes" and "range includes", as
+   * RDFS and SKOS vocabularies such as DPV give them. Hints, not rules: they constrain nothing, so they are not in
+   * domain and range. Absent when there are none.
+   */
+  domainIncludes?: IRI[];
+  rangeIncludes?: IRI[];
 }
 
 export interface IndividualView extends TermBase {

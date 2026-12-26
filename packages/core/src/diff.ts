@@ -90,8 +90,9 @@ function fieldValues(t: TermView, words: FieldRuleWords): Partial<Record<FieldNa
     const p = t as PropertyView;
     Object.assign(base, {
       codeList: one(p.codeList),
-      domain: [...p.domain, ...(p.domainExpressions ?? []).map((e) => `{${e}}`)],
-      range: [...p.range, ...(p.rangeExpressions ?? []).map((e) => `{${e}}`)],
+      // A property that gives them only as "domain includes" and "range includes" (DPV's) is versioned by those.
+      domain: [...(p.domain.length || p.domainExpressions ? p.domain : p.domainIncludes ?? []), ...(p.domainExpressions ?? []).map((e) => `{${e}}`)],
+      range: [...(p.range.length || p.rangeExpressions || p.codeList ? p.range : p.rangeIncludes ?? []), ...(p.rangeExpressions ?? []).map((e) => `{${e}}`)],
       superProperties: p.superProperties,
       inverseOf: one(p.inverseOf),
       characteristics: p.characteristics,

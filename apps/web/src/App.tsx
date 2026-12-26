@@ -1,5 +1,5 @@
 import { Component, Fragment, useEffect, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { SessionProvider, useSession } from './lib/session';
 import { OntologiesProvider } from './lib/ontologies';
 import { WaitingProvider } from './lib/waiting';
@@ -24,6 +24,7 @@ const WelcomePage = lazyPage('welcome', () => import('./pages/Welcome').then((m)
 const SettingsPage = lazyPage('settings', () => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })));
 const AppearancePage = lazyPage('appearance', () => import('./pages/Appearance').then((m) => ({ default: m.AppearancePage })));
 const PrivacyPage = lazyPage('privacy', () => import('./pages/Privacy').then((m) => ({ default: m.PrivacyPage })));
+const HowItWorksPage = lazyPage('how-it-works', () => import('./pages/HowItWorks').then((m) => ({ default: m.HowItWorksPage })));
 const OntologyLayout = lazyPage('layout', () => import('./pages/ontology/Layout').then((m) => ({ default: m.OntologyLayout })));
 const OverviewTab = lazyPage('overview', () => import('./pages/ontology/Overview').then((m) => ({ default: m.OverviewTab })));
 const BrowseTab = lazyPage('browse', () => import('./pages/ontology/Browse').then((m) => ({ default: m.BrowseTab })));
@@ -107,6 +108,13 @@ function RequireUser({ children }: { children: ReactNode }) {
       <Page>
         <ErrorCard error={error} onRetry={() => void refresh()} />
         <p className="mt-4 text-sm text-muted">Concord needs its API server to be running. If you’re developing locally, start it with <code className="font-mono">pnpm --filter @concord/server dev</code>.</p>
+        <p className="mt-2 text-sm text-muted">
+          Meanwhile, you can read{' '}
+          <Link to="/how-it-works" className="text-accent hover:underline">
+            how Concord works
+          </Link>
+          , which doesn’t need the server.
+        </p>
       </Page>
     );
   if (!session.user) return null;
@@ -141,6 +149,7 @@ function Routed() {
           <Route path="/alpha" element={<AlphaPage />} />
           <Route path="/feedback" element={<FeedbackPage />} />
           <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/how-it-works" element={<HowItWorksPage />} />
           <Route path="/connect" element={<ConnectPage />} />
           <Route path="/appearance" element={<AppearancePage />} />
           <Route path="/oauth/authorize" element={<OAuthAuthorizePage />} />

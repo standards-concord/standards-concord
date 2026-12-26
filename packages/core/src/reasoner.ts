@@ -359,9 +359,10 @@ export async function owlReasoner(graph: OntologyGraph, opts: OwlReasonerOptions
   const names = (iris: string[]) => iris.map((d) => compactIRI(d, graph.prefixes)).join(', ');
   const advice = new Map(graph.ruleClasses().filter((r) => r.strength).map((r) => [r.iri, r.target]));
   const profileRules = graph.ruleClasses().filter((r) => !r.strength).map((r) => r.target);
-  const caveatOf = ({ replaced, leftOut, annotationRules, bigNumbers }: ReasonerCopy) => [
+  const caveatOf = ({ replaced, leftOut, unlinked, annotationRules, bigNumbers }: ReasonerCopy) => [
     replaced.length ? `Datatypes outside the OWL 2 datatype map were treated as rdfs:Literal: ${names(replaced)}.` : undefined,
     leftOut.length ? `Left out of the reasoning, as only rdf:Property says what they are (OWL needs an object or data property): ${names(leftOut)}.` : undefined,
+    unlinked.length ? `So were the links of ${names(unlinked)} to them (as a sub-property, inverse or equivalent).` : undefined,
     annotationRules.length ? `Class rules about ${names(annotationRules)} were left out of the logic check, as OWL's logic treats these only as notes. The SHACL shapes still check them.` : undefined,
     bigNumbers.length ? `Class rules with large numbers about ${names(bigNumbers)} were left out of the logic check or made weaker for it, so it can miss a contradiction with them. The SHACL shapes still check them in full.` : undefined,
     profileRules.length ? `This profile's rules about ${names(profileRules)} were taken as true, as they are in data that follows the profile. The published file doesn't claim them of other data.` : undefined,
@@ -599,7 +600,7 @@ export function directInferred(graph: OntologyGraph, entailed: [string, string][
 
 const RECORD_DATES = new Set([NS.dcterms + 'created', NS.dcterms + 'modified']);
 
-interface ReasonerCopy { store: Store; replaced: string[]; leftOut: string[]; annotationRules: string[]; bigNumbers: string[]; /** Properties whose rules' absence can change which classes sit under which. */ weakened: string[] }
+interface ReasonerCopy { store: Store; replaced: string[]; leftOut: string[]; /** Properties whose links (sub-property, inverse) to a left-out one were left out with it. */ unlinked: string[]; annotationRules: string[]; bigNumbers: string[]; /** Properties whose rules' absence can change which classes sit under which. */ weakened: string[] }
 
 /**
  * Copy of the graph in which datatypes outside the OWL 2 datatype map (e.g. xsd:date)
@@ -660,12 +661,24 @@ function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
   for (const s of plain) store.addQuad(s as any, nn(RDF_TYPE), nn(T.AnnotationProperty));
   // OWL DL has no rules about annotation properties, and sparq refuses the whole ontology for one.
   const leftOut = new Set(plain.map((s) => s.value));
+  // Nor can an object or data property be a sub-property, an inverse or an equivalent of one: sparq refuses the graph.
+  // In an RDFS and SKOS vocabulary such as DPV, a property Concord adds keeps its OWL type, and its parent may be plain.
+  const isLogical = (t: Term) => t.termType === 'NamedNode' && !leftOut.has(t.value) && [T.ObjectProperty, T.DatatypeProperty].some((k) => store.countQuads(t as any, nn(RDF_TYPE), nn(k), null) > 0);
+  const unlinked = new Set<string>();
+  for (const link of [P.subPropertyOf, P.inverseOf, NS.owl + 'equivalentProperty', NS.owl + 'propertyDisjointWith']) for (const q of store.getQuads(null, link, null, null)) {
+    const [a, b] = [q.subject as Term, q.object as Term];
+    const cut = (leftOut.has(a.value) && isLogical(b)) || (leftOut.has(b.value) && isLogical(a));
+    if (!cut) continue;
+    store.removeQuad(q);
+    unlinked.add(isLogical(a) ? a.value : b.value);
+  }
   const annotationRules = new Set<string>();
   const bigNumbers = new Set<string>();
   const weakened = new Set<string>();
   for (const q of store.getQuads(null, NS.owl + 'onProperty', null, null)) {
     const p = q.object.value;
-    if (logicalProps.has(p) || !(BUILTIN_ANNOTATIONS.has(p) || annotationProps.has(p) || leftOut.has(p))) continue;
+    // (A plain rdf:Property is listed with the object properties, but it is left out all the same.)
+    if ((logicalProps.has(p) && !leftOut.has(p)) || !(BUILTIN_ANNOTATIONS.has(p) || annotationProps.has(p) || leftOut.has(p))) continue;
     if (!leftOut.has(p)) annotationRules.add(p);
     if (!store.has(q) || q.subject.termType !== 'BlankNode') continue;
     // "Every X has a label" on its own adds nothing to the logic. Inside a definition, the rest of the axiom goes with it.
@@ -685,7 +698,7 @@ function reasonerCopy(graph: OntologyGraph, maxNumber: number): ReasonerCopy {
       store.addQuad(q.subject as any, nn(least), typedLit(String(Math.min(maxNumber + 1, MAX_NUMBER)), NS.xsd + 'nonNegativeInteger'));
     } else removeAxiom(store, q.subject as Term);
   }
-  return { store, replaced: [...replaced].sort(), leftOut: [...leftOut].sort(), annotationRules: [...annotationRules].sort(), bigNumbers: [...bigNumbers].sort(), weakened: [...weakened, ...bigNumbers].sort() };
+  return { store, replaced: [...replaced].sort(), leftOut: [...leftOut].sort(), unlinked: [...unlinked].sort(), annotationRules: [...annotationRules].sort(), bigNumbers: [...bigNumbers].sort(), weakened: [...weakened, ...bigNumbers].sort() };
 }
 
 /** The properties that hold the number of a "how many" rule. */

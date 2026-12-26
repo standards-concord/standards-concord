@@ -322,6 +322,17 @@ function TermDetailPanel({
             <Row k="Domain">
               <IriList iris={t.domain} label={label} onSelect={onSelect} empty="Any (unconstrained)" />
             </Row>
+            {/* An RDFS and SKOS vocabulary gives these as hints instead of a domain and range. */}
+            {t.domainIncludes?.length ? (
+              <Row k="Meant for">
+                <IriList iris={t.domainIncludes} label={label} onSelect={onSelect} />
+              </Row>
+            ) : null}
+            {t.rangeIncludes?.length ? (
+              <Row k="Values are usually">
+                <IriList iris={t.rangeIncludes} label={label} onSelect={onSelect} />
+              </Row>
+            ) : null}
             <Row k={t.kind === 'eitherProperty' ? 'A value is' : 'Range'}>
               {t.kind === 'eitherProperty' ? <KindList iris={t.range} label={label} onSelect={onSelect} /> : t.codeList ? <>Codes from <TermLink iri={t.codeList} label={label} onSelect={onSelect} /></> : <IriList iris={t.range} label={label} onSelect={onSelect} empty="Any (unconstrained)" />}
               {session?.user && current && t.kind !== 'annotationProperty' && <Button id={`${editId}-values`} size="sm" variant="ghost" icon={PenLine} className="ml-2" aria-label="Change what its values can be" onClick={() => setLimiting(true)}>Change</Button>}

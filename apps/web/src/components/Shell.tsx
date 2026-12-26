@@ -311,6 +311,10 @@ export function Shell({ children }: { children: ReactNode }) {
           Privacy policy
         </Link>
         {' · '}
+        <Link to="/how-it-works" className="underline-offset-2 hover:text-fg hover:underline">
+          How it works
+        </Link>
+        {' · '}
         <a href="/def" className="underline-offset-2 hover:text-fg hover:underline">Public list of standards</a>
       </footer>
       <WalkthroughDock />

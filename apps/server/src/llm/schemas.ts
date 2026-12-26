@@ -178,6 +178,7 @@ export const MeetingAnalysisSchema = z.object({
   disagreements: z.array(z.object({ topic: str, positions: z.array(z.object({ speaker: str, position: str })) })),
   openQuestions: z.array(str),
   decisions: z.array(str),
+  actions: z.array(z.object({ action: str, owner: opt(str), due: opt(str) })),
 });
 
 export const FacilitatorSchema = z.object({
