@@ -171,7 +171,7 @@ const labelKey = (label: string) =>
     .trim();
 const isHeading = (label: string) => {
   const k = labelKey(label);
-  return HEADINGS.has(k) || /\b(decisions|actions|apologies|attendees|agenda|minutes|business|meeting)$/.test(k);
+  return HEADINGS.has(k) || /\b(decisions|actions|action items|next steps|to ?dos?|follow[ -]?ups|apologies|attendees|agenda|minutes|business|meeting)$/.test(k);
 };
 /** Whether "Label: text" reads as someone speaking. A label that isn't shaped like a name counts when it comes up again and again. */
 function isSpeaker(label: string, times: number) {
@@ -368,19 +368,37 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
   // Minutes put decisions under a heading of their own, as well as in sentences that say so. Actions the same.
   let underDecisions = false;
   let underActions = false;
+  // Who was there: the speakers, and the names minutes list as present. "Ben drafts the table" has an owner only if
+  // Ben is one of them, so "Review comments by Friday" doesn't make "Review" a person.
+  const people = new Set<string>();
+  for (const l of transcript) {
+    if (named(l.speaker)) for (const n of [l.speaker, l.speaker.split(/\s+/)[0]]) people.add(n.toLowerCase());
+    const present = l.speaker === NOTES_SPEAKER && /^[\s#*-]*(?:present|attendees|attending|participants|in attendance)\s*:\s*(.+)$/i.exec(l.text)?.[1];
+    if (present) for (const n of present.split(/\s*(?:,|;|\band\b|&)\s*/)) if (n.trim()) for (const x of [n.trim(), n.trim().split(/\s+/)[0]]) people.add(x.replace(/\(.*\)/, '').trim().toLowerCase());
+  }
+  const NAME = "\\p{Lu}[\\p{L}\\p{M}'-]+(?:\\s+\\p{Lu}[\\p{L}\\p{M}'-]+)?";
+  const NAMES = new RegExp(`^(${NAME}(?:\\s*(?:,|and|&)\\s*${NAME})*)(?::\\s|\\s+(?:to|will|is going to)\\s)`, 'u');
+  const NAMED_DOER = new RegExp(`^(${NAME})\\s+\\p{L}+s\\s`, 'u');
+  // Words that start an instruction, not a name, before "to" ("Remember to …") or as a heading ("Decision: …").
+  const NOT_A_NAME = /^(?:We|They|Someone|Everyone|All|Remember|Need|Needs|Try|Decide|Agree|Continue|Plan|Want|Go|Going|Make|Ask|Note|Decision|Question|Action)$/;
+  // A date or event after "by" or "before": "by 20 January", "by Friday", "before the next call" (not "by hand").
+  const DUE = /\b((?:by|before)\s+(?:the\s+)?(?:next\b|end\b|start\b|\d|(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|tomorrow|today|tonight|eod\b|eow\b|q[1-4]\b|(?:this|that)\s+week|call\b|meeting\b|release\b|deadline\b)[^,.;]{0,40})$/i;
   const action = (text: string) => {
     const t = text.replace(/^[-*•\d.)\s]+/, '').trim();
-    // "Ben drafts the table", "Ben to draft the table", "Ben: draft the table"; "by 20 January", "before the next call".
-    const owner = /^(\p{Lu}[\p{L}\p{M}'-]+)(?::\s|\s+(?:to|will)\s|\s+\p{L}+s\s)/u.exec(t)?.[1];
-    const due = /\b((?:by|before)\s+(?:the\s+)?[^,.;]{3,40})$/i.exec(t.replace(/[.;]$/, ''))?.[1];
-    if (t) actions.push({ action: t, ...(owner && !/^(?:We|They|Someone|Everyone|All)$/.test(owner) && { owner }), ...(due && { due }) });
+    // "Ben to draft the table", "Ana Lopez will email", "Ben and Ana: review it"; "Ben drafts the table" if Ben was there.
+    const listed = NAMES.exec(t)?.[1];
+    const doer = NAMED_DOER.exec(t)?.[1];
+    const owner = listed && !NOT_A_NAME.test(listed.split(/\s+/)[0]) ? listed : doer && people.has(doer.toLowerCase()) ? doer : undefined;
+    const due = DUE.exec(t.replace(/[.;]$/, ''))?.[1];
+    if (t) actions.push({ action: t, ...(owner && { owner }), ...(due && { due }) });
   };
   for (const l of transcript) {
     const by = named(l.speaker) ? `${l.speaker}: ` : '';
     if (by) bySpeaker.set(l.speaker, [...(bySpeaker.get(l.speaker) ?? []), l.text]);
     const heading = l.speaker === NOTES_SPEAKER && isHeading(l.text.split(':')[0].replace(/^[\s#\d.)*-]+/, ''));
     const decision = heading && /^[\s#\d.)*-]*(?:decisions?|agreed|resolved)\b[^:]*:\s*(.+)$/i.exec(l.text)?.[1];
-    const todo = /^[\s#\d.)*•-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\b[^:]*:\s*(.+)$/i.exec(l.text)?.[1];
+    // Only in the notes: someone saying "Follow-up question: …" in a call is asking it, not listing an action.
+    const todo = !by && /^[\s#\d.)*•-]*(?:actions?(?:\s+items?)?|to\s*dos?|next\s+steps|follow[\s-]?ups?)\s*(?:\([^)]*\))?\s*:\s*(.+)$/i.exec(l.text)?.[1];
     if (decision) decisions.push(decision);
     else if (underDecisions && !by && !heading) decisions.push(l.text.replace(/^[-*•\d.)\s]+/, ''));
     if (todo) action(todo);
@@ -390,7 +408,9 @@ export function heuristicAnalysis(transcript: TranscriptLine[], existingLabels: 
     if (todo) continue;
     for (const sentence of l.text.split(/(?<=[.!?])\s+/)) {
       const s = sentence.trim();
-      if (/^(which|what|how many|where|when|who|can we|do we know)\b.*\?$/i.test(s) && s.length > 25 && !/concord/i.test(l.speaker)) cqs.push({ question: s, askedBy: by ? l.speaker : undefined });
+      // "Follow-up question: which …?" asks the question after its label.
+      const q = s.replace(/^[^:?]{1,30}:\s+(?=\S)/, '');
+      if (/^(which|what|how many|where|when|who|can we|do we know)\b.*\?$/i.test(q) && q.length > 25 && !/concord/i.test(l.speaker)) cqs.push({ question: q, askedBy: by ? l.speaker : undefined });
       const def = s.match(/\b(?:an?|the)\s+["“]?([a-z][a-z -]{2,30}?)["”]?\s+(?:is|means|would be)\s+(?:basically\s+|really\s+|just\s+)?(an?\s+[^.?!]{8,140})/i);
       if (def && !have.has(def[1].toLowerCase())) terms.set(def[1].toLowerCase(), { label: def[1].toLowerCase(), kind: 'class', definition: def[2], evidence: [s] });
       if (!decision && !underDecisions && !heading && /\b(let's|we agree|agreed|we'll go with|decision)\b/i.test(s)) decisions.push(`${by}${s}`);

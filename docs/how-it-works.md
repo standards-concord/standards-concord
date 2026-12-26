@@ -9,9 +9,9 @@ The site shows the same page at [/how-it-works](https://standards-concord.vercel
 | | You | Concord |
 | --- | --- | --- |
 | 1. Upload the minutes | After the call, open **Meetings**, choose **Add meeting**, then **Upload a transcript**, and paste your minutes or notes. A Google Meet transcript, Gemini notes, or a .vtt or .srt file work too. | Keeps who said what. Lines that name nobody, such as your own notes, are kept as notes. |
-| 2. Read what it found | Choose **Analyse transcript** and read the result. | Writes a summary and lists the decisions, actions (who said they would do what, and by when), unresolved disagreements, open questions, candidate terms (each with what was said about it), competency questions (what the vocabulary must be able to answer) and use cases. It is given the vocabulary's existing terms, so it can tell a new term from one you already have. |
+| 2. Read what it found | Nothing to press: Concord analyses the minutes as soon as you upload them. Read the result. | Writes a summary and lists the decisions, actions (who said they would do what, and by when), unresolved disagreements, open questions, candidate terms (each with what was said about it), competency questions (what the vocabulary must be able to answer) and use cases. It is given the vocabulary's existing terms, so it can tell a new term from one you already have. |
 | 3. Turn it into a proposal | Choose **Turn into use cases**. Open a use case, make it public, and choose **Draft changes**. Read the edits before you submit them. | Drafts a change request: new terms with labels and definitions, where they sit in the hierarchy, and a test for each competency question. It checks that the edits apply, that the vocabulary is still consistent, that terms have definitions and that the tests pass. It also works out whether the change is a patch, minor or major. |
-| 4. The group decides | Comment, review or vote, as your group's rules ask. | Follows the rules the group chose. Under the W3C Working Group rules, for example, a change is accepted after 7 days unless someone objects, and an objection goes to a vote. |
+| 4. The group decides | Comment, review or vote, as your group's rules ask. | Follows the rules the group chose. Under the W3C Working Group rules, for example, a new term is accepted after 7 days if nobody objects, and the Chair can put an objection to a vote. A fix needs an editor's approval and no wait. A breaking change waits 14 days and needs the Chair's approval. |
 | 5. Release | A steward opens **Releases** and publishes the next version. | Publishes it at the vocabulary's address, with a web page for people and Turtle, JSON-LD, RDF/XML and SHACL for software, and release notes. |
 
 ## An example
@@ -46,20 +46,22 @@ The change it drafts: add `ex:DataAccessRequest`, "Data access request", with th
 ## What runs where
 
 - **On the website, for everyone:** uploading minutes, the analysis, drafting changes, the checks, reviews, votes and releases. You need a browser and a sign-in (Google, GitHub or a Solid WebID). No agent, harness or software runs on your computer.
-- **AI:** Concord's server asks Claude to read minutes, draft changes and interview people about their use cases. Without it, those steps fall back to simpler built-in rules, which find much less.
-- **No AI:** the checks. Consistency (the [sparq](https://github.com/sparq-org/sparq) reasoner), quality checks, tests and working out the size of a change are ordinary code, with no AI and nothing to pay.
+- **AI:** Concord's server asks Claude to read minutes, draft changes, interview people about their use cases, and write a short summary of each change request when it is made or edited ("AI triage", which a group can turn off in its rules). Without Claude, those steps fall back to simpler built-in rules, which find much less.
+- **No AI:** the checks that decide anything. Consistency (the [sparq](https://github.com/sparq-org/sparq) reasoner), quality checks, tests and working out the size of a change are ordinary code, with nothing to pay.
 - **Optional:** a [bot that joins a Google Meet call](meet-bot.md), takes the transcript and suggests follow-up questions as you talk. And [coding agents](agents.md), such as Claude Code or Codex, that can read the vocabulary and propose changes. You don't need either.
 
 ## What it costs
 
-These are estimates from the size of what Concord sends to Claude (Claude Opus 5.5, at $4 per million tokens in and $20 out) and the meeting-bot service's list price, not measured bills. A vocabulary the size of the Data Privacy Vocabulary core (over 1,000 terms) is at the top of each range.
+These are estimates from the size of what Concord sends to Claude (Claude Opus 5.5, at $4 per million tokens in and $20 out) and the meeting-bot service's list price, not measured bills. A vocabulary the size of the Data Privacy Vocabulary core (over 1,000 terms) is at the top of each range, and a long or unusual request can cost more.
 
 | Step | About |
 | --- | --- |
 | Analysing one call's minutes | $0.20 to $0.50 |
-| Drafting one change request | $0.20 to $0.50 |
+| Drafting one change request | $0.20 to $0.65 |
+| AI triage, each time a change request is made or edited | $0.15 to $0.45 |
+| Each turn of a use-case interview | $0.03 to $0.10 |
 | The bot in a call (Claude, and $0.65 an hour for the bot service) | $2.50 to $4 an hour |
-| Checks, reviews, votes and releases | Nothing |
+| Reasoner, quality checks, tests, reviews, votes and releases | Nothing |
 
 On the hosted site, whoever runs the site pays. Nobody using it needs an API key. Spending stops at a daily and a monthly limit ($5 and $40 unless the site sets others, with `LLM_DAILY_BUDGET_USD` and `LLM_MONTHLY_BUDGET_USD`), and after that the AI steps use the built-in rules until the limit resets. If you run your own copy ([how](development.md)), you use your own Anthropic key and set your own limits.
 
@@ -68,7 +70,7 @@ On the hosted site, whoever runs the site pays. Nobody using it needs an API key
 Concord doesn't need OWL. For a vocabulary like the Data Privacy Vocabulary, where terms are RDFS classes or properties and SKOS concepts:
 
 - The hierarchy comes from `skos:broader` where there is no `rdfs:subClassOf`, on Browse and on the public page.
-- Terms typed only `rdf:Property` are shown and edited as properties, and `domainIncludes` and `rangeIncludes` count as domain and range.
+- Terms typed only `rdf:Property` are shown and edited as properties. Their `domainIncludes` and `rangeIncludes` are shown as what they are meant for and usually take, tell Concord whether a property takes links or values, and count when it works out the size of a change. As hints, they constrain no data.
 - `skos:prefLabel` counts as a label, and the checks don't fault the RDFS and SKOS style.
-- New terms are written in the vocabulary's own style: `rdfs:Class` (or `rdf:Property`) and `skos:Concept`, with `skos:prefLabel` and `skos:broader`, and for properties the same `domainIncludes` and `rangeIncludes` the vocabulary uses.
-- The OWL consistency check still gives an answer, and it names the properties it had to leave out of the reasoning because only `rdf:Property` says what they are, rather than skipping them silently.
+- New terms are written in the vocabulary's own style: `rdfs:Class` (or `rdf:Property`) and `skos:Concept`, with `skos:prefLabel`, `skos:broader` to parents that are concepts, and the parents' concept scheme, and for properties the same `domainIncludes` and `rangeIncludes` the vocabulary uses. A new property keeps its OWL type as well, so the reasoner can read what is said of it.
+- The OWL consistency check still gives an answer, and it names the properties it had to leave out of the reasoning because only `rdf:Property` says what they are, rather than skipping them silently. A rule (such as "at most one") on one of those can't be checked until it is given an OWL type.

@@ -27,7 +27,9 @@ test('reads in full while the API is down, signed out, and the API-down screen p
   await expect(page.getByRole('region', { name: 'An example' }).getByRole('note')).toContainText('Made up for this page');
   const costs = page.getByRole('table', { name: 'Estimated cost of each step' });
   await expect(costs.getByRole('row', { name: /Analysing one call’s minutes/ })).toContainText('$0.20 to $0.50');
-  await expect(costs.getByRole('row', { name: /Checks, reviews, votes and releases/ })).toContainText('Nothing');
+  // AI triage runs on every change request unless a group turns it off, so the page prices it (review of the first version).
+  await expect(costs.getByRole('row', { name: /AI triage/ })).toContainText('$0.15 to $0.45');
+  await expect(costs.getByRole('row', { name: /Reasoner, quality checks, tests, reviews, votes and releases/ })).toContainText('Nothing');
 
   // The home page can't load without the API, and says where to read meanwhile.
   await page.goto('/');

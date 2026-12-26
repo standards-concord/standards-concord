@@ -38,7 +38,7 @@ const STEPS: { title: string; you: ReactNode; concord: ReactNode }[] = [
     title: 'Read what it found',
     you: (
       <>
-        Choose <strong>Analyse transcript</strong> and read the result.
+        Nothing to press: Concord analyses the minutes as soon as you upload them. Read the result.
       </>
     ),
     concord: (
@@ -68,8 +68,8 @@ const STEPS: { title: string; you: ReactNode; concord: ReactNode }[] = [
     you: <>Comment, review or vote, as your group’s rules ask.</>,
     concord: (
       <>
-        Follows the rules the group chose. Under the W3C Working Group rules, for example, a change is accepted after 7 days unless someone objects, and an objection
-        goes to a vote.
+        Follows the rules the group chose. Under the W3C Working Group rules, for example, a new term is accepted after 7 days if nobody objects, and the Chair can put
+        an objection to a vote. A fix needs an editor’s approval and no wait. A breaking change waits 14 days and needs the Chair’s approval.
       </>
     ),
   },
@@ -183,12 +183,13 @@ export function HowItWorksPage() {
               and a sign-in (Google, GitHub or a Solid WebID). No agent, harness or software runs on your computer.
             </li>
             <li>
-              <strong>AI:</strong> Concord’s server asks Claude to read minutes, draft changes and interview people about their use cases. Without it, those steps fall back
-              to simpler built-in rules, which find much less.
+              <strong>AI:</strong> Concord’s server asks Claude to read minutes, draft changes, interview people about their use cases, and write a short summary of
+              each change request when it is made or edited (“AI triage”, which a group can turn off in its rules). Without Claude, those steps fall back to simpler
+              built-in rules, which find much less.
             </li>
             <li>
-              <strong>No AI:</strong> the checks. Consistency (the sparq reasoner), quality checks, tests and working out the size of a change are ordinary code, with no AI
-              and nothing to pay.
+              <strong>No AI:</strong> the checks that decide anything. Consistency (the sparq reasoner), quality checks, tests and working out the size of a change are
+              ordinary code, with nothing to pay.
             </li>
             <li>
               <strong>Optional:</strong> a bot that joins a Google Meet call, takes the transcript and suggests follow-up questions as you talk. And coding agents, such as
@@ -200,7 +201,8 @@ export function HowItWorksPage() {
         <Section id="how-cost" title="What it costs">
           <p>
             These are estimates from the size of what Concord sends to Claude (Claude Opus 5.5, at $4 per million tokens in and $20 out) and the meeting-bot service’s list
-            price, not measured bills. A vocabulary the size of the Data Privacy Vocabulary core (over 1,000 terms) is at the top of each range.
+            price, not measured bills. A vocabulary the size of the Data Privacy Vocabulary core (over 1,000 terms) is at the top of each range, and a long or
+            unusual request can cost more.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left">
@@ -226,7 +228,19 @@ export function HowItWorksPage() {
                   <th scope="row" className="py-2 pr-4 font-normal">
                     Drafting one change request
                   </th>
-                  <td className="py-2">$0.20 to $0.50</td>
+                  <td className="py-2">$0.20 to $0.65</td>
+                </tr>
+                <tr>
+                  <th scope="row" className="py-2 pr-4 font-normal">
+                    AI triage, each time a change request is made or edited
+                  </th>
+                  <td className="py-2">$0.15 to $0.45</td>
+                </tr>
+                <tr>
+                  <th scope="row" className="py-2 pr-4 font-normal">
+                    Each turn of a use-case interview
+                  </th>
+                  <td className="py-2">$0.03 to $0.10</td>
                 </tr>
                 <tr>
                   <th scope="row" className="py-2 pr-4 font-normal">
@@ -236,7 +250,7 @@ export function HowItWorksPage() {
                 </tr>
                 <tr>
                   <th scope="row" className="py-2 pr-4 font-normal">
-                    Checks, reviews, votes and releases
+                    Reasoner, quality checks, tests, reviews, votes and releases
                   </th>
                   <td className="py-2">Nothing</td>
                 </tr>
@@ -257,20 +271,22 @@ export function HowItWorksPage() {
               The hierarchy comes from <code>skos:broader</code> where there is no <code>rdfs:subClassOf</code>, on Browse and on the public page.
             </li>
             <li>
-              Terms typed only <code>rdf:Property</code> are shown and edited as properties, and <code>domainIncludes</code> and <code>rangeIncludes</code> count as domain
-              and range.
+              Terms typed only <code>rdf:Property</code> are shown and edited as properties. Their <code>domainIncludes</code> and <code>rangeIncludes</code> are shown
+              as what they are meant for and usually take, tell Concord whether a property takes links or values, and count when it works out the size of a change. As
+              hints, they constrain no data.
             </li>
             <li>
               <code>skos:prefLabel</code> counts as a label, and the checks don’t fault the RDFS and SKOS style.
             </li>
             <li>
               New terms are written in the vocabulary’s own style: <code>rdfs:Class</code> (or <code>rdf:Property</code>) and <code>skos:Concept</code>, with{' '}
-              <code>skos:prefLabel</code> and <code>skos:broader</code>, and for properties the same <code>domainIncludes</code> and <code>rangeIncludes</code> the
-              vocabulary uses.
+              <code>skos:prefLabel</code>, <code>skos:broader</code> to parents that are concepts, and the parents’ concept scheme, and for properties the same{' '}
+              <code>domainIncludes</code> and <code>rangeIncludes</code> the vocabulary uses. A new property keeps its OWL type as well, so the reasoner can read what is
+              said of it.
             </li>
             <li>
               The OWL consistency check still gives an answer, and it names the properties it had to leave out of the reasoning because only <code>rdf:Property</code> says
-              what they are, rather than skipping them silently.
+              what they are, rather than skipping them silently. A rule (such as “at most one”) on one of those can’t be checked until it is given an OWL type.
             </li>
           </ul>
         </Section>

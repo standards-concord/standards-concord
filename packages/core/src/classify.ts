@@ -340,8 +340,12 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
     return out;
   };
   const isNew = (v: string) => added.has(v.replace(/^<|>$/g, ''));
+  // A term that is a class or property and a SKOS concept at once (as an RDFS and SKOS vocabulary's are) is added or
+  // removed once, as the class or property, not again as a code.
+  const asTerm = new Set(diff.terms.filter((x) => (x.change === 'added' || x.change === 'removed') && !['concept', 'conceptScheme', 'ontology'].includes(x.kind)).map((x) => `${x.change} ${x.iri}`));
 
   for (const t of diff.terms) {
+    if (t.kind === 'concept' && (t.change === 'added' || t.change === 'removed') && asTerm.has(`${t.change} ${t.iri}`)) continue;
     const kind = t.kind === 'concept' ? 'code' : t.kind === 'conceptScheme' ? 'code list' : t.kind === 'eitherProperty' ? 'property' : t.kind;
     const label = t.label ? ` "${t.label}"` : '';
     const name = t.kind === 'ontology' ? 'ontology' : `${c(t.iri)}${label}`;
@@ -628,10 +632,16 @@ export function classifyChange(diff: OntologyDiff, before?: OntologyGraph, after
 function constraintSet(t: TermChange, field: 'domain' | 'range', g: OntologyGraph | undefined, side: 'before' | 'after', renameMap: Map<string, string>): string[] {
   const norm = (v: string) => renameMap.get(v) ?? v;
   if (g) {
-    const v = g.term(t.iri);
+    // The property view, also for a property that is a SKOS concept too (term() gives the concept's).
+    const kinds = g.listedKinds(t.iri);
+    const pk = (['objectProperty', 'datatypeProperty', 'eitherProperty', 'annotationProperty'] as const).find((k) => kinds.has(k));
+    const v = pk ? g.propertyView(t.iri, pk) : g.term(t.iri);
     if (!v || !('domain' in v)) return [];
     const exprs = (field === 'domain' ? v.domainExpressions : v.rangeExpressions) ?? [];
-    return [...v[field].map(norm), ...exprs.map((e) => `{${e}}`)].sort();
+    // As the diff reads them: "includes" stand in for a domain or range the property doesn't give.
+    const hints = (field === 'domain' ? v.domainIncludes : v.rangeIncludes) ?? [];
+    const own = v[field].length || exprs.length || (field === 'range' && v.codeList) ? v[field] : hints;
+    return [...own.map(norm), ...exprs.map((e) => `{${e}}`)].sort();
   }
   const f = t.fields.find((x) => x.field === field);
   return (side === 'before' ? f?.removed ?? [] : f?.added ?? []).map(norm);

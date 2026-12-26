@@ -28,3 +28,40 @@ Next steps: publish a draft release.`;
   // Actions aren't counted as decisions as well.
   expect(a.decisions).toEqual(['reuse core terms, with a table of which law uses which.']);
 });
+
+// Review of the first version: an "Action items:" heading followed by bullets gave no actions, a spoken "Follow-up
+// question: …?" became an action (and lost its competency question), imperative verbs were taken for owners
+// ("Review comments by Friday" gave owner "Review") and "by hand" for a due date.
+it('reads the usual action headings, leaves what people say alone, and finds owners only among people', () => {
+  const minutes = `Vocabulary call, 9 December
+Attendees: Ana Lopez, Ben, Chloé
+
+Ana Lopez: Follow-up question: which of the datasets include a licence field today?
+Ana Lopez: Action items from last time: did Ben finish the table?
+
+Action items:
+- Review comments by Friday.
+- Check status of the PR.
+- Update tests before the release.
+- Do thing by hand.
+- Ben drafts the glossary.
+- Remember to send the agenda.
+- Ana Lopez to share the list.
+- Ben and Chloé to review the draft by 15 January.
+
+## Next steps
+- Publish the draft.`;
+  const a = heuristicAnalysis(parseTranscript(minutes), []);
+  expect(a.actions).toEqual([
+    { action: 'Review comments by Friday.', due: 'by Friday' },
+    { action: 'Check status of the PR.' },
+    { action: 'Update tests before the release.', due: 'before the release' },
+    { action: 'Do thing by hand.' },
+    { action: 'Ben drafts the glossary.', owner: 'Ben' },
+    { action: 'Remember to send the agenda.' },
+    { action: 'Ana Lopez to share the list.', owner: 'Ana Lopez' },
+    { action: 'Ben and Chloé to review the draft by 15 January.', owner: 'Ben and Chloé', due: 'by 15 January' },
+    { action: 'Publish the draft.' },
+  ]);
+  expect(a.competencyQuestions.map((q) => q.question)).toContain('which of the datasets include a licence field today?');
+});

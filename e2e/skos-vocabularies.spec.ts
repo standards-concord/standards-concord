@@ -79,6 +79,15 @@ test('a vocabulary written in RDFS and SKOS keeps its hierarchy, its properties 
   await expect(procedures.getByRole('term').filter({ hasText: 'Narrower (SKOS)' })).toBeVisible();
   // Listed once, as narrower: not also under Subclasses.
   await expect(procedures.getByRole('button', { name: 'AI Governance', exact: true })).toHaveCount(1);
+
+  // A property's domainIncludes and rangeIncludes show, as hints. What used to go wrong: they showed nowhere, so the page
+  // said "Any (unconstrained)" for a property the vocabulary says is for measures and takes entities.
+  await page.goto(`/o/${id}/browse?term=${encodeURIComponent(`${ns}hasEntity`)}`);
+  const hasEntity = page.getByRole('region', { name: 'has entity' });
+  await expect(hasEntity.getByRole('term').filter({ hasText: 'Meant for' })).toBeVisible();
+  await expect(hasEntity.getByRole('definition').getByRole('button', { name: 'Measure', exact: true })).toBeVisible();
+  await expect(hasEntity.getByRole('term').filter({ hasText: 'Values are usually' })).toBeVisible();
+  await expect(hasEntity.getByRole('definition').getByRole('button', { name: 'Entity', exact: true })).toBeVisible();
 });
 
 test('signed out, the public page shows the same hierarchy and properties, and nobody signed out can start one', async ({ page, browser }) => {

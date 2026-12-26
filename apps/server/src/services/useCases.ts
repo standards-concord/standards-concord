@@ -27,7 +27,7 @@ import { detached, get, HttpError, inTransaction, list, mustGet, put, transactio
 import { everyAsync, filterAsync, someAsync } from '../asyncList.js';
 import { newId } from '../ids.js';
 import { withLease } from '../lease.js';
-import { ontologyDigest, useCaseDigest } from '../llm/context.js';
+import { FEW_NAMED_CHARS, ontologyDigest, useCaseDigest } from '../llm/context.js';
 import { ANONYMISER, INTERVIEWER, SYNTHESISER } from '../llm/prompts.js';
 import { llm } from '../llm/provider.js';
 import { AnonymisedDraftSchema, InterviewTurnSchema, ProposalSchema, type InterviewTurn, type Proposal } from '../llm/schemas.js';
@@ -1362,7 +1362,7 @@ export async function interviewTurn(session: InterviewSession, user: User, conte
     messages: [
       {
         role: 'user',
-        content: `Use case captured so far (JSON):\n${JSON.stringify({ sections: u.sections, competencyQuestions: u.competencyQuestions.map(({ question, exampleAnswer }) => ({ question, exampleAnswer })), terms: u.terms.map((t) => t.label) })}\n\nTerms already in the ontology (to recognise synonyms; do not mention unless relevant):\n${ontologyDigest(graph, 120)}\n\nConversation so far:\n${session.messages.map((m) => `${m.role === 'assistant' ? 'Interviewer' : 'Participant'}: ${m.content}`).join('\n\n')}\n\nReturn the next interviewer turn.`,
+        content: `Use case captured so far (JSON):\n${JSON.stringify({ sections: u.sections, competencyQuestions: u.competencyQuestions.map(({ question, exampleAnswer }) => ({ question, exampleAnswer })), terms: u.terms.map((t) => t.label) })}\n\nTerms already in the ontology (to recognise synonyms; do not mention unless relevant):\n${ontologyDigest(graph, 120, FEW_NAMED_CHARS)}\n\nConversation so far:\n${session.messages.map((m) => `${m.role === 'assistant' ? 'Interviewer' : 'Participant'}: ${m.content}`).join('\n\n')}\n\nReturn the next interviewer turn.`,
       },
     ],
     fallback: () => heuristicTurn(project, session, u, content),

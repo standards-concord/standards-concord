@@ -2,18 +2,25 @@ import { addressPatternText, compactIRI, datatypeText, fieldRuleText, fieldRuleW
 import type { Restriction, TermView } from '@concord/core/types';
 import type { ChangeRequest, UseCase } from '@concord/shared';
 
-/** At most this much of a digest names the terms past its first maxTerms (about 15,000 tokens). */
+/** By default, at most this much of a digest names the terms past its first maxTerms (about 15,000 tokens). */
 const MAX_NAMED_CHARS = 60_000;
+/**
+ * For calls that run often and don't propose terms (each interview turn, each triage): enough to name a few hundred
+ * more, without adding about 15,000 tokens to every one.
+ */
+export const FEW_NAMED_CHARS = 8_000;
 
 /**
  * A compact, model-friendly rendering of an ontology (Manchester-ish one-liners) for the first `maxTerms`
  * terms; the rest are named, with their labels.
  */
-export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
+export function ontologyDigest(graph: OntologyGraph, maxTerms = 400, namedChars = MAX_NAMED_CHARS): string {
   const v = graph.view();
   const c = (iri: string) => compactIRI(iri, v.prefixes);
   const r = (x: Restriction) => `${c(x.property)} ${x.kind}${x.cardinality !== undefined ? ` ${x.cardinality}` : ''} ${x.filler ? c(x.filler) : x.oneOf ? `{${x.oneOf.map(c).join(', ')}}` : x.anyOf ? x.anyOf.map(c).join(' or ') : (x.literal ?? '')}`.trim() + (x.strength ? ` [advice: ${x.strength}]` : '') + (x.addressPattern ? ` [the web address of each value has to ${addressPatternText(x.addressPattern)}]` : x.nodeKind ? ' [each value needs a web address]' : '') + (x.messages ?? []).map((m) => ` [message: ${JSON.stringify(m.text)}]`).join('');
   const words = fieldRuleWords(v, c);
+  let hints = false;
+  const usually = (iris: string[] | undefined) => (iris ? ((hints = true), `~${iris.map(c).join('|')}`) : '⊤');
   const line = (t: TermView) => {
     const dep = t.deprecated ? ' [DEPRECATED' + (t.replacedBy ? ` → ${c(t.replacedBy)}` : '') + ']' : '';
     const def = t.definition ? ` — ${t.definition}` : '';
@@ -27,7 +34,7 @@ export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
     if (t.kind === 'concept') return `Code ${c(t.iri)} “${t.label ?? ''}”${t.notation ? ` (${t.notation})` : ''} in ${t.inScheme.map(c).join(', ')}${t.broader.length ? ` under ${t.broader.map(c).join(', ')}` : ''}${dep}${def}`;
     if (t.kind === 'datatype') return `Datatype ${c(t.iri)} "${t.label ?? ''}" = ${t.base ? datatypeText(t, c) : (t.expressions ?? []).join(' and ') || 'undefined'}${dep}${def}`;
     const kind = t.kind === 'objectProperty' ? 'ObjectProperty' : t.kind === 'datatypeProperty' ? 'DataProperty' : t.kind === 'eitherProperty' ? 'EitherProperty (links or text)' : 'AnnotationProperty';
-    return `${kind} ${c(t.iri)} "${t.label ?? ''}" ${t.domain.map(c).join('|') || '⊤'} → ${t.codeList ? `code list ${c(t.codeList)}` : t.range.map(c).join('|') || '⊤'}${t.characteristics.length ? ` (${t.characteristics.join(',')})` : ''}${t.ordered ? ' (values in order, in one RDF list, so SPARQL reads them with /rdf:rest*/rdf:first)' : ''}${dep}${def}`;
+    return `${kind} ${c(t.iri)} "${t.label ?? ''}" ${t.domain.map(c).join('|') || usually(t.domainIncludes)} → ${t.codeList ? `code list ${c(t.codeList)}` : t.range.map(c).join('|') || usually(t.rangeIncludes)}${t.characteristics.length ? ` (${t.characteristics.join(',')})` : ''}${t.ordered ? ' (values in order, in one RDF list, so SPARQL reads them with /rdf:rest*/rdf:first)' : ''}${dep}${def}`;
   };
   // A term can be listed twice (DPV's terms are classes and SKOS concepts at once): describe it once.
   const seen = new Set<string>();
@@ -41,11 +48,12 @@ export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
   const names: string[] = [];
   for (const t of rest) {
     const n = `${c(t.iri)}${t.label ? ` "${t.label}"` : ''}`;
-    if (size + n.length > MAX_NAMED_CHARS) break;
+    if (size + n.length > namedChars) break;
     names.push(n);
     size += n.length + 2;
     named++;
   }
+  const described = terms.slice(0, maxTerms).map(line).join('\n');
   const prefixes = Object.entries(v.prefixes)
     .map(([p, ns]) => `@prefix ${p}: <${ns}> .`)
     .join('\n');
@@ -53,9 +61,9 @@ export function ontologyDigest(graph: OntologyGraph, maxTerms = 400): string {
 
 Ontology <${v.metadata.iri}> "${v.metadata.title ?? ''}" version ${v.metadata.versionInfo ?? 'unreleased'}
 Namespace: ${graph.namespace}${v.metadata.profile ? '\nThis ontology is a profile: its restrictions on classes of other vocabularies hold only for data that follows it.' : ''}
-${v.metadata.description ?? ''}
+${v.metadata.description ?? ''}${hints ? '\n(~ before a domain or range: only "domain includes" or "range includes", a hint, not a rule)' : ''}
 
-${terms.slice(0, maxTerms).map(line).join('\n')}${names.length ? `\n\nAlso in the ontology (named only): ${names.join('; ')}` : ''}${rest.length > named ? `\n… and ${rest.length - named} more terms` : ''}`;
+${described}${names.length ? `\n\nAlso in the ontology (named only): ${names.join('; ')}` : ''}${rest.length > named ? `\n… and ${rest.length - named} more terms` : ''}`;
 }
 
 /**

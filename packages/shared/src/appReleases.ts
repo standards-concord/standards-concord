@@ -86,8 +86,8 @@ export const APP_RELEASES: AppRelease[] = [
       {
         id: 'large-vocabulary-terms',
         type: 'fix',
-        title: 'The AI sees every term of a large vocabulary',
-        detail: 'When reading a call or drafting a change, the AI was shown only a vocabulary’s first 150 or 400 terms, so in one the size of DPV it could propose a term that already existed. It now sees every term’s name and label.',
+        title: 'The AI sees the terms of a large vocabulary',
+        detail: 'When reading a call or drafting a change, the AI was shown only a vocabulary’s first 150 or 400 terms, so in one the size of DPV it could propose a term that already existed. It is now also given the names and labels of about 1,000 more terms, enough for every term of DPV’s core.',
         roles: ['steward', 'contributor'],
       },
     ],

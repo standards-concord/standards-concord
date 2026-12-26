@@ -79,8 +79,13 @@ export const P = {
 /** What a property says its values are: its range, or the looser "range includes" of DCMI and schema.org. */
 /** rdfs:label and its kin, which RDFS vocabularies subclass without typing them. */
 const BUILTIN_ANNOTATION_PROPERTIES = new Set(['label', 'comment', 'seeAlso', 'isDefinedBy'].map((n) => NS.rdfs + n));
-const DOMAIN_HINTS = ['http://purl.org/dc/dcam/domainIncludes', NS.schema + 'domainIncludes', 'http://schema.org/domainIncludes'];
-const RANGE_HINTS = [NS.rdfs + 'range', 'http://purl.org/dc/dcam/rangeIncludes', NS.schema + 'rangeIncludes', 'http://schema.org/rangeIncludes'];
+/** How a vocabulary writes its own terms: OWL, or RDFS and SKOS, and which predicates give its properties' domains and ranges. */
+export interface TermStyle { kind: 'owl' | 'rdfs-skos'; domainBy: string[]; rangeBy: string[] }
+
+/** The "domain includes" predicates of DCMI and schema.org, which a property may give instead of rdfs:domain. */
+export const DOMAIN_HINTS = ['http://purl.org/dc/dcam/domainIncludes', NS.schema + 'domainIncludes', 'http://schema.org/domainIncludes'];
+/** rdfs:range, then the "range includes" predicates of DCMI and schema.org. */
+export const RANGE_HINTS = [NS.rdfs + 'range', 'http://purl.org/dc/dcam/rangeIncludes', NS.schema + 'rangeIncludes', 'http://schema.org/rangeIncludes'];
 
 export const T = {
   Concept: NS.skos + 'Concept',
@@ -421,12 +426,13 @@ export class OntologyGraph {
    * How the vocabulary writes its own terms. 'rdfs-skos' when its classes are mostly rdfs:Class and skos:Concept with no
    * owl:Class (the Data Privacy Vocabulary's style), so new terms can be written the same way; otherwise 'owl'.
    */
-  termStyle(): { kind: 'owl' | 'rdfs-skos'; domainBy: string[]; rangeBy: string[] } {
+  termStyle(): TermStyle {
     const ns = this.namespace;
     const mine = (iri: string) => !!ns && iri.startsWith(ns);
     const typed = (t: string) => this.store.getQuads(null, nn(RDF_TYPE), nn(t), null).map((q) => q.subject).filter((x) => x.termType === 'NamedNode' && mine(x.value)).map((x) => x.value);
-    const owl = new Set([...typed(T.Class), ...typed(T.ObjectProperty), ...typed(T.DatatypeProperty)]);
     const concepts = new Set(typed(T.Concept));
+    // A property Concord wrote in this style keeps its OWL type, and it is a concept: it doesn't count as OWL.
+    const owl = new Set([...typed(T.Class), ...typed(T.ObjectProperty), ...typed(T.DatatypeProperty)].filter((i) => !(concepts.has(i) && hasType(this.store, i, T.RdfProperty))));
     const skosClasses = typed(T.RdfsClass).filter((i) => concepts.has(i) && !owl.has(i));
     const kind = skosClasses.length > 0 && skosClasses.length >= owl.size ? 'rdfs-skos' : 'owl';
     // Which predicates its own plain properties give domains and ranges with: rdfs:domain, or only the "includes" kind.
@@ -673,6 +679,8 @@ export class OntologyGraph {
       domainExpressions: nonEmpty(dom.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
       rangeExpressions: codeList ? undefined : nonEmpty(rng.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
       superProperties: named(objects(s, iri, P.subPropertyOf)),
+      domainIncludes: nonEmpty(named(DOMAIN_HINTS.flatMap((p) => objects(s, iri, p)))),
+      rangeIncludes: kind === 'eitherProperty' ? undefined : nonEmpty(named(RANGE_HINTS.slice(1).flatMap((p) => objects(s, iri, p)))),
       inverseOf: inv?.value,
       characteristics: (Object.entries(CHARACTERISTIC_TYPES) as [PropertyCharacteristic, string][])
         .filter(([, t]) => types.includes(t)).map(([c]) => c),

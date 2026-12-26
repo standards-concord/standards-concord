@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { OntologyGraph, applyChangeOps, deriveShapes, importOntology, lint, validate } from '../src/index.js';
+import { OntologyGraph, applyChangeOps, classifyChange, deriveShapes, diffOntologies, importOntology, lint, validate } from '../src/index.js';
+import type { ChangeOp } from '../src/types.js';
 
 // Vocabularies written in RDFS and SKOS, such as the W3C Data Privacy Vocabulary (DPV), make each term an rdfs:Class
 // (or rdf:Property) and a skos:Concept, name it with skos:prefLabel, place it with skos:broader, and say what a property
@@ -177,20 +178,106 @@ ex:z a skos:Concept, rdfs:Datatype ; skos:prefLabel "Z"@en ; skos:inScheme ex:b 
     expect(codes(lint(after, { strict: true }).filter((i) => i.severity === 'error'))).toEqual([]);
   });
 
-  it('writes a new property as rdf:Property and skos:Concept, with domains and ranges given as the vocabulary gives them', async () => {
+  it('writes a new property as rdf:Property, its OWL type and skos:Concept, with domains and ranges given as the vocabulary gives them', async () => {
     const g = await OntologyGraph.fromTurtle(DPV_LIKE);
     expect(g.termStyle()).toMatchObject({ domainBy: ['http://purl.org/dc/dcam/domainIncludes'], rangeBy: ['http://purl.org/dc/dcam/rangeIncludes'] });
     const after = applyChangeOps(g, [{ op: 'addObjectProperty', localName: 'hasMeasure', label: 'has measure', definition: 'Indicates a measure', domain: [ex('Entity')], range: [ex('Measure')], subPropertyOf: [ex('hasEntity')] }]).graph;
     const about = (p: string) => after.store.getQuads(ex('hasMeasure'), p, null, null).map((q) => q.object.value).sort();
-    expect(about('http://www.w3.org/1999/02/22-rdf-syntax-ns#type')).toEqual(['http://www.w3.org/1999/02/22-rdf-syntax-ns#Property', 'http://www.w3.org/2004/02/skos/core#Concept']);
+    expect(about('http://www.w3.org/1999/02/22-rdf-syntax-ns#type')).toEqual(['http://www.w3.org/1999/02/22-rdf-syntax-ns#Property', 'http://www.w3.org/2002/07/owl#ObjectProperty', 'http://www.w3.org/2004/02/skos/core#Concept']);
     expect(about('http://purl.org/dc/dcam/domainIncludes')).toEqual([ex('Entity')]);
     expect(about('http://purl.org/dc/dcam/rangeIncludes')).toEqual([ex('Measure')]);
     expect(about('http://www.w3.org/2000/01/rdf-schema#domain')).toEqual([]);
     expect(about('http://www.w3.org/2000/01/rdf-schema#range')).toEqual([]);
     expect(about('http://www.w3.org/2004/02/skos/core#broader')).toEqual([ex('hasEntity')]);
     expect(about('http://www.w3.org/2004/02/skos/core#prefLabel')).toEqual(['has measure']);
-    // Its range settles its kind, as for the vocabulary's own properties.
+    expect(about('http://www.w3.org/2004/02/skos/core#inScheme')).toEqual([ex('entities-properties')]);
     expect([...after.kindsOf(ex('hasMeasure'))]).toContain('objectProperty');
+    // And its domain and range show, as hints (review of the first version: they showed nowhere).
+    const view = after.view().objectProperties.find((x) => x.iri === ex('hasMeasure'))!;
+    expect(view).toMatchObject({ domain: [], range: [], domainIncludes: [ex('Entity')], rangeIncludes: [ex('Measure')] });
+    expect(after.termStyle().kind).toBe('rdfs-skos');
+  });
+
+  // Review of the first version: properties written as bare rdf:Property (no OWL type) couldn't be read by the reasoner
+  // once anything OWL needs a kind for was said of them, so validation failed closed and the change couldn't be merged.
+  // Each of these passed before Concord wrote the vocabulary's style, and failed with it.
+  const prop = (localName: string, more: Partial<ChangeOp> = {}) => ({ op: 'addObjectProperty', localName, label: localName, definition: `Indicates ${localName}`, domain: [ex('Entity')], range: [ex('Measure')], ...more }) as ChangeOp;
+  it.each<[string, ChangeOp[]]>([
+    ['a functional datatype property', [{ op: 'addDatatypeProperty', localName: 'hasCode', label: 'has code', definition: 'Indicates a code', domain: [ex('Entity')], range: ['http://www.w3.org/2001/XMLSchema#string'], functional: true }]],
+    ['a functional object property', [prop('hasMainMeasure', { characteristics: ['functional'] } as Partial<ChangeOp>)]],
+    ['a property with an inverse', [prop('hasMeasure'), { op: 'addObjectProperty', localName: 'isMeasureOf', label: 'is measure of', definition: 'The other way', domain: [ex('Measure')], range: [ex('Entity')], inverseOf: ex('hasMeasure') }]],
+    ['a property whose values come from a code list', [prop('hasLevel', { range: undefined, codeList: ex('measures-classes') } as Partial<ChangeOp>)]],
+    ['a property, then a class with an "at most 1" rule on it', [prop('hasMeasure'), { op: 'addClass', localName: 'Audit', label: 'Audit', definition: 'An audit', subClassOf: [ex('Measure')], restrictions: [{ property: ex('hasMeasure'), kind: 'max', cardinality: 1 }] }]],
+  ])('a change that adds %s still passes validation', async (_, ops) => {
+    const { graph } = await importOntology(DPV_LIKE, opts);
+    const r = await validate(applyChangeOps(graph, ops).graph, { reasoner: 'owl' });
+    expect(r.reasoner.available).toBe(true);
+    expect(r.passed).toBe(true);
+  });
+
+  it('gives a datatype property with no range its kind, rather than listing it as an object property', async () => {
+    const g = await OntologyGraph.fromTurtle(DPV_LIKE);
+    const after = applyChangeOps(g, [{ op: 'addDatatypeProperty', localName: 'hasNote', label: 'has note', definition: 'A note', domain: [ex('Entity')] }]).graph;
+    expect(after.view().datatypeProperties.map((x) => x.iri)).toContain(ex('hasNote'));
+    expect(after.view().objectProperties.map((x) => x.iri)).not.toContain(ex('hasNote'));
+  });
+
+  // Review of the first version: skos:broader went to every parent, so a class under schema:Thing or under a class that
+  // isn't a concept failed validation (code-invalid-broader).
+  it('gives skos:broader only to a parent that is a concept', async () => {
+    const g = await OntologyGraph.fromTurtle(DPV_LIKE + `@prefix schema: <https://schema.org/> .
+ex:Plain a rdfs:Class ; skos:prefLabel "Plain"@en ; skos:definition "Not a concept"@en .`);
+    const ops: ChangeOp[] = [
+      { op: 'addClass', localName: 'UnderPlain', label: 'Under plain', definition: 'Under a class that is not a concept', subClassOf: [ex('Plain')] },
+      { op: 'addClass', localName: 'UnderBoth', label: 'Under both', definition: 'Under a concept and a class that is not one', subClassOf: [ex('Plain'), ex('Measure')] },
+    ];
+    const after = applyChangeOps(g, ops).graph;
+    const broader = (n: string) => after.store.getQuads(ex(n), 'http://www.w3.org/2004/02/skos/core#broader', null, null).map((q) => q.object.value);
+    expect(broader('UnderPlain')).toEqual([]);
+    expect(broader('UnderBoth')).toEqual([ex('Measure')]);
+    expect(lint(after).filter((i) => i.code === 'code-invalid-broader')).toEqual([]);
+  });
+
+  // Review of the first version: moving such a class to another parent left skos:broader on the old one, after which the
+  // old parent couldn't be removed ("has narrower codes").
+  it('keeps skos:broader in step when a class gets new parents', async () => {
+    const g = await OntologyGraph.fromTurtle(DPV_LIKE);
+    const after = applyChangeOps(g, [
+      { op: 'addClass', localName: 'Dar', label: 'Dar', definition: 'A d', subClassOf: [ex('Measure')] },
+      { op: 'setSuperClasses', iri: ex('Dar'), superClasses: [ex('Entity')] },
+    ]).graph;
+    const broader = after.store.getQuads(ex('Dar'), 'http://www.w3.org/2004/02/skos/core#broader', null, null).map((q) => q.object.value);
+    expect(broader).toEqual([ex('Entity')]);
+  });
+
+  // Review of the first version: giving such a property a new domain wrote rdfs:domain beside the old domainIncludes,
+  // which nothing in the app could then remove.
+  it('changes a domain or range the way the property gives it, replacing the old one', async () => {
+    const g = await OntologyGraph.fromTurtle(DPV_LIKE);
+    const after = applyChangeOps(g, [{ op: 'setDomainRange', iri: ex('hasEntity'), domain: [ex('OrganisationalMeasure')], range: [ex('Measure')] }]).graph;
+    const about = (p: string) => after.store.getQuads(ex('hasEntity'), p, null, null).map((q) => q.object.value).sort();
+    expect(about('http://purl.org/dc/dcam/domainIncludes')).toEqual([ex('OrganisationalMeasure')]);
+    expect(about('http://purl.org/dc/dcam/rangeIncludes')).toEqual([ex('Measure')]);
+    expect(about('http://www.w3.org/2000/01/rdf-schema#domain')).toEqual([]);
+    expect(about('http://www.w3.org/2000/01/rdf-schema#range')).toEqual([]);
+  });
+
+  // Review of the first version: such a property's domain and range were read from the concept's view, which has none,
+  // so a narrowed domain counted as no change; and a new class was reported twice, as a class and as a code.
+  it('works out the version size of a change to such a term as for an OWL one', async () => {
+    const g = await OntologyGraph.fromTurtle(DPV_LIKE);
+    const gave = applyChangeOps(g, [{ op: 'addObjectProperty', localName: 'hasMeasure', label: 'has measure', definition: 'Indicates a measure', domain: [ex('Measure')], range: [ex('Measure')] }]).graph;
+    const narrowed = applyChangeOps(gave, [{ op: 'setDomainRange', iri: ex('hasMeasure'), domain: [ex('OrganisationalMeasure')] }]).graph;
+    expect(classifyChange(diffOntologies(gave, narrowed), gave, narrowed).level).not.toBe('patch');
+    const added = applyChangeOps(g, [{ op: 'addClass', localName: 'Dar', label: 'Dar', definition: 'A d', subClassOf: [ex('Measure')] }]).graph;
+    const reasons = classifyChange(diffOntologies(g, added), g, added).reasons.filter((r) => r.iri === ex('Dar'));
+    expect(reasons.map((r) => r.rule)).toEqual(['term-added']);
+  });
+
+  it('only warns, and does not fail, when a class that is also a concept is in no concept scheme', async () => {
+    const g = await OntologyGraph.fromTurtle(DPV_LIKE + 'ex:Loose a rdfs:Class, skos:Concept ; skos:prefLabel "Loose"@en ; skos:definition "In no scheme"@en .\n');
+    const issue = lint(g).find((i) => i.code === 'code-missing-scheme' && i.iri === ex('Loose'));
+    expect(issue?.severity).toBe('warning');
   });
 
   it('keeps writing OWL in an OWL ontology', async () => {
