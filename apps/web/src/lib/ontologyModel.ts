@@ -108,8 +108,15 @@ export interface Relation {
 export interface OntologyModel {
   classes: Map<string, ClassView>;
   properties: Map<string, PropertyView>;
+  /** Named superclasses: what a class inherits from. */
   parents: Map<string, string[]>;
   children: Map<string, string[]>;
+  /** Where the class tree puts a class: its superclasses, or its skos:broader classes when it has none. */
+  placedUnder: Map<string, string[]>;
+  treeChildren: Map<string, string[]>;
+  /** Everything above a class in the tree, nearest first, cycle-safe. */
+  treeAncestors: (iri: string) => string[];
+  /** The class tree's roots. */
   roots: string[];
   /** All ancestors, nearest first, cycle-safe. */
   ancestors: (iri: string) => string[];
@@ -162,6 +169,8 @@ export function buildModel(view: OntologyView): OntologyModel {
   }
   const parents = new Map<string, string[]>();
   const children = new Map<string, string[]>();
+  const placedUnder = new Map<string, string[]>();
+  const treeChildren = new Map<string, string[]>();
   // Appends in place: building lists by spreading would make large hubs quadratic.
   const push = <T,>(m: Map<string, T[]>, k: string, v: T) => {
     const list = m.get(k);
@@ -170,15 +179,22 @@ export function buildModel(view: OntologyView): OntologyModel {
   };
   for (const c of view.classes) {
     const named = [...c.superClasses, ...(c.superClassConjuncts ?? []).flatMap((x) => x.classes)];
-    const ps = [...new Set(named.filter((s) => classes.has(s) && s !== c.iri))];
+    const own = (xs: string[]) => [...new Set(xs.filter((s) => classes.has(s) && s !== c.iri))];
+    const ps = own(named);
     parents.set(c.iri, ps);
     for (const p of ps) push(children, p, c.iri);
+    // Vocabularies written in RDFS and SKOS (DPV) often place a class with skos:broader alone: the tree puts it there,
+    // but nothing is inherited over broader (a DPV term is often an instance of its broader term, not a subclass).
+    const placed = ps.length ? ps : own(c.broader ?? []);
+    placedUnder.set(c.iri, placed);
+    for (const p of placed) push(treeChildren, p, c.iri);
   }
   const listLabels = new Map([...(view.conceptSchemes ?? []), ...(view.datatypes ?? [])].map((s) => [s.iri, s.label ?? localName(s.iri)]));
   const codeLabels = new Map([...(view.concepts ?? []), ...view.individuals].map((c) => [c.iri, c.label]));
   const byLabel = (a: string, b: string) => (classes.get(a)?.label ?? a).localeCompare(classes.get(b)?.label ?? b);
   for (const v of children.values()) v.sort(byLabel);
-  const roots = view.classes.filter((c) => !parents.get(c.iri)?.length).map((c) => c.iri).sort(byLabel);
+  for (const v of treeChildren.values()) v.sort(byLabel);
+  const roots = view.classes.filter((c) => !placedUnder.get(c.iri)?.length).map((c) => c.iri).sort(byLabel);
   // Classes in a subclass cycle with no way up to a true root would never appear in the tree,
   // so one class from each such group stands in as a root.
   {
@@ -189,7 +205,7 @@ export function buildModel(view: OntologyView): OntologyModel {
         const x = stack.pop()!;
         if (reached.has(x)) continue;
         reached.add(x);
-        stack.push(...(children.get(x) ?? []));
+        stack.push(...(treeChildren.get(x) ?? []));
       }
     };
     roots.forEach(reach);
@@ -222,6 +238,7 @@ export function buildModel(view: OntologyView): OntologyModel {
   };
   const ancestors = memo((iri: string) => walk(iri, parents));
   const descendants = memo((iri: string) => walk(iri, children));
+  const treeAncestors = memo((iri: string) => walk(iri, placedUnder));
   const ancestorSet = memo((iri: string) => new Set(ancestors(iri)));
   const subsumedBy = (a: string, b: string) => a === b || b === OWL_THING || ancestorSet(a).has(b);
 
@@ -250,7 +267,7 @@ export function buildModel(view: OntologyView): OntologyModel {
       while (frontier.length) {
         const next: string[] = [];
         for (const f of frontier)
-          for (const k of children.get(f) ?? [])
+          for (const k of treeChildren.get(f) ?? [])
             if (!seen.has(k)) (seen.add(k), treeParent.set(k, f), next.push(k));
         frontier = next;
       }
@@ -276,7 +293,7 @@ export function buildModel(view: OntologyView): OntologyModel {
         out.push([x, ...suffix]);
         return;
       }
-      for (const p of parents.get(x) ?? []) {
+      for (const p of placedUnder.get(x) ?? []) {
         if (seen.has(p)) continue;
         if (out.length >= limit) {
           more = true;
@@ -295,7 +312,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     const cached = depthCache.get(iri);
     if (cached !== undefined) return cached;
     depthCache.set(iri, 0);
-    const d = Math.max(0, ...(parents.get(iri) ?? []).map((p) => depth(p) + 1));
+    const d = Math.max(0, ...(placedUnder.get(iri) ?? []).map((p) => depth(p) + 1));
     depthCache.set(iri, d);
     return d;
   };
@@ -663,7 +680,7 @@ export function buildModel(view: OntologyView): OntologyModel {
     return out;
   };
 
-  return { classes, properties, parents, children, roots, ancestors, descendants, paths, ownSlots, allSlots, incoming, unsummarised, depth };
+  return { classes, properties, parents, children, placedUnder, treeChildren, treeAncestors, roots, ancestors, descendants, paths, ownSlots, allSlots, incoming, unsummarised, depth };
 }
 
 /** The codes a rule counts, to come after "at most 1" or "at least one". */

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Page } from '@playwright/test';
 import type { GovernancePolicy, Role, WaitingItem } from '@concord/shared';
-import { decideAgainst, test, expect, expectNoCrash, settle, signIn, signInAsPersona, uniq } from './fixtures';
+import { asOwnVisitor, decideAgainst, test, expect, expectNoCrash, settle, signIn, signInAsPersona, uniq } from './fixtures';
 
 /**
  * What is waiting for someone, wherever they are in Concord. It used to be shown only on each ontology's own
@@ -176,6 +176,7 @@ test('use cases to decide on and reports from the public page wait for those who
   const c = await g.propose();
   await post(page, `/api/change-requests/${c.id}/reviews`, { decision: 'approve', round: 1 });
   const { slug, namespace } = await (await page.request.get(`/api/ontologies/${g.id}`)).json();
+  await asOwnVisitor(page.context());
   await page.goto(`/def/${slug}/-/report?version=draft&term=${encodeURIComponent(namespace + c.ops[0].localName)}`);
   await page.getByLabel('What’s the problem?').fill('The page does not say who looks after this.');
   await page.waitForTimeout(3_100); // A form sent faster than a person could is taken for a robot.

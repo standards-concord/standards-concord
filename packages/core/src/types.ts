@@ -159,6 +159,11 @@ export interface ClassView extends TermBase {
   superClassConjuncts?: { expression: string; classes: IRI[]; restrictions: Restriction[] }[];
   /** Addition: anonymous equivalent class expressions (logical definitions), in Manchester syntax. */
   equivalentExpressions?: string[];
+  /**
+   * Addition: the class's skos:broader terms. Vocabularies written in RDFS and SKOS (DPV) make each term a class and a
+   * concept and give its place in the hierarchy this way, often with no rdfs:subClassOf.
+   */
+  broader?: IRI[];
 }
 
 export interface PropertyView extends TermBase {

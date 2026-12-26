@@ -31,6 +31,17 @@ function savedKeys(page: Page): Promise<string[]> {
   );
 }
 
+/**
+ * The row as it read online, whenever it is read again: its "updated just now" moves on to "updated 1 minute ago"
+ * when a minute boundary passes between the two reads, which failed the production-build test now and then.
+ */
+const sameRow = (text: string) => {
+  const age = /updated (?:just now|.+? ago)/;
+  const [before, after] = text.split(age);
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return after === undefined ? text : new RegExp(`^${esc(before)}${age.source}${esc(after)}$`);
+};
+
 /** Opens Change requests and then Releases, and waits until this device has saved both lists. */
 async function openTwoSections(page: Page) {
   await page.goto('/o/volunteering/changes');
@@ -56,7 +67,7 @@ test.describe('Offline reading', () => {
     await expect(offlineNotice(page)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Releases' })).toBeVisible();
     await changesNav(page).getByRole('link', { name: 'Change requests', exact: true }).click();
-    await expect(main(page).getByRole('listitem').first()).toHaveText(rowText);
+    await expect(main(page).getByRole('listitem').first()).toHaveText(sameRow(rowText));
     await expectNoCrash(page);
 
     // Back online: the notice goes once the server answers again.
@@ -143,7 +154,7 @@ test.describe('Offline reading', () => {
     await page.route('**/api/**', (route) => route.fulfill({ status: 502, body: '' }));
     await changesNav(page).getByRole('link', { name: 'Change requests', exact: true }).click();
     await expect(offlineNotice(page)).toBeVisible();
-    await expect(main(page).getByRole('listitem').first()).toHaveText(rowText);
+    await expect(main(page).getByRole('listitem').first()).toHaveText(sameRow(rowText));
   });
 
   test('the app itself opens with no connection (production build)', async ({ browser, baseURL }) => {
@@ -168,7 +179,7 @@ test.describe('Offline reading', () => {
       await page.reload();
       await expect(offlineNotice(page)).toBeVisible();
       await changesNav(page).getByRole('link', { name: 'Change requests', exact: true }).click();
-      await expect(main(page).getByRole('listitem').first()).toHaveText(rowText);
+      await expect(main(page).getByRole('listitem').first()).toHaveText(sameRow(rowText));
       await expectNoCrash(page);
       expect(errors).toEqual([]);
     } finally {

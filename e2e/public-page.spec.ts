@@ -1,4 +1,4 @@
-import { test, expect, signIn, demoOntology, returningVisitor } from './fixtures';
+import { test, expect, signIn, demoOntology, returningVisitor, uniq, asOwnVisitor } from './fixtures';
 
 /**
  * The public page behind the ontology IRI and every version IRI: what someone
@@ -9,6 +9,8 @@ import { test, expect, signIn, demoOntology, returningVisitor } from './fixtures
 const PAGE = '/def/volunteering';
 
 test.describe('Public ontology page', () => {
+  // Many of these send reports, which the server limits per visitor.
+  test.beforeEach(async ({ context }) => asOwnVisitor(context));
   test('the public reference lists own terms and folds terms from other vocabularies', async ({ page }) => {
     // The page used to present dcterms:title and friends as terms of the standard.
     await page.goto(PAGE);
@@ -452,6 +454,90 @@ test.describe('Public ontology page', () => {
     await expect(dialog.getByRole('heading', { name: 'Thanks for your report' })).toBeHidden();
     await expect(dialog.getByLabel('What’s the problem?')).toHaveValue('The second report, not sent yet.');
     await expect(dialog.getByRole('button', { name: 'Send report' })).toBeEnabled();
+  });
+
+  test('a report sent before its form token arrives waits for the token instead of being refused as expired', async ({ page, consoleGuard }) => {
+    // Used to go wrong: the dialog asks for a form token when it opens, and a report sent before that answer
+    // went with an empty token, so the visitor was told "This form has expired" on their first try.
+    consoleGuard.allow(/status of 400/);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let asked = 0;
+    await page.route('**/def/volunteering/-/report/token**', async (route) => {
+      asked++;
+      await held;
+      await route.continue();
+    });
+    let sentToken: string | undefined;
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/def/volunteering/-/report')) sentToken = (r.postDataJSON() as { token?: string }).token;
+    });
+    await page.goto(`${PAGE}#VolunteeringOpportunity`);
+    await page.locator('article.term#VolunteeringOpportunity').getByRole('link', { name: 'Report a problem with this term' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem with “volunteering opportunity”' });
+    await dialog.getByLabel('What’s the problem?').fill(`Early report ${uniq()}`);
+    await expect.poll(() => asked).toBe(1);
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    // It waits: the button is busy and nothing has been sent.
+    await expect(dialog.getByRole('button', { name: 'Send report' })).toBeDisabled();
+    expect(sentToken).toBeUndefined();
+    release();
+    // The token arrived young, so the server's only complaint is that it was quick; the token was sent.
+    await expect(dialog.getByRole('alert')).toContainText('That was quick');
+    expect(sentToken).toMatch(/^\d+\./);
+  });
+
+  test('a report waiting for its form token is not sent if the dialog is closed first', async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let first = true;
+    await page.route('**/def/volunteering/-/report/token**', async (route) => {
+      if (first) (first = false, await held);
+      await route.continue();
+    });
+    const sent: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/def/volunteering/-/report')) sent.push((r.postDataJSON() as { description: string }).description);
+    });
+    await page.goto(`${PAGE}#VolunteeringOpportunity`);
+    const open = () => page.locator('article.term#VolunteeringOpportunity').getByRole('link', { name: 'Report a problem with this term' }).click();
+    await open();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem with “volunteering opportunity”' });
+    const abandoned = `Abandoned ${uniq()}`;
+    await dialog.getByLabel('What’s the problem?').fill(abandoned);
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    const answered = page.waitForResponse('**/def/volunteering/-/report/token**');
+    release();
+    await answered;
+    // Opened again for a new report, sent once its token is old enough: that is the only report that goes.
+    await open();
+    const kept = `Kept ${uniq()}`;
+    await dialog.getByLabel('What’s the problem?').fill(kept);
+    await page.waitForTimeout(3_100);
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    await expect(dialog.getByRole('heading', { name: 'Thanks for your report' })).toBeVisible();
+    expect(sent).toEqual([kept]);
+  });
+
+  test('when the form token is refused, its reason stays and nothing is sent', async ({ page, consoleGuard }) => {
+    consoleGuard.allow(/status of 503/);
+    await page.route('**/def/volunteering/-/report/token**', (route) => route.fulfill({ status: 503, json: { error: 'Reports are paused for now.' } }));
+    let posts = 0;
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/def/volunteering/-/report')) posts++;
+    });
+    await page.goto(`${PAGE}#VolunteeringOpportunity`);
+    await page.locator('article.term#VolunteeringOpportunity').getByRole('link', { name: 'Report a problem with this term' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem with “volunteering opportunity”' });
+    await expect(dialog.getByRole('alert')).toHaveText('Reports are paused for now.');
+    await dialog.getByLabel('What’s the problem?').fill(`Refused ${uniq()}`);
+    await dialog.getByRole('button', { name: 'Send report' }).click();
+    // Used to be replaced by "This form has expired", from a report sent with no token.
+    await expect(dialog.getByRole('button', { name: 'Send report' })).toBeEnabled();
+    await expect(dialog.getByRole('alert')).toHaveText('Reports are paused for now.');
+    expect(posts).toBe(0);
   });
 
   test('the form says what happens to a report if the working group takes it up', async ({ page }) => {

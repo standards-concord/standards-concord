@@ -53,6 +53,38 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.77.0',
+    date: '2026-12-26',
+    title: 'Vocabularies written in RDFS and SKOS',
+    pr: 54,
+    changes: [
+      {
+        id: 'skos-rdfs-vocabularies',
+        type: 'feat',
+        title: 'Vocabularies written in RDFS and SKOS read as they are meant',
+        detail: 'An ontology started from a vocabulary like the Data Privacy Vocabulary (DPV), where each term is a class or property and a SKOS concept, now shows its hierarchy from skos:broader, its rdf:Property terms as properties, and its skos:prefLabel names, in Browse and on the public page.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/browse',
+        ask: 'Does a SKOS or RDFS vocabulary you know look right in Browse?',
+      },
+      {
+        id: 'skos-rdfs-checks',
+        type: 'fix',
+        title: 'No false errors on SKOS and RDFS vocabularies',
+        detail: 'The quality checks no longer fault a term named only by skos:prefLabel, a taxonomy term whose broader term is in another list, or a property described with domainIncludes and rangeIncludes, and asking for them on such a vocabulary no longer fails.',
+        roles: ['steward'],
+        to: '{o}',
+      },
+      {
+        id: 'report-form-token-wait',
+        type: 'fix',
+        title: 'A report sent before the form loads is no longer refused as expired',
+        detail: 'On an ontology’s public page, a report sent from the “Report a problem” dialog before the form had finished loading was refused with “This form has expired. Reload the page”, losing what was typed. It now waits for the form, then gets the usual “That was quick” reply for a report sent within a few seconds, so sending again goes through.',
+        roles: ['contributor'],
+      },
+    ],
+  },
+  {
     version: '0.76.0',
     date: '2026-12-25',
     title: 'Rules about linked records, and lists whose order matters',

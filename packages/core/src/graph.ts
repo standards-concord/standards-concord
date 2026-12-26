@@ -76,6 +76,11 @@ export const P = {
   contributor: NS.dcterms + 'contributor',
 } as const;
 
+/** What a property says its values are: its range, or the looser "range includes" of DCMI and schema.org. */
+/** rdfs:label and its kin, which RDFS vocabularies subclass without typing them. */
+const BUILTIN_ANNOTATION_PROPERTIES = new Set(['label', 'comment', 'seeAlso', 'isDefinedBy'].map((n) => NS.rdfs + n));
+const RANGE_HINTS = [NS.rdfs + 'range', 'http://purl.org/dc/dcam/rangeIncludes', NS.schema + 'rangeIncludes', 'http://schema.org/rangeIncludes'];
+
 export const T = {
   Concept: NS.skos + 'Concept',
   ConceptScheme: NS.skos + 'ConceptScheme',
@@ -89,6 +94,8 @@ export const T = {
   Restriction: NS.owl + 'Restriction',
   AllDisjointClasses: NS.owl + 'AllDisjointClasses',
   Datatype: NS.rdfs + 'Datatype',
+  /** A property as RDFS says it, with no OWL type: what vocabularies written in RDFS and SKOS (DPV) declare. */
+  RdfProperty: NS.rdf + 'Property',
   Thing: NS.owl + 'Thing',
   Nothing: NS.owl + 'Nothing',
 } as const;
@@ -261,10 +268,45 @@ export class OntologyGraph {
       else if (t === T.NamedIndividual) kinds.add('individual');
       else if (t === T.Datatype) kinds.add('datatype');
     }
+    // Only a kind its super-property or range settles: a guess must not reach the checks or the published shapes.
+    if (types.includes(T.RdfProperty) && !['objectProperty', 'datatypeProperty', 'annotationProperty', 'eitherProperty'].some((k) => kinds.has(k as TermView['kind']))) {
+      const plain = this.plainPropertyKind(iri);
+      if (plain) kinds.add(plain);
+    }
     if (!kinds.has('individual') && types.some((t) => this.isClassIri(t))) kinds.add('individual');
     if (types.includes(T.Concept)) { kinds.delete('individual'); kinds.add('concept'); }
     if (types.includes(T.ConceptScheme)) { kinds.delete('individual'); kinds.add('conceptScheme'); }
     return kinds;
+  }
+
+  /**
+   * The kind an rdf:Property with no OWL type is, when the graph settles it: the kind of a typed super-property
+   * (rdfs:label and the like count as annotation properties), else what its rdfs:range says its values are, else
+   * DCMI's and schema.org's "range includes". Undefined when nothing says, or the hints disagree.
+   */
+  plainPropertyKind(iri: string, seen = new Set<string>()): 'objectProperty' | 'datatypeProperty' | 'annotationProperty' | undefined {
+    seen.add(iri);
+    for (const sup of objects(this.store, iri, P.subPropertyOf).map((t) => t.value)) {
+      if (BUILTIN_ANNOTATION_PROPERTIES.has(sup)) return 'annotationProperty';
+      if (seen.has(sup)) continue;
+      // Its OWL types, not kindsOf, which would come back here for a plain one (and loop on a cycle).
+      if (hasType(this.store, sup, T.AnnotationProperty)) return 'annotationProperty';
+      if (hasType(this.store, sup, T.DatatypeProperty)) return 'datatypeProperty';
+      if (hasType(this.store, sup, T.ObjectProperty) || Object.entries(CHARACTERISTIC_TYPES).some(([k, t]) => k !== 'functional' && hasType(this.store, sup, t))) return 'objectProperty';
+      if (hasType(this.store, sup, T.RdfProperty)) {
+        const k = this.plainPropertyKind(sup, seen);
+        if (k) return k;
+      }
+    }
+    const literal = (r: string) => isBuiltinDatatype(r) || hasType(this.store, r, T.Datatype);
+    for (const hints of [[NS.rdfs + 'range'], RANGE_HINTS.slice(1)]) {
+      const ranges = hints.flatMap((p) => objects(this.store, iri, p)).map((t) => t.value);
+      if (!ranges.length) continue;
+      if (ranges.every(literal)) return 'datatypeProperty';
+      if (!ranges.some(literal)) return 'objectProperty';
+      return undefined;
+    }
+    return undefined;
   }
 
   /** True when the IRI is declared (has any rdf:type) in this graph. */
@@ -335,8 +377,15 @@ export class OntologyGraph {
       ...named(T.ObjectProperty),
       ...Object.entries(CHARACTERISTIC_TYPES).filter(([k]) => k !== 'functional').flatMap(([, t]) => named(t)),
     ]);
-    const dtIris = uniqSorted(named(T.DatatypeProperty));
-    const apIris = uniqSorted(named(T.AnnotationProperty)).filter((i) => !isEither(this.store, i));
+    // Typed only rdf:Property (RDFS and SKOS vocabularies such as DPV): shown as the kind of property its range suggests.
+    const plain = named(T.RdfProperty).filter((i) => !hasType(this.store, i, T.ObjectProperty) && !hasType(this.store, i, T.DatatypeProperty) && !hasType(this.store, i, T.AnnotationProperty)
+      && !Object.entries(CHARACTERISTIC_TYPES).some(([k, t]) => k !== 'functional' && hasType(this.store, i, t)));
+    // One that nothing settles is listed with the object properties, but kindsOf leaves it kindless, so checks and shapes don't rely on the guess.
+    const plainKind = new Map(plain.map((i) => [i, this.plainPropertyKind(i) ?? 'objectProperty']));
+    objIris.push(...plain.filter((i) => plainKind.get(i) === 'objectProperty'));
+    objIris.sort();
+    const dtIris = uniqSorted([...named(T.DatatypeProperty), ...plain.filter((i) => plainKind.get(i) === 'datatypeProperty')]);
+    const apIris = uniqSorted([...named(T.AnnotationProperty).filter((i) => !isEither(this.store, i)), ...plain.filter((i) => plainKind.get(i) === 'annotationProperty')]);
     const eitherIris = uniqSorted(named(T.AnnotationProperty)).filter((i) => isEither(this.store, i));
     const datatypeIris = uniqSorted(named(T.Datatype).filter((i) => !isBuiltinDatatype(i)));
     const classSet = new Set(classIris);
@@ -363,8 +412,18 @@ export class OntologyGraph {
     };
   }
 
-  term(iri: string): TermView | undefined {
+  /**
+   * The kinds the view lists an IRI under: kindsOf, plus "object property" for an rdf:Property whose kind nothing
+   * settles (shown there as a guess). For finding and editing terms; checks and shapes use kindsOf, without the guess.
+   */
+  listedKinds(iri: string): Set<TermView['kind']> {
     const kinds = this.kindsOf(iri);
+    if (hasType(this.store, iri, T.RdfProperty) && !kinds.has('objectProperty') && !kinds.has('datatypeProperty') && !kinds.has('annotationProperty') && !kinds.has('eitherProperty')) kinds.add('objectProperty');
+    return kinds;
+  }
+
+  term(iri: string): TermView | undefined {
+    const kinds = this.listedKinds(iri);
     if (kinds.has('concept')) return this.conceptView(iri);
     if (kinds.has('conceptScheme')) return this.conceptSchemeView(iri);
     if (kinds.has('class')) return this.classView(iri);
@@ -493,6 +552,7 @@ export class OntologyGraph {
       superClassExpressions: superExprs.length ? superExprs.sort() : undefined,
       superClassConjuncts: conjuncts.length ? conjuncts.sort((a, b) => a.expression.localeCompare(b.expression)) : undefined,
       equivalentExpressions: nonEmpty(eq.filter((t) => t.termType === 'BlankNode').map((t) => manchesterExpr(s, t, this.prefixes)).sort()),
+      broader: nonEmpty([...new Set(objects(s, iri, P.broader).filter((t) => t.termType === 'NamedNode' && t.value !== iri).map((t) => t.value))].sort()),
     }) as ClassView;
   }
 

@@ -167,6 +167,9 @@ export const STANDARD_PREFIXES: Record<string, string> = {
 export const WELL_KNOWN_NAMESPACES: string[] = [
   NS.rdf, NS.rdfs, NS.owl, NS.xsd, NS.skos, NS.dcterms, NS.dc, NS.prov, NS.schema,
   'http://schema.org/', NS.foaf, NS.vann, NS.dcat, NS.sh, NS.bibo,
+  // W3C and DCMI vocabularies that vocabularies written in RDFS and SKOS (such as DPV) describe themselves with:
+  // DCMI's domainIncludes/rangeIncludes, the Profiles Vocabulary, the Organization Ontology and term status.
+  'http://purl.org/dc/dcam/', NS.prof, 'http://www.w3.org/ns/org#', 'http://www.w3.org/2003/06/sw-vocab-status/ns#',
 ];
 
 export function isWellKnown(iri: string): boolean {

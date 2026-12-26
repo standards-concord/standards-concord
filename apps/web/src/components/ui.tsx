@@ -77,8 +77,8 @@ export function AnchorButton({ variant = 'secondary', size = 'md', icon: Icon, c
 
 /* ---------------------------------------------------------------- Layout */
 
-export function Card({ className, children, as: As = 'div' }: { className?: string; children: ReactNode; as?: 'div' | 'section' | 'article' }) {
-  return <As className={cx('ui-card rounded-xl border border-line bg-surface', className)}>{children}</As>;
+export function Card({ className, children, as: As = 'div', labelledBy }: { className?: string; children: ReactNode; as?: 'div' | 'section' | 'article'; labelledBy?: string }) {
+  return <As className={cx('ui-card rounded-xl border border-line bg-surface', className)} aria-labelledby={labelledBy}>{children}</As>;
 }
 
 export function CardHeader({ title, subtitle, actions, icon: Icon, level = 3 }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; icon?: LucideIcon; level?: 2 | 3 | 4 }) {

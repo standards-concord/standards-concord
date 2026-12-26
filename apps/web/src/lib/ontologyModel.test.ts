@@ -442,3 +442,36 @@ describe('cardWords', () => {
     [0, 0, 'None'],
   ])('%s..%s is "%s"', (min, max, words) => expect(cardWords(min, max)).toBe(words));
 });
+
+describe('ontology model: classes placed by skos:broader (RDFS and SKOS vocabularies such as DPV)', () => {
+  const broader = (c: ClassView, ...b: string[]) => ({ ...c, broader: b.map(I) });
+  const hasName = prop('hasName', { kind: 'datatypeProperty' });
+
+  // Review of #54: broader was first made a superclass in the model, so a class placed by broader alone inherited its
+  // broader term's rules, which neither the reasoner nor the published shapes do.
+  it('puts a class under its broader terms in the tree, without inheriting from them', () => {
+    const m = model(
+      [cls('Measure', { r: [r('hasName', 'some', 'Name')] }), broader(cls('Org'), 'Measure'), broader(cls('Sub', { sup: ['Other'] }), 'Measure'), cls('Other')],
+      [hasName],
+    );
+    expect(m.roots).toEqual([I('Measure'), I('Other')]);
+    expect(m.treeChildren.get(I('Measure'))).toEqual([I('Org')]);
+    // A named superclass wins: Sub sits under Other only.
+    expect(m.placedUnder.get(I('Sub'))).toEqual([I('Other')]);
+    expect(m.parents.get(I('Org'))).toEqual([]);
+    expect(m.ancestors(I('Org'))).toEqual([]);
+    expect(m.treeAncestors(I('Org'))).toEqual([I('Measure')]);
+    expect(m.allSlots(I('Org')).map((g) => g.from)).not.toContain(I('Measure'));
+    expect(m.allSlots(I('Measure')).map((g) => g.from)).toContain(I('Measure'));
+    expect(m.paths(I('Org')).paths).toEqual([[I('Measure'), I('Org')]]);
+    expect(m.depth(I('Org'))).toBe(1);
+  });
+
+  it('copes with a class that is its own broader term, and with a broader cycle', () => {
+    const m = model([broader(cls('Self'), 'Self'), broader(cls('A'), 'B'), broader(cls('B'), 'A')], []);
+    expect(m.roots).toContain(I('Self'));
+    // One class of the cycle stands in as a root, so both appear.
+    const shown = new Set(m.roots.flatMap((x) => [x, ...(m.treeChildren.get(x) ?? [])]));
+    expect([...shown].sort()).toEqual([I('A'), I('B'), I('Self')]);
+  });
+});

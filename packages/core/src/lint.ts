@@ -16,10 +16,16 @@ import { graphRuleWords } from './fieldRuleGraph.js';
 import { fieldRuleText, fieldRuleTypes } from './fieldRules.js';
 import { linkedTest } from './linkedRules.js';
 import { unusableCodes } from './changes.js';
-import { RDF_FIRST, RDF_REST, nn, objects, readList } from './rdf.js';
+import { RDF_FIRST, RDF_REST, hasType, nn, objects, readList } from './rdf.js';
 import { deriveShapes } from './shacl.js';
 import { orderProblems } from './orderedLists.js';
 import { ANNOTATED_TARGET } from './ruleNotes.js';
+
+/** Vocabularies with domainIncludes and rangeIncludes: DCMI's (dcam:) and schema.org's. */
+const INCLUDES_NAMESPACES = ['http://purl.org/dc/dcam/', NS.schema, 'http://schema.org/'];
+
+/** The kinds that make a SKOS concept a taxonomy term (as in DPV) rather than a code in a governed list. */
+const TAXONOMY_KINDS = 'class objectProperty datatypeProperty annotationProperty'.split(' ') as TermView['kind'][];
 
 export const LINT_REFERENCES = {
   label: 'OBO principle 12 (naming conventions); ROBOT report missing_label; OOPS! P08 (missing annotations)',
@@ -99,11 +105,14 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
 
   /* --- annotations ------------------------------------------------------ */
   for (const t of coreTerms) {
-    const labels = objects(s, t.iri, P.label);
+    // A term that is also a SKOS concept (the RDFS and SKOS style of vocabularies such as DPV) may be named by its
+    // skos:prefLabel alone.
+    const rdfsLabels = objects(s, t.iri, P.label);
+    const labels = rdfsLabels.length || !hasType(s, t.iri, NS.skos + 'Concept') ? rdfsLabels : objects(s, t.iri, P.prefLabel);
     const en = labels.filter((l) => l.termType === 'Literal' && ((l as any).language === 'en' || (l as any).language === ''));
-    if (!labels.length) push(sev('error', 'warning'), 'missing-label', `${c(t.iri)} has no rdfs:label`, t.iri, LINT_REFERENCES.label);
+    if (!labels.length) push(sev('error', 'warning'), 'missing-label', `${c(t.iri)} has no rdfs:label${hasType(s, t.iri, NS.skos + 'Concept') ? ' or skos:prefLabel' : ''}`, t.iri, LINT_REFERENCES.label);
     else if (en.length > 1 || new Set(labels.map((l: any) => l.language)).size < labels.length) {
-      push('error', 'multiple-labels', `${c(t.iri)} has ${labels.length} rdfs:label values; use exactly one per language (put synonyms in skos:altLabel)`, t.iri, LINT_REFERENCES.multipleLabels);
+      push('error', 'multiple-labels', `${c(t.iri)} has ${labels.length} ${labels === rdfsLabels ? 'rdfs:label' : 'skos:prefLabel'} values; use exactly one per language (put synonyms in skos:altLabel)`, t.iri, LINT_REFERENCES.multipleLabels);
     } else if (strict && !labels.some((l: any) => l.language?.startsWith('en'))) {
       push('warning', 'label-not-english', `${c(t.iri)} has no @en label`, t.iri, LINT_REFERENCES.label);
     }
@@ -158,9 +167,14 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
         notations.set(key, t.iri);
       }
     }
+    // A class or property that is also a concept is a term of a taxonomy (as in DPV), not a code in a governed list:
+    // its broader terms may be in other lists, as SKOS allows.
+    // listedKinds: an rdf:Property is a property whether or not its range settles which kind.
+    const termKinds = graph.listedKinds(t.iri);
+    const taxonomyTerm = TAXONOMY_KINDS.some((k) => termKinds.has(k));
     for (const parent of t.broader) {
       const p = concepts.get(parent);
-      if (!p || (t.inScheme.length > 0 && !p.inScheme.some((i) => t.inScheme.includes(i)))) push('error', 'code-invalid-broader', `${c(t.iri)} has a broader value that is not a code in the same scheme: ${c(parent)}`, t.iri, LINT_REFERENCES.skosBroader);
+      if (!p || (!taxonomyTerm && t.inScheme.length > 0 && !p.inScheme.some((i) => t.inScheme.includes(i)))) push('error', 'code-invalid-broader', `${c(t.iri)} has a broader value that is not a code in the same scheme: ${c(parent)}`, t.iri, LINT_REFERENCES.skosBroader);
     }
   }
   for (const cycle of findCycles(new Map(v.concepts.map((t) => [t.iri, t.broader])))) push('error', 'code-broader-cycle', `broader cycle: ${[...cycle, cycle[0]].map(c).join(' → ')}`, cycle[0], LINT_REFERENCES.skosBroader);
@@ -232,8 +246,11 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   for (const p of props) {
     if (p.deprecated) continue;
     const isLocal = local(p);
-    const hasDom = p.domain.length || p.domainExpressions?.length;
-    const hasRng = p.codeList || p.range.length || p.rangeExpressions?.length;
+    // DCMI's and schema.org's domainIncludes and rangeIncludes say what a property is used with without OWL's
+    // entailments, as vocabularies written in RDFS and SKOS (DPV) mean them to.
+    const includes = (name: 'domainIncludes' | 'rangeIncludes') => INCLUDES_NAMESPACES.some((ns) => objects(s, p.iri, ns + name).length > 0);
+    const hasDom = p.domain.length || p.domainExpressions?.length || includes('domainIncludes');
+    const hasRng = p.codeList || p.range.length || p.rangeExpressions?.length || includes('rangeIncludes');
     if (isLocal && !hasDom) push('warning', 'missing-domain', `${c(p.iri)} has no rdfs:domain`, p.iri, LINT_REFERENCES.domainRange);
     if (isLocal && !hasRng) push('warning', 'missing-range', `${c(p.iri)} has no rdfs:range`, p.iri, LINT_REFERENCES.domainRange);
     if (p.kind === 'eitherProperty') {
@@ -247,7 +264,9 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
     if (p.range.length + (p.rangeExpressions?.length ?? 0) > 1) {
       push('warning', 'multiple-ranges', `${c(p.iri)} has several rdfs:range axioms; their intersection is the range`, p.iri, LINT_REFERENCES.multipleDomainRange);
     }
-    for (const r of p.range) {
+    // A property typed only rdf:Property whose hints disagree is listed as an object property as a guess: don't fault the guess.
+    const settled = graph.kindsOf(p.iri).has(p.kind);
+    for (const r of settled ? p.range : []) {
       const dt = isBuiltinDatatype(r) || objects(s, r, RDF_TYPE).some((t) => t.value === T.Datatype);
       if (p.kind === 'datatypeProperty' && !dt) {
         push('error', 'datatype-range-is-class', `datatype property ${c(p.iri)} has range ${c(r)}, which is not a datatype`, p.iri, LINT_REFERENCES.datatypeRange);
@@ -332,7 +351,8 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
       push('warning', 'definition-restates-label', `the definition of ${c(k.iri)} only restates its label`, k.iri, LINT_REFERENCES.genus);
     }
     if (!genusLabels.length) {
-      if (strict) push('info', 'missing-superclass', `${c(k.iri)} has no named superclass; confirm it is meant to be a top-level class`, k.iri, LINT_REFERENCES.superclass);
+      // A term placed in the hierarchy with skos:broader (RDFS and SKOS vocabularies, such as DPV) isn't top-level.
+      if (strict && !k.broader?.length) push('info', 'missing-superclass', `${c(k.iri)} has no named superclass; confirm it is meant to be a top-level class`, k.iri, LINT_REFERENCES.superclass);
     } else if (!genusLabels.some((l) => def.includes(l) || def.includes(pluralise(l)))) {
       push('warning', 'definition-not-genus-differentia', `the definition of ${c(k.iri)} does not mention its superclass (${genusLabels.map((l) => `"${l}"`).join(', ')}); use "A <genus> that <differentia>"`, k.iri, LINT_REFERENCES.genus);
     }
@@ -388,13 +408,16 @@ export function lint(graph: OntologyGraph, opts: LintOptions = {}): Issue[] {
   /* --- missing disjointness (info) ---------------------------------------- */
   if (strict) {
     const siblingsOf = new Map<string, string[]>();
+    // From the class views themselves: a term that is also a SKOS concept (DPV's terms are both) has a concept view
+    // under graph.term(), with no disjointWith, and the check threw on it.
+    const disjointOf = new Map(classes.map((k) => [k.iri, k.disjointWith]));
     for (const k of classes.filter(local)) {
       const key = k.superClasses.length ? k.superClasses.join(' ') : '(top)';
       siblingsOf.set(key, [...(siblingsOf.get(key) ?? []), k.iri]);
     }
     for (const [parent, sibs] of siblingsOf) {
       if (sibs.length < 2) continue;
-      const anyDisjoint = sibs.some((a) => (graph.term(a) as ClassView).disjointWith.some((d) => sibs.includes(d)));
+      const anyDisjoint = sibs.some((a) => (disjointOf.get(a) ?? []).some((d) => sibs.includes(d)));
       if (!anyDisjoint) {
         push('info', 'missing-disjointness', `sibling classes ${sibs.map(c).join(', ')}${parent === '(top)' ? ' (top level)' : ` under ${parent.split(' ').map(c).join(', ')}`} have no disjointness axioms`, sibs[0], LINT_REFERENCES.disjointness);
       }

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect, returningVisitor, settle, signIn, uniq } from './fixtures';
+import { test, expect, asOwnVisitor, returningVisitor, settle, signIn, uniq } from './fixtures';
 
 async function ownOntology(page: Page) {
   await signIn(page, { name: `Reports owner ${uniq()}`, role: 'steward' });
@@ -19,6 +19,7 @@ async function ownOntology(page: Page) {
 }
 
 async function report(page: Page, slug: string, text: string) {
+  await asOwnVisitor(page.context());
   await page.goto('about:blank');
   await page.goto(`/def/${slug}/draft#Seed`);
   await page.getByRole('link', { name: 'Report a problem with this term' }).click();

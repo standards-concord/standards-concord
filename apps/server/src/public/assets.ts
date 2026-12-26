@@ -353,6 +353,8 @@ export const PAGE_SCRIPT = `
     var close=function(){dialog.close();};
     dialog.querySelectorAll('[data-close]').forEach(function(b){b.addEventListener('click',close);});
     dialog.addEventListener('click',function(e){if(e.target===dialog)close();});
+    // A report still waiting for its form token is dropped when the dialog closes.
+    dialog.addEventListener('close',function(){round++;sending=false;button.disabled=false;});
     var desc=form.elements.description;
     var fail=function(msg,field){
       alertBox.textContent=msg;alertBox.hidden=false;
@@ -387,12 +389,16 @@ export const PAGE_SCRIPT = `
       sending=true;button.disabled=true;var mine=round;
       // On a slow connection the form's token may still be on its way: sent without it, the form would seem to have expired.
       ready.then(function(){
-        if(mine===round)data.token=form.elements.token.value;
+        // Closed (or opened again) while waiting: send nothing.
+        if(mine!==round)return null;
+        // No token came, and the reason is showing (the request was refused): don't send, and don't replace it with "expired".
+        if(!form.elements.token.value&&!alertBox.hidden)return null;
+        data.token=form.elements.token.value;
         return fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)});
       })
-        .then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
+        .then(function(r){return r&&r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})
         .then(function(res){
-          if(mine!==round)return;
+          if(!res||mine!==round)return;
           if(res.ok){
             var link=dialog.querySelector('[data-report-ref]');link.textContent=link.href=res.j.status||'';
             body.hidden=true;done.hidden=false;
