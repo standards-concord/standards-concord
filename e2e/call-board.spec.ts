@@ -28,13 +28,13 @@ test.describe('Call board', () => {
       if (!fromBoard(r)) return r.continue();
       const res = await r.fetch();
       const m = (await res.json()) as { transcript: unknown[] };
-      await r.fulfill({ response: res, json: { ...m, transcript: m.transcript.slice(0, HELD) } });
+      await r.fulfill({ status: res.status(), json: { ...m, transcript: m.transcript.slice(0, HELD) } });
     };
     const holdUpdates = async (r: Route) => {
       if (!fromBoard(r)) return r.continue();
       const res = await r.fetch();
       const u = (await res.json()) as { from: number; lines: unknown[] };
-      await r.fulfill({ response: res, json: { ...u, lines: u.lines.slice(0, Math.max(0, HELD - u.from)) } });
+      await r.fulfill({ status: res.status(), json: { ...u, lines: u.lines.slice(0, Math.max(0, HELD - u.from)) } });
     };
     await page.context().route(`**/api/meetings/${id}`, holdMeeting);
     await page.context().route(`**/api/meetings/${id}/updates*`, holdUpdates);
@@ -87,17 +87,25 @@ test.describe('Call board', () => {
     }
   });
 
-  test('the board says when points also go to the call’s chat', async ({ page, request }) => {
+  test('the board says when points also go to the call’s chat, and sends you to sign in once signed out', async ({ page, request, consoleGuard }) => {
+    consoleGuard.allow(/status of 401/);
     await signIn(page, { name: 'E2E board chat facilitator', role: 'steward' });
     const demo = await demoOntology(request);
-    const id = await simulate(page.request, demo.id, { title: `E2E board chat ${uniq()}`, delayMs: 60_000, postPromptsToChat: true });
+    // The call is run from another session, so it can be ended after the page signs out.
+    expect((await request.post('/api/auth/demo', { data: { name: 'E2E board chat host', role: 'steward' } })).ok()).toBeTruthy();
+    const id = await simulate(request, demo.id, { title: `E2E board chat ${uniq()}`, delayMs: 60_000, postPromptsToChat: true });
+    const url = `/o/${demo.id}/meetings/${id}/board`;
     try {
-      await page.goto(`/o/${demo.id}/meetings/${id}/board`);
+      await page.goto(url);
       await expect(page.getByTestId('board-mode')).toHaveText('Concord shows its points here and posts them in the call’s chat.');
       await expect(page.getByRole('region', { name: 'Now discussing' })).toContainText('Nothing from the ontology mentioned yet.');
       await expectNoCrash(page);
+      // Review r3: signed out elsewhere, the next ask is refused; the board checks the session and goes to sign in.
+      await page.context().clearCookies({ name: 'concord_session' });
+      await expect(page).toHaveURL(/\/login\?next=/, { timeout: 15_000 });
+      expect(decodeURIComponent(new URL(page.url()).searchParams.get('next') ?? '')).toBe(url);
     } finally {
-      await page.request.post(`/api/meetings/${id}/end`);
+      await request.post(`/api/meetings/${id}/end`);
     }
   });
 
@@ -174,30 +182,43 @@ test.describe('Call board', () => {
     }
   });
 
-  test('a call that hasn’t started yet says Concord joins when it starts', async ({ page, request }) => {
+  // Review r3: a call found gone when the board reloads it (not only on the live ask) used to leave the board as it was.
+  test('a call that hasn’t started yet says Concord joins when it starts, and the board says when it is gone', async ({ page, consoleGuard }) => {
+    consoleGuard.allow(/status of 404/);
     await signIn(page, { name: 'E2E board early', role: 'steward' });
-    const demo = await demoOntology(request);
+    // Its own ontology, so the booked call stays out of the demo's calls and its Meet link.
+    const made = await page.request.post('/api/ontologies', { data: { title: `Board early ${uniq()}`, description: 'A group with a call booked, for the call board test.', prefix: `bt${uniq()}` } });
+    expect(made.ok(), `create ontology: ${made.status()}`).toBeTruthy();
+    const group = (await made.json()) as { id: string };
     const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
     const start = new Date(Date.now() + 26 * 3_600_000);
     const title = `E2E board tomorrow ${uniq()}`;
-    const ics = [
-      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Concord e2e//EN', 'BEGIN:VEVENT',
-      `DTSTART:${stamp(start)}`, `DTEND:${stamp(new Date(start.getTime() + 3_600_000))}`, 'DTSTAMP:20261101T120000Z',
-      'ORGANIZER;CN=Organiser:mailto:priya@example.org', `UID:e2e-board-${uniq()}`,
-      'X-GOOGLE-CONFERENCE:https://meet.google.com/eee-test-abc', 'DESCRIPTION:Join with Google Meet: https://meet.google.com/eee-test-abc',
-      `SUMMARY:${title}`, 'STATUS:CONFIRMED', 'END:VEVENT', 'END:VCALENDAR', '',
-    ].join('\r\n');
-    const r = await page.request.post(`/api/ontologies/${demo.id}/meetings/calendar`, { data: { ics } });
+    const uid = `e2e-board-${uniq()}`;
+    const invite = (status: string) =>
+      [
+        'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Concord e2e//EN', 'BEGIN:VEVENT',
+        `DTSTART:${stamp(start)}`, `DTEND:${stamp(new Date(start.getTime() + 3_600_000))}`, 'DTSTAMP:20261101T120000Z',
+        'ORGANIZER;CN=Organiser:mailto:priya@example.org', `UID:${uid}`,
+        'X-GOOGLE-CONFERENCE:https://meet.google.com/bbb-bord-xyz', 'DESCRIPTION:Join with Google Meet: https://meet.google.com/bbb-bord-xyz',
+        `SUMMARY:${title}`, `STATUS:${status}`, 'END:VEVENT', 'END:VCALENDAR', '',
+      ].join('\r\n');
+    const r = await page.request.post(`/api/ontologies/${group.id}/meetings/calendar`, { data: { ics: invite('CONFIRMED') } });
     expect(r.ok(), `calendar: ${r.status()} ${await r.text()}`).toBeTruthy();
     const id = ((await r.json()) as { meetings: { id: string }[] }).meetings[0]!.id;
     try {
-      await page.goto(`/o/${demo.id}/meetings/${id}/board`);
+      await page.goto(`/o/${group.id}/meetings/${id}/board`);
       await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
       await expect(page.getByTestId('board-mode')).toHaveText('Concord joins when the call starts.');
       await expect(page.getByRole('region', { name: 'Just said' })).toContainText('The call hasn’t started.');
       await expectNoCrash(page);
+      // The board checks a booked call now and then; when that finds it gone, it says so.
+      await page.route(`**/api/meetings/${id}`, (route) => route.fulfill({ status: 404, json: { error: 'Not found' } }));
+      await expect(page.getByRole('alert')).toContainText('This isn’t here, or isn’t shared with you.', { timeout: 25_000 });
+      await expect(page.getByRole('heading', { level: 1, name: title })).toHaveCount(0);
     } finally {
-      await page.request.delete(`/api/meetings/${id}`);
+      await page.unrouteAll();
+      const cancelled = await page.request.post(`/api/ontologies/${group.id}/meetings/calendar`, { data: { ics: invite('CANCELLED') } });
+      expect(cancelled.ok(), `cancel: ${cancelled.status()}`).toBeTruthy();
     }
   });
 });

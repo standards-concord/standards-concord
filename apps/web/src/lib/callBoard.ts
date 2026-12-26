@@ -70,7 +70,8 @@ const weight = (term: BoardTerm, name: Name) => {
 /**
  * The term most recently talked about: in the newest of the last `lookBack` lines that names a term, the name said
  * last (a longer name wins over one inside it, so "volunteering activity" beats "activity"). A line that names only
- * one-word properties counts only if no earlier line in reach names something more telling.
+ * weak terms (one-word properties, or properties like "has session") counts only if no earlier line in reach names
+ * something more telling.
  */
 export function nowDiscussing(lines: TranscriptLine[], terms: BoardCandidate[], lookBack = 6): BoardTerm | undefined {
   if (!terms.length) return undefined;
