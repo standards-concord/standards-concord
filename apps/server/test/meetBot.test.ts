@@ -40,7 +40,7 @@ const calls: Call[] = [];
 let stub: http.Server;
 let nextBot = 0;
 /** How the stand-in misbehaves, per test. */
-const stubMode = { failCancel: false, chatDelayMs: 0, botDelayMs: 0, failChat: false, refuseChat: false, dropCreate: false, truncateCreate: false, failList: false, listHides: false, cancelDelayMs: 0, rejectCreate: false, conflictReplay: false, keysExpired: false, garbledCreate: false, leaveDelayMs: 0, failCreate: false, nullCreate: false, listDelayMs: 0, authFail: false, refuseIds: [] as string[], refuseDelayMs: 0, holdCreate: null as Promise<void> | null };
+const stubMode = { failCancel: false, chatDelayMs: 0, botDelayMs: 0, failChat: false, refuseChat: false, dropCreate: false, truncateCreate: false, failList: false, listHides: false, cancelDelayMs: 0, rejectCreate: false, conflictReplay: false, keysExpired: false, garbledCreate: false, leaveDelayMs: 0, failCreate: false, nullCreate: false, listDelayMs: 0, authFail: false, refuseIds: [] as string[], refuseDelayMs: 0, holdCreate: null as Promise<void> | null, failMedia: false };
 /** Called when a booking request whose reply is held (holdBookingReply) reaches the stub. */
 let createArrived: (() => void) | undefined;
 /**
@@ -125,6 +125,7 @@ beforeAll(async () => {
       // failCancel: every bot refuses to be removed; refuseIds: just these ones (after refuseDelayMs).
       const refuses = stubMode.failCancel || stubMode.refuseIds.some((id) => req.url?.startsWith(`/bot/${id}/`));
       if (refuses && (req.method === 'DELETE' || req.url?.includes('leave_call'))) return reply(405, '{"detail":"Method not allowed"}', stubMode.refuseDelayMs);
+      if (req.url?.includes('/output_media/') && stubMode.failMedia) return reply(503, '{"detail":"media unavailable"}');
       if (req.url?.includes('send_chat_message')) return stubMode.failChat ? reply(500, '{"detail":"chat unavailable"}') : stubMode.refuseChat ? reply(400, '{"detail":"bot not in call"}') : reply(200, '{}', stubMode.chatDelayMs);
       const done = req.url?.match(/^\/bot\/(bot-\d+)\/(?:leave_call\/)?$/);
       if (done && (req.method === 'DELETE' || req.method === 'POST')) bots.get(done[1])?.status_changes.push({ code: 'done' });
@@ -148,7 +149,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   calls.length = 0;
-  Object.assign(stubMode, { failCancel: false, chatDelayMs: 0, botDelayMs: 0, failChat: false, refuseChat: false, dropCreate: false, truncateCreate: false, failList: false, listHides: false, cancelDelayMs: 0, rejectCreate: false, conflictReplay: false, keysExpired: false, garbledCreate: false, leaveDelayMs: 0, failCreate: false, nullCreate: false, listDelayMs: 0, authFail: false, refuseIds: [], refuseDelayMs: 0, holdCreate: null });
+  Object.assign(stubMode, { failCancel: false, chatDelayMs: 0, botDelayMs: 0, failChat: false, refuseChat: false, dropCreate: false, truncateCreate: false, failList: false, listHides: false, cancelDelayMs: 0, rejectCreate: false, conflictReplay: false, keysExpired: false, garbledCreate: false, leaveDelayMs: 0, failCreate: false, nullCreate: false, listDelayMs: 0, authFail: false, refuseIds: [], refuseDelayMs: 0, holdCreate: null, failMedia: false });
   createArrived = undefined;
   for (const m of await list<Meeting>('meetings')) if (m.source === 'calendar-invite') await remove('meetings', m.id);
   for (const k of await list<{ id: string }>('kv')) if (/^meet-bot:(approval|retire|retired):/.test(k.id)) await remove('kv', k.id);
@@ -423,6 +424,86 @@ describe('invite-by-email', () => {
     expect(m.status).toBe('analysed');
     expect(m.bot?.status).toBe('done');
     expect(calls.some((c) => c.url === `/bot/${m.bot!.botId}/leave_call/`)).toBe(true);
+  });
+
+  it('shares the call board as the bot’s screen when asked, by a key that opens only that call’s board while it is on', async () => {
+    writeFeed(oneOff({ start: '2026-11-10T15:00:00Z', end: '2026-11-10T16:00:00Z' }));
+    await sync(at('2026-11-10T14:00:00Z'));
+    let [m] = await calendarMeetings();
+    const sam = await steward('Steward Sharer');
+    // Switched on before the call: the booking asks the bot to share the board from the moment it joins.
+    expect((await sam.patch(`/api/meetings/${m.id}`).send({ shareBoard: true })).body.shareBoard).toBe(true);
+    await dispatchDue(at('2026-11-10T14:50:00Z'));
+    const booking = calls.find((c) => c.url === '/bot/')!.body as { output_media?: { screenshare?: { kind: string; config: { url: string } } } };
+    expect(booking.output_media?.screenshare?.kind).toBe('webpage');
+    const shared = new URL(booking.output_media!.screenshare!.config.url);
+    expect(shared.pathname).toBe('/call-board');
+    const hash = new URLSearchParams(shared.hash.slice(1));
+    expect(hash.get('meeting')).toBe(m.id);
+    const key = hash.get('key')!;
+    // The key is in the #fragment, which a browser never sends to a server.
+    expect(shared.search).toBe('');
+    expect((await sam.get(`/api/meetings/${m.id}/board-link`)).body.url).toBe(shared.href);
+
+    // Before the call, the key opens nothing.
+    expect((await request(app).get(`/api/call-board/${m.id}`).set("X-Board-Key", key)).status).toBe(404);
+    await dispatchDue(at('2026-11-10T15:00:30Z'));
+    const secret = (await list<{ id: string; secret: string }>('kv')).find((k) => k.id === `meeting-secret:${m.id}`)!.secret;
+    const say = (text: string) => recallWebhook(m.id, secret, { event: 'transcript.data', data: { data: { participant: { name: 'Aisha Rahman' }, words: [{ text, start_timestamp: { relative: 5 } }] } } });
+    calls.length = 0;
+    await say('Coordinators think in shifts.');
+    m = await getMeeting(m.id);
+    // Booked to share, so it is sharing as it joins: nothing more is asked of Recall.ai.
+    expect(m).toMatchObject({ boardShared: true, bot: { status: 'in-call' } });
+    expect(calls.filter((c) => c.url.includes('/output_media/'))).toEqual([]);
+
+    // The key opens this call's board, signed out, with only what the board shows.
+    const board = await request(app).get(`/api/call-board/${m.id}`).set('X-Board-Key', key);
+    expect(board.status).toBe(200);
+    expect(board.body.meeting.transcript).toEqual([expect.objectContaining({ text: 'Coordinators think in shifts.' })]);
+    expect(board.body.ontology.slug).toBe('volunteering');
+    expect(board.body.view.classes.length).toBeGreaterThan(0);
+    for (const hidden of ['meetingUrl', 'calendar', 'boardShareClaim']) expect(board.body.meeting[hidden]).toBeUndefined();
+    expect(board.body.meeting.bot).toEqual({ provider: 'recall', status: 'in-call' });
+    expect(JSON.stringify(board.body)).not.toContain(m.bot!.botId!);
+    const updates = await request(app).get(`/api/call-board/${m.id}/updates?from=1`).set('X-Board-Key', key);
+    expect(updates.body).toMatchObject({ from: 1, lines: [], meeting: { id: m.id, transcript: [] } });
+    // A wrong key, no key, or the key for another call: the same 404.
+    expect((await request(app).get(`/api/call-board/${m.id}`).set('X-Board-Key', `${key}x`)).status).toBe(404);
+    expect((await request(app).get(`/api/call-board/${m.id}`)).status).toBe(404);
+    expect((await request(app).get(`/api/call-board/mtg_other/updates`).set('X-Board-Key', key)).status).toBe(404);
+    // Only the people who run the call get the address.
+    const reader = request.agent(app);
+    await reader.post('/api/auth/demo').send({ name: 'Board Reader', role: 'contributor' });
+    expect((await reader.get(`/api/meetings/${m.id}/board-link`)).status).toBeGreaterThanOrEqual(403);
+
+    // Switched off in the call: the bot stops sharing.
+    expect((await sam.patch(`/api/meetings/${m.id}`).send({ shareBoard: false })).status).toBe(200);
+    expect(calls.filter((c) => c.url === `/bot/${m.bot!.botId}/output_media/`)).toEqual([expect.objectContaining({ method: 'DELETE', body: { screenshare: true } })]);
+    expect(await getMeeting(m.id)).toMatchObject({ shareBoard: false, boardShared: false });
+
+    // Switched on again while Recall.ai is failing: the call says so, and the next line tries again.
+    stubMode.failMedia = true;
+    calls.length = 0;
+    await sam.patch(`/api/meetings/${m.id}`).send({ shareBoard: true });
+    m = await getMeeting(m.id);
+    expect(m.boardShared).toBe(false);
+    expect(m.boardShareError).toMatch(/Couldn’t share the call board.*media unavailable/);
+    stubMode.failMedia = false;
+    await say('So a shift is a kind of session.');
+    m = await getMeeting(m.id);
+    expect(m).toMatchObject({ boardShared: true });
+    expect(m.boardShareError).toBeUndefined();
+    expect(calls.filter((c) => c.url === `/bot/${m.bot!.botId}/output_media/` && c.method === 'POST').map((c) => c.body)).toEqual([
+      { screenshare: { kind: 'webpage', config: { url: shared.href } } },
+      { screenshare: { kind: 'webpage', config: { url: shared.href } } },
+    ]);
+
+    // Once the call is over and written up, the key opens nothing.
+    await dispatchDue(at('2026-11-10T16:20:00Z'));
+    await meetBotIdle();
+    expect((await getMeeting(m.id)).status).toBe('analysed');
+    expect((await request(app).get(`/api/call-board/${m.id}`).set('X-Board-Key', key)).status).toBe(404);
   });
 
   // Review r1 of step 4: the scheduled tick returns before its requests to Recall.ai finish (each call's lane runs

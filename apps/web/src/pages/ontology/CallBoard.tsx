@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft, Lightbulb, MessageSquare } from 'lucide-react';
-import type { Meeting } from '@concord/shared';
+import type { Meeting, OntologyView, TranscriptLine } from '@concord/shared';
 import { api, ApiError } from '../../api';
 import { useAsync } from '../../lib/hooks';
 import { usePageTitle } from '../../lib/pageTitle';
@@ -17,8 +17,8 @@ const RECONNECT_AFTER = 3;
 const KIND_LABEL: Record<BoardTerm['kind'], string> = { class: 'Class', property: 'Property', code: 'Code' };
 /** Answers that mean the board can't follow this call any more: show why (sign in again, or not here) instead. */
 const GONE = [401, 403, 404];
-
 const isGone = (err: unknown) => err instanceof ApiError && GONE.includes(err.status);
+type Updates = (from: number) => Promise<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>;
 
 function footerText(m: Meeting) {
   if (m.status === 'error') return 'Concord couldn’t follow this call.';
@@ -30,37 +30,24 @@ function footerText(m: Meeting) {
 }
 
 /**
- * The call board: one page, sized for a video tile, that follows a call as it happens. It is what Concord will
- * share as its screen in calls (docs/call-board.md); for now someone in the call shares its tab. It shows the term
- * being talked about, the last few lines heard and the points the co-lead bot raised, then what the call agreed.
+ * Keeps a board's copy of the call up to date: every couple of seconds while it is on, now and then before it starts
+ * and while it is written up. Says when asks keep failing, and when the call can no longer be followed.
  */
-export function CallBoardPage() {
-  const { id = '', meetingId = '' } = useParams();
-  const m = useAsync(() => api.meeting(meetingId), [meetingId]);
-  // The ontology the call belongs to, once the call is known: its terms are what the board looks for.
-  const ontologyId = m.data?.ontologyId;
-  const ontology = useAsync(() => (ontologyId ? api.ontology(ontologyId) : new Promise<never>(() => {})), [ontologyId]);
-  const view = useAsync(() => (ontologyId ? api.view(ontologyId, 'working') : new Promise<never>(() => {})), [ontologyId]);
-  usePageTitle('item', m.data ? `Call board: ${m.data.title}` : undefined);
-  const status = m.data?.status;
+function useFollow(meetingId: string, meeting: Meeting | undefined, setMeeting: (fn: (p: Meeting | undefined) => Meeting) => void, reload: () => Promise<void>, updates: Updates) {
+  const status = meeting?.status;
   const live = status === 'live';
   const processing = status === 'processing';
   const scheduled = status === 'scheduled';
   const [failures, setFailures] = useState(0);
   // Why the board can no longer follow the call, when an ask said so.
   const [lost, setLost] = useState<unknown>();
-  const { refresh } = useSession();
-  // A reload of the call (before or after it) can find it gone too, not just the live ask.
-  const goneError = lost ?? (isGone(m.error) ? m.error : undefined);
-  // Signed out elsewhere: check the session, so the sign-in guard sends this tab to sign in again.
-  useEffect(() => {
-    if (goneError instanceof ApiError && goneError.status === 401) void refresh();
-  }, [goneError, refresh]);
+  const ask = useRef({ updates, setMeeting, reload });
+  ask.current = { updates, setMeeting, reload };
 
   // While the call is on, ask for what's new every couple of seconds. The lines the board has are the cursor, so
   // asking twice never shows a line twice; a reply that comes back after the board has moved on is dropped.
   const transcriptLength = useRef(0);
-  transcriptLength.current = m.data?.transcript.length ?? 0;
+  transcriptLength.current = meeting?.transcript.length ?? 0;
   useEffect(() => {
     if (!live || lost) return;
     let asking = false;
@@ -69,11 +56,11 @@ export function CallBoardPage() {
       if (asking) return;
       asking = true;
       try {
-        const u = await api.meetingUpdates(meetingId, transcriptLength.current);
+        const u = await ask.current.updates(transcriptLength.current);
         if (gone || u.meeting.id !== meetingId) return;
         setFailures(0);
-        m.setData((p) => ({ ...u.meeting, transcript: [...(p?.transcript ?? []).slice(0, u.from), ...u.lines] }));
-        if (u.meeting.status !== 'live') void m.reload();
+        ask.current.setMeeting((p) => ({ ...u.meeting, transcript: [...(p?.transcript ?? []).slice(0, u.from), ...u.lines] }));
+        if (u.meeting.status !== 'live') void ask.current.reload();
       } catch (err) {
         if (gone) return;
         // Signed out, taken out of the group, or the call deleted: say so, rather than go on showing the last lines.
@@ -87,37 +74,159 @@ export function CallBoardPage() {
       gone = true;
       clearInterval(t);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, lost, meetingId]);
 
   // Before the call, check now and then for it starting; after it, for its summary.
   useEffect(() => {
-    if (!processing && !scheduled) return;
-    const t = setInterval(() => void m.reload(), scheduled ? 15_000 : 4000);
+    if ((!processing && !scheduled) || lost) return;
+    const t = setInterval(() => void ask.current.reload(), scheduled ? 15_000 : 4000);
     return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [processing, scheduled]);
+  }, [processing, scheduled, lost]);
 
-  const terms = useMemo(() => boardTerms(view.data), [view.data]);
-  // Only the last few lines matter, and the transcript is a new array after every ask: look again only when they change.
-  const tail = (m.data?.transcript ?? []).slice(-6);
+  return { failures, lost };
+}
+
+/** The term just mentioned, looked for again only when the last few lines change (the transcript is a new array after every ask). */
+function useDiscussing(meeting: Meeting | undefined, view: OntologyView | undefined) {
+  const terms = useMemo(() => boardTerms(view), [view]);
+  const tail = (meeting?.transcript ?? []).slice(-6);
   const tailKey = tail.map((l) => `${l.speaker}\u0000${l.text}`).join('\u0001');
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const discussing = useMemo(() => nowDiscussing(tail, terms), [tailKey, terms]);
+  return useMemo(() => nowDiscussing(tail, terms), [tailKey, terms]);
+}
 
-  // The board has no app header, so each of these early pages is its own main landmark.
-  const alone = (body: ReactNode) => (
-    <main id="main" tabIndex={-1} className="p-6 outline-none">
-      {body}
-    </main>
-  );
-  if (goneError || (m.error && !m.data)) return alone(<ErrorCard error={goneError ?? m.error} onRetry={goneError ? undefined : m.reload} back={`/o/${id}/meetings`} />);
+/** The board has no app header, so each early page (loading, an error) is its own main landmark. */
+const Alone = ({ children }: { children: ReactNode }) => (
+  <main id="main" tabIndex={-1} className="p-6 outline-none">
+    {children}
+  </main>
+);
+
+/**
+ * The call board: one page, sized for a video tile, that follows a call as it happens. Concord shares it as its
+ * screen in the call (SharedCallBoardPage), and anyone in the group can open it here too (docs/call-board.md). It
+ * shows the term being talked about, the last few lines heard and the points the co-lead bot raised, then what the
+ * call agreed.
+ */
+export function CallBoardPage() {
+  const { id = '', meetingId = '' } = useParams();
+  const m = useAsync(() => api.meeting(meetingId), [meetingId]);
+  // The ontology the call belongs to, once the call is known: its terms are what the board looks for.
+  const ontologyId = m.data?.ontologyId;
+  const ontology = useAsync(() => (ontologyId ? api.ontology(ontologyId) : new Promise<never>(() => {})), [ontologyId]);
+  const view = useAsync(() => (ontologyId ? api.view(ontologyId, 'working') : new Promise<never>(() => {})), [ontologyId]);
+  usePageTitle('item', m.data ? `Call board: ${m.data.title}` : undefined);
+  const { failures, lost } = useFollow(meetingId, m.data, m.setData, m.reload, (from) => api.meetingUpdates(meetingId, from));
+  const { refresh } = useSession();
+  // A reload of the call (before or after it) can find it gone too, not just the live ask.
+  const goneError = lost ?? (isGone(m.error) ? m.error : undefined);
+  // Signed out elsewhere: check the session, so the sign-in guard sends this tab to sign in again.
+  useEffect(() => {
+    if (goneError instanceof ApiError && goneError.status === 401) void refresh();
+  }, [goneError, refresh]);
+  const discussing = useDiscussing(m.data, view.data);
+
+  if (goneError || (m.error && !m.data))
+    return (
+      <Alone>
+        <ErrorCard error={goneError ?? m.error} onRetry={goneError ? undefined : m.reload} back={`/o/${id}/meetings`} />
+      </Alone>
+    );
   // Wait for the ontology too, so a call under another ontology's address never flashes up under this one.
-  if (!m.data || (!ontology.data && !ontology.error)) return alone(<Loading className="py-24" />);
-  if (ontology.error && !ontology.data) return alone(<ErrorCard error={ontology.error} onRetry={ontology.reload} back={`/o/${id}/meetings`} />);
-  const mt = m.data;
+  if (!m.data || (!ontology.data && !ontology.error))
+    return (
+      <Alone>
+        <Loading className="py-24" />
+      </Alone>
+    );
+  if (ontology.error && !ontology.data)
+    return (
+      <Alone>
+        <ErrorCard error={ontology.error} onRetry={ontology.reload} back={`/o/${id}/meetings`} />
+      </Alone>
+    );
   // A call opened under another ontology's address isn't shown under that ontology's name and terms.
-  if (ontology.data && ontology.data.id !== id && ontology.data.slug !== id) return alone(<ErrorCard error={new ApiError(404, 'Not here')} back={`/o/${id}/meetings`} />);
+  if (ontology.data && ontology.data.id !== id && ontology.data.slug !== id)
+    return (
+      <Alone>
+        <ErrorCard error={new ApiError(404, 'Not here')} back={`/o/${id}/meetings`} />
+      </Alone>
+    );
+  return (
+    <BoardScreen
+      mt={m.data}
+      ontologyTitle={ontology.data?.title}
+      discussing={discussing}
+      termsFailed={!!view.error}
+      reconnecting={failures >= RECONNECT_AFTER}
+      back={{ to: `/o/${id}/meetings/${meetingId}`, label: 'Back to the meeting' }}
+      note="Concord shares this board in the call when its sharing is switched on. You can also share this tab yourself."
+    />
+  );
+}
+
+/** The board's address as Concord shares it: /call-board#meeting=…&key=… (the key never reaches a server log). */
+function sharedAddress() {
+  const p = new URLSearchParams(window.location.hash.slice(1));
+  return { meetingId: p.get('meeting') ?? '', key: p.get('key') ?? '' };
+}
+
+/**
+ * The call board as Concord shares it as its screen in the call. Concord's browser isn't signed in: the address
+ * carries a key that opens this one call's board while the call is on (apps/server/src/services/boardShare.ts).
+ */
+export function SharedCallBoardPage() {
+  const [{ meetingId, key }] = useState(sharedAddress);
+  const board = useAsync(() => (meetingId && key ? api.sharedBoard(meetingId, key) : Promise.reject(new ApiError(404, 'Not here'))), [meetingId, key]);
+  const meeting = board.data?.meeting;
+  const setMeeting = (fn: (p: Meeting | undefined) => Meeting) => board.setData((b) => ({ ...b!, meeting: fn(b?.meeting) }));
+  const { failures, lost } = useFollow(meetingId, meeting, setMeeting, board.reload, (from) => api.sharedBoardUpdates(meetingId, key, from));
+  usePageTitle('item', meeting ? `Call board: ${meeting.title}` : undefined);
+  const discussing = useDiscussing(meeting, board.data?.view);
+  const goneError = lost ?? (isGone(board.error) ? board.error : undefined);
+
+  // Once the call is over the key opens nothing: the board says it has finished rather than "not here".
+  if (goneError)
+    return (
+      <Alone>
+        <p className="py-24 text-center text-2xl text-muted">This call board has finished.</p>
+      </Alone>
+    );
+  if (board.error && !board.data)
+    return (
+      <Alone>
+        <ErrorCard error={board.error} onRetry={board.reload} />
+      </Alone>
+    );
+  if (!board.data || !meeting)
+    return (
+      <Alone>
+        <Loading className="py-24" />
+      </Alone>
+    );
+  return <BoardScreen mt={meeting} ontologyTitle={board.data.ontology.title} discussing={discussing} reconnecting={failures >= RECONNECT_AFTER} note="Shared by Concord, the call’s co-lead." />;
+}
+
+function BoardScreen({
+  mt,
+  ontologyTitle,
+  discussing,
+  termsFailed,
+  reconnecting,
+  back,
+  note,
+}: {
+  mt: Meeting;
+  ontologyTitle?: string;
+  discussing?: BoardTerm;
+  termsFailed?: boolean;
+  reconnecting: boolean;
+  back?: { to: string; label: string };
+  note: string;
+}) {
+  const live = mt.status === 'live';
+  const scheduled = mt.status === 'scheduled';
+  const processing = mt.status === 'processing';
   const recent = mt.transcript.slice(-3);
   const points = [...mt.facilitatorPrompts].reverse().slice(0, 3);
   const ended = !live && !scheduled;
@@ -127,13 +236,15 @@ export function CallBoardPage() {
     <div className="flex h-screen flex-col overflow-hidden bg-bg text-fg">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-surface px-8 py-4">
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-muted">{ontology.data?.title ?? 'Concord'} · Call board</p>
+          <p className="text-sm font-medium text-muted">{ontologyTitle ?? 'Concord'} · Call board</p>
           <h1 className="truncate text-2xl font-semibold tracking-tight">{mt.title}</h1>
         </div>
         <MeetingStatus m={mt} />
-        <Link to={`/o/${id}/meetings/${meetingId}`} className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
-          <ArrowLeft className="size-4" aria-hidden /> Back to the meeting
-        </Link>
+        {back && (
+          <Link to={back.to} className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
+            <ArrowLeft className="size-4" aria-hidden /> {back.label}
+          </Link>
+        )}
       </header>
 
       <main id="main" tabIndex={-1} className="grid min-h-0 flex-1 grid-cols-3 gap-5 px-8 py-5 outline-none">
@@ -176,7 +287,7 @@ export function CallBoardPage() {
                     <p className="mt-2 line-clamp-3 text-xl leading-snug">{discussing.definition ?? 'No definition yet.'}</p>
                   </div>
                 ) : (
-                  <p className="mt-3 text-xl text-muted">{view.error ? 'The ontology’s terms couldn’t be loaded.' : 'Nothing from the ontology mentioned yet.'}</p>
+                  <p className="mt-3 text-xl text-muted">{termsFailed ? 'The ontology’s terms couldn’t be loaded.' : 'Nothing from the ontology mentioned yet.'}</p>
                 )}
               </section>
               <section aria-labelledby="board-heard" className="min-h-0 overflow-hidden rounded-2xl border border-line bg-surface p-5">
@@ -224,12 +335,12 @@ export function CallBoardPage() {
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-8 py-3 text-sm text-muted">
         <span data-testid="board-mode">{footerText(mt)}</span>
-        {failures >= RECONNECT_AFTER ? (
+        {reconnecting ? (
           <span role="status" className="text-warn">
             Reconnecting…
           </span>
         ) : (
-          <span>Preview: share this tab in your call. Concord will share it itself in a later release.</span>
+          <span>{note}</span>
         )}
       </footer>
     </div>

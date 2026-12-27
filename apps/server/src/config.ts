@@ -202,6 +202,13 @@ export const config = {
     defaultOntology: process.env.MEET_BOT_DEFAULT_ONTOLOGY?.trim() || undefined,
     /** Whether calls that arrive by invite post the bot's prompts into the Meet chat. */
     postToChatDefault: bool(process.env.MEET_BOT_POST_TO_CHAT, false),
+    /** Whether calls that arrive by invite have the bot share the call board as its screen. */
+    shareBoardDefault: bool(process.env.MEET_BOT_SHARE_BOARD, false),
+    /**
+     * Recall.ai's bot variant for Google Meet, such as web_4_core: a bigger machine, which Recall.ai recommends for
+     * bots that show a web page. Unset: Recall.ai's default.
+     */
+    recallVariant: process.env.RECALL_BOT_VARIANT?.trim() || undefined,
   },
 
   stt: {

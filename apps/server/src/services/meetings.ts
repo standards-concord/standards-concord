@@ -18,6 +18,7 @@ import { withLock } from '../locks.js';
 import { filterAsync } from '../asyncList.js';
 import { adoptInPlace, background, beginBooking, beginRelease, bump, dismissUnconfirmed, drive, driveStrays, idleBot, knownGone, MAX_DISMISSED, normalise, noteStray, settled, tracked } from './botLifecycle.js';
 import { recall } from './recall.js';
+import { boardUrl } from './boardShare.js';
 import { allUseCases, canSee, createUseCase, getUseCase, inMeetingAudience, refOf, setMeetingRule } from './useCases.js';
 import { logActivity } from './users.js';
 
@@ -605,6 +606,8 @@ export async function onLiveLine(
   emit(m, { type: 'line', line });
   // A notice about chat posting that failed earlier is retried as the call goes on.
   if (m.chatNoticeError || (m.bot?.status === 'in-call' && m.source !== 'simulation' && !!m.postPromptsToChat !== !!m.chatModeAnnounced)) await announceChatMode(meetingId).catch(() => undefined);
+  // So is a shared board that couldn't be started or stopped.
+  if (shareDue(m)) await syncBoardShare(meetingId).catch(() => undefined);
   if (!prompting) return true;
   const prompt = await facilitate(m);
   if (!prompt) return true;
@@ -737,8 +740,43 @@ export async function announceChatMode(meetingId: string) {
   emit(fresh, { type: 'meeting', meeting: fresh });
 }
 
+/**
+ * Starts or stops the bot sharing the call board (docs/call-board.md) when the setting and what the bot is doing
+ * differ. Only once the bot is in the call: one booked to share starts sharing as it joins, and the next check (when
+ * it joins) puts anything else right. One change at a time, on any instance; a failure is retried as the call goes on.
+ */
+const shareDue = (x: Meeting) =>
+  x.bot?.provider === 'recall' && x.bot.status === 'in-call' && x.bot.phase === 'booked' && !!x.bot.botId && x.status === 'live' && !!x.boardShared !== !!x.shareBoard && !held(x.boardShareClaim);
+
+export async function syncBoardShare(meetingId: string) {
+  if (!shareDue(await getMeeting(meetingId))) return; // the usual case, without a write
+  const token = newToken();
+  let want = false;
+  let botId = '';
+  let claimed = false;
+  await mutateMeeting(meetingId, (x) => {
+    if (!shareDue(x)) return;
+    want = !!x.shareBoard;
+    botId = x.bot!.botId!;
+    x.boardShareClaim = { token, until: Date.now() + CHAT_CLAIM_MS };
+    claimed = true;
+  });
+  if (!claimed) return;
+  // Both can be sent again safely, so a claim that lapsed only means trying again.
+  const r = want ? await recall.shareBoard(botId, await boardUrl(meetingId)) : await recall.stopSharingBoard(botId);
+  const fresh = await mutateMeeting(meetingId, (x) => {
+    if (x.boardShareClaim?.token !== token) return;
+    delete x.boardShareClaim;
+    if (r.ok) {
+      x.boardShared = want;
+      delete x.boardShareError;
+    } else x.boardShareError = `Couldn’t ${want ? 'share the call board in' : 'stop sharing the call board in'} the call (${r.error}). Concord will try again.`;
+  });
+  emit(fresh, { type: 'meeting', meeting: fresh });
+}
+
 /** Meeting options facilitators can change before or during a call. Every change is logged. */
-export async function updateMeeting(meetingId: string, user: User, patch: { postPromptsToChat?: boolean; skip?: boolean; approve?: boolean }) {
+export async function updateMeeting(meetingId: string, user: User, patch: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) {
   const before = await getMeeting(meetingId);
   await requireFacilitator(before, user, 'change this call');
   const changes: string[] = [];
@@ -749,6 +787,12 @@ export async function updateMeeting(meetingId: string, user: User, patch: { post
     if (patch.postPromptsToChat !== undefined && patch.postPromptsToChat !== !!m.postPromptsToChat) {
       m.postPromptsToChat = patch.postPromptsToChat;
       changes.push(patch.postPromptsToChat ? 'switched on posting prompts in the Meet chat for' : 'switched off posting prompts in the Meet chat for');
+    }
+    if (patch.shareBoard !== undefined && patch.shareBoard !== !!m.shareBoard) {
+      m.shareBoard = patch.shareBoard;
+      // A simulated call has no bot to share anything: it pretends to, at once.
+      if (m.source === 'simulation') m.boardShared = patch.shareBoard;
+      changes.push(patch.shareBoard ? 'had the co-lead bot share the call board in' : 'stopped the co-lead bot sharing the call board in');
     }
     if (patch.skip !== undefined || patch.approve !== undefined) {
       if (!m.calendar) throw new HttpError(400, 'Only calls from a calendar invite can be skipped or approved');
@@ -791,6 +835,7 @@ export async function updateMeeting(meetingId: string, user: User, patch: { post
   if (approved.length) await (await import('./meetBot.js')).planApproved(approved);
   if (patch.skip) await drive(meetingId);
   if (patch.postPromptsToChat !== undefined) await announceChatMode(meetingId).catch(() => undefined);
+  if (patch.shareBoard !== undefined) await syncBoardShare(meetingId).catch(() => undefined);
   return await getMeeting(meetingId);
 }
 
@@ -853,13 +898,14 @@ export async function pruneSecrets() { return transaction(async () => {
 }); }
 
 /** "Join a call now": the booking is recorded before it is sent, then sent (see botLifecycle). */
-export async function inviteBot(project: OntologyProject, user: User, title: string, meetingUrl: string, opts: { postPromptsToChat?: boolean } = {}) {
+export async function inviteBot(project: OntologyProject, user: User, title: string, meetingUrl: string, opts: { postPromptsToChat?: boolean; shareBoard?: boolean } = {}) {
   if (!isMeetUrl(meetingUrl)) throw new HttpError(400, 'That does not look like a Google Meet link (https://meet.google.com/abc-defg-hij)');
   const m = await newMeeting(project, user, title, 'google-meet-bot', {
     meetingUrl,
     postPromptsToChat: !!opts.postPromptsToChat,
     bot: recall.enabled() ? idleBot() : { provider: 'simulated', status: 'error', error: NO_BOT_PROVIDER },
     chatModeAnnounced: !!opts.postPromptsToChat,
+    shareBoard: !!opts.shareBoard,
   });
   if (recall.enabled()) {
     await meetingLock(m.id, async () => {
@@ -932,6 +978,8 @@ export async function recallWebhook(meetingId: string, secret: string, body: unk
         joined = !x.bot!.inCall;
         if (x.status === 'scheduled') x.status = 'live';
         x.bot!.inCall = true;
+        // A bot booked to share the board shares it from when it joins.
+        if (joined && x.boardShared === undefined) x.boardShared = !!x.bot!.share;
         bump(x);
       },
     },
@@ -940,6 +988,7 @@ export async function recallWebhook(meetingId: string, secret: string, body: unk
   // A stray (new, or still speaking at most once a minute): only its removal, never the booking's lookups.
   else if (strayKick || (strayLine && strayKickDue(meetingId))) void background(driveStrays(meetingId));
   if (kept && joined) await announceChatMode(meetingId).catch(() => undefined);
+  if (kept && joined) await syncBoardShare(meetingId).catch(() => undefined);
 }
 
 /** When a stray's own lines last set off an attempt to remove it, per meeting (real time). */
@@ -1051,12 +1100,14 @@ export const SIMULATED_CALL: TranscriptLine[] = [
  * adds the lines whose time has come (advanceSimulation): this one carries it on while it runs, and on Vercel,
  * where an instance may stop once it has answered, reading the call carries it on.
  */
-export async function simulateCall(project: OntologyProject, user: User, title: string, opts: { delayMs?: number; postPromptsToChat?: boolean } = {}) {
+export async function simulateCall(project: OntologyProject, user: User, title: string, opts: { delayMs?: number; postPromptsToChat?: boolean; shareBoard?: boolean } = {}) {
   const delay = Math.max(0, opts.delayMs ?? 1800);
   const m = await newMeeting(project, user, title || 'Volunteering standard: use case call (simulated)', 'simulation', {
     meetingUrl: 'https://meet.google.com/sim-ulat-ion',
     postPromptsToChat: !!opts.postPromptsToChat,
     bot: { provider: 'simulated', status: 'in-call' },
+    shareBoard: !!opts.shareBoard,
+    boardShared: !!opts.shareBoard,
     simulation: { startedAt: Date.now(), delayMs: delay, next: 0 },
   });
   if (delay) void keepAlive(carryOn(m.id, delay)).catch((err) => console.warn(`[meeting-sim] ${(err as Error).message}`));
