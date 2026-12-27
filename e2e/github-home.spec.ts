@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { test, expect, settle, signIn, uniq } from './fixtures';
 
@@ -9,9 +10,11 @@ import { test, expect, settle, signIn, uniq } from './fixtures';
  */
 const STUB = `http://localhost:${process.env.E2E_GITHUB_STUB_PORT ?? 8799}`;
 
-interface StubRepo { full_name: string; description?: string; private?: boolean; files: Record<string, Record<string, string>> }
+interface StubRepo { id: string; full_name: string; description?: string; private?: boolean; files: Record<string, Record<string, string>> }
 const stubRepos = async (request: APIRequestContext) => ((await (await request.get(`${STUB}/__app`)).json()) as { repos: StubRepo[] }).repos;
-const nextInstall = (request: APIRequestContext, account: string, repos: string[] = []) => request.post(`${STUB}/__app/next-install`, { data: { repos, account: { login: account, type: 'Organization' } } });
+const nextInstall = (request: APIRequestContext, account: string, repos: string[] = [], empty: string[] = []) => request.post(`${STUB}/__app/next-install`, { data: { repos, empty, account: { login: account, type: 'Organization' } } });
+// The test-only secret playwright.config.ts gives the server (GITHUB_PUBLISH_APP_WEBHOOK_SECRET).
+const WEBHOOK_SECRET = 'e2e-only-github-publish-webhook-secret';
 
 async function newOntology(page: Page, title: string) {
   const res = await page.request.post('/api/ontologies', { data: { title, description: 'Who rents which allotment plot.', prefix: `gh${uniq()}`.replace(/[^a-z0-9]/g, '') } });
@@ -105,3 +108,32 @@ test('someone who doesn’t own the ontology isn’t offered a home on GitHub, a
     await other.close();
   }
 });
+
+test('an owner connects an empty repository they have; once it is deleted on GitHub, the Overview says so', async ({ page }) => {
+  await signIn(page, { name: `Plot keeper ${uniq()}`, role: 'steward' });
+  const o = await newOntology(page, `Plots ${uniq()}`);
+  const org = `plot-society-${uniq()}`.toLowerCase();
+  const repo = `${org}/theirs-${uniq()}`.toLowerCase();
+  await nextInstall(page.request, org, [repo], [repo]);
+  await openDetails(page, o.id);
+  await page.getByRole('button', { name: 'Give it a home on GitHub' }).click();
+  const d = page.getByRole('dialog', { name: 'Give it a home on GitHub' });
+  await d.getByRole('radio', { name: 'An empty one I already have' }).check();
+  await d.getByRole('textbox', { name: 'Repository name' }).fill(repo.split('/')[1]);
+  await d.getByRole('button', { name: 'Continue on GitHub' }).click();
+  await expect(page).toHaveURL(new RegExp(`/o/${o.id}\\?github=connected`));
+  await expect(page.getByRole('link', { name: `github.com/${repo}` })).toBeVisible();
+
+  // GitHub says the repository was deleted (signed with the publishing App's secret).
+  const home = (await (await page.request.get(`/api/ontologies/${o.id}/github`)).json()) as { repo: { name: string } };
+  const repoId = (await stubRepos(page.request)).find((r) => r.full_name === repo)!;
+  const installation = ((await (await page.request.get(`${STUB}/__app`)).json()) as { installations: { id: string; repos: string[] }[] }).installations.find((i) => i.repos.includes(repo))!;
+  expect(home.repo.name).toBe(repo);
+  const body = JSON.stringify({ action: 'deleted', installation: { id: Number(installation.id) }, repository: { id: Number(repoId.id), full_name: repo } });
+  const delivered = await page.request.post('/api/github-publish/webhook', { headers: { 'content-type': 'application/json', 'x-github-event': 'repository', 'x-hub-signature-256': `sha256=${createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex')}` }, data: body });
+  expect(delivered.status()).toBe(200);
+  await openDetails(page, o.id);
+  await expect(page.getByRole('status', { name: 'How publishing to GitHub is going' })).toHaveText('The repository was deleted on GitHub.');
+  await expect(page.getByRole('button', { name: 'Set it up again' })).toBeVisible();
+});
+

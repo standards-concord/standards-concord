@@ -139,7 +139,12 @@ export function createGithubStub(opts = {}) {
 
       /* ---------------- issues (feedback summaries) ---------------- */
       if (req.method === 'GET' && p === '/__issues') return send(200, issues);
-      if (req.method === 'GET' && p === '/user') return send(200, { login: 'concord-e2e-bot' });
+      if (req.method === 'GET' && p === '/user') {
+        // A person's own token (from an App installation) is them: the installation's account, for a personal one.
+        const installed = app.userTokens.get(auth?.replace(/^Bearer /, ''));
+        if (installed) return send(200, { login: app.installations.get(installed).account.login });
+        return send(200, { login: 'concord-e2e-bot' });
+      }
       // No triage comments in e2e: an empty list, so withdrawal has none to delete.
       if (req.method === 'GET' && /^\/repos\/[^/]+\/[^/]+\/issues\/\d+\/comments$/.test(p)) return send(200, []);
       const list = m(/^\/repos\/([^/]+)\/([^/]+)\/issues$/);
@@ -177,7 +182,9 @@ export function createGithubStub(opts = {}) {
         });
       if (req.method === 'POST' && p === '/__app/next-install') {
         const b = json();
-        // account: whose installation it is ({ login, type }); cannotCreate: the person may not create repositories there.
+        // account: whose installation it is ({ login, type }); cannotCreate: the person may not create repositories there;
+        // empty: repositories (among repos) that exist with no commits yet.
+        for (const name of b.empty ?? []) if (!app.repos.has(name.toLowerCase())) app.repos.set(name.toLowerCase(), { id: String(++app.nextRepoId), full_name: name, default_branch: 'main', branches: new Map(), pulls: [] });
         app.nextInstall = { repos: b.repos ?? ['example/family-finder'], readOnly: b.readOnly ?? [], account: b.account, cannotCreate: !!b.cannotCreate };
         for (const name of app.nextInstall.repos) repoNamed(name);
         return send(200, { repos: app.nextInstall.repos.map((n) => ({ full_name: n, id: repoNamed(n).id })) });
@@ -312,7 +319,11 @@ export function createGithubStub(opts = {}) {
             if (!may(r, 'contents') || (path.startsWith('.github/workflows/') && !may(r, 'workflows'))) return send(403, { message: 'Resource not accessible by integration' });
             const b = json();
             // On an empty repository, the first file makes the first commit, on the default branch.
-            if (r.branches.size === 0) r.branches.set(b.branch ?? r.default_branch, new Map());
+            if (r.branches.size === 0) {
+              r.branches.set(b.branch ?? r.default_branch, new Map());
+              // Its only commit, so far: no parent.
+              r.single = b.branch ?? r.default_branch;
+            } else r.single = undefined;
             const files = r.branches.get(b.branch ?? r.default_branch);
             if (!files) return send(404, { message: 'Branch not found' });
             if (files.has(path) && b.sha !== sha(files.get(path))) return send(409, { message: 'sha does not match' });
@@ -327,7 +338,15 @@ export function createGithubStub(opts = {}) {
           return r.branches.has(b) ? send(200, { object: { sha: `${b}-head` } }) : send(404, { message: 'Not Found' });
         }
         // Every branch here has history: a commit with a parent, so not a placeholder Concord made.
-        if (req.method === 'GET' && (mm = rest.match(/^\/git\/commits\/(.+)$/))) return send(200, { sha: mm[1], parents: [{ sha: 'older' }], tree: { sha: 'tree' } });
+        // A branch whose only commit is the first file put in the empty repository has no parent; any other has one.
+        if (req.method === 'GET' && (mm = rest.match(/^\/git\/commits\/(.+)$/))) {
+          const only = r.single && mm[1] === `${r.single}-head`;
+          return send(200, { sha: mm[1], parents: only ? [] : [{ sha: 'older' }], tree: { sha: only ? `tree-${r.single}` : 'tree' } });
+        }
+        if (req.method === 'GET' && (mm = rest.match(/^\/git\/trees\/tree-(.+)$/))) {
+          const files = r.branches.get(decodeURIComponent(mm[1]));
+          return files ? send(200, { tree: [...files.keys()].map((path) => ({ path, type: 'blob' })) }) : send(404, { message: 'Not Found' });
+        }
         if (req.method === 'POST' && rest === '/git/refs') {
           if (!may(r, 'contents')) return send(403, { message: 'Resource not accessible by integration' });
           const b = json().ref.replace(/^refs\/heads\//, '');

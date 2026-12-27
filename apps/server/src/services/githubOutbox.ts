@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { get, list, put, reserveCounters, transaction } from '../db.js';
 import { anyHeld, historyApproved } from '../public/holds.js';
 import { isAncestor, readFile } from './gitdb.js';
-import { installationToken, publishAppSettings } from './githubApp.js';
+import { GithubError, installationToken, publishAppSettings } from './githubApp.js';
 import { publishToGitHub, PublishPaused, PublishRefused } from './githubPublisher.js';
 import { onNoLongerPublic } from './useCases.js';
 
@@ -28,8 +28,9 @@ import { onNoLongerPublic } from './useCases.js';
  *   job is done every release is on GitHub, and a release made later is prepared under the consent lock without the
  *   use case, so a withdrawal then blocks nothing (as with the git store, what was already on GitHub can't be
  *   recalled).
- * - Writes are counted against an hourly budget shared by every worker and ontology (one token), and GitHub's own
- *   rate limits set when to try again. Something publishing again won't fix quarantines the job, with its reason,
+ * - Writes are counted against an hourly budget for each credential (each installation of the Concord publishing
+ *   App, and the site token shared by every ontology set up by hand), and GitHub's own rate limits set when to try
+ *   again. Something publishing again won't fix quarantines the job, with its reason,
  *   until a newer release (or an operator) starts it again; other ontologies carry on.
  * - Done means GitHub's refs were read back at the target. Only then does each release get its GitHub link, set on
  *   the release as stored now.
@@ -58,7 +59,7 @@ export const OUTBOX = 'github-publish';
 const jobId = (ontologyId: string) => `github-publish:${ontologyId}`;
 const blockId = (ontologyId: string) => `github-publish-block:${ontologyId}`;
 export const LEASE_MS = 2 * 60_000;
-/** Most writes per hour for the publish token, across all ontologies (GitHub allows about 500 content writes an hour). */
+/** Most writes per hour for each credential: one installation, or the site token across its ontologies (GitHub allows about 500 content writes an hour). */
 export const WRITES_PER_HOUR = Number(process.env.GITHUB_PUBLISH_WRITES_PER_HOUR ?? 400);
 
 /**
@@ -157,7 +158,14 @@ async function publishCredential(project: OntologyProject): Promise<{ token: str
   const s = publishAppSettings();
   if (project.github?.installationId && project.github.repoId) {
     if (!s) return undefined;
-    return { token: await installationToken(s, project.github.installationId, project.github.repoId, { contents: 'write' }), scope: project.github.installationId };
+    try {
+      return { token: await installationToken(s, project.github.installationId, project.github.repoId, { contents: 'write' }), scope: project.github.installationId };
+    } catch (err) {
+      // The App was suspended or removed, or the repository taken off it, and the news hasn't come: trying again in
+      // five minutes won't help, so it stops and says why, and an owner or steward can try again once it's fixed.
+      if (err instanceof GithubError && [401, 403, 404, 422].includes(err.githubStatus ?? 0)) throw new PublishRefused(`GitHub didn’t let Concord publishing into ${project.github.repo} (${err.githubStatus}): check the app is still installed there and not suspended`);
+      throw err;
+    }
   }
   return config.github.publishToken ? { token: config.github.publishToken, scope: 'token' } : undefined;
 }
@@ -176,6 +184,12 @@ export async function runGitHubPublish(ontologyId: string, opts: RunOptions = {}
   }
 }
 
+/** A repository renamed or moved on GitHub: its job follows it (call in the transaction that changes the home). */
+export async function followRename(ontologyId: string, from: string, to: string): Promise<void> {
+  const job = await get<GitHubPublishJob>('kv', jobId(ontologyId));
+  if (job && job.repo === from) await put('kv', { ...job, repo: to, lease: undefined, updatedAt: new Date().toISOString() }, OUTBOX);
+}
+
 export const githubPublishJob = async (ontologyId: string) => await get<GitHubPublishJob>('kv', jobId(ontologyId));
 
 async function runJob(id: string, opts: RunOptions): Promise<void> {
@@ -191,7 +205,8 @@ async function runJob(id: string, opts: RunOptions): Promise<void> {
   });
   if (!job) return;
   const stop = (status: GitHubPublishJob['status'], reason?: string, notBefore?: number) =>
-    whileHeld(id, token, job.repo, (j) => ({ ...j, status: j.seq === job.seq || status === 'pending' ? status : 'pending', reason, notBefore, lease: undefined }));
+    // Reasons are shown to members: no token in them.
+    whileHeld(id, token, job.repo, (j) => ({ ...j, status: j.seq === job.seq || status === 'pending' ? status : 'pending', reason: reason === undefined ? undefined : scrub(reason), notBefore, lease: undefined }));
 
   const checkpoint = async () => {
     const why = await notAllowed(job);
@@ -200,7 +215,7 @@ async function runJob(id: string, opts: RunOptions): Promise<void> {
   };
   try {
     await checkpoint();
-    const releases = [];
+    const releases: Release[] = [];
     for (const r of await list<Release>('releases', job.ontologyId))
       if (r.status === 'published' && r.commit && r.publishedAt && (r.commit === job.commit || (await isAncestor(r.commit, job.commit)))) releases.push(r);
     releases.sort((a, b) => compareVersions(a.version, b.version));
@@ -224,9 +239,12 @@ async function runJob(id: string, opts: RunOptions): Promise<void> {
     // Done: in one transaction, and only while this worker still holds the job, give each release its link (on the
     // release as it is now) and close the job, unless a newer target came.
     const closed = await whileHeld(id, token, job.repo, async (j) => {
-      for (const releaseId of job.releaseIds) {
+      // Every version this run read back is there now, so each links to it: also older ones, for a repository
+      // connected after they were released, and over a link to a repository it used to publish to.
+      for (const releaseId of new Set([...job.releaseIds, ...releases.map((r) => r.id)])) {
         const r = await get<Release>('releases', releaseId);
-        if (r?.status === 'published' && !r.githubUrl) await put('releases', { ...r, githubUrl: `https://github.com/${job.repo}/releases/tag/v${r.version}` }, r.ontologyId);
+        const githubUrl = r && `https://github.com/${job.repo}/releases/tag/v${r.version}`;
+        if (r?.status === 'published' && r.githubUrl !== githubUrl) await put('releases', { ...r, githubUrl }, r.ontologyId);
       }
       const confirmed = { ...j, githubMain: job.commit };
       // The history is all there; GitHub Releases still to make are tried again, later, without holding anything up.

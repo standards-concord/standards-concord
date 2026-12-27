@@ -5,8 +5,10 @@ import type { OntologyProject } from '@concord/shared';
 // The same stand-in GitHub the browser tests use.
 import { createGithubStub } from '../../../e2e/github-stub.mjs';
 import { createApp } from '../src/app.js';
-import { get, openDb } from '../src/db.js';
+import { get, openDb, put } from '../src/db.js';
+import { enqueueGitHubPublish, githubPublishJob, runGitHubPublish } from '../src/services/githubOutbox.js';
 import { placeholderReadme } from '../src/services/githubRepo.js';
+import { seedDemo } from '../src/services/simulation.js';
 
 // A home on GitHub for an ontology, through the "Concord publishing" App: an owner picks the account on GitHub, and
 // Concord creates the repository there with their own token, puts the placeholder README in it (the commit the
@@ -32,6 +34,7 @@ beforeAll(async () => {
     GITHUB_APP_WEB_URL: base,
   });
   await openDb();
+  await seedDemo();
 });
 afterAll(() => {
   stub.server.close();
@@ -131,5 +134,137 @@ describe('a home on GitHub', () => {
     // Stopping: the link goes; the repository stays on GitHub.
     await owner.delete(`/api/ontologies/${o.id}/github`).expect(200);
     expect((await get<OntologyProject>('ontologies', o.id))!.github).toBeUndefined();
+  });
+
+  it('connects an empty repository the person can push to, or one left half set up, and refuses one they can only read or another ontology’s', async () => {
+    const owner = await person();
+    const o = await ontology(owner);
+    // One they can only read.
+    await nextInstall({ repos: [`plot-society/readonly-${n}`], readOnly: [`plot-society/readonly-${n}`], account: { login: 'plot-society', type: 'Organization' } });
+    const ro = await connect(owner, o.id, { mode: 'existing', name: `readonly-${n}` });
+    expect(ro.searchParams.get('github_error')).toMatch(/can’t push to it/);
+    // Not in the installation at all.
+    await nextInstall({ account: { login: 'plot-society', type: 'Organization' } });
+    const missing = await connect(owner, o.id, { mode: 'existing', name: `nowhere-${n}` });
+    expect(missing.searchParams.get('github_error')).toMatch(/doesn’t include plot-society\/nowhere-/);
+    // An empty one they have.
+    const empty = `empty-${n}`;
+    await nextInstall({ repos: [`plot-society/${empty}`], empty: [`plot-society/${empty}`], account: { login: 'plot-society', type: 'Organization' } });
+    expect((await connect(owner, o.id, { mode: 'existing', name: empty })).searchParams.get('github')).toBe('connected');
+    expect((await get<OntologyProject>('ontologies', o.id))!.github).toMatchObject({ repo: `plot-society/${empty}`, seed: 'main-head' });
+    // Stopped, then set up again on the same repository, which holds only the placeholder: it is still the seed.
+    await owner.delete(`/api/ontologies/${o.id}/github`).expect(200);
+    await nextInstall({ repos: [`plot-society/${empty}`], account: { login: 'plot-society', type: 'Organization' } });
+    expect((await connect(owner, o.id, { mode: 'existing', name: empty })).searchParams.get('github')).toBe('connected');
+    expect((await get<OntologyProject>('ontologies', o.id))!.github).toMatchObject({ repo: `plot-society/${empty}`, seed: 'main-head' });
+    // Another ontology can't take it.
+    const other = await ontology(owner);
+    await nextInstall({ repos: [`plot-society/${empty}`], account: { login: 'plot-society', type: 'Organization' } });
+    expect((await connect(owner, other.id, { mode: 'existing', name: empty })).searchParams.get('github_error')).toMatch(/already the home of another ontology/);
+    // Nor one another ontology publishes to by hand, without GitHub's id.
+    const byHand = await ontology(owner);
+    await put<OntologyProject>('ontologies', { ...(await get<OntologyProject>('ontologies', byHand.id))!, github: { repo: `Plot-Society/hand-${n}`, branch: 'main', path: '' } });
+    await nextInstall({ repos: [`plot-society/hand-${n}`], account: { login: 'plot-society', type: 'Organization' } });
+    expect((await connect(owner, other.id, { mode: 'existing', name: `hand-${n}` })).searchParams.get('github_error')).toMatch(/already the home of another ontology/);
+  });
+
+  it('makes a personal repository only in the account of the person installing', async () => {
+    const owner = await person();
+    const o = await ontology(owner);
+    // The stand-in's person is the installation's account, so their own account works.
+    await nextInstall({ account: { login: `keeper-${n}`, type: 'User' } });
+    expect((await connect(owner, o.id, { mode: 'new', name: `mine-${n}` })).searchParams.get('github')).toBe('connected');
+    expect((await get<OntologyProject>('ontologies', o.id))!.github!.repo).toBe(`keeper-${n}/mine-${n}`);
+  });
+
+  it('refuses a simulated working-group member, and the demo ontology', async () => {
+    const agent = request.agent(app);
+    const personas = (await agent.get('/api/personas')).body as { id: string; name: string }[];
+    await agent.post('/api/auth/demo').send({ userId: personas.find((p) => p.name.startsWith('Priya'))!.id }).expect(200);
+    const demo = ((await agent.get('/api/ontologies')).body as OntologyProject[]).find((o) => o.demo)!;
+    const res = await agent.post(`/api/ontologies/${demo.id}/github/connect`).send({ mode: 'new' });
+    expect(res.status).toBe(403);
+    expect(res.body.error ?? res.text).toMatch(/Sign in as yourself/);
+  });
+
+  it('lets owners and stewards try publishing again, not other members', async () => {
+    const owner = await person();
+    const o = await ontology(owner);
+    await nextInstall({ account: { login: 'plot-society', type: 'Organization' } });
+    const repoName = `retry-${n}`;
+    await connect(owner, o.id, { mode: 'new', name: repoName });
+    const join = async (role: string) => {
+      const link = (await owner.post(`/api/ontologies/${o.id}/invites`).send({ roles: [role] }).expect(201)).body.link as string;
+      const member = await person('reviewer');
+      await member.post(`/api/invites/${link.split('/join/')[1]}/accept`).send({}).expect(200);
+      return member;
+    };
+    expect((await owner.post(`/api/ontologies/${o.id}/github/retry`)).status).toBe(200);
+    expect((await (await join('steward')).post(`/api/ontologies/${o.id}/github/retry`)).status).toBe(200);
+    const editor = await join('editor');
+    expect((await editor.post(`/api/ontologies/${o.id}/github/retry`)).status).toBe(403);
+    expect((await editor.post(`/api/ontologies/${o.id}/github/connect`).send({ mode: 'new' })).status).toBe(403);
+    // Anyone signed in sees where it is published.
+    expect((await editor.get(`/api/ontologies/${o.id}/github`).expect(200)).body.repo.name).toBe(`plot-society/${repoName}`);
+  });
+
+  it('publishes with a token for that one repository, stops when GitHub won’t give one, and when the home is lost', async () => {
+    const owner = await person();
+    const o = await ontology(owner);
+    await nextInstall({ account: { login: 'plot-society', type: 'Organization' } });
+    await connect(owner, o.id, { mode: 'new', name: `outbox-${n}` });
+    const g = (await get<OntologyProject>('ontologies', o.id))!.github!;
+    const project = (await get<OntologyProject>('ontologies', o.id))!;
+    await enqueueGitHubPublish(project, { id: `rel_none_${n}`, commit: 'a'.repeat(40) });
+    await runGitHubPublish(o.id, { api: base });
+    expect((await stubState()).tokenRequests.at(-1)).toEqual({ installationId: g.installationId, repoIds: [g.repoId], permissions: { contents: 'write' } });
+    // No minted token in what members are shown.
+    expect((await githubPublishJob(o.id))?.reason ?? '').not.toMatch(/ghs_/);
+
+    // GitHub refuses a token (the App was removed and the news didn't come): it stops and says why, not every 5 minutes.
+    await put<OntologyProject>('ontologies', { ...(await get<OntologyProject>('ontologies', o.id))!, github: { ...g, installationId: '999999' } });
+    await enqueueGitHubPublish((await get<OntologyProject>('ontologies', o.id))!, { id: `rel_none_${n}`, commit: 'b'.repeat(40) });
+    await runGitHubPublish(o.id, { api: base });
+    expect(await githubPublishJob(o.id)).toMatchObject({ status: 'quarantined', reason: expect.stringMatching(/GitHub didn’t let Concord publishing into plot-society\/outbox-.+ \(404\)/) });
+
+    // Lost: nothing more is sent, with the reason.
+    await put<OntologyProject>('ontologies', { ...(await get<OntologyProject>('ontologies', o.id))!, github: { ...g, lost: 'uninstalled' } });
+    await enqueueGitHubPublish((await get<OntologyProject>('ontologies', o.id))!, { id: `rel_none_${n}`, commit: 'c'.repeat(40) });
+    const asked = (await stubState()).tokenRequests.length;
+    await runGitHubPublish(o.id, { api: base });
+    expect(await githubPublishJob(o.id)).toMatchObject({ status: 'cancelled', reason: 'Concord publishing was uninstalled on GitHub' });
+    expect((await stubState()).tokenRequests.length).toBe(asked);
+  });
+
+  it('follows GitHub’s news: removed from the app, uninstalled, a renamed account, and a renamed repository takes its publish job along', async () => {
+    const deliver = (event: string, payload: object) => {
+      const body = JSON.stringify(payload);
+      return request(app).post('/api/github-publish/webhook').set('content-type', 'application/json').set('x-github-event', event).set('x-hub-signature-256', `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}`).send(body).expect(200);
+    };
+    const owner = await person();
+    const home = async (name: string) => {
+      const o = await ontology(owner);
+      await nextInstall({ account: { login: 'plot-society', type: 'Organization' } });
+      await connect(owner, o.id, { mode: 'new', name });
+      return { o, g: (await get<OntologyProject>('ontologies', o.id))!.github! };
+    };
+    const a = await home(`news-a-${n}`);
+    await deliver('installation_repositories', { action: 'removed', installation: { id: Number(a.g.installationId) }, repositories_removed: [{ id: Number(a.g.repoId) }] });
+    expect((await get<OntologyProject>('ontologies', a.o.id))!.github!.lost).toBe('removed');
+    const b = await home(`news-b-${n}`);
+    await deliver('installation', { action: 'deleted', installation: { id: Number(b.g.installationId) } });
+    expect((await get<OntologyProject>('ontologies', b.o.id))!.github!.lost).toBe('uninstalled');
+    const cName = `news-c-${n}`;
+    const c = await home(cName);
+    await deliver('installation_target', { action: 'renamed', installation: { id: Number(c.g.installationId) }, account: { login: 'plot-club' }, changes: { login: { from: 'plot-society' } } });
+    expect((await get<OntologyProject>('ontologies', c.o.id))!.github!.repo).toBe(`plot-club/${cName}`);
+    // A job waiting to publish follows the rename, so it isn't dropped as being for another repository.
+    const d = await home(`news-d-${n}`);
+    await enqueueGitHubPublish((await get<OntologyProject>('ontologies', d.o.id))!, { id: `rel_none_${n}`, commit: 'd'.repeat(40) });
+    await deliver('repository', { action: 'renamed', installation: { id: Number(d.g.installationId) }, repository: { id: Number(d.g.repoId), full_name: `plot-society/renamed-d-${n}` } });
+    expect((await githubPublishJob(d.o.id))?.repo).toBe(`plot-society/renamed-d-${n}`);
+    // Delivered twice, it changes nothing more.
+    await deliver('repository', { action: 'renamed', installation: { id: Number(d.g.installationId) }, repository: { id: Number(d.g.repoId), full_name: `plot-society/renamed-d-${n}` } });
+    expect((await get<OntologyProject>('ontologies', d.o.id))!.github).toMatchObject({ repo: `plot-society/renamed-d-${n}`, repoId: d.g.repoId, installationId: d.g.installationId });
   });
 });

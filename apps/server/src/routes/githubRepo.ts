@@ -27,7 +27,7 @@ export function mountGithubPublish(r: Router) {
   r.get('/github-publish', (_req, res) => res.json(githubPublishStatus()));
   // GitHub sends the owner back here, in their browser, signed in to Concord (or not).
   r.get('/github-publish/setup', async (req, res) => res.redirect(303, await finishConnect(req.query as Record<string, unknown>, req.user)));
-  // Where it is published is public (its public page says so too); only owners change it.
+  // Where it is published, for anyone signed in; only owners change it.
   r.get('/ontologies/:id/github', async (req, res) => res.json(await githubHome(String(req.params.id))));
   r.post('/ontologies/:id/github/connect', async (req, res) => res.json(await startConnect(String(req.params.id), requireUser(req), { mode: req.body?.mode, name: req.body?.name })));
   r.post('/ontologies/:id/github/retry', async (req, res) => res.json({ job: await retryPublish(String(req.params.id), requireUser(req)) }));

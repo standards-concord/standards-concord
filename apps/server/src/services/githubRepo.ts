@@ -3,7 +3,7 @@ import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, list, put, transaction } from '../db.js';
 import { gh, GithubError, installationToken, installerRepos, publishAppSettings, readLabelled, signLabelled, withInstallerToken, type GithubAppSettings } from './githubApp.js';
-import { enqueueGitHubPublish, githubPublishJob } from './githubOutbox.js';
+import { enqueueGitHubPublish, followRename, githubPublishJob } from './githubOutbox.js';
 import { isAncestor, readObject } from './gitdb.js';
 import { requireRole } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -106,6 +106,11 @@ export async function finishConnect(query: Record<string, unknown>, actor: User 
       const account = installs.installations?.find((i) => String(i.id) === installationId)?.account;
       if (!account) throw new HttpError(403, 'That installation isn’t one your GitHub account can see, so Concord can’t use it.');
       const fullName = `${account.login}/${state.r}`;
+      // GitHub makes a personal repository for whoever the token is, so a personal installation must be theirs.
+      if (account.type !== 'Organization' && state.m === 'new') {
+        const me = await gh<{ login: string }>(s, '/user', { token: userToken });
+        if (me.login.toLowerCase() !== account.login.toLowerCase()) throw new HttpError(403, `Concord can only create a repository in your own account or an organisation, not in ${account.login}.`);
+      }
       if (state.m === 'new') {
         try {
           const made = await gh<RepoInfo>(s, account.type === 'Organization' ? `/orgs/${encodeURIComponent(account.login)}/repos` : '/user/repos', {
@@ -129,12 +134,15 @@ export async function finishConnect(query: Record<string, unknown>, actor: User 
     const token = await installationToken(s, installationId, repo.id, { contents: 'write' });
     const info = await gh<RepoInfo>(s, `/repositories/${repo.id}`, { token });
     const branch = info.default_branch || 'main';
+    // Another ontology's home is refused before anything is written to it (and again when saving, below).
+    const held = (x: OntologyProject) => x.id !== project.id && (x.github?.repoId === repo.id || x.github?.repo.toLowerCase() === info.full_name.toLowerCase());
+    if ((await list<OntologyProject>('ontologies')).some(held)) throw new HttpError(409, `${info.full_name} is already the home of another ontology on Concord.`);
     const seed = await firstCommit(s, token, info.full_name, branch, project);
     const linked = await transaction(async () => {
       await requireRole(project.id, actor, ['owner'], 'give this ontology a home on GitHub');
       const p = (await get<OntologyProject>('ontologies', project.id))!;
-      const other = (await list<OntologyProject>('ontologies')).find((x) => x.id !== p.id && x.github?.repoId === repo.id);
-      if (other) throw new HttpError(409, `${info.full_name} is already the home of another ontology on Concord.`);
+      // By GitHub's id, and by name for a home set by hand (which has no id).
+      if ((await list<OntologyProject>('ontologies')).some(held)) throw new HttpError(409, `${info.full_name} is already the home of another ontology on Concord.`);
       const same = p.github?.repoId === repo.id;
       const github: NonNullable<OntologyProject['github']> = { repo: info.full_name, branch, path: '', repoId: repo.id, installationId, seed: seed ?? (same ? p.github?.seed : undefined), connectedBy: actor.id, connectedAt: clock.iso() };
       return await put('ontologies', { ...p, github, updatedAt: clock.iso() });
@@ -224,29 +232,39 @@ export async function githubHome(ontologyId: string) {
 }
 
 /**
- * GitHub's own news about installations and repositories, signed with the publishing App's secret. Matched by ids, so
- * a repository renamed or moved keeps its home; one Concord can no longer reach says why.
+ * GitHub's own news about installations and repositories, signed with the publishing App's secret. Matched by
+ * GitHub's ids, so a repository renamed or moved keeps its home (and its publish job follows it); one Concord can no
+ * longer reach says why.
  */
 export async function onPublishWebhook(event: string, payload: Record<string, unknown>): Promise<void> {
   const installation = String((payload.installation as { id?: number } | undefined)?.id ?? '');
   const action = payload.action;
-  const repoIds = (event === 'installation_repositories' ? ((payload.repositories_removed as { id: number }[] | undefined) ?? []) : event === 'repository' ? [payload.repository as { id: number }] : []).map((r) => String(r?.id));
+  const repo = payload.repository as { id?: number; full_name?: string } | undefined;
+  const removed = ((payload.repositories_removed as { id: number }[] | undefined) ?? []).map((r) => String(r?.id));
+  // An account renamed: its repositories' names start with the new login.
+  const account = payload.account as { login?: string } | undefined;
+  const oldLogin = (payload.changes as { login?: { from?: string } } | undefined)?.login?.from;
   for (const p of await list<OntologyProject>('ontologies')) {
     const g = p.github;
-    if (!g?.installationId || g.installationId !== installation) continue;
-    let next: NonNullable<OntologyProject['github']> | undefined;
-    if (event === 'installation' && action === 'deleted') next = { ...g, lost: 'uninstalled' };
-    else if (event === 'installation_repositories' && action === 'removed' && repoIds.includes(g.repoId!)) next = { ...g, lost: 'removed' };
-    else if (event === 'repository' && repoIds.includes(g.repoId!)) {
-      const r = payload.repository as { full_name?: string };
-      if (action === 'deleted') next = { ...g, lost: 'deleted' };
-      else if ((action === 'renamed' || action === 'transferred') && r.full_name) next = { ...g, repo: r.full_name };
+    if (!g?.installationId || !g.repoId) continue;
+    // Only what changed, applied to the home as it is when written.
+    let change: Partial<NonNullable<OntologyProject['github']>> | undefined;
+    if (event === 'installation' && action === 'deleted' && g.installationId === installation) change = { lost: 'uninstalled' };
+    else if (event === 'installation_repositories' && action === 'removed' && g.installationId === installation && removed.includes(g.repoId)) change = { lost: 'removed' };
+    else if (event === 'installation_target' && action === 'renamed' && g.installationId === installation && account?.login && oldLogin && g.repo.toLowerCase().startsWith(`${oldLogin.toLowerCase()}/`)) change = { repo: `${account.login}/${g.repo.slice(oldLogin.length + 1)}` };
+    // A repository's id is GitHub's own and never reused, so its events match by id alone: a transfer to another
+    // account with the App installed comes from that installation.
+    else if (event === 'repository' && repo?.id !== undefined && String(repo.id) === g.repoId) {
+      if (action === 'deleted') change = { lost: 'deleted' };
+      else if ((action === 'renamed' || action === 'transferred') && repo.full_name) change = { repo: repo.full_name, ...(action === 'transferred' && installation ? { installationId: installation } : {}) };
     }
-    if (!next) continue;
-    const changed = next;
+    if (!change) continue;
+    const delta = change;
     await transaction(async () => {
       const now = await get<OntologyProject>('ontologies', p.id);
-      if (now && now.github && now.github.repoId === g.repoId) await put<OntologyProject>('ontologies', { ...now, github: { ...now.github, ...changed } });
+      if (!now?.github || now.github.repoId !== g.repoId || now.github.installationId !== g.installationId) return;
+      if (delta.repo && delta.repo !== now.github.repo) await followRename(p.id, now.github.repo, delta.repo);
+      await put<OntologyProject>('ontologies', { ...now, github: { ...now.github, ...delta } });
     });
   }
 }
