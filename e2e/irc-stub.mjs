@@ -7,7 +7,7 @@
 // Control (HTTP, JSON):
 //   POST /say   { channel, nick, text }   someone says text in channel (Concord hears it)
 //   POST /kick  { channel, nick, by }     someone removes a nick from the channel
-//   GET  /state                            { clients: [{ nick, channels }], said: [{ nick, channel, text }], quits: [nick] }
+//   GET  /state                            { clients: [{ nick, channels }], said: [{ nick, channel, text }], quits: [nick], commands: [line] }
 //   POST /reset                            forget what was said and who quit
 
 import http from 'node:http';
@@ -106,10 +106,11 @@ export async function startIrcStub({ port = 0, host = '127.0.0.1' } = {}) {
       for (const o of inChannel(channel)) send(o, `:${by}!u@stub KICK ${channel} ${nick} :out`);
       c.channels.delete(channel.toLowerCase());
     },
-    state: () => ({ clients: [...clients].map((c) => ({ nick: c.nick, channels: [...c.channels] })), said: [...said], quits: [...quits] }),
+    state: () => ({ clients: [...clients].map((c) => ({ nick: c.nick, channels: [...c.channels] })), said: [...said], quits: [...quits], commands: [...log] }),
     reset() {
       said.length = 0;
       quits.length = 0;
+      log.length = 0;
     },
     close: () =>
       new Promise((resolve) => {

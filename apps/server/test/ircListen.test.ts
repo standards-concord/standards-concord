@@ -1,11 +1,19 @@
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import fsp from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Meeting, OntologyProject, User } from '@concord/shared';
 import { createApp } from '../src/app.js';
 import { config } from '../src/config.js';
-import { get, openDb } from '../src/db.js';
+import { get, openDb, put, remove } from '../src/db.js';
 import { cleanText, parseIrcLine } from '../src/irc/relay.mjs';
+import { running } from '../src/services/ircListen.js';
+import { meetingLock } from '../src/services/meetings.js';
 import { createProject, setRoles } from '../src/services/ontologies.js';
 import { createSession, createUser } from '../src/services/users.js';
 // @ts-expect-error: a plain .mjs test helper without types
@@ -17,11 +25,47 @@ import { startIrcStub } from '../../../e2e/irc-stub.mjs';
  * is), what it keeps, leaving when asked, and handing over to a fresh connection without losing or doubling a line.
  */
 
+/**
+ * A stand-in for Vercel Sandbox (@vercel/sandbox), for the hosted site's path: each "sandbox" runs relay.mjs on its own,
+ * as `node relay.mjs` would in a real one, reporting to this server over HTTP.
+ */
+const fake = vi.hoisted(() => ({ made: [] as { name: string; opts: Record<string, unknown>; dir?: string; child?: ChildProcess; stopped: boolean }[] }));
+vi.mock('@vercel/sandbox', () => {
+  class Sandbox {
+    constructor(public box: (typeof fake.made)[number]) {}
+    get name() {
+      return this.box.name;
+    }
+    static async create(opts: Record<string, unknown>) {
+      const box = { name: `sbx_${fake.made.length + 1}`, opts, stopped: false };
+      fake.made.push(box);
+      return new Sandbox(box);
+    }
+    static async get({ name }: { name: string }) {
+      const box = fake.made.find((b) => b.name === name);
+      if (!box) throw new Error('no such sandbox');
+      return new Sandbox(box);
+    }
+    async writeFiles(files: { path: string; content: Buffer }[]) {
+      this.box.dir ??= await fsp.mkdtemp(path.join(os.tmpdir(), 'sbx-'));
+      for (const f of files) await fsp.writeFile(path.join(this.box.dir, f.path), f.content);
+    }
+    async runCommand({ cmd, args, env }: { cmd: string; args: string[]; env: Record<string, string> }) {
+      this.box.child = spawn(cmd, args, { cwd: this.box.dir, env: { ...process.env, ...env }, stdio: 'ignore' });
+    }
+    async stop() {
+      this.box.stopped = true;
+      this.box.child?.kill();
+    }
+  }
+  return { Sandbox };
+});
+
 type Stub = {
   port: number;
   say(channel: string, nick: string, text: string): void;
   kick(channel: string, nick: string, by?: string): void;
-  state(): { clients: { nick: string; channels: string[] }[]; said: { nick: string; channel: string; text: string }[]; quits: string[] };
+  state(): { clients: { nick: string; channels: string[] }[]; said: { nick: string; channel: string; text: string }[]; quits: string[]; commands: string[] };
   reset(): void;
   close(): Promise<void>;
 };
@@ -32,7 +76,7 @@ let owner: User, editor: User, member: User;
 let irc: Stub;
 const saved = { ...config.irc };
 
-async function as(u: User | undefined, method: 'get' | 'post' | 'patch', p: string, body?: object) {
+async function as(u: User | undefined, method: 'get' | 'post' | 'patch' | 'delete', p: string, body?: object) {
   const r = request(app)[method](`/api${p}`).set('Cookie', u ? `concord_session=${await createSession(u.id, 'github')}` : '');
   return body ? await r.send(body) : await r;
 }
@@ -46,6 +90,23 @@ async function until<T>(what: string, f: () => Promise<T | undefined | false> | 
   }
 }
 const meeting = async (id: string) => (await get<Meeting>('meetings', id))!;
+type Rec = { id: string; relays: { nick: string; gone?: boolean; lastReportAt?: number; nickAsks?: number }[]; log: unknown[]; lastLineAt?: number; startedAt: number };
+const record = (id: string) => get<Rec>('kv', `irc:${id}`);
+/** Changes what Concord keeps about a call, as its own reports do: under the call's lock. */
+const changeRecord = (id: string, f: (r: Rec) => void) =>
+  meetingLock(id, async () => {
+    const r = (await record(id))!;
+    f(r);
+    await put('kv', r);
+  });
+/** Someone in the channel, on their own connection. */
+async function ircPerson(nick: string, channel: string) {
+  const sock = net.connect({ host: '127.0.0.1', port: irc.port });
+  await new Promise((r) => sock.once('connect', r));
+  sock.write(`NICK ${nick}\r\nUSER ${nick} 0 * :${nick}\r\nJOIN ${channel}\r\n`);
+  await until(`${nick} in the channel`, () => inChannel(channel, nick));
+  return { say: (text: string) => sock.write(`PRIVMSG ${channel} :${text}\r\n`), close: () => sock.destroy() };
+}
 const inChannel = (channel: string, nick: string) => irc.state().clients.some((c) => c.nick === nick && c.channels.includes(channel));
 
 async function group(channel: string) {
@@ -120,8 +181,8 @@ describe('listening', () => {
     const live = await until('lines kept', async () => ((await meeting(id)).transcript.length >= 5 ? meeting(id) : undefined));
     expect(live.irc?.state).toBe('listening');
     expect(live.transcript[1]).toMatchObject({ speaker: 'ana', text: expect.stringContaining('tidal') });
-    // What the scribe marked shows while the call is on.
-    expect(live.minutes?.actions?.[0]?.text).toMatch(/draft the code list/);
+    // The minutes are worked out once, at the end, when corrections can be applied to every line.
+    expect(live.minutes).toBeUndefined();
 
     irc.say('#harbour-c', 'gareth', 'concord, bye');
     const done = await until('the call written up', async () => ((await meeting(id)).status === 'analysed' ? meeting(id) : undefined), 30_000);
@@ -135,6 +196,84 @@ describe('listening', () => {
     const own = irc.state().said.filter((s) => s.nick === 'concord');
     expect(own).toHaveLength(1);
     expect(own[0].text).toMatch(/only listens/);
+    // The raw channel log isn't kept once the call is written up, and deleting the call forgets the rest.
+    expect((await record(id))?.log).toEqual([]);
+    expect((await as(owner, 'delete', `/meetings/${id}`)).status).toBeLessThan(300);
+    expect(await record(id)).toBeUndefined();
+  });
+
+  // Dropping lines both relays heard during a handover used to drop the same person saying the same thing twice.
+  it('keeps the same words said twice (q+, +1)', async () => {
+    const p = await group('#harbour-q');
+    const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+    await until('Concord in the channel', () => inChannel('#harbour-q', 'concord'));
+    for (const t of ['q+', 'q-', 'q+', '+1', '+1']) irc.say('#harbour-q', 'ana', t);
+    const live = await until('every line', async () => ((await meeting(id)).transcript.length >= 5 ? meeting(id) : undefined));
+    expect(live.transcript.map((l) => l.text)).toEqual(['q+', 'q-', 'q+', '+1', '+1']);
+    await as(owner, 'post', `/meetings/${id}/irc/stop`);
+    await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
+  });
+
+  // A relay Concord had counted as gone was answered with nothing: it stayed in the channel, didn't hear "bye", and its
+  // lines landed in a call that was already written up.
+  it('tells a relay it counts as gone to leave, and keeps nothing it hears', async () => {
+    const p = await group('#harbour-r');
+    const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+    await until('Concord in the channel', () => inChannel('#harbour-r', 'concord'));
+    await changeRecord(id, (r) => void (r.relays[0].gone = true));
+    irc.say('#harbour-r', 'ana', 'RESOLVED: heard after Concord counted the relay gone');
+    await until('Concord gone', () => !inChannel('#harbour-r', 'concord'));
+    const done = await until('the call ended', async () => ((await meeting(id)).status !== 'live' ? meeting(id) : undefined), 30_000);
+    expect(done.transcript.some((l) => /counted the relay gone/.test(l.text))).toBe(false);
+  });
+
+  it('leaves when the channel goes quiet, and after four hours', async () => {
+    for (const [channel, change, reason] of [
+      ['#harbour-s', (r: Rec) => void (r.lastLineAt = Date.now() - 21 * 60_000), 'The channel went quiet.'],
+      ['#harbour-t', (r: Rec) => void (r.startedAt = Date.now() - 4 * 3600_000 - 1000), 'Concord follows a call for four hours at most.'],
+    ] as const) {
+      const p = await group(channel);
+      const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+      await until('Concord in the channel', () => inChannel(channel, 'concord'));
+      await changeRecord(id, change);
+      const done = await until('the call ended', async () => ((await meeting(id)).status !== 'live' ? meeting(id) : undefined), 30_000);
+      expect(done.irc?.stopReason).toBe(reason);
+      expect(inChannel(channel, 'concord')).toBe(false);
+    }
+  });
+
+  // With someone holding the nick, Concord used to send NICK concord every second for the whole call, and dropped
+  // that person's lines as its own.
+  it('with the nick taken, stays concord_, asks for it back rarely, and keeps the holder’s lines', async () => {
+    const holder = await ircPerson('concord', '#harbour-u');
+    try {
+      const p = await group('#harbour-u');
+      const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+      await until('Concord in the channel', () => inChannel('#harbour-u', 'concord_'));
+      holder.say('present+ the person called concord');
+      await until('their line', async () => (await meeting(id)).transcript.some((l) => l.speaker === 'concord'));
+      await new Promise((r) => setTimeout(r, 6000));
+      // Its own first try, its fallback, and one ask to take the nick back: not one a second.
+      const asks = irc.state().commands.filter((c) => c === 'NICK concord').length;
+      expect(asks).toBeLessThanOrEqual(3);
+      expect((await record(id))?.relays[0].nickAsks).toBe(1);
+      expect(inChannel('#harbour-u', 'concord_')).toBe(true);
+      await as(owner, 'post', `/meetings/${id}/irc/stop`);
+      await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
+    } finally {
+      holder.close();
+    }
+  }, 60_000);
+
+  it('cannot be written up while Concord is still listening', async () => {
+    const p = await group('#harbour-v');
+    const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+    await until('Concord listening', async () => (await meeting(id)).irc?.state === 'listening');
+    const early = await as(owner, 'post', `/meetings/${id}/analyse`);
+    expect(early.status).toBe(409);
+    expect((await meeting(id)).irc?.state).toBe('listening');
+    await as(owner, 'post', `/meetings/${id}/irc/stop`);
+    await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
   });
 
   it('a facilitator stops it; someone else cannot', async () => {
@@ -185,18 +324,24 @@ describe('listening', () => {
   });
 
   // A relay with a time limit (a Vercel Sandbox: 45 minutes on the free plan) is replaced before it runs out.
-  it('hands over to a fresh connection, keeping every line once', async () => {
-    config.irc.relayMaxMs = 8000;
+  it('hands over to a fresh connection, keeping every line once', { timeout: 90_000 }, async () => {
+    // Lead five seconds: the successor starts at 15 s, and the first relay's own limit is 17.5 s, so it leaves because
+    // it was told to, with time to spare on a slow machine.
+    config.irc.relayMaxMs = 20_000;
     const p = await group('#harbour-h');
+    const before = new Set(running.keys());
     const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+    const first = [...running.entries()].find(([k]) => !before.has(k))![1];
     await until('Concord in the channel', () => inChannel('#harbour-h', 'concord'));
     let n = 0;
     const talk = setInterval(() => irc.say('#harbour-h', 'ana', `line ${++n}`), 250);
     try {
       // The second connection joins as concord_, the first leaves, and the second takes the nick back.
-      await until('the successor', () => inChannel('#harbour-h', 'concord_'), 20_000);
+      await until('the successor', () => inChannel('#harbour-h', 'concord_'), 30_000);
       await until('the first gone, the nick back', () => irc.state().quits.includes('concord') && inChannel('#harbour-h', 'concord') && !inChannel('#harbour-h', 'concord_'), 20_000);
       await new Promise((r) => setTimeout(r, 1500));
+      // The first left because Concord handed over, not at its own limit.
+      expect(await first).toBe('Handing over to a fresh connection');
     } finally {
       clearInterval(talk);
     }
@@ -211,4 +356,68 @@ describe('listening', () => {
     await as(owner, 'post', `/meetings/${id}/irc/stop`);
     await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
   });
+});
+
+describe('on the hosted site (a Vercel Sandbox per call)', () => {
+  let server: ReturnType<typeof app.listen>;
+  const publicUrl = config.publicUrl;
+  beforeAll(async () => {
+    server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    config.publicUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => {
+    config.publicUrl = publicUrl;
+    for (const b of fake.made) b.child?.kill();
+    await new Promise((r) => server.close(r));
+  });
+
+  it('runs the relay on its own in a sandbox that reaches only the IRC server and Concord, and stops it after', async () => {
+    config.irc.runner = 'vercel-sandbox';
+    const p = await group('#harbour-w');
+    const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+    const box = fake.made.at(-1)!;
+    // Not kept after the call, and allowed to reach only Concord by name and the IRC server by address.
+    expect(box.opts).toMatchObject({ persistent: false, networkPolicy: { allow: ['127.0.0.1'], subnets: { allow: ['127.0.0.1/32'] } }, tags: { meeting: id } });
+    await until('Concord in the channel', () => inChannel('#harbour-w', 'concord'));
+    irc.say('#harbour-w', 'ana', 'ACTION: ana to send the berth list');
+    await until('the line', async () => (await meeting(id)).transcript.length > 0);
+    irc.say('#harbour-w', 'ana', 'concord, bye');
+    const done = await until('the call written up', async () => ((await meeting(id)).status === 'analysed' ? meeting(id) : undefined), 30_000);
+    expect(done.minutes?.actions?.map((a) => a.text)).toEqual(['ana to send the berth list']);
+    expect(irc.state().quits).toContain('concord');
+    await until('the sandbox stopped', () => box.stopped);
+  }, 60_000);
+
+  it('a sandbox that dies without a word: the call ends when someone opens it, and a new one can start', async () => {
+    config.irc.runner = 'vercel-sandbox';
+    const p = await group('#harbour-x');
+    const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+    const box = fake.made.at(-1)!;
+    await until('Concord in the channel', () => inChannel('#harbour-x', 'concord'));
+    box.child!.kill('SIGKILL');
+    await until('Concord gone', () => !inChannel('#harbour-x', 'concord'));
+    // As if its last report were long ago (a relay counts as lost after 90 seconds of silence).
+    await changeRecord(id, (r) => r.relays.forEach((x) => (x.lastReportAt = Date.now() - 100_000)));
+    // A new start ends the lost call first, rather than refuse because one is "already listening".
+    const again = await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {});
+    expect(again.status).toBe(201);
+    const lost = await until('the lost call ended', async () => ((await meeting(id)).status !== 'live' ? meeting(id) : undefined), 30_000);
+    expect(lost.irc?.stopReason).toBe('Concord lost the connection to the channel.');
+    await until('the new one in the channel', () => inChannel('#harbour-x', 'concord'));
+    await as(owner, 'post', `/meetings/${again.body.id}/irc/stop`);
+    await until('the new call written up', async () => (await meeting(again.body.id)).status === 'analysed', 30_000);
+  }, 60_000);
+
+  // A relay Concord no longer knew (its key refused) kept trying for five minutes, sitting in the channel.
+  it('a relay Concord no longer knows leaves at once', async () => {
+    config.irc.runner = 'vercel-sandbox';
+    const p = await group('#harbour-y');
+    const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+    await until('Concord in the channel', () => inChannel('#harbour-y', 'concord'));
+    await meetingLock(id, () => remove('kv', `irc:${id}`));
+    await until('Concord gone', () => !inChannel('#harbour-y', 'concord'), 10_000);
+    await as(owner, 'post', `/meetings/${id}/irc/stop`);
+    await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
+  }, 30_000);
 });

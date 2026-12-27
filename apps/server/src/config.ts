@@ -43,6 +43,22 @@ export function ontologyIriBase(value: string | undefined): string {
   return v;
 }
 
+/** IRC_RELAY: where the connection is held. Unset: a Vercel Sandbox on Vercel, inside this server elsewhere. */
+export function ircRunner(value: string | undefined, onVercel: boolean): 'in-process' | 'vercel-sandbox' {
+  const v = value?.trim();
+  if (!v) return onVercel ? 'vercel-sandbox' : 'in-process';
+  if (v !== 'in-process' && v !== 'vercel-sandbox') throw new Error(`IRC_RELAY must be in-process or vercel-sandbox, not ${v}`);
+  return v;
+}
+
+/** IRC_NICK: the nick Concord uses in the channel (default concord). */
+export function ircNick(value: string | undefined): string {
+  const v = value?.trim() || 'concord';
+  // The same rule as the relay's (irc/relay.mjs NICK), less one character for the handover's trailing _.
+  if (!/^[A-Za-z][A-Za-z0-9_\-\[\]\\`^{}|]{0,28}$/.test(v)) throw new Error(`IRC_NICK must be an IRC nick of up to 29 letters, digits or _-[]\\\`^{}|, not ${v}`);
+  return v;
+}
+
 /** IRC_SERVER: ircs://host:port or irc://host:port. Unset means W3C's server, over TLS. */
 export function ircServer(value: string | undefined): { host: string; port: number; secure: boolean } {
   const v = value?.trim() || 'ircs://irc.w3.org:6697';
@@ -243,12 +259,12 @@ export const config = {
     /** The one server Concord connects to: ircs://host:port (TLS) or irc://host:port. */
     server: ircServer(process.env.IRC_SERVER),
     /** Where the connection is held: inside this server (a long-running process), or a Vercel Sandbox per call. */
-    runner: (process.env.IRC_RELAY ?? (onVercel ? 'vercel-sandbox' : 'in-process')) as 'in-process' | 'vercel-sandbox',
+    runner: ircRunner(process.env.IRC_RELAY, onVercel),
     /** How long one sandbox may run (Vercel's limit on the plan: 45 minutes on Hobby). A call runs longer by handing over. */
     sandboxMaxMs: Math.max(10, Number(process.env.IRC_SANDBOX_MAX_MINUTES) || 45) * 60_000,
     /** Optional: hand an in-process connection over to a fresh one this often (minutes). Unset: never. */
     relayMaxMs: Number(process.env.IRC_RELAY_MAX_MINUTES) > 0 ? Number(process.env.IRC_RELAY_MAX_MINUTES) * 60_000 : undefined,
-    nick: process.env.IRC_NICK?.trim() || 'concord',
+    nick: ircNick(process.env.IRC_NICK),
   },
 
   /** More https origins (comma-separated, e.g. https://minutes.example.org) that minutes may be added from by link, besides w3.org, w3id.org and GitHub. */

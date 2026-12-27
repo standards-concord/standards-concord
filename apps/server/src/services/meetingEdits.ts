@@ -4,6 +4,7 @@ import { clock } from '../clock.js';
 import { get, HttpError, list, put, transaction } from '../db.js';
 import { keepAlive } from '../keepAlive.js';
 import { filterAsync } from '../asyncList.js';
+import { forgetIrc } from './ircListen.js';
 import { analyseMeeting, botActive, botOutstanding, canFacilitate, dropMeeting, emit, getMeeting, meetingView, saveMeeting } from './meetings.js';
 import { quotedIn } from './quotes.js';
 import { canSee, getUseCase, refOf, returnToCheck, withConsentLock } from './useCases.js';
@@ -238,6 +239,8 @@ export async function deleteMeeting(id: string, user: User, opts: { keepUseCases
     await logActivity({ ontologyId, actorId: user.id, type: 'meeting.deleted', message: 'deleted a meeting', link: `/o/${ontologyId}/meetings` });
   }));
   if (await get('meetings', id)) throw new HttpError(500, 'The meeting could not be deleted');
+  // What Concord heard in an IRC channel for it goes too (and a relay still listening is stopped).
+  await forgetIrc(id).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
 }
 
 /** A day as people type it into a date field, or '' to clear it. */

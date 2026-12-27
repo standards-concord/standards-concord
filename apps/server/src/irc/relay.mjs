@@ -20,6 +20,8 @@ const GIVE_UP_MS = 5 * 60_000;
 /** Lines Concord asks the relay to say go out no faster than this (ms), so it never floods the channel. */
 const SAY_GAP_MS = 2000;
 const MAX_LINE = 400;
+/** At most this many lines go in one report; the rest wait for the next. */
+const MAX_PER_REPORT = 500;
 
 /** A channel name the relay will join: a plain #name, so it can't be used to send other commands. */
 export const CHANNEL = /^#[A-Za-z0-9_.\-]{1,50}$/;
@@ -103,8 +105,8 @@ export async function runRelay(opts) {
       if (stopping) return;
       stopping = why;
       send(`QUIT :${cleanText(opts.quitMessage ?? 'Concord has stopped listening')}`);
-      // The server closes the connection after QUIT; if it doesn't, close it ourselves.
-      setTimeout(() => finish(why), 3000).unref?.();
+      // The server closes the connection after QUIT; if it doesn't, close it ourselves. Closing sends the last report.
+      setTimeout(() => sock.destroy(), 3000).unref?.();
     };
 
     sock.on(secure ? 'secureConnect' : 'connect', () => {
@@ -114,13 +116,14 @@ export async function runRelay(opts) {
     });
     sock.on('data', (chunk) => {
       buf += chunk;
-      if (buf.length > 64_000) buf = buf.slice(-64_000);
       let nl;
       while ((nl = buf.indexOf('\n')) >= 0) {
         const raw = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
         if (raw.trim()) onLine(parseIrcLine(raw));
       }
+      // What's left is one unfinished line: a server never sends one this long, so it is dropped rather than held.
+      if (buf.length > 64_000) buf = '';
     });
     sock.on('error', (err) => {
       events.push({ type: 'error', error: err.message });
@@ -192,12 +195,14 @@ export async function runRelay(opts) {
 
     let flushing = false;
     let failingSince = 0;
+    let lastFlush = 0;
     async function flush(final = false) {
       if (flushing && !final) return;
       flushing = true;
-      const batch = lines;
+      lastFlush = Date.now();
+      const batch = lines.slice(0, MAX_PER_REPORT);
       const evs = events;
-      lines = [];
+      lines = lines.slice(MAX_PER_REPORT);
       events = [];
       try {
         const answer = (await report({ lines: batch, events: evs, nick, joined, ageMs: Date.now() - started, final })) ?? {};
@@ -207,6 +212,13 @@ export async function runRelay(opts) {
         if (answer.nick && answer.nick !== nick && NICK.test(answer.nick)) send(`NICK ${answer.nick}`);
         for (const s of answer.say ?? []) if (typeof s === 'string' && cleanText(s)) toSay.push(cleanText(s));
       } catch (err) {
+        // Concord no longer knows this relay (the call was deleted, or it was never Concord's): leave now.
+        const status = Number(err?.status);
+        if (status === 401 || status === 404) {
+          log(`report refused (${status}): leaving`);
+          if (!final) leave('Concord no longer knows this call');
+          return;
+        }
         // Concord didn't answer: keep the lines for the next try, and give up if it stays away.
         lines = batch.concat(lines).slice(-MAX_HELD);
         events = evs.concat(events);
@@ -225,7 +237,7 @@ export async function runRelay(opts) {
         lastSaid = Date.now();
         send(`PRIVMSG ${channel} :${toSay.shift()}`);
       }
-      void flush();
+      if (Date.now() - lastFlush >= FLUSH_MS || lines.length >= MAX_PER_REPORT) void flush();
     }, Math.min(FLUSH_MS, SAY_GAP_MS) / 2);
   });
 }
@@ -242,7 +254,7 @@ if (isMain) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
     });
-    if (!res.ok) throw new Error(`Concord answered ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(`Concord answered ${res.status}`), { status: res.status });
     return res.json();
   };
   runRelay({ ...cfg, report, log: (s) => console.log(s) }).then(

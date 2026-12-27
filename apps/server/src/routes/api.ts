@@ -865,6 +865,8 @@ export function apiRouter(): Router {
     await seenMeeting(req);
     const m = await meetings.getMeeting(String(req.params.id));
     await meetings.requireAnalyst(m, user);
+    // A call Concord is following in an IRC channel is written up when Concord leaves: stop it first.
+    if (m.source === 'irc' && m.status === 'live') throw new HttpError(409, 'Concord is still listening in the channel. Stop listening first, and the call is written up then.');
     res.json(await voted(await meetings.meetingView(await meetings.analyseMeeting(m), user)));
   });
   r.post('/meetings/:id/end', async (req, res) => {
@@ -910,8 +912,17 @@ export function apiRouter(): Router {
     await meetingFor(req);
     res.json(await ircListen.stopListening(String(req.params.id), user));
   });
-  // The relay's reports: no session, only the key it was started with.
-  r.post('/irc/relay/:meetingId', async (req, res) => {
+  // The relay's reports: no session, only the key it was started with. A relay reports every two seconds (two during a
+  // handover); far more than that from one address is someone guessing. Kept in memory: a database write per report
+  // would cost more than the report.
+  const relayLimiter = rateLimit({
+    windowMs: 60_000, limit: 600,
+    standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(clientIp(req as Request)),
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    message: { error: 'Too many relay reports from here.' },
+  });
+  r.post('/irc/relay/:meetingId', relayLimiter, async (req, res) => {
     const auth = req.get('authorization') ?? '';
     const key = /^Bearer (\S{1,200})$/.exec(auth)?.[1];
     res.set('Cache-Control', 'no-store');

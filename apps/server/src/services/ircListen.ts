@@ -1,9 +1,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { isIP } from 'node:net';
 import type { Meeting, OntologyProject, TranscriptLine, User } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
-import { get, HttpError, put } from '../db.js';
+import { get, HttpError, put, remove } from '../db.js';
 import { newToken } from '../ids.js';
 import { keepAlive } from '../keepAlive.js';
 import type { RelayAnswer, RelayOptions, RelayReport } from '../irc/relay.mjs';
@@ -38,6 +39,11 @@ const handoverLead = (limit: number) => Math.min(5 * 60_000, limit / 4);
 const SAME_LINE_MS = 15_000;
 const MAX_LOG = 20_000;
 const MAX_BATCH = 1000;
+/** A relay that only reports "still here" is written down at most this often. */
+const HEARTBEAT_WRITE_MS = 15_000;
+/** Asking a relay to take the plain nick back: at most this many times, this far apart (someone may hold it). */
+const NICK_ASKS = 3;
+const NICK_ASK_GAP_MS = 60_000;
 
 type Relay = {
   id: string;
@@ -53,8 +59,12 @@ type Relay = {
   successor?: boolean;
   /** The sandbox it runs in (Vercel), to stop it. */
   sandbox?: string;
+  /** How often, and when last, it was asked to take the plain nick back. */
+  nickAsks?: number;
+  nickAskedAt?: number;
 };
-type Heard = { t: number; nick: string; text: string };
+/** A line heard, by which relay, and which other relays have also reported it (so each copy is dropped once). */
+type Heard = { t: number; nick: string; text: string; by?: string; alsoBy?: string[] };
 type IrcRecord = {
   id: string;
   meetingId: string;
@@ -88,12 +98,12 @@ export function cleanChannel(value: unknown): string | undefined {
 
 const DOCS = 'https://github.com/standards-concord/standards-concord/blob/main/docs/w3c-minutes.md#listening-to-the-irc-channel';
 const intro = (title: string) =>
-  `Concord is listening here to keep the minutes of this call in the “${title.slice(0, 80)}” space in Concord. It only listens, and won’t write anything else here. To make it leave, say: concord, bye. More: ${DOCS}`;
+  `Concord is listening here to keep the minutes of this call in the “${title.slice(0, 80)}” space in Concord. It only listens, and won’t write anything else here. To make it leave, say: ${config.irc.nick}, bye. More: ${DOCS}`;
 
-/** "concord, bye" (or leave, stop, go away, quit), said to Concord by anyone in the channel. */
+/** "concord, bye" (or leave, stop, go away, quit), said to Concord by anyone in the channel. "concord" always works. */
 function asksToLeave(text: string, nicks: string[]) {
   const t = text.trim().toLowerCase();
-  return nicks.some((n) => {
+  return [...nicks, 'concord'].some((n) => {
     const nick = n.toLowerCase().replace(/_+$/, '');
     return new RegExp(`^${nick.replace(/[\\[\]{}^|`-]/g, '\\$&')}_*\\s*[:,]?\\s+(bye|leave|stop|go away|quit|part)\\b`).test(t);
   });
@@ -107,7 +117,12 @@ export async function startListening(project: OntologyProject, user: User, title
   if (!config.irc.enabled) throw new HttpError(409, 'Listening to IRC channels isn’t switched on on this Concord server yet.');
   const channel = project.ircChannel;
   if (!channel) throw new HttpError(409, 'Set the group’s IRC channel first, on the Meetings page.');
-  const already = (await listMeetings(project.id)).find((m) => m.source === 'irc' && m.status === 'live');
+  // A sandbox's allow-list matches a name by the TLS server name, so a plain connection can only go to an address.
+  if (config.irc.runner === 'vercel-sandbox' && !config.irc.server.secure && !isIP(config.irc.server.host))
+    throw new HttpError(409, 'From a Vercel Sandbox Concord can only reach an IRC server over TLS (ircs://). Change IRC_SERVER.');
+  let already = (await listMeetings(project.id)).find((m) => m.source === 'irc' && m.status === 'live');
+  // One that lost its connection and nobody has opened since is ended now, rather than block a new one.
+  if (already && (await checkLost(already)).status !== 'live') already = undefined;
   if (already) throw new HttpError(409, `Concord is already listening in ${already.irc?.channel ?? channel}. Stop that first.`);
   const name = typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : `Call in ${channel}`;
   const m = await newMeeting(project, user, name, 'irc', {
@@ -177,13 +192,18 @@ async function launch(meetingId: string, relay: Relay, key: string, channel: str
   // A Vercel Sandbox: on Vercel the SDK signs in with the deployment's own OIDC token, so there is no key to keep.
   const { Sandbox } = await import('@vercel/sandbox');
   const report = new URL(`/api/irc/relay/${encodeURIComponent(meetingId)}`, config.publicUrl);
+  const ip = isIP(host.replace(/^\[|\]$/g, ''));
   // Vercel's own image, which has Node.
   const sandbox = await Sandbox.create({
     timeout: config.irc.sandboxMaxMs,
     resources: { vcpus: 1 },
     // It may reach the IRC server and Concord, and nothing else.
-    networkPolicy: { allow: [host, report.hostname] },
+    networkPolicy: ip
+      ? { allow: [report.hostname], subnets: { allow: [`${host}/${ip === 6 ? 128 : 32}`] } }
+      : { allow: [host, report.hostname] },
     tags: { purpose: 'concord-irc', meeting: meetingId },
+    // Nothing in it is worth keeping: without this, Vercel keeps a snapshot of every one.
+    persistent: false,
   });
   try {
     await sandbox.writeFiles([{ path: 'relay.mjs', content: await fs.readFile(new URL('../irc/relay.mjs', import.meta.url)) }]);
@@ -216,6 +236,9 @@ async function stopSandbox(relay: Relay) {
 export async function relayReport(meetingId: string, key: string | undefined, body: RelayReport): Promise<RelayAnswer> {
   if (!key) throw new HttpError(401, 'No relay key');
   const kh = hash(key);
+  // Checked before taking the call's lock, so a stranger's requests cost a read and no more.
+  const known = await readRecord(meetingId);
+  if (!known?.relays.some((r) => sameHash(r.keyHash, kh))) throw new HttpError(401, 'Not a relay of this call');
   let successor: { relay: Relay; key: string; channel: string } | undefined;
   let ended = false;
   let changed = false;
@@ -224,6 +247,10 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     const rec = await readRecord(meetingId);
     const relay = rec?.relays.find((r) => sameHash(r.keyHash, kh));
     if (!rec || !relay) throw new HttpError(401, 'Not a relay of this call');
+    // What the record looked like, leaving out the parts every report changes, to write it only when needed.
+    const shape = () => JSON.stringify({ ...rec, log: rec.log.length, relays: rec.relays.map((r) => ({ ...r, lastReportAt: 0 })) });
+    const before = shape();
+    const lastWritten = relay.lastReportAt ?? 0;
     const found = await get<Meeting>('meetings', meetingId);
     if (!found) {
       // The call was deleted while Concord was listening.
@@ -235,10 +262,13 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     const x = found;
     const now = Date.now();
     relay.lastReportAt = now;
+    // A relay Concord already counts as gone (it was silent too long, or the call ended without it) is told to leave,
+    // and nothing it heard or did is taken.
+    const wasGone = !!relay.gone;
     if (typeof body?.nick === 'string' && NICK.test(body.nick)) relay.nick = body.nick;
     if (x.status !== 'live' || !x.irc) rec.stop ??= 'The call has ended.';
 
-    for (const e of Array.isArray(body?.events) ? body.events.slice(0, 20) : []) {
+    for (const e of !wasGone && Array.isArray(body?.events) ? body.events.slice(0, 20) : []) {
       if (e?.type === 'joined' && !relay.joined) {
         relay.joined = true;
         if (relay.successor) for (const r of rec.relays) if (r !== relay && live(r)) r.leaving ??= 'handover';
@@ -257,20 +287,27 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
       }
     }
 
-    // What was said, once: during a handover both relays hear it.
-    const lines = Array.isArray(body?.lines) ? body.lines.slice(0, MAX_BATCH) : [];
-    const ourNicks = rec.relays.map((r) => r.nick).concat(config.irc.nick);
+    // What was said, once: during a handover both relays hear it. Only a live call takes lines.
+    const lines = !wasGone && x.status === 'live' && Array.isArray(body?.lines) ? body.lines.slice(0, MAX_BATCH) : [];
+    const ourNicks = rec.relays.filter(live).map((r) => r.nick);
+    const recent = rec.log.slice(-400);
     for (const l of lines) {
       if (!l || typeof l.text !== 'string' || typeof l.nick !== 'string' || !Number.isFinite(l.t)) continue;
-      const heard: Heard = { t: Math.min(Math.max(l.t, rec.startedAt), now), nick: l.nick.slice(0, 40), text: l.text.slice(0, 4000) };
+      const heard: Heard = { t: Math.min(Math.max(l.t, rec.startedAt), now), nick: l.nick.slice(0, 40), text: l.text.slice(0, 4000), by: relay.id };
       if (ourNicks.includes(heard.nick)) continue; // its own words (the introduction)
-      const seen = rec.log.slice(-200).some((h) => h.nick === heard.nick && h.text === heard.text && Math.abs(h.t - heard.t) < SAME_LINE_MS);
-      if (seen) continue;
+      // The same line another relay already passed on, and that this relay hasn't matched yet: one line, heard twice.
+      // The same person saying the same thing twice (q+, +1) reaches one relay twice, and is kept twice.
+      const twin = recent.find((h) => h.by !== relay.id && !h.alsoBy?.includes(relay.id) && h.nick === heard.nick && h.text === heard.text && Math.abs(h.t - heard.t) < SAME_LINE_MS);
+      if (twin) {
+        twin.alsoBy = [...(twin.alsoBy ?? []), relay.id];
+        continue;
+      }
       if (rec.log.length >= MAX_LOG) {
         rec.stop ??= 'The call reached the most Concord keeps from one channel.';
         break;
       }
       rec.log.push(heard);
+      recent.push(heard);
       rec.lastLineAt = heard.t;
       const line: TranscriptLine = { t: Math.round((heard.t - rec.startedAt) / 1000), speaker: heard.nick, text: heard.text };
       x.transcript.push(line);
@@ -278,10 +315,7 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
       changed = true;
       if (asksToLeave(heard.text, ourNicks)) rec.stop ??= `Asked to leave in the channel by ${heard.nick}.`;
     }
-    if (changed) {
-      const parsed = parseIrcEvents(rec.log.map((h) => ({ nick: h.nick, text: h.text, t: Math.round((h.t - rec.startedAt) / 1000) })));
-      if (parsed) x.minutes = meetingMinutes(parsed);
-    }
+    // The minutes are worked out once, when the call ends (finish): corrections (s/old/new/) can change any line.
 
     if (now - rec.startedAt > MAX_CALL_MS) rec.stop ??= 'Concord follows a call for four hours at most.';
     if (now - (rec.lastLineAt ?? rec.startedAt) > QUIET_MS) rec.stop ??= 'The channel went quiet.';
@@ -289,7 +323,7 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     // A relay with a time limit (a sandbox) is handed over before it, by starting the next one while it still listens.
     const limit = lifetime();
     if (
-      limit && !rec.stop && relay.joined && !relay.leaving && body?.final !== true &&
+      limit && !wasGone && !rec.stop && relay.joined && !relay.leaving && body?.final !== true &&
       now - relay.startedAt > limit - handoverLead(limit) && !rec.relays.some((r) => r !== relay && live(r)) && x.irc
     ) {
       const k = newToken();
@@ -302,12 +336,22 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     // Relays that stopped reporting are gone: their sandbox ended, or the connection did.
     for (const r of rec.relays) if (live(r) && r !== relay && now - (r.lastReportAt ?? r.startedAt) > LOST_MS) r.gone = true;
 
-    if (!relay.gone) {
+    if (wasGone) {
+      if (body?.final !== true) answer.stop = rec.stop ?? 'Concord has stopped listening.';
+    } else if (!relay.gone) {
       const why = rec.stop ?? relay.leaving;
       if (why) answer.stop = why === 'handover' ? 'Handing over to a fresh connection' : why;
       else {
         // The one relay left takes the plain nick back once the one it took over from has gone.
-        if (relay.nick !== config.irc.nick && relay.joined && !rec.relays.some((r) => r !== relay && live(r))) answer.nick = config.irc.nick;
+        // Asked a few times at most, a minute apart: someone else may hold it, and then it stays as it is.
+        if (
+          relay.nick !== config.irc.nick && relay.joined && !rec.relays.some((r) => r !== relay && live(r)) &&
+          (relay.nickAsks ?? 0) < NICK_ASKS && now - (relay.nickAskedAt ?? 0) >= NICK_ASK_GAP_MS
+        ) {
+          answer.nick = config.irc.nick;
+          relay.nickAsks = (relay.nickAsks ?? 0) + 1;
+          relay.nickAskedAt = now;
+        }
         if (!rec.introduced && relay.joined && !relay.successor) {
           rec.introduced = true;
           answer.say = [intro(rec.ontologyTitle)];
@@ -328,7 +372,7 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
       if (x.irc) x.irc = { ...x.irc, state: x.irc.error && !x.irc.joinedAt ? 'error' : 'stopped', stoppedAt: clock.iso(), stopReason: x.irc.stopReason ?? rec.stop };
       changed = true;
     }
-    await put('kv', rec);
+    if (changed || shape() !== before || now - lastWritten >= HEARTBEAT_WRITE_MS) await put('kv', rec);
     return changed ? saveMeeting(x) : x;
   });
   if (!m) return answer;
@@ -336,15 +380,17 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
   if (successor) {
     const s = successor;
     void keepAlive(launch(meetingId, s.relay, s.key, s.channel)).catch(async () => {
-      // The first relay carries on to its limit; the call then ends there.
-      await meetingLock(meetingId, async () => {
+      // The first relay carries on to its limit; the call then ends there. If it has already gone, it ends now.
+      const over = await meetingLock(meetingId, async () => {
         const rec = await readRecord(meetingId);
         const r = rec?.relays.find((x) => x.id === s.relay.id);
         if (rec && r) {
           r.gone = true;
           await put('kv', rec);
         }
+        return !!rec && !rec.relays.some(live);
       });
+      if (over) await checkLost(await getMeeting(meetingId));
     });
   }
   if (ended) void keepAlive(finish(meetingId)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
@@ -405,16 +451,25 @@ export async function checkLost(m: Meeting): Promise<Meeting> {
   return await finish(m.id);
 }
 
+/** A call deleted while (or after) Concord listened: its sandboxes are stopped and what it heard is forgotten. */
+export async function forgetIrc(meetingId: string) {
+  const rec = await readRecord(meetingId);
+  if (!rec) return;
+  await Promise.allSettled(rec.relays.map(stopSandbox));
+  await remove('kv', KV(meetingId));
+}
+
 const finishing = new Map<string, Promise<Meeting>>();
 /** Once every relay has gone: the log is read again as a whole (corrections applied) and the call written up. */
 function finish(meetingId: string): Promise<Meeting> {
   const running = finishing.get(meetingId);
   if (running) return running;
   const run = (async () => {
-    const rec = await readRecord(meetingId);
-    for (const r of rec?.relays ?? []) void stopSandbox(r).catch(() => undefined);
+    const first = await readRecord(meetingId);
+    await Promise.allSettled((first?.relays ?? []).map(stopSandbox));
     const m = await meetingLock(meetingId, async () => {
       const x = await getMeeting(meetingId);
+      const rec = await readRecord(meetingId);
       if (x.status !== 'live') return x;
       const parsed = rec && parseIrcEvents(rec.log.map((h) => ({ nick: h.nick, text: h.text, t: Math.round((h.t - rec.startedAt) / 1000) })));
       if (parsed) {
@@ -422,6 +477,8 @@ function finish(meetingId: string): Promise<Meeting> {
         x.minutes = meetingMinutes(parsed);
       }
       if (!x.transcript.length) x.status = 'analysed';
+      // The call's transcript is the record now: the raw log isn't kept (lines removed from the call stay removed).
+      if (rec) await put('kv', { ...rec, log: [] });
       return saveMeeting(x);
     });
     if (m.status === 'live') return await analyseMeeting(m);
