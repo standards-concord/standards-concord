@@ -138,8 +138,6 @@ beforeAll(async () => {
   await new Promise<void>((r) => stub.listen(0, '127.0.0.1', r));
   config.meetBot.recallApiBase = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
   config.meetBot.inviteEmail = 'concord.bot@example.org';
-  // Room for every booking these tests make, each with the bot's longest stay (botHours.ts has its own tests).
-  Object.assign(config.meetBot, { monthlyHours: 100_000, maxCallHours: 6 });
 });
 
 afterAll(() => {
@@ -154,7 +152,7 @@ beforeEach(async () => {
   Object.assign(stubMode, { failCancel: false, chatDelayMs: 0, botDelayMs: 0, failChat: false, refuseChat: false, dropCreate: false, truncateCreate: false, failList: false, listHides: false, cancelDelayMs: 0, rejectCreate: false, conflictReplay: false, keysExpired: false, garbledCreate: false, leaveDelayMs: 0, failCreate: false, nullCreate: false, listDelayMs: 0, authFail: false, refuseIds: [], refuseDelayMs: 0, holdCreate: null, failMedia: false });
   createArrived = undefined;
   for (const m of await list<Meeting>('meetings')) if (m.source === 'calendar-invite') await remove('meetings', m.id);
-  for (const k of await list<{ id: string }>('kv')) if (/^meet-bot:(approval|retire|retired):|^bot-hours:/.test(k.id)) await remove('kv', k.id);
+  for (const k of await list<{ id: string }>('kv')) if (/^meet-bot:(approval|retire|retired):/.test(k.id)) await remove('kv', k.id);
 });
 
 const at = (iso: string) => new Date(iso);
@@ -534,82 +532,6 @@ describe('invite-by-email', () => {
     }
     await remove('kv', `board-key:${m.id}`);
     await saveMeeting(after);
-  });
-
-  it('books no bot once the month’s bot hours are used up, and tells Recall.ai how long the bot may stay', async () => {
-    writeFeed(oneOff({ start: '2026-11-10T15:00:00Z', end: '2026-11-10T16:00:00Z' }));
-    await sync(at('2026-11-10T14:00:00Z'));
-    const [m] = await calendarMeetings();
-    try {
-      // Nothing left this month: no booking reaches Recall.ai, and the call says why.
-      config.meetBot.monthlyHours = 0;
-      await dispatchDue(at('2026-11-10T14:46:00Z'));
-      await meetBotIdle();
-      expect(calls.filter((c) => c.url === '/bot/')).toEqual([]);
-      expect((await getMeeting(m.id)).bot?.error).toMatch(/limit of 0 bot hours a month is used up/);
-      // With room for it, the next tick books it, and the bot leaves after its hour, recording or not.
-      Object.assign(config.meetBot, { monthlyHours: 3, maxCallHours: 1 });
-      await dispatchDue(at('2026-11-10T14:47:00Z'));
-      await meetBotIdle();
-      const booking = calls.find((c) => c.url === '/bot/')!.body as { automatic_leave: Record<string, number> };
-      expect(booking.automatic_leave).toMatchObject({ waiting_room_timeout: 1200, in_call_recording_timeout: 3600, in_call_not_recording_timeout: 3600 });
-      expect((await getMeeting(m.id)).bot?.error).toBeUndefined();
-      expect((await meetBotInfo()).hours).toEqual({ usedHours: 1.33, limitHours: 3, maxCallHours: 1 });
-
-      // Review r1: skipped while Recall.ai won't confirm the cancel, the bot may still join, so its time stays held.
-      // It used to be given back as soon as the cancel was asked for, so a bot that joined anyway counted nothing.
-      const sky = await steward('Steward Hours');
-      stubMode.failCancel = true;
-      await sky.patch(`/api/meetings/${m.id}`).send({ skip: true });
-      await dispatchDue(at('2026-11-10T14:48:00Z'));
-      await meetBotIdle();
-      await dispatchDue(at('2026-11-10T14:49:00Z'));
-      expect((await getMeeting(m.id)).bot?.phase).toBe('releasing');
-      expect((await meetBotInfo()).hours?.usedHours).toBe(1.33);
-      // Once the cancel is confirmed before the call, none of it was used. Review r2: that is counted as the cancel is
-      // confirmed; it used to wait for the next tick, which on Vercel can come after the call's start, and then counted.
-      stubMode.failCancel = false;
-      await dispatchDue(at('2026-11-10T14:52:00Z'));
-      await meetBotIdle();
-      expect((await getMeeting(m.id)).bot?.phase).toBe('idle');
-      expect((await meetBotInfo()).hours?.usedHours).toBe(0);
-    } finally {
-      Object.assign(config.meetBot, { monthlyHours: 100_000, maxCallHours: 6 });
-      stubMode.failCancel = false;
-    }
-  });
-
-  it('gives back the bot hours of a booking Recall.ai refused, and counts a call’s once its bot has gone', async () => {
-    writeFeed(oneOff({ start: '2026-11-10T15:00:00Z', end: '2026-11-10T16:00:00Z' }));
-    await sync(at('2026-11-10T14:00:00Z'));
-    let [m] = await calendarMeetings();
-    try {
-      Object.assign(config.meetBot, { monthlyHours: 3, maxCallHours: 1 });
-      // Review r1: nothing checked that a refused booking gives its time back. Recall.ai refuses it outright: no bot.
-      stubMode.rejectCreate = true;
-      await dispatchDue(at('2026-11-10T14:46:00Z'));
-      await meetBotIdle();
-      expect((await getMeeting(m.id)).bot?.error).toBeTruthy();
-      expect((await meetBotInfo()).hours?.usedHours).toBe(0);
-      stubMode.rejectCreate = false;
-      await dispatchDue(at('2026-11-10T14:47:00Z'));
-      await meetBotIdle();
-      expect((await meetBotInfo()).hours?.usedHours).toBe(1.33);
-      // The bot joins and the call ends: once the bot has gone, its holding is swapped for the time it was there
-      // (nothing here, as these tests' wall clock is before the call; botHours.test.ts checks the counting).
-      await dispatchDue(at('2026-11-10T15:00:30Z'));
-      const secret = (await list<{ id: string; secret: string }>('kv')).find((k) => k.id === `meeting-secret:${m.id}`)!.secret;
-      await recallWebhook(m.id, secret, { event: 'transcript.data', data: { data: { participant: { name: 'Aisha Rahman' }, words: [{ text: 'Shifts.', start_timestamp: { relative: 5 } }] } } });
-      await dispatchDue(at('2026-11-10T16:20:00Z'));
-      await meetBotIdle();
-      m = await getMeeting(m.id);
-      expect(m.status).toBe('analysed');
-      expect((await meetBotInfo()).hours?.usedHours).toBe(0);
-      expect((await list<{ id: string; used?: number }>('kv')).find((k) => k.id.startsWith('bot-hours:booking:'))?.used).toBe(0);
-    } finally {
-      Object.assign(config.meetBot, { monthlyHours: 100_000, maxCallHours: 6 });
-      stubMode.rejectCreate = false;
-    }
   });
 
   // Review r1 of step 4: the scheduled tick returns before its requests to Recall.ai finish (each call's lane runs
@@ -1927,8 +1849,7 @@ describe('invite-by-email', () => {
   it('every booking caps how long its bot can live, which bounds how long a lost booking is looked for', async () => {
     await lostBooking();
     const post = calls.find((c) => c.method === 'POST' && c.url === '/bot/')!;
-    // The one-hour call's bot stays at most half an hour past its end (botHours.ts), well inside the six hours looked for.
-    expect((post.body as { automatic_leave: Record<string, number> }).automatic_leave).toMatchObject({ waiting_room_timeout: 1200, noone_joined_timeout: 1200, in_call_recording_timeout: 5400, in_call_not_recording_timeout: 5400 });
+    expect((post.body as { automatic_leave: Record<string, number> }).automatic_leave).toMatchObject({ waiting_room_timeout: 1200, noone_joined_timeout: 1200, in_call_recording_timeout: 21600 });
   });
 
   it('a replay answered with 409 keeps the booking unconfirmed instead of making a new one', async () => {

@@ -1026,8 +1026,6 @@ export interface MeetBotInfo {
   lastSync?: { at: string; ok: boolean; events: number; error?: string };
   /** Bots Concord is still trying to cancel (Recall.ai hasn't confirmed yet). */
   cancelling?: number;
-  /** This month's (UTC) bot hours, counted or held for bookings, against Concord's limit; and the longest one call's bot stays. */
-  hours?: { usedHours: number; limitHours: number; maxCallHours: number };
 }
 
 /* ------------------------------------------------------------------------ */

@@ -5,7 +5,6 @@ import { newId, newToken } from '../ids.js';
 import { dropMeeting, emit, finishCall, meetingLock, saveMeeting } from './meetings.js';
 import { BookingError, IDEMPOTENCY_KEY_MS, recall } from './recall.js';
 import { boardUrl } from './boardShare.js';
-import { HoursUsedUp, refundBooking, releaseUnusedBotTime, reserveBotTime } from './botHours.js';
 import { keepAlive } from '../keepAlive.js';
 import { withLease } from '../lease.js';
 
@@ -332,11 +331,7 @@ export function driveStrays(id: string, skip?: Set<string>): Promise<void> {
     strayQueued.set(id, keepAlive(next));
     return next;
   }
-  const run = leased(id, async () => {
-    await cancelStrays(id, undefined, skip);
-    // Once its last stray is gone, a meeting's let-go bookings give their time back.
-    await releaseUnusedBotTime(Date.now(), id);
-  })
+  const run = leased(id, () => cancelStrays(id, undefined, skip))
     .catch((err) => console.warn(`[meet-bot] ${id}: ${(err as Error).message}`))
     .finally(() => lanes.delete(id));
   // Kept running after the response or scheduled run that started it (Vercel's waitUntil): a lane is a request to Recall.ai.
@@ -371,16 +366,6 @@ export function drive(id: string, now?: number): Promise<void> {
 }
 
 async function work(id: string, now?: number) {
-  try {
-    await workOn(id, now);
-  } finally {
-    // A cancel confirmed just now gives back the bot time held for it, counted to now rather than to the next tick
-    // (also when the run stopped early: the meeting was deleted, or no longer has a bot).
-    await releaseUnusedBotTime(Date.now(), id);
-  }
-}
-
-async function workOn(id: string, now?: number) {
   const first = await get<Meeting>('meetings', id);
   if (!first) return;
   normalise(first);
@@ -461,20 +446,8 @@ async function webhookSecret(meetingId: string) { return transaction(async () =>
 /** Sends the record's booking (again), exactly as first recorded, under its idempotency key. */
 async function send(m: Tracked): Promise<{ id: string } | { refused: boolean; error: string }> {
   const b = m.bot;
-  // Bot time is held against the month's limit first; a month with too little left books nothing.
-  let inCallSeconds: number;
-  try {
-    const planned = m.calendar ? (Date.parse(m.calendar.end) - Date.parse(m.calendar.start)) / 1000 : undefined;
-    ({ inCallSeconds } = await reserveBotTime(b.bookingId!, m.id, b.joinAt ? Date.parse(b.joinAt) : Date.parse(b.bookedAt ?? new Date().toISOString()), {
-      plannedSeconds: planned && planned > 0 ? planned : undefined,
-    }));
-  } catch (err) {
-    if (err instanceof HoursUsedUp) return { refused: true, error: err.message };
-    throw err;
-  }
   try {
     const bot = await recall.createBot({
-      inCallSeconds,
       meetingId: m.id,
       bookingId: b.bookingId,
       meetingUrl: b.bookedUrl ?? m.meetingUrl!,
@@ -486,8 +459,6 @@ async function send(m: Tracked): Promise<{ id: string } | { refused: boolean; er
     return { id: bot.id };
   } catch (err) {
     const uncertain = !(err instanceof BookingError) || err.uncertain;
-    // Refused outright: no bot was made, so none of the time held was used.
-    if (!uncertain) await refundBooking(b.bookingId!);
     return { refused: !uncertain, error: (err as Error).message };
   }
 }

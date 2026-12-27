@@ -225,13 +225,6 @@ export const config = {
      * bots that show a web page. Unset: Recall.ai's default.
      */
     recallVariant: process.env.RECALL_BOT_VARIANT?.trim() || undefined,
-    /**
-     * The most hours Recall.ai's bots may spend in calls each month (UTC), counting their time in the waiting room, so
-     * the bill can't run away (services/botHours.ts). 4 by default (about $2.60 a month at most once Recall.ai's one-off 5 free hours are used); 0 books none.
-     */
-    monthlyHours: Math.max(0, Number(process.env.MEET_BOT_MONTHLY_HOURS ?? 4) || 0),
-    /** The longest one call's bot stays in it, after which Recall.ai makes it leave. */
-    maxCallHours: Math.max(0.25, Number(process.env.MEET_BOT_MAX_CALL_HOURS ?? 2) || 2),
   },
 
   stt: {

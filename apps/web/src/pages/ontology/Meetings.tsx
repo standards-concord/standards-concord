@@ -248,7 +248,6 @@ function BotDialog({
       <div className="space-y-4">
         <p className="text-sm text-muted">
           The bot joins as a participant, transcribes the call and acts as a co-facilitator: it spots gaps in the use case and suggests follow-up questions. Let everyone in the call know it’s there.
-          <BotHours bot={bot} />
         </p>
         <Segmented
           label="How to bring the bot in"
@@ -368,23 +367,6 @@ function BookingState({ m }: { m: Meeting }) {
   return <Badge tone="outline">Booking the bot</Badge>;
 }
 
-const hoursText = (h: number) => `${Number.isInteger(h) ? h : h.toFixed(1)} ${h === 1 ? 'hour' : 'hours'}`;
-
-/** Concord's limit on Recall.ai bot hours this month (MEET_BOT_MONTHLY_HOURS), so people know before a bot is refused. */
-export function BotHours({ bot }: { bot?: MeetBotInfo }) {
-  const h = bot?.provider === 'recall' ? bot.hours : undefined;
-  if (!h) return null;
-  // A booking needs at least half an hour (20 minutes in the waiting room and 10 in the call).
-  const usedUp = h.limitHours - h.usedHours < 0.5;
-  return (
-    <span data-testid="bot-hours" className={usedUp ? 'text-warn' : undefined}>
-      {' '}
-      Recall.ai bot hours this month: {hoursText(h.usedHours)} of {hoursText(h.limitHours)} used, counting bots booked for calls still to come. Each bot leaves half an hour after its call’s end time, and after {hoursText(h.maxCallHours)} at most.
-      {usedUp && ' The limit is used up: no more bots are booked until calls already booked finish or are cancelled, or the month ends.'}
-    </span>
-  );
-}
-
 function UpcomingCalls({ calls, onChange, bot }: { calls: Meeting[]; onChange: () => void; bot?: MeetBotInfo }) {
   const { id } = useOntology();
   const { now } = useSession();
@@ -403,7 +385,6 @@ function UpcomingCalls({ calls, onChange, bot }: { calls: Meeting[]; onChange: (
           <>
             From calendar invites. The bot joins each approved call when it starts; a facilitator approves each new invite once, for the whole series.
             {bot?.lastSync && <> Calendar {bot.lastSync.ok ? 'checked' : 'check failed'} {relativeTime(bot.lastSync.at, now())}.</>}
-            <BotHours bot={bot} />
             {!!bot?.cancelling && <span data-testid="bots-cancelling"> Still cancelling {bot.cancelling === 1 ? 'one bot' : `${bot.cancelling} bots`} with Recall.ai; retried every minute.</span>}
           </>
         }
