@@ -53,6 +53,29 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.82.0',
+    date: '2026-12-27',
+    title: 'Cite an ontology, and a repository that explains itself',
+    changes: [
+      {
+        id: 'cite-bibtex',
+        type: 'feat',
+        title: 'Cite a version as BibTeX or CITATION.cff',
+        detail: 'On a version’s public page, the Download and cite tab now gives the citation as BibTeX too, and a CITATION.cff file that reference managers read.',
+        roles: [],
+        to: '/def/volunteering#tab-download',
+        ask: 'Did the citation have the right authors and version?',
+      },
+      {
+        id: 'repo-files',
+        type: 'feat',
+        title: 'A README, licence and issue forms in the ontology’s repository',
+        detail: 'Each release now writes the files people look for at the top of the ontology’s repository: a README that says what it is and where to take part, the licence’s full text, CITATION.cff, and forms for reporting a problem or suggesting a term.',
+        roles: ['steward'],
+      },
+    ],
+  },
+  {
     version: '0.81.0',
     date: '2026-12-27',
     pr: 64,

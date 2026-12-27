@@ -859,6 +859,10 @@ describe('seventh review: a person approves exactly what is published', () => {
     await put('releases', { ...release, notes: `${release.notes}\nLEGACY_UNAPPROVED_TITLE`, status: 'draft' }, project.id);
     const published = await publishRelease((await (await import('../src/db.js')).get('releases', release.id))!, steward);
     expect(published.notes).not.toContain('LEGACY_UNAPPROVED_TITLE');
+    // Publishing rewrites the files at the top of the repository and puts CITATION.cff beside the version's page.
+    expect(await ontologyStore.readRepoFile(project, 'CITATION.cff')).toContain(`version: "${published.version}"`);
+    expect(await ontologyStore.readRepoFile(project, 'README.md')).toContain(`**Latest version:** ${published.version}`);
+    expect(await ontologyStore.readReleaseFile(project, published.version, 'CITATION.cff')).toContain(`version: "${published.version}"`);
     expect((await request(app).get(`/def/volunteering/${published.version}`)).text).not.toContain('LEGACY_UNAPPROVED_TITLE');
   });
 

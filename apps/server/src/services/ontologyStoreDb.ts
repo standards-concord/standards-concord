@@ -145,6 +145,11 @@ export const dbStore = {
     return await readFile(await this.head(project), `releases/${version}/${name}`);
   },
 
+  async readRepoFile(project: Pick<OntologyProject, 'slug'>, name: string): Promise<string | undefined> {
+    if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(name) || name.split('/').some((part) => part === '.' || part === '..')) return undefined;
+    return await readFile(await this.head(project), name);
+  },
+
   async commitWorking(project: OntologyProject, graph: OntologyGraph, message: string, author: CommitAuthor, base?: string, record?: (commit: string) => Promise<void> | void): Promise<string> {
     const parent = base ?? (await this.head(project));
     const commit = await buildCommit(parent, { [FILE]: await graph.toTurtle() }, message, author);
@@ -161,11 +166,13 @@ export const dbStore = {
     author: CommitAuthor,
     base?: string,
     record?: (commit: string) => Promise<void> | void,
+    rootFiles: Record<string, string | null> = {},
   ): Promise<string> {
     const parent = base ?? (await this.head(project));
     const turtle = await graph.toTurtle();
     const prev = ((await readFile(parent, 'CHANGELOG.md')) ?? '').replace(/^# Changelog\n+/, '');
-    const all: Record<string, string> = {
+    const all: Record<string, string | null> = {
+      ...rootFiles,
       [FILE]: turtle,
       [`releases/${version}/${FILE}`]: turtle,
       'CHANGELOG.md': `# Changelog\n\n## ${version} — ${new Date().toISOString().slice(0, 10)}\n\n${notes.trim()}\n\n${prev}`,
