@@ -53,8 +53,9 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.83.0',
+    version: '0.84.0',
     date: '2026-12-27',
+    pr: 68,
     title: 'A home on GitHub for your ontology',
     changes: [
       {
@@ -68,8 +69,26 @@ export const APP_RELEASES: AppRelease[] = [
     ],
   },
   {
+    version: '0.83.0',
+    date: '2026-12-27',
+    pr: 66,
+    title: 'Propose changes from inside a call',
+    changes: [
+      {
+        id: 'call-drafts',
+        type: 'feat',
+        title: 'Ask Concord to draft a change during a call',
+        detail: 'In a call with Concord’s bot, say “Concord, propose that we add…”, or type it on the call’s page. Concord drafts the edits and shows them on the call board and the page; “Concord, make the definition shorter” revises the draft. A facilitator opens it as a change request with one click, and it then follows the usual review. Nothing said in the call opens one by itself.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/meetings',
+        ask: 'Did drafting a change in the call save you time afterwards? What did it get wrong?',
+      },
+    ],
+  },
+  {
     version: '0.82.0',
     date: '2026-12-27',
+    pr: 67,
     title: 'Cite an ontology, and a repository that explains itself',
     changes: [
       {
