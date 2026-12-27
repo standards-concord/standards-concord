@@ -53,6 +53,22 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.80.0',
+    date: '2026-12-27',
+    title: 'A w3id.org name of your own',
+    changes: [
+      {
+        id: 'w3id-own-name',
+        type: 'feat',
+        title: 'Give a new ontology a w3id.org name of its own',
+        detail: 'When you start an ontology, its web address can be a Concord address, which works straight away, a w3id.org name of its own, such as w3id.org/plots, or an address you control. Concord checks the name is free. On the ontology’s Overview, Ask w3id.org fills in the request for you on GitHub, so you only press two buttons there, and Concord says once the address works.',
+        roles: ['steward'],
+        to: '/',
+        ask: 'Was asking w3id.org for a name clear? Did the request on GitHub go through?',
+      },
+    ],
+  },
+  {
     version: '0.79.1',
     date: '2026-12-27',
     pr: 62,

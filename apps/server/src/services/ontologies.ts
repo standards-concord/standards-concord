@@ -21,6 +21,7 @@ import { config } from '../config.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import { GOVERNANCE_TEMPLATES, template } from './governance.js';
+import { checkW3idName } from './w3id.js';
 import { policyChange } from './policyChange.js';
 import { ontologyStore } from './ontologyStore.js';
 import { createHash } from 'node:crypto';
@@ -171,7 +172,7 @@ function ownNamespace(typed: string): string {
   if (PUBLISHED.has(bareAddress(namespace))) throw new HttpError(400, `${namespace} belongs to a published vocabulary. Choose an address of your own, and use its terms from there.`);
   // Addresses under Concord's own base are made from an ontology's short name, so typing one would let it take another's.
   if (`${bareAddress(namespace)}/`.startsWith(`${bareAddress(config.ontologyIriBase)}/`))
-    throw new HttpError(400, `Addresses under ${config.ontologyIriBase} are made by Concord. Leave the address empty to get one, or choose an address of your own.`);
+    throw new HttpError(400, `Addresses under ${config.ontologyIriBase} are made by Concord. Choose “A Concord address” to get one, or give an address of your own.`);
   return namespace;
 }
 
@@ -181,6 +182,8 @@ export async function createProject(
     description: string;
     prefix: string;
     namespace?: string;
+    /** A w3id.org name of its own: its IRI is https://w3id.org/<name>, which its owners then ask w3id.org for. */
+    w3idName?: string;
     domain?: string;
     governanceTemplate?: GovernanceTemplateId;
     /** List the owner as dct:creator, which is public on the ontology's page. Only when they ask. */
@@ -216,7 +219,13 @@ export async function createProject(
     }
   } else if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
   else {
-    const namespace = input.namespace === undefined ? undefined : ownNamespace(input.namespace);
+    if (input.w3idName !== undefined && input.namespace !== undefined) throw new HttpError(400, 'Give a w3id.org name or an address of your own, not both');
+    if (input.w3idName !== undefined) {
+      const checked = await checkW3idName(input.w3idName);
+      if (checked.state === 'invalid') throw new HttpError(400, checked.message);
+      if (checked.state === 'taken') throw new HttpError(409, checked.message);
+    }
+    const namespace = input.w3idName !== undefined ? `https://w3id.org/${input.w3idName}#` : input.namespace === undefined ? undefined : ownNamespace(input.namespace);
     const iri = namespace ? namespace.replace(/[#/]$/, '') : `${config.ontologyIriBase}/${slug}`;
     graph = OntologyGraph.empty({
       iri,
@@ -265,6 +274,7 @@ export async function createProject(
     updatedAt: now,
     domain: input.domain,
     demo: input.demo,
+    ...(input.w3idName !== undefined && !input.turtle && !input.seedTurtle && { w3id: { state: 'not-asked' as const } }),
   };
   const readme = `# ${title}\n\n${description}\n\n- Ontology IRI: <${graph.ontologyIRI}>\n- Namespace: \`${project.prefix}:\` <${graph.namespace}>\n${graph.metadata().license === 'https://creativecommons.org/licenses/by/4.0/' ? '- Licence: CC BY 4.0\n' : graph.metadata().licenseStatus ? `- Licence: ${LICENSE_STATUS_TEXT[graph.metadata().licenseStatus!]}\n` : ''}\nManaged with Concord. The working draft is \`ontology.ttl\`; released versions are in \`releases/<version>/\` and tagged \`v<version>\`.\n`;
   await ontologyStore.init(project, await graph.toTurtle(), readme);

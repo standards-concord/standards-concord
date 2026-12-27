@@ -79,6 +79,8 @@ const apiEnv = {
   GITHUB_APP_CLIENT_SECRET: githubApp.clientSecret,
   GITHUB_APP_API_URL: `http://localhost:${GITHUB_STUB_PORT}`,
   GITHUB_APP_WEB_URL: `http://localhost:${GITHUB_STUB_PORT}`,
+  W3ID_RAW_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/raw`,
+  W3ID_RESOLVER_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/r`,
   GITHUB_OIDC_ISSUER: `http://localhost:${GITHUB_STUB_PORT}`,
   // The welcome page's videos come from this folder, not a GitHub release.
   MEDIA_DIR: path.join(root, 'e2e', 'fixtures', 'media'),

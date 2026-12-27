@@ -6,6 +6,7 @@
 import type { CompetencyQuestionResult } from '@concord/core/types';
 import type {
   CqExpected,
+  W3idState,
   GithubAppStatus,
   Publication,
   ActivityItem,
@@ -222,11 +223,16 @@ export type FeedbackAnswers = Record<string, string | number | string[]>;
 export type FeedbackScope = { pathway?: FeedbackSubmission['pathway']; since?: string; role?: string; version?: string };
 export type FeedbackChatResponse = { reply: string; answers: FeedbackAnswers; done: boolean; nextQuestionId?: string };
 export type FeedbackSummary = { summary: string; themes: { theme: string; count: number }[] };
+export type W3idNameCheck = { state: 'free' } | { state: 'taken' | 'invalid' | 'unknown'; message: string };
+export type W3idRequest = { name: string; file: string; rules: string; url: string; w3id?: W3idState };
+
 export type NewOntologyInput = {
   title: string;
   description: string;
   prefix: string;
   namespace?: string;
+  /** A w3id.org name of its own: its IRI is https://w3id.org/<name>. */
+  w3idName?: string;
   domain?: string;
   governanceTemplate?: GovernanceTemplateId;
   /** List me as the ontology's creator (public). Off unless set. */
@@ -346,6 +352,9 @@ export const api = {
   // Ontologies
   ontologies: () => get<OntologySummary[]>('/api/ontologies'),
   createOntology: (body: NewOntologyInput) => post<OntologySummary>('/api/ontologies', body),
+  checkW3idName: (name: string) => get<W3idNameCheck>(`/api/w3id/check?name=${e(name)}`),
+  askW3id: (id: string, body: { name: string; github: string; sent?: boolean }) => post<W3idRequest>(`/api/ontologies/${e(id)}/w3id/request`, body),
+  checkW3idAddress: (id: string) => post<{ w3id?: W3idState }>(`/api/ontologies/${e(id)}/w3id/check`, {}),
   updateOntology: (id: string, body: { title?: string; description?: string; domain?: string }) => patch<OntologySummary>(`/api/ontologies/${e(id)}`, body),
   archiveOntology: (id: string) => post<OntologySummary>(`/api/ontologies/${e(id)}/archive`, {}),
   restoreOntology: (id: string) => del<OntologySummary>(`/api/ontologies/${e(id)}/archive`),

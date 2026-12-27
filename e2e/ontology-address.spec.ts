@@ -11,10 +11,12 @@ test('someone chooses the web address of a new ontology’s terms', async ({ pag
     const d = page.getByRole('dialog', { name: 'New ontology' });
     await d.getByLabel('Title').fill(title);
     await d.getByLabel('Description').fill('Swapping shifts between organisations.');
-    return { d, address: d.getByLabel('Web address for its terms (optional)'), create: d.getByRole('button', { name: 'Create ontology' }) };
+    await expect(d.getByRole('radio', { name: /A Concord address/ })).toBeChecked();
+    await d.getByRole('radio', { name: /An address you control/ }).check();
+    return { d, address: d.getByLabel('Web address for its terms'), create: d.getByRole('button', { name: 'Create ontology' }) };
   };
   const first = await start(`Own address ${id}`);
-  await expect(first.d.getByText('Leave it empty and Concord makes one under w3id.org.')).toBeVisible();
+  await expect(first.d.getByText('The address can’t be changed later.')).toBeVisible();
   await first.address.fill('shifts');
   await first.create.click();
   await expect(first.d.getByText('The namespace must be a full address, such as https://example.org/vol#')).toBeVisible();
