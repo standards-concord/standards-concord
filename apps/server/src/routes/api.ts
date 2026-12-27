@@ -190,7 +190,7 @@ const PUBLIC_READS = [
   /^\/github-app\/setup$/,
   // The call board as the co-lead bot shares it: the route checks the call's board key (services/boardShare.ts).
   /^\/call-board\/[^/]+(\/updates)?$/,
-  // Likewise for the publishing App.
+  // Whether this Concord has the publishing App; and where GitHub sends its installer back.
   /^\/github-publish$/,
   /^\/github-publish\/setup$/,
 ];
