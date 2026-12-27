@@ -466,7 +466,7 @@ export function MeetingsTab() {
             panelClassName="w-72 p-1.5"
           >
             <div role="menu" aria-label="Add meeting" className="flex flex-col">
-              <MenuItem icon={FileUp} title="Upload a transcript or minutes" body="Google Meet or Gemini notes, .vtt or .srt, an IRC log, or a link to W3C minutes" onClick={() => setDialog('upload')} />
+              <MenuItem icon={FileUp} title="Upload a transcript" body="Google Meet or Gemini notes, .vtt or .srt, an IRC log, or a link to W3C minutes" onClick={() => setDialog('upload')} />
               {canFacilitate && <MenuItem icon={Video} title="Invite the co-lead bot" body={bot?.inviteEmail ? 'Through Google Calendar, now, or from an .ics' : 'Join a call now, or from an .ics'} onClick={() => setDialog('bot')} />}
               <MenuItem icon={Play} title="Run a simulated meeting" body="A scripted call, with the bot co-facilitating" onClick={() => void simulate.run()} />
             </div>
