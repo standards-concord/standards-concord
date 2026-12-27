@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useLocation } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { ownW3idName, policyGaps, policyGapText, shownStatus, type ChangeRequestStatus } from '@concord/shared';
 import { Circle, CircleCheck } from 'lucide-react';
 import { scrollBehavior } from '../../lib/motion';
@@ -16,6 +16,7 @@ import { Disclosure } from '../../components/Disclosure';
 import { ValidationDetails } from '../../components/Validation';
 import { ImportsSection } from '../../components/Imports';
 import { W3idAddressStatus } from '../../components/W3idAddress';
+import { GithubHomeRow, GithubSetUpNotice } from '../../components/GithubHome';
 import { EditOntologyDetailsDialog } from '../../components/OntologyDetails';
 import { WhoseDialog } from '../../components/WhoseStandard';
 import { LicenceDialog, LicenceText } from '../../components/LicenceSetting';
@@ -49,6 +50,9 @@ export function OverviewTab() {
   const [settingLicence, setSettingLicence] = useState(false);
   // An owner whose own w3id.org address doesn't work yet sees how to ask for it without opening anything.
   const addressWaits = hasRole('owner') && !o.demo && !!ownW3idName(o.ontologyIRI) && !!o.w3id && o.w3id.state !== 'live';
+  // Back from GitHub after giving it a home there: the details are open, so the repository is in view.
+  const [params] = useSearchParams();
+  const backFromGithub = params.has('github') || params.has('github_error');
   const firstSteps = !!me && !o.archivedAt && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
   const validation = useAsync(() => api.validation(id, 'working'), [id], { keep: `validation|${id}|working` });
   const changes = useAsync(() => api.changeRequests(id), [id], { keep: `changeRequests|${id}|` });
@@ -92,6 +96,7 @@ export function OverviewTab() {
   return (
     <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_18rem]">
       <div className="min-w-0 space-y-10">
+        <GithubSetUpNotice />
         {typeof loc.state?.notice === 'string' && <p role="status" className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm">{loc.state.notice}</p>}
         {firstSteps && !hiddenSteps && (
           <section aria-labelledby="first-steps-title">
@@ -148,7 +153,7 @@ export function OverviewTab() {
               </>
             )}
           </p>
-          <Disclosure className="mt-4 max-w-[68ch] border-t border-line pt-3" tone="muted" title="Ontology details" defaultOpen={addressWaits}>
+          <Disclosure className="mt-4 max-w-[68ch] border-t border-line pt-3" tone="muted" title="Ontology details" defaultOpen={addressWaits || backFromGithub}>
             <dl className="grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[9rem_1fr]">
               {/* Only what isn't said already: the counts are in the line above, the version in the header. */}
               <Row term="Prefix">
@@ -181,13 +186,7 @@ export function OverviewTab() {
                 </Row>
               )}
               <Row term="Created">{formatDate(o.createdAt)}</Row>
-              {o.github && (
-                <Row term="Published to">
-                  <a className={proseLink} href={`https://github.com/${o.github.repo}`} target="_blank" rel="noreferrer">
-                    github.com/{o.github.repo}
-                  </a>
-                </Row>
-              )}
+              <GithubHomeRow o={o} isOwner={hasRole('owner')} canRetry={hasRole('owner', 'steward')} />
             </dl>
             {(mayEdit || hasRole('owner', 'steward') || (firstSteps && hiddenSteps)) && <div className="mt-3 flex flex-wrap items-center gap-3">
               {hasRole('owner', 'steward') && <Button variant="ghost" size="sm" onClick={() => setEditingDetails(true)}>Edit details</Button>}

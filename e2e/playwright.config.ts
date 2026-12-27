@@ -38,6 +38,7 @@ fs.writeFileSync(botCalendar, 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Conco
  * app-checks-github.spec.ts signs webhook deliveries with the same secret.
  */
 export const GITHUB_APP_WEBHOOK_SECRET = 'e2e-only-github-app-webhook-secret';
+export const GITHUB_PUBLISH_WEBHOOK_SECRET = 'e2e-only-github-publish-webhook-secret';
 const githubAppKeys = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
 const githubApp = { id: '424242', clientId: 'Iv1.e2e-concord', clientSecret: 'e2e-only-github-app-client-secret' };
 const live = process.env.LIVE_URL ?? 'https://standards-concord.vercel.app';
@@ -79,6 +80,13 @@ const apiEnv = {
   GITHUB_APP_CLIENT_SECRET: githubApp.clientSecret,
   GITHUB_APP_API_URL: `http://localhost:${GITHUB_STUB_PORT}`,
   GITHUB_APP_WEB_URL: `http://localhost:${GITHUB_STUB_PORT}`,
+  // The Concord publishing app (an ontology's home on GitHub): the same stand-in app, under its own slug.
+  GITHUB_PUBLISH_APP_ID: githubApp.id,
+  GITHUB_PUBLISH_APP_SLUG: 'concord-publishing',
+  GITHUB_PUBLISH_APP_PRIVATE_KEY: githubAppKeys.privateKey,
+  GITHUB_PUBLISH_APP_WEBHOOK_SECRET: GITHUB_PUBLISH_WEBHOOK_SECRET,
+  GITHUB_PUBLISH_APP_CLIENT_ID: githubApp.clientId,
+  GITHUB_PUBLISH_APP_CLIENT_SECRET: githubApp.clientSecret,
   W3ID_RAW_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/raw`,
   W3ID_RESOLVER_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/r`,
   GITHUB_OIDC_ISSUER: `http://localhost:${GITHUB_STUB_PORT}`,

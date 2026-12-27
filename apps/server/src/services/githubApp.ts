@@ -30,35 +30,50 @@ export interface GithubAppSettings {
   webUrl: string;
 }
 
-let keyCache: { raw: string; key: KeyObject } | undefined;
+const keyCache = new Map<string, KeyObject>();
 
 /** The PEM as GitHub gives it, with its newlines escaped (as some env files need), or base64 of it. */
 function readKey(raw: string): KeyObject {
-  if (keyCache?.raw === raw) return keyCache.key;
+  const cached = keyCache.get(raw);
+  if (cached) return cached;
   const text = raw.includes('-----BEGIN') ? raw.replace(/\\n/g, '\n') : Buffer.from(raw, 'base64').toString('utf8');
   const key = createPrivateKey(text);
-  keyCache = { raw, key };
+  keyCache.set(raw, key);
   return key;
 }
 
 export function githubAppSettings(): GithubAppSettings | undefined {
+  return appSettings('GITHUB_APP');
+}
+
+/**
+ * The second App, "Concord publishing", which keeps an ontology's repository: GITHUB_PUBLISH_APP_ID, _SLUG,
+ * _PRIVATE_KEY, _WEBHOOK_SECRET, _CLIENT_ID and _CLIENT_SECRET, like the first. It asks for Contents and
+ * Repository creation only, so nobody who installed the app-checks App is asked to approve more.
+ */
+export function publishAppSettings(): GithubAppSettings | undefined {
+  return appSettings('GITHUB_PUBLISH_APP');
+}
+
+function appSettings(prefix: 'GITHUB_APP' | 'GITHUB_PUBLISH_APP'): GithubAppSettings | undefined {
   const e = process.env;
-  const need = [e.GITHUB_APP_ID, e.GITHUB_APP_SLUG, e.GITHUB_APP_PRIVATE_KEY, e.GITHUB_APP_WEBHOOK_SECRET, e.GITHUB_APP_CLIENT_ID, e.GITHUB_APP_CLIENT_SECRET];
-  if (need.some((v) => !v?.trim())) return undefined;
+  const v = (name: string) => e[`${prefix}_${name}`];
+  const need = ['ID', 'SLUG', 'PRIVATE_KEY', 'WEBHOOK_SECRET', 'CLIENT_ID', 'CLIENT_SECRET'].map(v);
+  if (need.some((x) => !x?.trim())) return undefined;
   let privateKey: KeyObject;
   try {
-    privateKey = readKey(e.GITHUB_APP_PRIVATE_KEY!.trim());
+    privateKey = readKey(v('PRIVATE_KEY')!.trim());
   } catch (err) {
-    console.warn(`[github-app] GITHUB_APP_PRIVATE_KEY isn't a private key Concord can read (${(err as Error).message}); the GitHub App is off`);
+    console.warn(`[github-app] ${prefix}_PRIVATE_KEY isn't a private key Concord can read (${(err as Error).message}); that GitHub App is off`);
     return undefined;
   }
   return {
-    appId: e.GITHUB_APP_ID!.trim(),
-    slug: e.GITHUB_APP_SLUG!.trim(),
+    appId: v('ID')!.trim(),
+    slug: v('SLUG')!.trim(),
     privateKey,
-    webhookSecret: e.GITHUB_APP_WEBHOOK_SECRET!,
-    clientId: e.GITHUB_APP_CLIENT_ID!.trim(),
-    clientSecret: e.GITHUB_APP_CLIENT_SECRET!,
+    webhookSecret: v('WEBHOOK_SECRET')!,
+    clientId: v('CLIENT_ID')!.trim(),
+    clientSecret: v('CLIENT_SECRET')!,
     apiUrl: (e.GITHUB_APP_API_URL || 'https://api.github.com').replace(/\/$/, ''),
     webUrl: (e.GITHUB_APP_WEB_URL || 'https://github.com').replace(/\/$/, ''),
   };
@@ -118,7 +133,7 @@ export async function gh<T = unknown>(s: GithubAppSettings, path: string, opts: 
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-export type RepoPermissions = Partial<Record<'actions' | 'contents' | 'pull_requests' | 'workflows' | 'checks' | 'metadata', 'read' | 'write'>>;
+export type RepoPermissions = Partial<Record<'actions' | 'contents' | 'pull_requests' | 'workflows' | 'checks' | 'metadata' | 'administration', 'read' | 'write'>>;
 
 /**
  * A token for one installation, narrowed to one repository and the permissions one step needs.
@@ -140,7 +155,29 @@ export async function installationToken(s: GithubAppSettings, installationId: st
 /** How long someone has to finish installing on GitHub. */
 const STATE_MINUTES = 15;
 
-const stateMac = (s: GithubAppSettings, body: string) => createHmac('sha256', s.clientSecret).update(`concord-github-app-state\n${body}`).digest('base64url');
+const stateMac = (s: GithubAppSettings, body: string, label = 'concord-github-app-state') => createHmac('sha256', s.clientSecret).update(`${label}\n${body}`).digest('base64url');
+
+/** Signs any small state for the trip to GitHub and back, under its own label, valid for STATE_MINUTES. */
+export function signLabelled<T extends object>(s: GithubAppSettings, label: string, state: T): string {
+  const body = b64url(JSON.stringify({ ...state, e: Math.floor(Date.now() / 1000) + STATE_MINUTES * 60, n: randomBytes(9).toString('base64url') }));
+  return `${body}.${stateMac(s, body, label)}`;
+}
+
+/** The state back from GitHub, if Concord signed it under `label` and it hasn't expired. */
+export function readLabelled<T extends object>(s: GithubAppSettings, label: string, state: unknown): (T & { e: number }) | undefined {
+  if (typeof state !== 'string' || state.length > 1024) return undefined;
+  const [body, mac, extra] = state.split('.');
+  if (!body || !mac || extra !== undefined) return undefined;
+  const want = Buffer.from(stateMac(s, body, label));
+  const got = Buffer.from(mac);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return undefined;
+  try {
+    const v = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as T & { e: number };
+    return typeof v.e === 'number' && v.e >= Date.now() / 1000 ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export interface InstallState {
   /** Concord app id. */
@@ -192,6 +229,14 @@ export interface InstalledRepo {
  * The person's token is used for this one question and revoked straight after.
  */
 export async function reposTheInstallerCanSee(s: GithubAppSettings, code: string, installationId: string): Promise<InstalledRepo[]> {
+  return await withInstallerToken(s, code, (token) => installerRepos(s, token, installationId));
+}
+
+/**
+ * Runs `use` with the installer's own token, from their one-time code, and revokes the token straight after,
+ * whatever happens: Concord needs nothing more from their account, and never stores it.
+ */
+export async function withInstallerToken<T>(s: GithubAppSettings, code: string, use: (token: string) => Promise<T>): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${s.webUrl}/login/oauth/access_token`, {
@@ -207,6 +252,16 @@ export async function reposTheInstallerCanSee(s: GithubAppSettings, code: string
   if (!res.ok || !out.access_token) throw new HttpError(400, `GitHub didn’t confirm who installed the app (${out.error_description ?? out.error ?? `HTTP ${res.status}`}). Try connecting again.`);
   const userToken = out.access_token;
   try {
+    return await use(userToken);
+  } finally {
+    // Concord needs nothing more from the person's account.
+    await gh(s, `/applications/${encodeURIComponent(s.clientId)}/token`, { token: `${s.clientId}:${s.clientSecret}`, basic: true, method: 'DELETE', body: { access_token: userToken } }).catch(() => undefined);
+  }
+}
+
+/** The repositories in an installation that the person can see with their token, and whether they can push to each. */
+export async function installerRepos(s: GithubAppSettings, userToken: string, installationId: string): Promise<InstalledRepo[]> {
+  {
     const repos: InstalledRepo[] = [];
     for (let page = 1; page <= 10; page++) {
       let got: { repositories?: { id: number; full_name: string; permissions?: { admin?: boolean; maintain?: boolean; push?: boolean } }[] };
@@ -222,9 +277,6 @@ export async function reposTheInstallerCanSee(s: GithubAppSettings, code: string
       if (list.length < 100) break;
     }
     return repos;
-  } finally {
-    // Concord needs nothing more from the person's account.
-    await gh(s, `/applications/${encodeURIComponent(s.clientId)}/token`, { token: `${s.clientId}:${s.clientSecret}`, basic: true, method: 'DELETE', body: { access_token: userToken } }).catch(() => undefined);
   }
 }
 
