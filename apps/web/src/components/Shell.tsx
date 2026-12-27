@@ -261,7 +261,7 @@ function DemoBanner() {
 }
 
 /** The call board's address: /o/<ontology>/meetings/<meeting>/board. */
-export const isCallBoard = (pathname: string) => /^\/o\/[^/]+\/meetings\/[^/]+\/board\/?$/.test(pathname);
+export const isCallBoard = (pathname: string) => /^\/o\/[^/]+\/meetings\/[^/]+\/board\/?$/.test(pathname) || /^\/call-board\/?$/.test(pathname);
 
 export function Shell({ children }: { children: ReactNode }) {
   const w = useWalkthrough();

@@ -10,6 +10,7 @@ import { withLock } from '../locks.js';
 import { parseCancellations, parseOccurrences, type CalendarOccurrence } from './calendarFeed.js';
 import { findProject } from './ontologies.js';
 import { beginBooking, beginRelease, background, bump, drive, driveDue, droppable, idleBot, lanesIdle, normalise, releasingCount, settled, tracked } from './botLifecycle.js';
+import { pruneBoardKeys } from './boardShare.js';
 import { botActive, botOutstanding, dropMeeting, emit, endLiveMeeting, lastLineTime, meetingLock, NO_BOT_PROVIDER, pruneSecrets, recordSeriesApproval, saveMeeting, seriesApproved } from './meetings.js';
 import { recall } from './recall.js';
 import { allUsers, logActivity } from './users.js';
@@ -229,6 +230,7 @@ async function reconcile(
     project?: OntologyProject;
     actor?: User;
     postPromptsToChat?: boolean;
+    shareBoard?: boolean;
     cancelled?: { uids: string[]; keys: string[] };
     /** Whether this feed is still the newest one applied (a calendar sync); checked in each write's transaction. */
     guard?: () => Promise<boolean>;
@@ -265,6 +267,7 @@ async function reconcile(
       if (feed === 'upload' && opts.actor) await recordSeriesApproval(project.id, occ.uid, occ.organizer, occ.meetingUrl, opts.actor.id);
       const by = opts.actor ?? (approval ? (await allUsers()).find((u) => u.id === approval.by) : undefined);
       const postPromptsToChat = opts.postPromptsToChat ?? config.meetBot.postToChatDefault;
+      const shareBoard = opts.shareBoard ?? config.meetBot.shareBoardDefault;
       // One record per occurrence across every instance: looked for again and created in one transaction (under
       // the writer lock), so a run that outlived the calendar lease can't add a second meeting, and a second bot.
       const m = await transaction(async () => {
@@ -290,6 +293,7 @@ async function reconcile(
         },
         postPromptsToChat,
         chatModeAnnounced: postPromptsToChat,
+        shareBoard,
         bot: recall.enabled() ? idleBot() : { provider: 'simulated', status: 'scheduled' },
         transcript: [],
         facilitatorPrompts: [],
@@ -496,7 +500,7 @@ export async function syncCalendar(now = new Date()): Promise<MeetBotInfo['lastS
  * over the next two weeks, under this ontology. A one-off import: later weeks of
  * a series need another import, or an invite to the bot's address.
  */
-export async function scheduleFromInvite(project: OntologyProject, user: User, ics: string, opts: { postPromptsToChat?: boolean; now?: Date } = {}) {
+export async function scheduleFromInvite(project: OntologyProject, user: User, ics: string, opts: { postPromptsToChat?: boolean; shareBoard?: boolean; now?: Date } = {}) {
   const now = opts.now ?? new Date();
   let occs: CalendarOccurrence[];
   let cancelled: { uids: string[]; keys: string[] };
@@ -512,7 +516,7 @@ export async function scheduleFromInvite(project: OntologyProject, user: User, i
   const later: Finish[] = [];
   const { touched, steps } = await calendarLock(async () => ({
     steps: cancels ? await applyCancellations(project, cancelled) : [],
-    touched: occs.length ? await reconcile(occs, 'upload', { now, project, actor: user, postPromptsToChat: opts.postPromptsToChat }, later) : [],
+    touched: occs.length ? await reconcile(occs, 'upload', { now, project, actor: user, postPromptsToChat: opts.postPromptsToChat, shareBoard: opts.shareBoard }, later) : [],
   }));
   // Recall.ai is asked once the calendar lock is let go, so the clock's bookings go ahead meanwhile.
   const [outcomes] = await Promise.all([Promise.all(steps.map((step) => step())), Promise.all(later.map((step) => step()))]);
@@ -610,6 +614,7 @@ function planOne(meetingId: string, now: Date) {
 export async function dispatchDue(now = new Date(), opts: { wait?: boolean } = {}) {
   for (const m of await calendarMeetings()) await planOne(m.id, now);
   await pruneSecrets();
+  await pruneBoardKeys();
   const runs = await driveDue(now.getTime());
   if (opts.wait !== false) await Promise.all(runs);
 }

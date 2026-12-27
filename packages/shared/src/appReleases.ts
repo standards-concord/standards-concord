@@ -53,6 +53,23 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.80.0',
+    date: '2026-12-27',
+    pr: 63,
+    title: 'Concord shares the call board in the call',
+    changes: [
+      {
+        id: 'call-board-shared',
+        type: 'feat',
+        title: 'Concord can share the call board in the call itself',
+        detail: 'A call’s page has a Share the call board in the call switch, before or during the call. With it on, Concord’s bot shows the board as its screen, so everyone in the call sees the term being discussed, the last few lines and the bot’s points without anyone sharing a tab. Switch it off at any time.',
+        roles: ['steward'],
+        to: '{o}/meetings',
+        ask: 'Did the shared board help the call, or get in the way? What should it show?',
+      },
+    ],
+  },
+  {
     version: '0.79.1',
     date: '2026-12-27',
     pr: 62,

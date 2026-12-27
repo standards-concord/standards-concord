@@ -154,6 +154,32 @@ export function ChatToggle({ checked, onChange, disabled }: { checked: boolean; 
   );
 }
 
+/** Whether the co-lead bot shares the call board (docs/call-board.md) as its screen in the call. */
+export function ShareToggle({ m, onChange, disabled }: { m: Meeting; onChange: (v: boolean) => void; disabled?: boolean }) {
+  const on = !!m.shareBoard;
+  const inCall = m.status === 'live' && m.bot?.status === 'in-call';
+  const state = !on
+    ? 'The board isn’t shared in the call. Anyone in the group can still open it here and share it themselves.'
+    : m.boardShared
+      ? 'Concord is sharing the board in the call, as its screen.'
+      : inCall
+        ? 'Concord is starting to share the board in the call.'
+        : 'Concord shares the board as its screen when it joins.';
+  return (
+    <div className="rounded-lg border border-line p-3">
+      <Toggle checked={on} onChange={onChange} disabled={disabled} label="Share the call board in the call" />
+      <p className="mt-1 pl-11 text-xs text-muted" data-testid="share-state">
+        {state} It shows the term being discussed, the last few lines heard and the bot’s points, so everyone in the call can see them.
+      </p>
+      {m.boardShareError && (
+        <p className="mt-1 pl-11 text-xs text-danger" data-testid="share-error">
+          {m.boardShareError}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function BotDialog({
   open,
   onClose,

@@ -170,6 +170,13 @@ async function request<T>(method: string, path: string, body?: Json | BodyInit, 
 }
 
 const get = <T>(p: string) => request<T>('GET', p);
+
+/** What the shared call board loads: the call (only what the board shows), its ontology's name and its terms. */
+export interface SharedBoard {
+  meeting: Meeting;
+  ontology: { id: string; slug: string; title: string };
+  view: OntologyView;
+}
 const post = <T>(p: string, b?: Json) => request<T>('POST', p, b ?? {});
 const put = <T>(p: string, b?: Json) => request<T>('PUT', p, b ?? {});
 const patch = <T>(p: string, b?: Json) => request<T>('PATCH', p, b ?? {});
@@ -435,7 +442,13 @@ export const api = {
   meeting: (id: string) => get<Meeting>(`/api/meetings/${e(id)}`),
   /** A live call's news since the page's `from` transcript lines: the meeting without its transcript, and the lines from `from` on. */
   meetingUpdates: (id: string, from: number) => get<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>(`/api/meetings/${e(id)}/updates?from=${from}`),
-  updateMeeting: (id: string, changes: { postPromptsToChat?: boolean; skip?: boolean; approve?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
+  /** The call board as Concord shares it in the call, opened with the call's board key rather than a sign-in. */
+  sharedBoard: (id: string, key: string) => request<SharedBoard>('GET', `/api/call-board/${e(id)}`, undefined, { headers: { 'X-Board-Key': key } }),
+  sharedBoardUpdates: (id: string, key: string, from: number) =>
+    request<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>('GET', `/api/call-board/${e(id)}/updates?from=${from}`, undefined, { headers: { 'X-Board-Key': key } }),
+  /** The address Concord opens to share the board (for the people who run the call). */
+  sharedBoardLink: (id: string) => get<{ url: string }>(`/api/meetings/${e(id)}/board-link`),
+  updateMeeting: (id: string, changes: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
   /** Put a finished meeting right. `keepUseCases` leaves the use cases made from the changed lines shared. */
   editMeeting: (id: string, changes: { title?: string; heldOn?: string; lines?: TranscriptEdit[]; keepUseCases?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
   /** The shared use cases that a change to these lines (or without any, deleting it) sends back to their authors. */

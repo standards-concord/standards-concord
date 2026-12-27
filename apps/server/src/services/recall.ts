@@ -77,7 +77,7 @@ export const recall = {
    * time (it asks for at least ten minutes' notice to guarantee a bot is free).
    */
   /** bookingId identifies this booking attempt, so a lost one is told apart from later ones. */
-  async createBot(opts: { meetingUrl: string; webhookUrl: string; joinAt?: string; postPromptsToChat: boolean; meetingId: string; bookingId?: string }) {
+  async createBot(opts: { meetingUrl: string; webhookUrl: string; joinAt?: string; postPromptsToChat: boolean; meetingId: string; bookingId?: string; boardUrl?: string }) {
     const intro = opts.postPromptsToChat
       ? `Hi, I'm ${config.meetBot.botName}. I'm transcribing this call to capture use cases and terms for the ontology, and I'll post the odd clarifying question here in the chat.`
       : `Hi, I'm ${config.meetBot.botName}. I'm transcribing this call to capture use cases and terms for the ontology. For now my suggestions go to the facilitator in Concord, not this chat; I'll say here if that changes.`;
@@ -96,6 +96,9 @@ export const recall = {
           ...(opts.joinAt ? { join_at: opts.joinAt } : {}),
           automatic_leave: BOT_LIFETIME,
           chat: { on_bot_join: { send_to: 'everyone', message: intro } },
+          // The call board as the bot's shared screen, from the moment it joins (docs/call-board.md).
+          ...(opts.boardUrl ? { output_media: { screenshare: { kind: 'webpage', config: { url: opts.boardUrl } } } } : {}),
+          ...(config.meetBot.recallVariant ? { variant: { google_meet: config.meetBot.recallVariant } } : {}),
           recording_config: {
             transcript: { provider: { meeting_captions: {} } },
             realtime_endpoints: [
@@ -190,6 +193,13 @@ export const recall = {
    * have gone through anyway (`uncertain`: no answer, a dropped connection, a timeout, or a server error) or was
    * definitely refused (a 4xx answer).
    */
+  async shareBoard(botId: string, boardUrl: string) {
+    return outputMedia(botId, 'POST', { screenshare: { kind: 'webpage', config: { url: boardUrl } } });
+  },
+  async stopSharingBoard(botId: string) {
+    return outputMedia(botId, 'DELETE', { screenshare: true });
+  },
+
   async sendChat(botId: string, message: string): Promise<{ ok: true } | { ok: false; error: string; uncertain?: boolean }> {
     try {
       const res = await fetch(`${base()}/bot/${botId}/send_chat_message/`, {
@@ -205,3 +215,16 @@ export const recall = {
     }
   },
 };
+
+/**
+ * Starts or stops what the bot shows as its screen. Both can be sent again safely: a second start shows the same page,
+ * and a stop with nothing showing changes nothing.
+ */
+async function outputMedia(botId: string, method: 'POST' | 'DELETE', body: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${base()}/bot/${botId}/output_media/`, { method, headers: headers(), signal: deadline(), body: JSON.stringify(body) });
+    return res.ok ? { ok: true } : { ok: false, error: await failure(res) };
+  } catch (err) {
+    return { ok: false, error: scrub((err as Error).message) };
+  }
+}
