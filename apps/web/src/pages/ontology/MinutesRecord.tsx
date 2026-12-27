@@ -25,6 +25,9 @@ function Names({ label, names }: { label: string; names: string[] }) {
   );
 }
 
+/** Only web addresses become links, whatever was stored. */
+const webLink = (url?: string) => (url && /^https?:\/\//i.test(url) ? url : undefined);
+
 function Sep() {
   return <span className="text-subtle"> · </span>;
 }
@@ -46,9 +49,9 @@ export function MinutesCard({ m, mayEdit, onSaved }: { m: Meeting; mayEdit: bool
   if (minutes.present.length) people.push(<Names key="p" label={`${minutes.present.length} present`} names={minutes.present} />);
   if (minutes.regrets.length) people.push(<Names key="r" label={`${minutes.regrets.length} sent regrets`} names={minutes.regrets} />);
   const links: [string, string | undefined][] = [
-    ['Published minutes', minutes.minutesUrl],
-    ['Agenda', minutes.agendaUrl],
-    ['Previous meeting', minutes.previousUrl],
+    ['Published minutes', webLink(minutes.minutesUrl)],
+    ['Agenda', webLink(minutes.agendaUrl)],
+    ['Previous meeting', webLink(minutes.previousUrl)],
   ];
   return (
     <Card className="mb-4">
@@ -91,8 +94,8 @@ export function MinutesCard({ m, mayEdit, onSaved }: { m: Meeting; mayEdit: bool
               <span className="mb-1 block text-xs font-medium">Link to the published minutes</span>
               <Input type="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://www.w3.org/…" />
             </label>
-            <Button type="submit" size="sm" variant="primary" loading={save.pending} disabled={!link.trim()}>
-              Save link
+            <Button type="submit" size="sm" variant="primary" loading={save.pending} disabled={link.trim() === (minutes.minutesUrl ?? '')}>
+              {link.trim() || !minutes.minutesUrl ? 'Save link' : 'Remove link'}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
               Cancel
@@ -107,7 +110,7 @@ export function MinutesCard({ m, mayEdit, onSaved }: { m: Meeting; mayEdit: bool
                 <li key={i} className={t.sub ? 'pl-5 text-muted' : ''}>
                   {t.title}
                   {t.refs.map((r) => (
-                    <a key={`${r.repo}#${r.number}`} href={r.url} target="_blank" rel="noreferrer noopener" className="ml-2 font-mono text-xs text-accent hover:underline">
+                    <a key={`${r.repo}#${r.number}`} href={webLink(r.url)} target="_blank" rel="noreferrer noopener" className="ml-2 font-mono text-xs text-accent hover:underline">
                       {r.repo}#{r.number}
                     </a>
                   ))}
@@ -180,7 +183,7 @@ function IssueRow({ m, item }: { m: Meeting; item: ReturnType<typeof issuesDiscu
   return (
     <li className="px-5 py-3 text-sm" data-testid="issue-discussed">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <a href={ref.url} target="_blank" rel="noreferrer noopener" className="font-medium text-accent hover:underline">
+        <a href={webLink(ref.url)} target="_blank" rel="noreferrer noopener" className="font-medium text-accent hover:underline">
           <span className="font-mono text-xs">{name}</span> {ref.title}
         </a>
         {topic && <span className="text-xs text-muted">under “{topic}”</span>}
@@ -247,7 +250,7 @@ export function lineText(l: TranscriptLine, minutes?: MeetingMinutes) {
   const known = minutes && issuesDiscussed(minutes).find((x) => x.ref.repo.toLowerCase() === hit[1].toLowerCase() && x.ref.number === Number(hit[2]));
   return (
     <>
-      <a href={known?.ref.url ?? url} target="_blank" rel="noreferrer noopener" className="font-mono text-xs text-accent hover:underline">
+      <a href={webLink(known?.ref.url) ?? url} target="_blank" rel="noreferrer noopener" className="font-mono text-xs text-accent hover:underline">
         {hit[1]}#{hit[2]}
       </a>{' '}
       {hit[3]}

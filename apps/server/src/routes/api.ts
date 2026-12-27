@@ -799,7 +799,16 @@ export function apiRouter(): Router {
     validate: { trustProxy: false, xForwardedForHeader: false },
     message: { error: 'You have added a lot of minutes by link this hour. Try again later, or paste the text instead.' },
   });
-  r.post('/ontologies/:id/meetings/import', (req, _res, next) => (requireUser(req), next()), importLimiter, async (req, res) => {
+  // And per address, since a demo tester account is one request away.
+  const importIpLimiter = rateLimit({
+    windowMs: 60 * 60_000, limit: 60,
+    ...(config.sharedLimits ? { store: new DbRateStore('minutes-import-ip') } : {}),
+    standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(clientIp(req as Request)),
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    message: { error: 'A lot of minutes have been added by link from here this hour. Try again later, or paste the text instead.' },
+  });
+  r.post('/ontologies/:id/meetings/import', (req, _res, next) => (requireUser(req), next()), importIpLimiter, importLimiter, async (req, res) => {
     const p = await project(req);
     const user = requireUser(req);
     const heldOn = parseHeldOn(req.body?.heldOn);

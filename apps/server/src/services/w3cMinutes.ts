@@ -40,6 +40,15 @@ export interface IrcEvent {
   text: string;
 }
 
+/** What is read at most: real minutes are far smaller, and every rule below stays linear within these. */
+const MAX_LINES = 20_000;
+const MAX_LINE = 4_000;
+const MAX_NAMES = 500;
+const MAX_EDITS = 500;
+/** Characters the s///, i/// and v/// corrections may look through in all, before the rest are left undone. */
+const EDIT_BUDGET = 40_000_000;
+const linesOf = (raw: string) => raw.replace(/\r\n?/g, '\n').split('\n', MAX_LINES).map((l) => (l.length > MAX_LINE ? l.slice(0, MAX_LINE) : l));
+
 // A timestamp before the line, in the forms scribe.perl knows: RRSAgent's 20:41:27, mIRC's [19:35], irssi's ISO
 // 2003-12-18T15:27:21-0500Z, Bip's 27-02-2020 15:04:33, IRCCloud's [2020-07-21 17:28:44], Quassel's [01.02.2020 10:00 pm].
 const STAMP = /^(?:\[[\d.\-/ ]*?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?\]|(?:\d{4}-\d{2}-\d{2}T)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2}Z?)?|\d{2}-\d{2}-\d{4}\s+(\d{2}):(\d{2}):(\d{2}))\s+/i;
@@ -62,7 +71,12 @@ function stampOf(line: string): { rest: string; t?: number } {
 function logLine(raw: string): { nick: string; text: string; t?: number } | false | undefined {
   const { rest, t } = stampOf(raw.trimEnd().replace(/^\s+/, ''));
   const said = SAYS.exec(rest) ?? BIP.exec(rest);
-  if (said) return { nick: said[1], text: said[2], t };
+  if (said) {
+    // RRSAgent logs joins and parts as the person saying so: "<pkra> pkra has joined #aria".
+    const joined = /^(\S+) has (?:joined|left|quit)\b/i.exec(said[2]);
+    if (joined && nickKey(joined[1]) === nickKey(said[1])) return false;
+    return { nick: said[1], text: said[2], t };
+  }
   if (t !== undefined) {
     const bert = BERT.exec(rest);
     if (bert && !/^[«*]|^-->$|^<--$/.test(bert[1])) return { nick: bert[1], text: bert[2], t };
@@ -77,7 +91,7 @@ export function readIrcLog(raw: string): IrcEvent[] {
   let first: number | undefined;
   let last: number | undefined;
   let day = 0;
-  for (const line of raw.replace(/\r\n?/g, '\n').split('\n')) {
+  for (const line of linesOf(raw)) {
     if (!line.trim()) continue;
     const l = logLine(line);
     if (l === false) continue;
@@ -103,7 +117,25 @@ export function readIrcLog(raw: string): IrcEvent[] {
 /* Detection                                                                 */
 /* ------------------------------------------------------------------------ */
 
-const looksHtml = (raw: string) => /^\s*(?:<!doctype html|<html[\s>]|<head[\s>]|<body[\s>])/i.test(raw) || /<\/(?:p|div|h[1-6]|body)>/i.test(raw.slice(0, 20_000));
+const TAG_LINE = /^\s*<\/?(?:p|div|h[1-6]|section|main|article|header|footer|nav|ul|ol|li|dl|dt|dd|table|tr|td|th|pre|blockquote|span|a|br|hr|meta|link|title|img|em|strong|cite)\b[^<>]*>/i;
+/**
+ * Whether the text is an HTML page: it starts as one, or most of its lines start with a tag. A log or a transcript
+ * where someone mentions </p> is not.
+ */
+export function looksHtml(raw: string): boolean {
+  if (/^\s*(?:<!doctype html|<html[\s>]|<head[\s>]|<body[\s>])/i.test(raw)) return true;
+  const start = raw.slice(0, 50_000);
+  const lines = start.split('\n', 200).filter((l) => l.trim());
+  return lines.length > 0 && lines.filter((l) => TAG_LINE.test(l)).length >= 0.6 * lines.length && /<\/(?:p|div|h[1-6]|li|section)\s*>/i.test(start);
+}
+
+/** A line as detection counts it: someone speaking, the log's own lines (stamped, or a join), or not a log line. */
+function logKind(line: string): 'said' | 'log' | undefined {
+  const l = logLine(line);
+  if (l) return 'said';
+  if (l === false && (stampOf(line.trim()).t !== undefined || SAYS.test(line.trim()))) return 'log';
+  return undefined;
+}
 
 /** Markers only W3C-style minutes use. Ordinary minutes often say "Action:" or "Decisions:", so those don't count. */
 const MARKERS: [string, RegExp][] = [
@@ -125,9 +157,9 @@ export function detectMinutes(raw: string): MeetingMinutes['format'] | undefined
     const classes = new Set((text.match(/\bclass=["']?(?:phone|summary|action|resolution|irc|bot)\b/gi) ?? []).map((c) => c.replace(/.*=["']?/, '').toLowerCase()));
     return classes.size >= 3 ? 'scribe-html' : undefined;
   }
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim());
-  const head = lines.slice(0, 60);
-  if (head.length >= 2 && head.filter((l) => logLine(l) !== undefined).length >= 0.6 * head.length) return 'irc-log';
+  const lines = linesOf(text).filter((l) => l.trim());
+  const head = lines.slice(0, 60).map(logKind);
+  if (head.length >= 2 && head.includes('said') && head.filter(Boolean).length >= 0.6 * head.length) return 'irc-log';
   const found = new Set<string>();
   for (const l of lines) for (const [name, re] of MARKERS) if (re.test(l.trim())) found.add(name);
   return found.size >= 2 ? 'scribe-text' : undefined;
@@ -139,7 +171,7 @@ export function detectMinutes(raw: string): MeetingMinutes['format'] | undefined
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', rarr: '→', larr: '←' };
 const decode = (s: string) =>
-  s.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (all, e: string) => {
+  s.replace(/&(#x[\da-f]{1,8}|#\d{1,8}|[a-z]{1,10});/gi, (all, e: string) => {
     if (e[0] === '#') {
       const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
       return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : all;
@@ -147,40 +179,118 @@ const decode = (s: string) =>
     return ENTITIES[e.toLowerCase()] ?? all;
   });
 const attr = (attrs: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(attrs)?.slice(1).find((x) => x !== undefined);
-const GH_ISSUE = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull|discussions)\/(\d+)\b/;
+
+// HTML is read with linear scans only: every tag pattern stops at the next "<", and an element's end is found by
+// searching on from its start, so a page with thousands of unclosed tags can't make the server work for minutes.
+const TAG = /<[^<>]*>/g;
+const stripTags = (html: string) => html.replace(TAG, '');
+
+function closeTag(html: string, tag: string, from: number): { start: number; end: number } | undefined {
+  const re = new RegExp(`</${tag}\\s*>`, 'gi');
+  re.lastIndex = from;
+  const m = re.exec(html);
+  return m ? { start: m.index, end: m.index + m[0].length } : undefined;
+}
+
+/** The content of the first <tag …> whose attributes pass `attrs`, to its </tag>, or to the end when it is never closed. */
+function element(html: string, tag: string, attrs?: RegExp): string | undefined {
+  const re = new RegExp(`<${tag}\\b([^<>]*)>`, 'gi');
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    if (attrs && !attrs.test(m[1])) continue;
+    const inner = m.index + m[0].length;
+    return html.slice(inner, closeTag(html, tag, inner)?.start ?? html.length);
+  }
+  return undefined;
+}
+
+/** The HTML without these elements and what they hold. */
+function withoutElements(html: string, tags: string[]): string {
+  const re = new RegExp(`<(${tags.join('|')})\\b[^<>]*>`, 'gi');
+  let out = '';
+  let at = 0;
+  for (;;) {
+    re.lastIndex = at;
+    const m = re.exec(html);
+    if (!m) break;
+    out += html.slice(at, m.index);
+    at = closeTag(html, m[1], re.lastIndex)?.end ?? html.length;
+  }
+  return out + html.slice(at);
+}
+
+type LinkPart = string | { attrs: string; inner: string };
+/** The HTML as text and links, in order: each <a …> holds what comes before its </a> or the next <a>. */
+function linkParts(html: string): LinkPart[] {
+  const parts = html.split(/(<a\b[^<>]*>|<\/a\s*>)/i);
+  const out: LinkPart[] = [];
+  let open: { attrs: string; inner: string } | undefined;
+  parts.forEach((p, i) => {
+    if (i % 2 === 0) {
+      if (open) open.inner += p;
+      else out.push(p);
+      return;
+    }
+    if (open) out.push(open);
+    open = /^<\/a/i.test(p) ? undefined : { attrs: /^<a\b([^<>]*)>$/i.exec(p)?.[1] ?? '', inner: '' };
+  });
+  if (open) out.push(open);
+  return out;
+}
+
+/** A discussion's address is kept whole: GitHub doesn't send /issues/N to a discussion. */
+const GH_ISSUE = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)\b/;
+
+function linkText(attrs: string, inner: string): string {
+  const href = decode(attr(attrs, 'href') ?? '');
+  const shown = decode(stripTags(inner)).trim();
+  const issue = GH_ISSUE.exec(href);
+  if (issue) return /^(?:issue|pull request|pr|action)\s+\d+$/i.test(shown) || /^#\d+$/.test(shown) ? `${issue[1]}#${issue[2]}` : `${shown} (${issue[1]}#${issue[2]})`;
+  if (!/^https?:/i.test(href)) return shown;
+  if (!shown || shown.replace(/^https?:\/\//, '').replace(/\/$/, '') === href.replace(/^https?:\/\//, '').replace(/\/$/, '') || /^https?:/.test(shown)) return href;
+  return `${shown} (${href})`;
+}
 
 /** An element's text: links kept (an issue's as owner/repo#N, others as their address), other markup dropped. */
 function inline(html: string): string {
-  const text = html
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<wbr\s*\/?>/gi, '')
-    .replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_, attrs: string, inner: string) => {
-      const href = decode(attr(attrs, 'href') ?? '');
-      const shown = decode(inner.replace(/<[^>]+>/g, '')).trim();
-      const issue = GH_ISSUE.exec(href);
-      if (issue) return /^(?:issue|pull request|pr|discussion|action)\s+\d+$/i.test(shown) || /^#\d+$/.test(shown) ? `${issue[1]}#${issue[2]}` : `${shown} (${issue[1]}#${issue[2]})`;
-      if (!/^https?:/i.test(href)) return shown;
-      if (!shown || shown.replace(/^https?:\/\//, '').replace(/\/$/, '') === href.replace(/^https?:\/\//, '').replace(/\/$/, '') || /^https?:/.test(shown)) return href;
-      return `${shown} (${href})`;
-    })
-    .replace(/<[^>]+>/g, '');
-  return decode(text).replace(/\s+/g, ' ').trim();
+  return linkParts(html.replace(/<br\s*\/?>/gi, ' ').replace(/<wbr\s*\/?>/gi, ''))
+    .map((p) => (typeof p === 'string' ? decode(stripTags(p)) : linkText(p.attrs, p.inner)))
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** Any HTML as plain text, one line per block: for HTML that isn't scribe.perl's, before the ordinary reading. */
 export function htmlToText(html: string): string {
-  const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
+  const body = element(html, 'body') ?? html;
   return decode(
-    body
-      .replace(/<(script|style|head|noscript)\b[\s\S]*?<\/\1>/gi, '')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/(?:p|div|h[1-6]|li|dt|dd|tr|section|article|blockquote|pre)>/gi, '\n')
-      .replace(/<[^>]+>/g, ''),
+    stripTags(
+      withoutElements(body, ['script', 'style', 'head', 'noscript', 'template'])
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(?:p|div|h[1-6]|li|dt|dd|tr|section|article|blockquote|pre)\s*>/gi, '\n'),
+    ),
   )
     .split('\n')
     .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())
     .filter(Boolean)
     .join('\n');
+}
+
+/** The page's paragraphs, headings and verbatim blocks in order. A block ends at its close tag or the next block. */
+function blocksOf(main: string): { tag: string; attrs: string; inner: string }[] {
+  const out: { tag: string; attrs: string; inner: string }[] = [];
+  let open: { tag: string; attrs: string; at: number } | undefined;
+  for (const m of main.matchAll(/<(\/?)(h[1-6]|p|pre)\b([^<>]*)>/gi)) {
+    const tag = m[2].toLowerCase();
+    if (m[1]) {
+      if (open?.tag === tag) out.push({ tag, attrs: open.attrs, inner: main.slice(open.at, m.index) });
+      if (open?.tag === tag) open = undefined;
+      continue;
+    }
+    if (open) out.push({ tag: open.tag, attrs: open.attrs, inner: main.slice(open.at, m.index) });
+    open = { tag, attrs: m[3], at: m.index + m[0].length };
+  }
+  if (open) out.push({ tag: open.tag, attrs: open.attrs, inner: main.slice(open.at) });
+  return out;
 }
 
 /**
@@ -189,36 +299,43 @@ export function htmlToText(html: string): string {
  */
 export function scribeHtmlLines(html: string): string[] | undefined {
   const out: string[] = [];
-  const header = /<header\b[^>]*>([\s\S]*?)<\/header>/i.exec(html)?.[1] ?? html.split(/<main\b/i)[0];
-  const h1 = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(header)?.[1];
+  const header = element(html, 'header') ?? html.split(/<main\b/i, 1)[0];
+  const h1 = element(header, 'h1');
   if (h1) {
     const title = inline(h1.replace(/&ndash;\s*DRAFT\s*&ndash;|–\s*DRAFT\s*–|-\s*DRAFT\s*-/i, '')).replace(/^\(MEETING TITLE\)$/i, '');
     if (title) out.push(`Meeting: ${title}`);
   }
-  const date = /<h2\b[^>]*>([\s\S]*?)<\/h2>/i.exec(header)?.[1];
+  const date = element(header, 'h2');
   if (date && inline(date)) out.push(`Date: ${inline(date)}`);
-  const links = /<nav\b[^>]*id=["']?links\b[^>]*>([\s\S]*?)<\/nav>/i.exec(html)?.[1] ?? '';
-  for (const a of links.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-    const href = decode(attr(a[1], 'href') ?? '');
-    const label = `${attr(a[2], 'title') ?? ''} ${attr(a[2], 'alt') ?? ''} ${inline(a[2])}`.toLowerCase();
+  const links = element(html, 'nav', /\bid=["']?links\b/i) ?? '';
+  for (const a of linkParts(links)) {
+    if (typeof a === 'string') continue;
+    const href = decode(attr(a.attrs, 'href') ?? '');
+    const label = `${attr(a.inner, 'title') ?? ''} ${attr(a.inner, 'alt') ?? ''} ${inline(a.inner)}`.toLowerCase();
     if (!/^https?:/i.test(href)) continue;
     if (/agenda/.test(label)) out.push(`Agenda: ${href}`);
     else if (/previous/.test(label)) out.push(`Previous meeting: ${href}`);
   }
-  const people = /<div\b[^>]*id=["']?attendees\b[^>]*>([\s\S]*?)<\/div>/i.exec(html)?.[1] ?? '';
-  for (const m of people.matchAll(/<dt\b[^>]*>([\s\S]*?)<\/dt>\s*<dd\b[^>]*>([\s\S]*?)<\/dd>/gi)) {
-    const what = inline(m[1]).toLowerCase();
-    const who = inline(m[2]);
+  // <dt>Present</dt><dd>names</dd>: each part runs to the next <dt> or <dd>.
+  const people = (element(html, 'div', /\bid=["']?attendees\b/i) ?? '').slice(0, 100_000).split(/<(dt|dd)\b[^<>]*>/i);
+  for (let i = 1; i + 2 < people.length; i += 2) {
+    if (people[i].toLowerCase() !== 'dt' || people[i + 2]?.toLowerCase() !== 'dd') continue;
+    const what = inline(people[i + 1]).toLowerCase();
+    const who = inline(people[i + 3] ?? '');
     if (!who || who === '-') continue;
     const key = /^present/.test(what) ? 'Present' : /^regrets/.test(what) ? 'Regrets' : /^chair/.test(what) ? 'Chair' : /^scribe/.test(what) ? 'Scribe' : undefined;
     if (key) out.push(`${key}: ${who}`);
   }
-  const main = /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(html)?.[1] ?? /<div\b[^>]*id=["']?meeting\b[^>]*>([\s\S]*)/i.exec(html)?.[1] ?? '';
+  const main = element(html, 'main') ?? (() => {
+    const at = /<div\b[^<>]*\bid=["']?meeting\b[^<>]*>/i.exec(html);
+    return at ? html.slice(at.index + at[0].length) : '';
+  })();
   let blocks = 0;
-  for (const b of main.matchAll(/<(h[1-6]|p|pre)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
-    const tag = b[1].toLowerCase();
-    const cls = (attr(b[2], 'class') ?? '').toLowerCase();
-    let inner = b[3];
+  for (const b of blocksOf(main)) {
+    if (out.length >= MAX_LINES) break;
+    const tag = b.tag;
+    const cls = (attr(b.attrs, 'class') ?? '').toLowerCase();
+    let inner = b.inner.length > MAX_LINE * 4 ? b.inner.slice(0, MAX_LINE * 4) : b.inner;
     if (tag === 'h2' && /meeting minutes/i.test(inline(inner))) continue;
     blocks++;
     if (tag === 'h3' || tag === 'h1' || tag === 'h2') {
@@ -230,14 +347,14 @@ export function scribeHtmlLines(html: string): string[] | undefined {
       continue;
     }
     if (tag === 'pre') {
-      out.push('```', ...decode(inner.replace(/<[^>]+>/g, '')).split('\n'), '```');
+      out.push('```', ...decode(stripTags(inner)).split('\n'), '```');
       continue;
     }
-    const cite = /^\s*<cite\b[^>]*>([\s\S]*?)<\/cite>\s*/i.exec(inner);
+    const cite = /^\s*<cite\b[^<>]*>([^<]*(?:<(?!\/cite)[^<]*)*)<\/cite>\s*/i.exec(inner);
     if (cite) inner = inner.slice(cite[0].length);
     const who = cite ? inline(cite[1]) : '';
     // Continuation lines inside one paragraph: "… more" after a line break.
-    const text = inline(inner.replace(/<span\b[^>]*class=["']?cont\b[^>]*>[\s\S]*?<\/span>/gi, ' '));
+    const text = inline(inner.replace(/<span\b[^<>]*class=["']?cont\b[^<>]*>[^<]*<\/span>/gi, ' ')).slice(0, MAX_LINE);
     if (!text && !who) continue;
     if (/\baction\b/.test(cls)) out.push(`ACTION: ${text.replace(/^ACTION:\s*/i, '')}`);
     else if (/\bresolution\b/.test(cls)) out.push(`RESOLUTION: ${text.replace(/^(?:RESOLUTION|RESOLVED):\s*/i, '')}`);
@@ -260,7 +377,7 @@ const GH_BOTS = new Set(['gb', 'ghurlbot', 'github-bot']);
 /** Header lines: who chaired, scribed and came, links, repositories. Read wherever they appear. */
 const HEADER_LINE = /^(?:meeting|date|chairs?|scribe\s*nick|scribes?|present|regrets|agenda|previous\s+(?:meeting|minutes)|next\s+meeting|persistent\s+id\s+for\s+(?:the\s+)?(?:current\s+)?minutes|repo|repos|repository|repositories)\s*(?:[:+-]|$)/i;
 /** Lines meant for the bots or the speaker queue, which minutes leave out. */
-const FOR_BOTS = /^(?:q[+\-?]|qq\+|q\s*[+-]\s|ack\b|agenda[+\-?]|agendum\b|take up\b|next agend(?:um|a item)|zakim\s*[,:]|rrsagent\s*[,:]|agendabot\s*[,:]|gb\s*[,:]|ghurlbot\s*[,:]|trackbot\s*[,:]|github-bot\s*[,:]|close\s+(?:[\w.-]+\/)?[\w.-]*#\d+|reopen\s+(?:[\w.-]+\/)?[\w.-]*#\d+|(?:note|comment)\s+\S*#\d+\b|\S*#\d+\s+(?:note|comment)\s*:|scribeoptions\s*:|namedanchorhere\s*:|list\s+(?:open|closed|all|my)\b)/i;
+const FOR_BOTS = /^(?:q[+\-?]|qq\+|q\s*[+-]\s|ack(?:\s+[^\s,]+)?\s*$|agenda[+\-?]|agendum\b|take up (?:agendum|item)\b|next agend(?:um|a item)|zakim\s*[,:]|rrsagent\s*[,:]|agendabot\s*[,:]|gb\s*[,:]|ghurlbot\s*[,:]|trackbot\s*[,:]|github-bot\s*[,:]|close\s+(?:[\w.-]+\/)?[\w.-]*#\d+|reopen\s+(?:[\w.-]+\/)?[\w.-]*#\d+|(?:note|comment)\s+\S*#\d+\b|\S*#\d+\s+(?:note|comment)\s*:|scribeoptions\s*:|namedanchorhere\s*:|list\s+(?:open|closed|all|my)\b)/i;
 /** "Name: text" labels that are not people. */
 const NOT_SPEAKERS = new Set(['note', 'notes', 'hint', 'example', 'examples', 'see', 'link', 'links', 'url', 'slides', 'slide', 'doc', 'document', 'ref', 'reference', 'related', 'background', 'context', 'update', 'updates', 'status', 'item', 'question', 'answer', 'summary', 'proposal', 'minutes', 'meeting minutes', 'agenda item', 'next steps', 'outcome', 'conclusion', 'tl;dr', 'tldr', 'fyi', 'ps', 'nb', 'todo', 'eta', 'aob', 'recording', 'slideset', 'log', 'irc']);
 const NAME_PARTICLES = new Set(['de', 'da', 'di', 'del', 'van', 'von', 'der', 'den', 'la', 'le', 'al', 'el', 'bin', 'dos', 'das', 'ter']);
@@ -356,9 +473,10 @@ export function issueRefs(text: string, repos: string[]): IssueRef[] {
 
 /** An ACTION's owner and due date, from "Frank to …", "action Ann: …", DPVCG's "… - Harsh" and gb's "… - due 3 June". */
 export function parseAction(text: string, people: string[]): { text: string; owner?: string; due?: string } {
-  let t = text.trim();
+  let t = text.replace(/\s+/g, ' ').trim().slice(0, 2000);
   let due: string | undefined;
-  const dueAt = /\s*(?:[-–—,(]\s*)?\bdue(?:\s*:\s*|\s+)([^()]{1,40}?)\)?\s*\.?$/i.exec(t);
+  // Only gb's own forms are cut from the text: "… - due 3 June", "…, due Friday", "… (due 3 June)". "the reviews due before CR" stays.
+  const dueAt = /(?:\s[-–—]\s?|\s?,\s?|\s?\(\s?)due(?::\s?|\s)([^()]{1,40}?)\)?\.?$/i.exec(t);
   if (dueAt) {
     due = dueAt[1].trim();
     t = t.slice(0, dueAt.index).trim();
@@ -396,7 +514,8 @@ export function parseAction(text: string, people: string[]): { text: string; own
     if (owner && owner.split(', ').length <= 6) return { text: t, owner, ...(due && { due }) };
   }
   const dash = /^(.*\S)\s+[-–—]\s+@?([\p{L}][\p{L}\p{M} .'’-]{0,40}?)\s*$/u.exec(t);
-  if (dash && known(dash[2]) && /^[\p{Lu}\p{Lo}]/u.test(dash[2])) return { text: dash[1], owner: dash[2], ...(due && { due }) };
+  // DPVCG's "… - Harsh": only someone the minutes list as there, or "Revise section 3 - Privacy considerations" would be.
+  if (dash && people.length && known(dash[2]) && /^[\p{Lu}\p{Lo}]/u.test(dash[2])) return { text: dash[1], owner: dash[2], ...(due && { due }) };
   return { text: t, ...(due && { due }) };
 }
 
@@ -410,8 +529,31 @@ const KEYWORD_MARK: [RegExp, LineMark][] = [
   [/^(?:proposed|proposal|propose)\s*:\s*/i, 'proposal'],
   [/^issue\s*:\s*/i, 'issue'],
 ];
-// The three forms of an action: "action: X to Y", "action X: Y", "action X to Y".
-const ACTION = /^action\b\s*(?::\s*(.+)|([^:]{1,60}?):\s*(.+)|(\S.*\s(?:to|will)\s.+))$/i;
+/**
+ * The three forms of an action: "action: X to Y", "action X: Y", "action X to Y". The last only from the scribe:
+ * anyone else saying "action items from last week…" isn't recording one.
+ */
+function actionOf(text: string, scribe: boolean): { body?: string; owner?: string; rest?: string } | undefined {
+  const head = /^action\b\s*/i.exec(text);
+  if (!head) return undefined;
+  const rest = text.slice(head[0].length);
+  if (rest.startsWith(':')) return rest.slice(1).trim() ? { body: rest.slice(1).trim() } : undefined;
+  const named = /^([^:]{1,60}?):\s*(\S.*)$/.exec(rest);
+  if (named) return { owner: named[1].trim(), rest: named[2] };
+  if (scribe && /^\S/.test(rest) && /\s(?:to|will)\s/.test(rest)) return { body: rest };
+  return undefined;
+}
+
+/** "-> New Issue Triage https://…" as Zakim and scribes link it: the words, an issue as owner/repo#N, no other address. */
+function topicTitle(raw: string): string {
+  const t = raw
+    .replace(/^\s*->\s*/, '')
+    .replace(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)[^\s)]*/gi, '$1#$2')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t || raw.trim();
+}
 
 /** An edit command: s/old/new/ (g: every earlier line, G: every line), i/where/line, v/where/. */
 type Edit = { kind: 's'; old: string; neu: string; flag?: 'g' | 'G' } | { kind: 'i'; where: string; line: string } | { kind: 'v'; where: string };
@@ -442,35 +584,44 @@ function editOf(text: string): Edit | undefined {
 function applyEdits(events: IrcEvent[]): IrcEvent[] {
   const out: IrcEvent[] = [];
   const forward: { old: string; neu: string }[] = [];
+  // Real minutes have tens of corrections; past these limits the rest are left undone (and not kept as lines).
+  let edits = 0;
+  let budget = EDIT_BUDGET;
   for (const e of events) {
     const text = e.text.trim();
     const edit = GH_BOTS.has(nickKey(e.nick)) || BOTS.has(nickKey(e.nick)) ? undefined : editOf(text);
     if (!edit) {
       let t = e.text;
       for (const f of forward) t = t.split(f.old).join(f.neu);
+      budget -= forward.length * t.length;
       out.push({ ...e, text: t });
       continue;
     }
+    if (++edits > MAX_EDITS || budget <= 0) continue;
     if (edit.kind === 's') {
       if (edit.flag) {
-        for (const o of out) o.text = o.text.split(edit.old).join(edit.neu);
+        for (const o of out) {
+          budget -= o.text.length;
+          o.text = o.text.split(edit.old).join(edit.neu);
+        }
         if (edit.flag === 'G') forward.push({ old: edit.old, neu: edit.neu });
         continue;
       }
-      for (let k = out.length - 1; k >= 0; k--) {
+      for (let k = out.length - 1; k >= 0 && budget > 0; k--) {
+        budget -= out[k].text.length;
         const at = out[k].text.lastIndexOf(edit.old);
         if (at < 0) continue;
         out[k].text = out[k].text.slice(0, at) + edit.neu + out[k].text.slice(at + edit.old.length);
         break;
       }
     } else if (edit.kind === 'i') {
-      for (let k = out.length - 1; k >= 0; k--)
+      for (let k = out.length - 1; k >= 0 && budget > 0; k--, budget -= out[k + 1].text.length)
         if (out[k].text.includes(edit.where)) {
           out.splice(k, 0, { nick: e.nick, text: edit.line, ...(out[k].t === undefined ? {} : { t: out[k].t }) });
           break;
         }
     } else {
-      for (let k = out.length - 2; k >= 0; k--)
+      for (let k = out.length - 2; k >= 0 && budget > 0; k--, budget -= out[k + 1].text.length)
         if (out[k].text.includes(edit.where)) {
           [out[k], out[k + 1]] = [out[k + 1], out[k]];
           break;
@@ -484,8 +635,10 @@ function applyEdits(events: IrcEvent[]): IrcEvent[] {
 function botIssue(text: string): { ref: string; title?: string } | undefined {
   const sub = /^s\|[^|]*\|->\s*(.*)$/.exec(text);
   const body = sub ? sub[1] : text;
-  const url = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull|discussions)\/(\d+)/.exec(body) ?? /\b([\w.-]+\/[\w.-]+)#(\d+)\b/.exec(body);
+  const url = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(issues|pull|discussions)\/(\d+)/.exec(body) ?? /\b([\w.-]+\/[\w.-]+)#(\d+)\b/.exec(body);
   if (!url) return undefined;
+  const discussion = url[2] === 'discussions';
+  const [repo, number] = url.length === 4 ? [url[1], url[3]] : [url[1], url[2]];
   const title = body
     .replace(/https:\/\/github\.com\/\S+/g, '')
     .replace(/\b[\w.-]+\/[\w.-]+#\d+\b/g, '')
@@ -498,7 +651,8 @@ function botIssue(text: string): { ref: string; title?: string } | undefined {
     .replace(/^#\d+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return { ref: `${url[1]}#${url[2]}`, ...(title && { title }) };
+  // A discussion keeps its address: GitHub doesn't send /issues/N to it.
+  return { ref: discussion ? `https://github.com/${repo}/discussions/${number}` : `${repo}#${number}`, ...(title && { title }) };
 }
 
 interface State {
@@ -515,9 +669,17 @@ interface State {
 }
 
 const uniqPush = (list: string[], names: string[]) => {
-  for (const n of names) if (!list.some((x) => x.toLowerCase() === n.toLowerCase())) list.push(n);
+  const have = new Set(list.map((x) => x.toLowerCase()));
+  for (const n of names) {
+    if (list.length >= MAX_NAMES) return;
+    if (!have.has(n.toLowerCase())) list.push(n);
+    have.add(n.toLowerCase());
+  }
 };
-const drop = (list: string[], names: string[]) => list.filter((x) => !names.some((n) => n.toLowerCase() === x.toLowerCase()));
+const drop = (list: string[], names: string[]) => {
+  const gone = new Set(names.map((n) => n.toLowerCase()));
+  return list.filter((x) => !gone.has(x.toLowerCase()));
+};
 
 /** A header command, read from anyone. True when the line was one. */
 function headerCommand(s: State, nick: string, text: string): boolean {
@@ -559,13 +721,13 @@ function headerCommand(s: State, nick: string, text: string): boolean {
     else if (!value && op !== '+') s.header.repos = [];
     else {
       s.header.repos = drop(s.header.repos, repos);
-      s.header.repos.push(...repos);
+      uniqPush(s.header.repos, repos);
     }
   } else if (/^chair/.test(word)) {
     const names = listed.map((x) => x.name);
     if (op === '-') s.header.chairs = drop(s.header.chairs, names);
     else if (op === '+') uniqPush(s.header.chairs, names);
-    else if (value) s.header.chairs = names;
+    else if (value) s.header.chairs = names.slice(0, MAX_NAMES);
     else return false;
   } else if (/^scribe/.test(word)) {
     if (value === '*') {
@@ -588,7 +750,7 @@ function headerCommand(s: State, nick: string, text: string): boolean {
     const names = listed.map((x) => x.name);
     if (op === '-') s.header[key] = drop(s.header[key], names);
     else if (op === '+') uniqPush(s.header[key], names);
-    else if (value) s.header[key] = names;
+    else if (value) s.header[key] = names.slice(0, MAX_NAMES);
     else return false;
   }
   return true;
@@ -616,9 +778,14 @@ function readLine(s: State, nick: string, raw: string, t: number | undefined, is
     return;
   }
   if (BOTS.has(key)) {
+    // Zakim writes "Meeting: …" and "Date: …" when a meeting starts, and agendabot "agenda: URL".
+    if ((key === 'zakim' || key === 'agendabot') && /^(?:meeting|date|chairs?|agenda)\s*:/i.test(text)) {
+      headerCommand(s, nick, text);
+      return;
+    }
     if (key === 'zakim') {
       const agendum = /^agendum\s+\d+\.?\s*(?:--\s*(.+?)\s*--|"(.+?)")\s*taken up/i.exec(text);
-      if (agendum) said(s, NOTES_SPEAKER, (agendum[1] ?? agendum[2]).trim(), t, nick, 'topic');
+      if (agendum) said(s, NOTES_SPEAKER, topicTitle(agendum[1] ?? agendum[2]), t, nick, 'topic');
       const attendees = /^As of this point the attendees have been\s+(.+?)\.?$/i.exec(text);
       if (attendees) uniqPush(s.header.present, namesIn(attendees[1]).map((x) => x.name));
     } else if (key === 'rrsagent') {
@@ -646,16 +813,15 @@ function readLine(s: State, nick: string, raw: string, t: number | undefined, is
   for (const [re, mark] of KEYWORD_MARK) {
     const m = re.exec(text);
     if (m && text.slice(m[0].length).trim()) {
-      const body = text.slice(m[0].length).trim();
+      const body = mark === 'topic' || mark === 'subtopic' ? topicTitle(text.slice(m[0].length)) : text.slice(m[0].length).trim();
       if (mark === 'topic' || mark === 'subtopic') for (const r of issueRefs(body, [])) if (!s.header.repos.includes(r.repo)) s.header.repos.push(r.repo);
       return said(s, NOTES_SPEAKER, body, t, nick, mark);
     }
   }
-  const action = ACTION.exec(text);
+  const action = actionOf(text, isScribe);
   if (action) {
     // "action benok: …" names the nick: the scribe's real name, when the minutes gave one.
-    const owner = action[2]?.trim();
-    const body = action[1] ?? (owner !== undefined ? `${owner.split(/\s*,\s*/).map((n) => s.names.get(nickKey(n)) ?? n).join(', ')}: ${action[3]}` : action[4]);
+    const body = action.body ?? `${action.owner!.split(/\s*,\s*/).map((n) => s.names.get(nickKey(n)) ?? n).join(', ')}: ${action.rest}`;
     return said(s, NOTES_SPEAKER, body.trim(), t, nick, 'action');
   }
   const cont = CONTINUED.exec(text);
@@ -722,14 +888,11 @@ export function parseMinutes(raw: string, hint: { url?: string } = {}): ParsedMi
   if (format === 'scribe-html') {
     const lines = scribeHtmlLines(text);
     if (!lines) return undefined;
-    parsed = scribeLines(lines.map((l) => ({ text: l })), 'scribe-html');
+    parsed = scribeLines(lines.slice(0, MAX_LINES).map((l) => ({ text: l.slice(0, MAX_LINE) })), 'scribe-html');
   } else if (format === 'irc-log') {
     parsed = scribeLines(applyEdits(readIrcLog(text)), 'irc-log');
   } else {
-    const events = text
-      .replace(/\r\n?/g, '\n')
-      .split('\n')
-      .map((l) => ({ nick: 'scribe', text: l }));
+    const events = linesOf(text).map((l) => ({ nick: 'scribe', text: l }));
     parsed = scribeLines(
       applyEdits(events).map((e) => ({ text: e.text })),
       'scribe-text',
@@ -760,7 +923,7 @@ export function minutedItems(lines: TranscriptLine[], header: Pick<MinutesHeader
   lines.forEach((l, line) => {
     if (!l.mark) return;
     if (l.mark === 'topic' || l.mark === 'subtopic') {
-      topic = { title: l.text, line, ...(l.mark === 'subtopic' && { sub: true }), refs: refsOf(l.text) };
+      topic = { title: l.text, line, ...(l.mark === 'subtopic' && { sub: true }), refs: refsOf(l.text).map((r) => ({ ...r, line })) };
       topics.push(topic);
       return;
     }
@@ -768,7 +931,7 @@ export function minutedItems(lines: TranscriptLine[], header: Pick<MinutesHeader
       const [ref, ...rest] = l.text.split(' ');
       const found = refsOf(ref)[0];
       if (!found) return;
-      const r = { ...found, ...(rest.length && { title: rest.join(' ') }) };
+      const r = { ...found, line, ...(rest.length && { title: rest.join(' ') }) };
       if (!topic) {
         topic = { title: r.title ? `${ref} ${r.title}` : ref, line, refs: [] };
         topics.push(topic);
@@ -791,14 +954,18 @@ export function linesForAnalysis(lines: TranscriptLine[]): string {
 }
 
 const wordSet = (t: string) => new Set(t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
-/** Whether two sentences say the same: most of the shorter one's words are in the other. */
+/**
+ * Whether two sentences say the same: most of the longer one's words are in both. Short ones only when they have the
+ * same words, or "RESOLVED: Approved" would swallow everything found that mentions approving.
+ */
 function repeats(a: string, b: string) {
   const x = wordSet(a);
   const y = wordSet(b);
   if (!x.size || !y.size) return false;
   let both = 0;
   for (const w of x) if (y.has(w)) both++;
-  return both / Math.min(x.size, y.size) >= 0.8;
+  if (Math.min(x.size, y.size) < 4) return both === x.size && both === y.size;
+  return both / Math.max(x.size, y.size) >= 0.75;
 }
 
 /** Marked decisions and actions first, then the ones the analysis found that don't repeat one; sets fromMinutes. */

@@ -20,7 +20,7 @@ import { adoptInPlace, background, beginBooking, beginRelease, bump, dismissUnco
 import { recall } from './recall.js';
 import { allUseCases, canSee, createUseCase, getUseCase, inMeetingAudience, refOf, setMeetingRule } from './useCases.js';
 import { logActivity } from './users.js';
-import { htmlToText, linesForAnalysis, meetingMinutes, mergeMarked, parseMinutes } from './w3cMinutes.js';
+import { htmlToText, linesForAnalysis, looksHtml, meetingMinutes, mergeMarked, parseMinutes } from './w3cMinutes.js';
 
 export const getMeeting = async (id: string) => await mustGet<Meeting>('meetings', id);
 export const listMeetings = async (ontologyId: string) => (await list<Meeting>('meetings', ontologyId)).sort((a, b) => meetingDate(b).at.localeCompare(meetingDate(a).at) || b.createdAt.localeCompare(a.createdAt));
@@ -567,7 +567,7 @@ export async function newMeeting(project: OntologyProject, user: User, title: st
 export async function uploadTranscript(project: OntologyProject, user: User, title: string | undefined, raw: string, heldOn?: string, opts: { url?: string; fileName?: string } = {}) {
   const from = opts.url ? { url: opts.url } : undefined;
   const parsed = parseMinutes(raw, from);
-  const transcript = parsed ? parsed.lines : parseTranscript(/<\/(?:p|div|h[1-6]|body)>/i.test(raw.slice(0, 20_000)) ? htmlToText(raw) : raw);
+  const transcript = parsed ? parsed.lines : parseTranscript(looksHtml(raw) ? htmlToText(raw) : raw);
   if (!transcript.length) throw new HttpError(400, 'There is no text in that file. Upload a transcript, minutes or notes as text.');
   const day = heldOn || parsed?.heldOn;
   const m = await newMeeting(project, user, title || parsed?.title || opts.fileName || 'Uploaded call', 'upload', {

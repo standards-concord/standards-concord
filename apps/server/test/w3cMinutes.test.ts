@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { issueComment, issuesDiscussed, asMinutesLine } from '@concord/shared';
 import { heuristicAnalysis, parseTranscript } from '../src/services/meetings.js';
-import { detectMinutes, issueRefs, linesForAnalysis, meetingMinutes, mergeMarked, minutedItems, minutesDay, parseAction, parseMinutes, readIrcLog } from '../src/services/w3cMinutes.js';
+import { detectMinutes, htmlToText, issueRefs, linesForAnalysis, looksHtml, meetingMinutes, mergeMarked, minutedItems, minutesDay, parseAction, parseMinutes, readIrcLog } from '../src/services/w3cMinutes.js';
 
 /**
  * Minutes written the W3C way (scribe.perl's conventions), read as the scribe wrote them. What used to go wrong:
@@ -299,5 +299,129 @@ describe('reading a log line by line', () => {
   });
   it('still reads an ordinary transcript the old way', () => {
     expect(parseTranscript(fixture('plain-minutes.txt')).some((l) => l.mark)).toBe(false);
+  });
+});
+
+/**
+ * From the first review of this reader. Each test names what used to go wrong, so none is taken for redundant.
+ */
+describe('what the first review found', () => {
+  const log = (lines: string[]) => lines.map((l, i) => `10:${String(Math.floor(i / 60) % 60).padStart(2, '0')}:${String(i % 60).padStart(2, '0')} ${l}`).join('\n');
+  const quick = (what: string, run: () => unknown) => {
+    const at = performance.now();
+    run();
+    const took = performance.now() - at;
+    // Linear reading takes well under a second on 2 MB; the quadratic one took minutes.
+    expect(took, `${what} took ${Math.round(took)} ms`).toBeLessThan(4000);
+  };
+
+  it('reads 2 MB of hostile input in linear time', () => {
+    // Each of these took from seconds to half an hour, blocking the server, on input under the 2 MB limit.
+    const MB2 = 2_000_000;
+    const lines = (line: string) => Array.from({ length: Math.ceil(MB2 / (line.length + 10)) }, () => line);
+    quick('s///g corrections', () => parseMinutes(log(lines('<a> x1').flatMap((l) => [l, '<a> s/q/y/g']))));
+    quick('corrections that match nothing', () => parseMinutes(log(lines('<a> s/q/y/'))));
+    quick('a long ACTION line', () => parseAction(`x${' '.repeat(MB2)}y`, []));
+    quick('present+ lines', () => parseMinutes(log(lines('<a> present+ p').map((l, i) => `${l}${i}`))));
+    quick('unclosed <script', () => htmlToText(`<p>x</p>${'<script'.repeat(MB2 / 7)}`));
+    quick('unclosed <body>', () => htmlToText(`<p>x</p>${'<body>'.repeat(MB2 / 6)}`));
+    quick('unclosed <p> in scribe.perl HTML', () => parseMinutes(`<!DOCTYPE html><link href="StyleSheets/scribe2/x"><main id=meeting>${'<p class=phone>'.repeat(MB2 / 15)}</main>`));
+    quick('unclosed <a> in scribe.perl HTML', () => parseMinutes(`<!DOCTYPE html><link href="StyleSheets/scribe2/x"><main id=meeting><p class=phone><cite>a:</cite>${'<a href=x>'.repeat(MB2 / 10)}</p></main>`));
+    quick('tags never closed', () => htmlToText(`<p>x</p>${'<'.repeat(MB2)}`));
+  });
+
+  it('reads an IRC log that mentions an HTML tag as a log, keeping every speaker', () => {
+    // A log with "</p>" in it was taken for HTML: not detected, and every <nick> stripped as a tag.
+    const text = log(['<ann> scribe: ann', '<ann> Topic: markup', '<ann> Bo: the </p> end tag is optional', '<ann> RESOLVED: keep </p> optional']);
+    expect(detectMinutes(text)).toBe('irc-log');
+    const p = parseMinutes(text)!;
+    expect(p.lines.map((l) => `${l.speaker}: ${l.text}`)).toContain('Bo: the </p> end tag is optional');
+    // Ordinary text that mentions a tag isn't HTML either.
+    expect(looksHtml('Ann: we said </p> is optional\nBo: and <li> too')).toBe(false);
+    expect(looksHtml('<p>One</p>\n<p>Two</p>')).toBe(true);
+  });
+
+  it('leaves out joins and parts written as the person saying so', () => {
+    // RRSAgent writes "<pkra> pkra has joined #aria": these were kept as things people said.
+    const p = parseMinutes(fixture('rrsagent.txt'))!;
+    expect(p.lines.some((l) => /has (?:joined|left)/.test(l.text))).toBe(false);
+    expect(detectMinutes(log(Array.from({ length: 40 }, (_, i) => `<p${i}> p${i} has joined #x`).concat(['<a> scribe: a', '<a> Topic: t'])))).toBe('irc-log');
+  });
+
+  it('takes the title and agenda Zakim and agendabot give, and the scribe’s over them', () => {
+    // Zakim's "Meeting: …" and agendabot's "agenda: URL" were ignored, so a log came in untitled.
+    const p = parseMinutes(log(['<Zakim> Meeting: ARIA WG', '<agendabot> agenda: https://www.w3.org/events/meetings/1/', '<a> scribe: a', '<a> Topic: t']))!;
+    expect(p.title).toBe('ARIA WG');
+    expect(p.header.agendaUrl).toBe('https://www.w3.org/events/meetings/1/');
+    const ours = parseMinutes(fixture('rrsagent.txt'))!;
+    expect(ours.title).toBe('Harbour Data CG call');
+    expect(ours.header.agendaUrl).toBe('https://www.w3.org/events/meetings/0000-hdcg/20261209T133000/');
+  });
+
+  it('tidies Zakim’s link syntax out of topic titles', () => {
+    // "-> New Issue Triage https://…" was kept as the title, and quoted in issue comments.
+    const m = meetingMinutes(parseMinutes(fixture('rrsagent.txt'))!);
+    expect(m.topics.map((t) => t.title)).toEqual(['Berth lengths', 'Fuel dock opening hours']);
+  });
+
+  it('puts in each issue’s comment only what was about that issue', () => {
+    // In a triage topic, every decision and action went into every issue's comment, in public.
+    const p = parseMinutes(
+      log([
+        '<a> scribe: a',
+        '<a> present+ Pat Kra',
+        '<a> repo: w3c/aria',
+        '<a> Topic: Issue triage',
+        '<gb> https://github.com/w3c/aria/issues/2409 -> Issue 2409 Duplicate of focus (by x)',
+        '<a> RESOLVED: close it as a duplicate',
+        '<gb> https://github.com/w3c/aria/issues/2406 -> Issue 2406 Name from content (by y)',
+        '<a> ACTION: Pat Kra to draft text',
+        '<a> RESOLVED: close #2409, which is a duplicate',
+      ]),
+    )!;
+    const m = { title: 'ARIA', minutes: meetingMinutes(p) };
+    const of = (n: number) => issueComment(m, issuesDiscussed(m.minutes).find((x) => x.ref.number === n)!.ref).markdown;
+    expect(of(2409)).toMatch(/Resolved: close it as a duplicate/);
+    expect(of(2409)).toMatch(/Resolved: close #2409/);
+    expect(of(2409)).not.toMatch(/draft text/);
+    expect(of(2406)).toMatch(/Action: Pat Kra to draft text/);
+    expect(of(2406)).not.toMatch(/duplicate/);
+  });
+
+  it('keeps found items that a short marked one only shares a word with', () => {
+    // "RESOLVED: Approved" swallowed every found decision that mentioned approving.
+    const found = { summary: '', useCases: [], terms: [], competencyQuestions: [], disagreements: [], openQuestions: [], decisions: ['The group approved moving the weekly call to Thursdays', 'Agreed to publish the charter only after horizontal review completes'], actions: [{ action: 'Ana will review the security section and Bob the privacy section' }] };
+    const merged = mergeMarked(found, { decisions: [{ text: 'Approved', line: 0 }, { text: 'Publish the charter', line: 1 }], actions: [{ text: 'Ana to review', line: 2 }] });
+    expect(merged.decisions).toHaveLength(4);
+    expect(merged.actions).toHaveLength(2);
+  });
+
+  it('keeps an action’s text whole unless gb’s own due form or a listed person ends it', () => {
+    // "… due before CR" lost its ending, and with nobody listed "- Privacy considerations" became an owner.
+    expect(parseAction('Ana to list the reviews due before CR', [])).toEqual({ text: 'Ana to list the reviews due before CR', owner: 'Ana' });
+    expect(parseAction('Revise section 3 - Privacy considerations', [])).toEqual({ text: 'Revise section 3 - Privacy considerations' });
+    expect(parseAction('Revise section 3 - Harsh', ['Harsh Pandit'])).toEqual({ text: 'Revise section 3', owner: 'Harsh' });
+    expect(parseAction('alex to review chapter 1 - due 1 June', [])).toMatchObject({ text: 'alex to review chapter 1', due: '1 June' });
+    expect(parseAction('alex to review chapter 1 (due Friday)', [])).toMatchObject({ text: 'alex to review chapter 1', due: 'Friday' });
+  });
+
+  it('does not take Markdown bullets for a log', () => {
+    // Notes of "* " bullets with one "<TBD> …" line were read as a log of that one line, the bullets dropped.
+    const notes = ['* item one', '* item two', '* item three', '<TBD> owner for item four', '* item five'].join('\n');
+    expect(detectMinutes(notes)).toBeUndefined();
+  });
+
+  it('records an action only from its colon forms when someone other than the scribe types it, and keeps "ack, …"', () => {
+    // "action items from last week still need to be reviewed", from anyone, was marked as an action.
+    const p = parseMinutes(log(['<a> scribe: a', '<a> Topic: t', '<bo> action items from last week still need to be reviewed', '<bo> ack, I’ll take up the charter next week', '<bo> action: Bo to send the agenda', '<a> ack bo']))!;
+    expect(p.lines.filter((l) => l.mark === 'action').map((l) => l.text)).toEqual(['Bo to send the agenda']);
+    expect(p.lines.map((l) => l.text)).toContain('ack, I’ll take up the charter next week');
+    expect(p.lines.map((l) => l.text)).not.toContain('ack bo');
+  });
+
+  it('keeps a discussion’s address instead of making it an issue', () => {
+    // A discussion came back as /issues/N, which GitHub doesn't redirect.
+    const p = parseMinutes(log(['<a> scribe: a', '<a> Topic: t', '<gb> https://github.com/w3c/dpv/discussions/12 -> Discussion 12 Ideas (by x)']))!;
+    expect(meetingMinutes(p).topics[0].refs[0].url).toBe('https://github.com/w3c/dpv/discussions/12');
   });
 });

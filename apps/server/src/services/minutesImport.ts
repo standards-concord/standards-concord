@@ -14,13 +14,24 @@ const MAX_REDIRECTS = 4;
 const NOT_ALLOWED = 'Concord can read minutes from w3.org, w3id.org and GitHub. Paste the text instead for anything else.';
 
 /** Tests only (never in production): one http://localhost origin that is fetched too. */
-const testOrigin = () => (process.env.NODE_ENV === 'production' ? undefined : process.env.MINUTES_IMPORT_TEST_ORIGIN?.replace(/\/$/, ''));
+const testOrigin = () => {
+  const o = process.env.NODE_ENV === 'production' ? undefined : process.env.MINUTES_IMPORT_TEST_ORIGIN?.trim().replace(/\/$/, '');
+  return o && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/.test(o) ? o : undefined;
+};
 
 function extraOrigins(): string[] {
   return (config.minutesImportOrigins ?? '')
     .split(',')
     .map((o) => o.trim().replace(/\/$/, ''))
-    .filter((o) => /^https:\/\/[^/]+$/.test(o));
+    .filter((o) => /^https:\/\/[^/]+$/.test(o))
+    .map((o) => {
+      try {
+        return new URL(o).origin;
+      } catch {
+        return '';
+      }
+    })
+    .filter(Boolean);
 }
 
 /** The address tidied (a GitHub file page to its raw text, w3.org to www.w3.org, RRSAgent's "-irc" to its text log), or a 400 in plain words. */
@@ -36,7 +47,13 @@ export function minutesAddress(input: string): URL {
   const test = testOrigin();
   if (test && url.origin === test) return url;
   if (url.protocol !== 'https:') throw new HttpError(400, 'Only https addresses can be read.');
-  if (url.username || url.password || url.port) throw new HttpError(400, NOT_ALLOWED);
+  if (url.username || url.password) throw new HttpError(400, NOT_ALLOWED);
+  // An origin the operator added may have a port; nothing else may.
+  if (extraOrigins().includes(url.origin)) {
+    url.hash = '';
+    return url;
+  }
+  if (url.port) throw new HttpError(400, NOT_ALLOWED);
   url.hash = '';
   const host = url.hostname.toLowerCase();
   if (host === 'w3.org') url.hostname = 'www.w3.org';
@@ -46,7 +63,7 @@ export function minutesAddress(input: string): URL {
     if (!blob) throw new HttpError(400, 'For GitHub, give the address of the file itself (with /blob/ in it).');
     return new URL(`https://raw.githubusercontent.com/${blob[1]}/${blob[2]}/${blob[3]}`);
   }
-  const allowed = ['www.w3.org', 'w3id.org', 'raw.githubusercontent.com'].includes(url.hostname) || /^[a-z0-9-]+\.github\.io$/.test(url.hostname) || extraOrigins().includes(url.origin);
+  const allowed = ['www.w3.org', 'w3id.org', 'raw.githubusercontent.com'].includes(url.hostname) || /^[a-z0-9-]+\.github\.io$/.test(url.hostname);
   if (!allowed) throw new HttpError(400, NOT_ALLOWED);
   return url;
 }

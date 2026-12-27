@@ -1,10 +1,16 @@
 13:28:51 <RRSAgent> RRSAgent has joined #hdcg
 13:28:51 <RRSAgent> logging to https://www.w3.org/2026/12/09-hdcg-irc
+13:28:52 <ada> ada has joined #hdcg
+13:28:53 <Zakim> Zakim has joined #hdcg
+13:28:54 <Zakim> Meeting: HDCG
+13:28:54 <Zakim> Date: 09 December 2026
+13:28:54 <agendabot> agenda: https://www.w3.org/events/meetings/0000-hdcg/20261209T133000/
 13:28:55 <ada> rrsagent, make logs public
 13:29:02 <ada> Meeting: Harbour Data CG call
 13:29:10 <ada> Chair: Ada Quill
 13:29:14 <ada> scribe: benok = Ben Okoro
 13:29:20 <ada> present+ Ada Quill
+13:29:21 <chloe> chloe has joined #hdcg
 13:29:22 <chloe> present+ Chloé Marin
 13:29:25 <benok> present+ Ben Okoro
 13:29:30 <ada> regrets+ Dev Patel
@@ -21,7 +27,9 @@
 13:32:00 <ada> RESOLVED: berth length is recorded in metres
 13:32:30 <ada> ACTION: Chloé to write the conversion note for old records
 13:32:40 <benok> s/conversion note/conversion guide/
-13:33:00 <ada> Topic: Fuel dock opening hours
+13:32:50 <benok> benok has left #hdcg
+13:32:52 <benok> benok has joined #hdcg
+13:33:00 <Zakim> agendum 2 -- -> Fuel dock opening hours https://example.org/agenda#2 -- taken up [from ada]
 13:33:05 <gb> https://github.com/example/harbour-vocab/issues/15 -> Issue 15 Opening hours of the fuel dock (by chloem)
 13:33:30 <benok> Ben: we could reuse the opening hours property from schema.org
 13:33:50 <benok> Ada: Ben will draft the mapping by Friday

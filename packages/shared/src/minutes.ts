@@ -13,6 +13,8 @@ export interface IssueRef {
   number: number;
   url: string;
   title?: string;
+  /** In a topic's list: the transcript line that pointed to it. */
+  line?: number;
 }
 
 /** Something the minutes marked themselves. `line` is its index in the meeting's transcript. */
@@ -79,8 +81,22 @@ const sameIssue = (a: IssueRef, b: IssueRef) => a.repo.toLowerCase() === b.repo.
 export function issueComment(m: { title: string; heldOn?: string; minutes?: MeetingMinutes }, ref: IssueRef): { markdown: string; irc: string } {
   const minutes = m.minutes;
   const name = [m.title, m.heldOn].filter(Boolean).join(', ');
-  const topic = minutes?.topics.find((t) => t.refs.some((r) => sameIssue(r, ref)));
-  const under = (x: MinutedItem) => (x.refs ?? []).some((r) => sameIssue(r, ref)) || (!!topic && x.topic === topic.title);
+  const topics = minutes?.topics ?? [];
+  const topic = topics.find((t) => t.refs.some((r) => sameIssue(r, ref)));
+  // What came up under it: an item that names the issue, or, with no issue named, one in the stretch of its topic
+  // that is about it. When a topic links several issues (a triage), that is from the issue's own link to the next.
+  const span = (() => {
+    if (!topic) return undefined;
+    const end = topics.find((t) => t.line > topic.line)?.line ?? Infinity;
+    if (topic.refs.length < 2) return { from: topic.line, to: end };
+    const at = topic.refs.find((r) => sameIssue(r, ref))?.line ?? topic.line;
+    const next = topic.refs.map((r) => r.line ?? topic.line).filter((l) => l > at).sort((a, b) => a - b)[0];
+    return { from: at, to: Math.min(next ?? end, end) };
+  })();
+  const under = (x: MinutedItem) => {
+    if (x.refs?.length) return x.refs.some((r) => sameIssue(r, ref));
+    return !!span && x.line > span.from && x.line < span.to;
+  };
   const decisions = (minutes?.decisions ?? []).filter(under);
   const actions = (minutes?.actions ?? []).filter(under);
   const link = minutes?.minutesUrl;

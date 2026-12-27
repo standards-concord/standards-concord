@@ -119,6 +119,15 @@ describe('adding minutes by link', () => {
     expect(bad.body.error).toMatch(/Concord can read minutes from w3.org/);
     expect((await as(undefined, 'post', `/ontologies/${project.id}/meetings/import`, { url: `${origin}/hdcg-minutes.html` })).status).toBe(401);
   });
+
+  it('stops one person after 20 an hour', async () => {
+    const busy = await person('Bea Busy');
+    await setRoles(project.id, busy.id, ['member']);
+    const tries = [];
+    for (let i = 0; i < 21; i++) tries.push((await as(busy, 'post', `/ontologies/${project.id}/meetings/import`, { url: 'https://example.org/minutes.html' })).status);
+    expect(tries.slice(0, 20).every((s) => s === 400)).toBe(true);
+    expect(tries[20]).toBe(429);
+  });
 });
 
 describe('the link to the published minutes', () => {

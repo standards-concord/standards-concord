@@ -11,7 +11,7 @@ On an ontology's **Meetings** page, **Add meeting**, **Upload a transcript or mi
 
 - **From a file**: an IRC log (`-irc.txt`, mIRC, irssi, Bip, Quassel, IRCCloud), scribe.perl's text, or the minutes page itself (`.html`).
 - **Paste text**: the same, pasted.
-- **From a link**: the address of the minutes or the IRC log. Concord fetches it only from `www.w3.org` (and `w3.org`), `w3id.org`, `raw.githubusercontent.com`, `github.com/<owner>/<repo>/blob/…` (read as the raw file) and `*.github.io`. Anything else is refused: paste the text instead. Redirects are followed four times at most, each to an address on the same list. Pages over 2 MB are refused. Each person may add 20 an hour this way.
+- **From a link**: the address of the minutes or the IRC log. Concord fetches it only from `www.w3.org` (and `w3.org`), `w3id.org`, `raw.githubusercontent.com`, `github.com/<owner>/<repo>/blob/…` (read as the raw file) and `*.github.io`. Anything else is refused: paste the text instead. Redirects are followed four times at most, each to an address on the same list. Pages over 2 MB are refused. Each person may add 20 an hour this way, and 60 an hour may come from one address.
 
 Leave the title and date empty and Concord takes them from the minutes (`Meeting:` and `Date:`, the page's heading, or the date in the address).
 
@@ -34,7 +34,9 @@ Minutes that don't follow the W3C conventions (no `Topic:`, `RESOLVED:`, `ACTION
 | `s/old/new/`, `s/old/new/g`, `i/before/insert/`, `v/…/` | the corrections applied, as scribe.perl does |
 | `Name: text`, `... continued` | what each person said |
 
-Left out: the bots' own lines, queue commands (`q+`, `ack`), `/me` lines, and "+1" from anyone but the scribe.
+Left out: the bots' own lines (except Zakim's `Meeting:` and `Date:` and agendabot's `agenda:`), joins and parts, queue commands (`q+`, `ack nick`), `/me` lines, and "+1" from anyone but the scribe. `action … to …` without a colon counts only from the scribe. A ` - Name` at the end of an action is its owner only when that person is listed as present.
+
+At most 20,000 lines of 4,000 characters, 500 names in a list and 500 corrections are read, so very large or hostile input can't hold up the server.
 
 ## On the meeting page
 
@@ -50,7 +52,7 @@ Left out: the bots' own lines, queue commands (`q+`, `ack`), `/me` lines, and "+
 
 ## Settings
 
-- `MINUTES_IMPORT_ORIGINS`: more addresses to fetch minutes from, comma-separated origins (for example a group's own site).
-- `MINUTES_IMPORT_TEST_ORIGIN`: one more origin, allowed over plain HTTP and on a private address, for tests only. It is ignored when `NODE_ENV` is `production`.
+- `MINUTES_IMPORT_ORIGINS`: more addresses to fetch minutes from, comma-separated https origins, with a port if needed (for example a group's own site).
+- `MINUTES_IMPORT_TEST_ORIGIN`: one `http://localhost:<port>` (or `127.0.0.1`) origin, allowed over plain HTTP, for tests only. It is ignored when `NODE_ENV` is `production`.
 
 The reader is `apps/server/src/services/w3cMinutes.ts`, the fetching `apps/server/src/services/minutesImport.ts`.
