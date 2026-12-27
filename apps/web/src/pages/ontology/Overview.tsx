@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import { policyGaps, policyGapText, shownStatus, type ChangeRequestStatus } from '@concord/shared';
+import { ownW3idName, policyGaps, policyGapText, shownStatus, type ChangeRequestStatus } from '@concord/shared';
 import { Circle, CircleCheck } from 'lucide-react';
 import { scrollBehavior } from '../../lib/motion';
 import { api } from '../../api';
@@ -15,6 +15,7 @@ import { LevelBadge, RoleChips, RoleRingLegend, StatusPill } from '../../compone
 import { Disclosure } from '../../components/Disclosure';
 import { ValidationDetails } from '../../components/Validation';
 import { ImportsSection } from '../../components/Imports';
+import { W3idAddressStatus } from '../../components/W3idAddress';
 import { EditOntologyDetailsDialog } from '../../components/OntologyDetails';
 import { WhoseDialog } from '../../components/WhoseStandard';
 import { LicenceDialog, LicenceText } from '../../components/LicenceSetting';
@@ -46,6 +47,8 @@ export function OverviewTab() {
   const mayEdit = !o.archivedAt && hasRole('owner', 'steward', 'editor');
   const metadata = view.data?.metadata;
   const [settingLicence, setSettingLicence] = useState(false);
+  // An owner whose own w3id.org address doesn't work yet sees how to ask for it without opening anything.
+  const addressWaits = hasRole('owner') && !o.demo && !!ownW3idName(o.ontologyIRI) && !!o.w3id && o.w3id.state !== 'live';
   const firstSteps = !!me && !o.archivedAt && myRoles.some((role) => ['owner', 'steward', 'editor'].includes(role)) && o.stats.releases === 0;
   const validation = useAsync(() => api.validation(id, 'working'), [id], { keep: `validation|${id}|working` });
   const changes = useAsync(() => api.changeRequests(id), [id], { keep: `changeRequests|${id}|` });
@@ -145,7 +148,7 @@ export function OverviewTab() {
               </>
             )}
           </p>
-          <Disclosure className="mt-4 max-w-[68ch] border-t border-line pt-3" tone="muted" title="Ontology details">
+          <Disclosure className="mt-4 max-w-[68ch] border-t border-line pt-3" tone="muted" title="Ontology details" defaultOpen={addressWaits}>
             <dl className="grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[9rem_1fr]">
               {/* Only what isn't said already: the counts are in the line above, the version in the header. */}
               <Row term="Prefix">
@@ -153,6 +156,7 @@ export function OverviewTab() {
               </Row>
               <Row term="Ontology IRI">
                 <span className="font-mono text-xs break-all">{o.ontologyIRI}</span>
+                <W3idAddressStatus o={o} canAsk={hasRole('owner')} canCheck={hasRole('owner', 'steward')} onChanged={() => void reload()} />
               </Row>
               {(o.stats.individuals ?? 0) > 0 && <Row term="Individuals">{o.stats.individuals}</Row>}
               {o.domain && <Row term="Subject area">{o.domain}</Row>}

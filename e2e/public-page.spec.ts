@@ -241,6 +241,19 @@ test.describe('Public ontology page', () => {
     await expect(page.getByRole('link', { name: 'perma-id/w3id.org' })).toBeVisible();
   });
 
+  test('a visitor finds the citation as BibTeX and downloads CITATION.cff', async ({ page }) => {
+    await page.goto(`${PAGE}/1.0.0#tab-download`);
+    await expect(page.getByRole('heading', { name: 'Cite this version' })).toBeVisible();
+    await page.getByText('BibTeX', { exact: true }).click();
+    await expect(page.getByText(/^@misc\{/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy the BibTeX' })).toBeVisible();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Download CITATION.cff' }).click()]);
+    expect(download.suggestedFilename()).toBe('CITATION.cff');
+    const text = await (await page.request.get(download.url())).text();
+    expect(text).toContain('cff-version: 1.2.0');
+    expect(text).toContain('version: "1.0.0"');
+  });
+
   test('the same IRI answers RDF clients with RDF', async ({ request }) => {
     const turtle = await request.get(`${PAGE}/1.0.0`, { headers: { Accept: 'text/turtle' } });
     expect(turtle.headers()['content-type']).toContain('text/turtle');

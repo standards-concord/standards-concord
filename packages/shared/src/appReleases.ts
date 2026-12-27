@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.81.0',
+    version: '0.83.0',
     date: '2026-12-27',
     pr: 66,
     title: 'Propose changes from inside a call',
@@ -66,6 +66,42 @@ export const APP_RELEASES: AppRelease[] = [
         roles: ['steward', 'contributor'],
         to: '{o}/meetings',
         ask: 'Did drafting a change in the call save you time afterwards? What did it get wrong?',
+    version: '0.82.0',
+    date: '2026-12-27',
+    title: 'Cite an ontology, and a repository that explains itself',
+    changes: [
+      {
+        id: 'cite-bibtex',
+        type: 'feat',
+        title: 'Cite a version as BibTeX or CITATION.cff',
+        detail: 'On a version’s public page, the Download and cite tab now gives the citation as BibTeX too, and a CITATION.cff file that reference managers read.',
+        roles: [],
+        to: '/def/volunteering#tab-download',
+        ask: 'Did the citation have the right authors and version?',
+      },
+      {
+        id: 'repo-files',
+        type: 'feat',
+        title: 'A README, licence and issue forms in the ontology’s repository',
+        detail: 'Each release now writes the files people look for at the top of the ontology’s repository: a README that says what it is and where to take part, the licence’s full text, CITATION.cff, and forms for reporting a problem or suggesting a term.',
+        roles: ['steward'],
+      },
+    ],
+  },
+  {
+    version: '0.81.0',
+    date: '2026-12-27',
+    pr: 64,
+    title: 'A w3id.org name of your own',
+    changes: [
+      {
+        id: 'w3id-own-name',
+        type: 'feat',
+        title: 'Give a new ontology a w3id.org name of its own',
+        detail: 'When you start an ontology, its web address can be a Concord address, which works straight away, a w3id.org name of its own, such as w3id.org/plots, or an address you control. Concord checks the name is free. On the ontology’s Overview, Ask w3id.org fills in the request for you on GitHub, so you only press two buttons there, and Concord says once the address works.',
+        roles: ['steward'],
+        to: '/',
+        ask: 'Was asking w3id.org for a name clear? Did the request on GitHub go through?',
       },
     ],
   },
