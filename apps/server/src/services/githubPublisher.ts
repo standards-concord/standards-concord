@@ -165,7 +165,19 @@ async function objectsIn(tree: string, trees: Map<string, TreeEntry[]>, into = n
  * PublishPaused to carry on later (main has moved as far as it got), PublishRefused for something publishing again
  * won't fix, or whatever `checkpoint` throws.
  */
-export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks): Promise<{ commits: number; tags: number; releases?: number }> {
+export interface Published {
+  commits: number;
+  tags: number;
+  /** GitHub Releases made this run (with `githubReleases`). */
+  releases?: number;
+  /**
+   * The history and tags are all on GitHub, but some GitHub Releases are still to make: `later` (out of writes, or
+   * GitHub's limit; not before `notBefore`) or `refused` (GitHub's reason). They are tried again on the next run.
+   */
+  releasesLeft?: { later?: boolean; notBefore?: number; refused?: string };
+}
+
+export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks): Promise<Published> {
   const gh = client(target.repo, target.token, (hooks.api ?? 'https://api.github.com').replace(/\/$/, ''));
   const branch = target.branch ?? 'main';
   if (!/^[A-Za-z0-9._/-]+$/.test(branch) || branch.includes('..') || branch.startsWith('/') || branch.endsWith('/')) throw new PublishRefused(`${branch} isn't a branch name Concord publishes to.`);
@@ -211,13 +223,14 @@ export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks
     return new Map((res.body ?? []).map((r) => [r.ref, r.object.sha]));
   };
   const remote = await readMain();
-  // Still at the placeholder Concord made: nothing of Concord's is there yet, and the placeholder is replaced.
-  const seeded = !!target.seed && remote === target.seed;
+  const confirmed = target.confirmedMain;
+  // Still at the placeholder Concord made, and Concord has never published there: the placeholder is replaced. Once
+  // Concord has confirmed its own history there, a branch put back to the placeholder was moved back by someone.
+  const seeded = !!target.seed && remote === target.seed && !confirmed;
   const have = seeded ? undefined : remote;
   if (!seeded && remote && remote !== target.commit && !((await readObject(remote))?.type === 'commit' && (await isAncestor(remote, target.commit))))
     throw new PublishRefused(`${branch} on github.com/${target.repo} has commits Concord doesn't have (it is at ${remote}), so nothing was published.`);
   // main behind where Concord last saw it was moved back by someone: moving it forward again would undo that.
-  const confirmed = target.confirmedMain;
   if (!seeded && confirmed && remote !== confirmed && !(remote && (await isAncestor(confirmed, remote))))
     throw new PublishRefused(`${branch} on github.com/${target.repo} was moved back (to ${remote ?? 'nothing'}) after Concord published ${confirmed}, so nothing was published: publishing again would undo that.`);
   // Where main is now, checked, is recorded before anything else: main already at the target (an update that took
@@ -342,19 +355,26 @@ export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks
   if (wrong.length) throw new PublishRefused(`${wrong.join(', ')} on github.com/${target.repo} moved while Concord was publishing, so publishing stopped.`);
   if (!target.githubReleases) return { commits: commits.length, tags: made };
 
-  // A GitHub Release for each version, oldest first, made once and never changed: Zenodo archives each new one.
+  // A GitHub Release for each version, oldest first, made once and never changed: Zenodo archives each new one. The
+  // history is already all there, so a Release that can't be made now doesn't undo that: it is reported, and made later.
   let released = 0;
-  for (const r of target.releases) {
-    const tag = `v${r.version}`;
-    const there = await gh.rest<{ html_url?: string }>('GET', `/releases/tags/${encodeURIComponent(tag)}`);
-    if (there.status === 200) continue;
-    if (there.status !== 404) throw refused(`reading the release ${tag}`, there);
-    await grant(0, true);
-    const res = await gh.rest<{ errors?: { code?: string }[] }>('POST', '/releases', { tag_name: tag, name: `${r.title ?? target.repo} ${r.version}`, body: r.notes ?? `Release ${r.version}`, draft: false, prerelease: false });
-    // Already made (an earlier try that went unanswered): nothing to do.
-    if (res.status === 422 && res.body.errors?.some((e) => e.code === 'already_exists')) continue;
-    if (res.status !== 201) throw refused(`making the release ${tag}`, res);
-    released++;
+  try {
+    for (const r of target.releases) {
+      const tag = `v${r.version}`;
+      const there = await gh.rest<{ html_url?: string }>('GET', `/releases/tags/${encodeURIComponent(tag)}`);
+      if (there.status === 200) continue;
+      if (there.status !== 404) throw refused(`reading the release ${tag}`, there);
+      await grant(0, true);
+      const res = await gh.rest<{ errors?: { code?: string }[] }>('POST', '/releases', { tag_name: tag, target_commitish: r.commit, name: `${r.title ?? target.repo} ${r.version}`, body: r.notes ?? `Release ${r.version}`, draft: false, prerelease: false });
+      // Already made (an earlier try that went unanswered): nothing to do.
+      if (res.status === 422 && res.body.errors?.some((e) => e.code === 'already_exists')) continue;
+      if (res.status !== 201) throw refused(`making the release ${tag}`, res);
+      released++;
+    }
+  } catch (err) {
+    if (err instanceof PublishPaused) return { commits: commits.length, tags: made, releases: released, releasesLeft: { later: true, notBefore: err.notBefore } };
+    if (err instanceof PublishRefused) return { commits: commits.length, tags: made, releases: released, releasesLeft: { refused: err.message } };
+    throw err;
   }
   return { commits: commits.length, tags: made, releases: released };
 }

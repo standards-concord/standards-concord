@@ -122,7 +122,10 @@ function gitHubStandIn(opts: { writesBeforeLimit?: number; beforeRefUpdate?: () 
         }
         if (req.method === 'POST' && req.url === '/graphql') {
           opts.beforeRefUpdate?.();
-          const updates: { name: string; beforeOid: string; afterOid: string }[] = body.variables.input.refUpdates;
+          const updates: { name: string; beforeOid: string; afterOid: string; force?: boolean }[] = body.variables.input.refUpdates;
+          // As GitHub: a ref moves only forward unless the update says force.
+          const backwards = updates.find((u) => u.beforeOid !== ZERO && !u.force && spawnSync('git', ['--git-dir', bare, 'merge-base', '--is-ancestor', u.beforeOid, u.afterOid]).status !== 0);
+          if (backwards) return send(200, { data: { updateRefs: null }, errors: [{ message: `Update is not a fast forward: ${backwards.name}` }] });
           // As GitHub: updateRefs points refs only at commits (found by #83's run against GitHub itself).
           const notCommit = updates.map((u) => git(['cat-file', '-t', u.afterOid])).find((type) => type !== 'commit');
           if (notCommit) return send(200, { data: { updateRefs: null }, errors: [{ message: `Invalid object type ${notCommit}, expected commit` }] });
@@ -335,6 +338,11 @@ describe('GitHub publisher, into a repository Concord made', () => {
       gh.git(['fsck', '--strict', '--no-dangling']);
       // Once: with the branch now at Concord's history, the placeholder means nothing, and the usual rules hold.
       expect(await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases, seed }, { ...unlimited, api })).toEqual({ commits: 0, tags: 0 });
+      // Someone puts the branch back to the placeholder after Concord published: that is them moving it back, and
+      // it isn't replaced again (it used to be, since the placeholder alone was taken to mean nothing was there).
+      gh.git(['update-ref', 'refs/heads/main', seed]);
+      await expect(publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases, seed, confirmedMain: r2 }, { ...unlimited, api })).rejects.toBeInstanceOf(PublishRefused);
+      expect(gh.sha('refs/heads/main')).toBe(seed);
     } finally {
       gh.close();
     }
@@ -372,6 +380,25 @@ describe('GitHub publisher, into a repository Concord made', () => {
         ['v2.0.0', 'Allotments 2.0.0', 'What changed in 2.0.0.', false],
       ]);
       expect(await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases: named, githubReleases: true }, { ...unlimited, api })).toEqual({ commits: 0, tags: 0, releases: 0 });
+    } finally {
+      gh.close();
+    }
+  });
+
+  it('keeps the history it sent when it runs out of writes making Releases, and makes the rest next time', async () => {
+    const { r2, releases } = await history();
+    const gh = gitHubStandIn();
+    const api = await gh.listen();
+    try {
+      const named = releases.map((r) => ({ ...r, title: 'Allotments' }));
+      // Enough for the history and tags, and one Release.
+      const first = await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases: named }, { ...unlimited, api });
+      expect(first).toEqual({ commits: 7, tags: 2 });
+      const budget = allowance(1);
+      expect(await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases: named, githubReleases: true }, { ...budget, checkpoint: async () => undefined, api })).toMatchObject({ releases: 1, releasesLeft: { later: true } });
+      expect(gh.sha('refs/heads/main')).toBe(r2);
+      expect(await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases: named, githubReleases: true }, { ...unlimited, api })).toEqual({ commits: 0, tags: 0, releases: 1 });
+      expect([...gh.releases.keys()]).toEqual(['v1.0.0', 'v2.0.0']);
     } finally {
       gh.close();
     }
@@ -700,6 +727,23 @@ describe('GitHub publishing outbox', () => {
       expect((await get<Release>('releases', releases[1].id))!.githubUrl).toBe('https://github.com/example/pub/releases/tag/v2.0.0');
       // That link is a GitHub Release, named for the ontology: what Zenodo archives (a bare tag sends it nothing).
       expect([...gh.releases.values()].map((r) => r.name)).toEqual([`${project.title} 1.0.0`, `${project.title} 2.0.0`]);
+    } finally {
+      gh.close();
+    }
+  });
+
+  it('makes GitHub Releases in version order, 9 before 10', async () => {
+    // Versions used to be sorted as text, so 10.0.0 came before 9.0.0.
+    const { project, releases, r2 } = await setUp();
+    await put('releases', { ...releases[0], version: '9.0.0' }, project.id);
+    await put('releases', { ...releases[1], version: '10.0.0' }, project.id);
+    const gh = gitHubStandIn();
+    const api = await gh.listen();
+    try {
+      await transaction(async () => await enqueueGitHubPublish(project, releases[1]));
+      await withToken(() => runGitHubPublish(project.id, { api }));
+      expect(gh.sha('refs/heads/main')).toBe(r2);
+      expect([...gh.releases.keys()]).toEqual(['v9.0.0', 'v10.0.0']);
     } finally {
       gh.close();
     }

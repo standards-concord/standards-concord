@@ -103,7 +103,8 @@ onNoLongerPublic(async (u: UseCase) => {
   // that was only ever private or group-only blocks nothing.
   if (!u.number) return;
   const [job, project] = await Promise.all([get<GitHubPublishJob>('kv', jobId(u.ontologyId)), get<OntologyProject>('ontologies', u.ontologyId)]);
-  const allSent = job?.status === 'done' && job.repo === project?.github?.repo;
+  // All sent: done, or with only GitHub Releases left to make (the history is all there, confirmed at the target).
+  const allSent = (job?.status === 'done' || (!!job && job.githubMain === job.commit)) && job?.repo === project?.github?.repo;
   if (allSent || (await get<PublishBlock>('kv', blockId(u.ontologyId)))) return;
   if (!(await list<Release>('releases', u.ontologyId)).some((r) => r.status === 'published')) return;
   await put<PublishBlock>('kv', { id: blockId(u.ontologyId), ontologyId: u.ontologyId, useCaseId: u.id, reason: 'a use case stopped being public before its history was all on GitHub' }, OUTBOX);
@@ -193,7 +194,7 @@ async function runJob(id: string, opts: RunOptions): Promise<void> {
     const confirm = async (main: string) => {
       if (!(await whileHeld(id, token, job.repo, (j) => ({ ...j, githubMain: main })))) throw new LeaseLost('another worker took over this job');
     };
-    await publishToGitHub(
+    const published = await publishToGitHub(
       { repo: job.repo, token: config.github.publishToken!, branch: project?.github?.branch || 'main', seed: project?.github?.seed, commit: job.commit, confirmedMain: job.githubMain, releases: named, githubReleases: true },
       { api: opts.api ?? config.github.publishApi, every: opts.every, checkpoint, spend, confirm },
     );
@@ -205,7 +206,11 @@ async function runJob(id: string, opts: RunOptions): Promise<void> {
         if (r?.status === 'published' && !r.githubUrl) await put('releases', { ...r, githubUrl: `https://github.com/${job.repo}/releases/tag/v${r.version}` }, r.ontologyId);
       }
       const confirmed = { ...j, githubMain: job.commit };
-      return j.seq === job.seq ? { ...confirmed, status: 'done', reason: undefined, notBefore: undefined, lease: undefined, releaseIds: [] } : { ...confirmed, releaseIds: confirmed.releaseIds.filter((r) => !job.releaseIds.includes(r)), lease: undefined };
+      // The history is all there; GitHub Releases still to make are tried again, later, without holding anything up.
+      const left = published.releasesLeft;
+      if (j.seq !== job.seq) return { ...confirmed, releaseIds: confirmed.releaseIds.filter((r) => !job.releaseIds.includes(r)), lease: undefined };
+      if (left?.later) return { ...confirmed, status: 'pending', reason: 'GitHub Releases still to make', notBefore: left.notBefore ?? Date.now() + 5 * 60_000, lease: undefined, releaseIds: [] };
+      return { ...confirmed, status: 'done', reason: left?.refused, notBefore: undefined, lease: undefined, releaseIds: [] };
     });
     if (!closed) throw new LeaseLost('another worker took over this job');
   } catch (err) {
