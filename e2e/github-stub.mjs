@@ -142,8 +142,9 @@ export function createGithubStub(opts = {}) {
       // POST /__datacite/mint { repo, version } plays Zenodo archiving that GitHub release: a version DOI, and the
       // repository's concept DOI (made once), shaped like Zenodo's own records at DataCite.
       if (req.method === 'POST' && p === '/__datacite/mint') {
-        const { repo, version } = json();
-        const tag = `https://github.com/${repo}/tree/v${version}`;
+        // tagOf: another repository's tag, for a record someone uploaded naming it.
+        const { repo, version, tagOf } = json();
+        const tag = `https://github.com/${tagOf ?? repo}/tree/v${version}`;
         let concept = datacite.concepts.get(repo.toLowerCase());
         if (!concept) datacite.concepts.set(repo.toLowerCase(), (concept = `10.5281/zenodo.${++datacite.next}`));
         const doi = `10.5281/zenodo.${++datacite.next}`;

@@ -72,8 +72,15 @@ describe('the files at the top of an ontology’s repository', () => {
     expect(files['README.md']).toContain(`/o/${project.id}>`);
     for (const form of ['config.yml', 'problem.yml', 'suggest-a-term.yml']) expect(() => parse(files[`.github/ISSUE_TEMPLATE/${form}`]!)).not.toThrow();
     expect(parse(files['.github/ISSUE_TEMPLATE/config.yml']!).contact_links[0].url).toContain(`/o/${project.id}`);
-    // With its licence taken away, the release takes LICENSE away too, rather than leave the old one.
-    expect(repoFiles(project, await OntologyGraph.fromTurtle(ttl()), { version: '0.2.0', date: '2026-12-28' }).LICENSE).toBeNull();
+    // Zenodo's description: only the fields Concord's own .zenodo.json uses (Zenodo fails an archive on others).
+    const zenodo = JSON.parse(files['.zenodo.json']!);
+    expect(Object.keys(zenodo).sort()).toEqual(['access_right', 'creators', 'description', 'keywords', 'license', 'title', 'upload_type']);
+    expect(zenodo).toMatchObject({ upload_type: 'dataset', license: 'cc-by-4.0', access_right: 'open' });
+    // With its licence taken away, the release takes LICENSE away too, rather than leave the old one, and
+    // .zenodo.json, so Zenodo reads the repository itself instead of being told a licence.
+    const unlicensed = repoFiles(project, await OntologyGraph.fromTurtle(ttl()), { version: '0.2.0', date: '2026-12-28' });
+    expect(unlicensed.LICENSE).toBeNull();
+    expect(unlicensed['.zenodo.json']).toBeNull();
   });
 
   it('are written into the release commit, beside the ontology', async () => {

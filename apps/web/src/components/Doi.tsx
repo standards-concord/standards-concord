@@ -16,11 +16,10 @@ export function DoiRow({ o, home, isOwner, canCheck, onChanged }: { o: OntologyS
   const [asking, setAsking] = useState(false);
   const z = home.zenodo;
   const look = useAction(async () => {
-    const { found } = await api.checkDois(o.id);
-    setFound(found);
+    setFound(await api.checkDois(o.id));
     onChanged();
   });
-  const [found, setFound] = useState<number>();
+  const [found, setFound] = useState<{ found: number; waiting: number }>();
   const off = useAction(async () => {
     await api.setZenodo(o.id, false);
     onChanged();
@@ -41,7 +40,11 @@ export function DoiRow({ o, home, isOwner, canCheck, onChanged }: { o: OntologyS
               ) : (
                 <span className="block">On: the next version you publish gets a DOI from Zenodo.</span>
               )}
-              {found !== undefined && <span className="block text-xs" role="status">{found ? `Found ${found === 1 ? 'a new DOI' : `${found} new DOIs`}.` : 'No new DOIs yet. Zenodo usually takes a few minutes after a version is published.'}</span>}
+              {found && (
+                <span className="block text-xs" role="status">
+                  {found.found ? `Found ${found.found === 1 ? 'a new DOI' : `${found.found} new DOIs`}.` : found.waiting ? 'No new DOIs yet. Zenodo usually takes a few minutes after a version is published.' : 'No version is waiting for a DOI. Only versions published since DOIs were turned on are looked for, for three days. Add an older version’s DOI by hand on its page.'}
+                </span>
+              )}
               {(canCheck || isOwner) && (
                 <span className="flex flex-wrap gap-2">
                   {canCheck && <Button variant="ghost" size="sm" loading={look.pending} onClick={() => void look.run()}>Look for new DOIs</Button>}

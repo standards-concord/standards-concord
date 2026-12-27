@@ -23,8 +23,6 @@ export function repoFiles(project: OntologyProject, graph: OntologyGraph, releas
   const files: Record<string, string | null> = {
     'README.md': readme(project, meta, { version: release.version, page, group, licenceName: licence?.name, doi }),
     [CITATION_FILE]: citationCff(citation),
-    // What Zenodo archives each GitHub release as, once its owner switches the repository on there.
-    '.zenodo.json': zenodoJson(project, meta, citation.authors, licence?.spdx),
     'CONTRIBUTING.md': contributing(project.title, group),
     '.github/ISSUE_TEMPLATE/config.yml': issueConfig(project.title, group),
     '.github/ISSUE_TEMPLATE/problem.yml': problemForm(),
@@ -36,6 +34,9 @@ export function repoFiles(project: OntologyProject, graph: OntologyGraph, releas
   else if (meta.license) files.LICENSE = `This ontology is published under the licence at ${meta.license}\n`;
   // A licence taken away is taken away from the repository too.
   else files.LICENSE = null;
+  // What Zenodo archives each GitHub release as, once its owner switches the repository on there. Only with a licence
+  // Zenodo knows by name: otherwise Zenodo reads the repository (and its LICENSE) itself, as it does with no file.
+  files['.zenodo.json'] = licence ? zenodoJson(project, meta, citation.authors, licence.spdx) : null;
   return files;
 }
 
@@ -45,7 +46,7 @@ const one = (s: string) => s.replace(/\s+/g, ' ').trim();
  * Zenodo's description of each archived version. Only the fields Concord's own .zenodo.json already uses (which
  * Zenodo accepted for its release v0.52.3), as an ontology is a dataset: a field Zenodo doesn't know fails the archive.
  */
-function zenodoJson(project: OntologyProject, meta: ReturnType<OntologyGraph['metadata']>, authors: string[], spdx?: string) {
+function zenodoJson(project: OntologyProject, meta: ReturnType<OntologyGraph['metadata']>, authors: string[], spdx: string) {
   const html = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const description = (meta.description ?? project.description).trim();
   const keywords = ['ontology', ...(project.domain ? [project.domain] : [])];
@@ -54,7 +55,7 @@ function zenodoJson(project: OntologyProject, meta: ReturnType<OntologyGraph['me
     title: one(meta.title ?? project.title),
     description: `<p>${html(description || one(meta.title ?? project.title))}</p><p>Its terms are at <a href="${html(project.ontologyIRI)}">${html(project.ontologyIRI)}</a>.</p>`,
     creators: authors.map((name) => ({ name })),
-    ...(spdx ? { license: spdx.toLowerCase() } : {}),
+    license: spdx.toLowerCase(),
     access_right: 'open',
     keywords,
   };

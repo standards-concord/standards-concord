@@ -90,22 +90,43 @@ describe('DOIs through Zenodo', () => {
     const r = await published(o.id, '0.2.0');
     await mint(repo, '0.1.0');
     const project = () => get<OntologyProject>('ontologies', o.id).then((p) => p!);
-    expect(await checkDois(await project())).toBe(0);
+    expect((await checkDois(await project())).found).toBe(0);
     const { doi, conceptDoi } = await mint(repo, '0.2.0');
     // Owners and stewards needn't wait for the sweep.
-    expect((await owner.post(`/api/ontologies/${o.id}/zenodo/check`).expect(200)).body).toEqual({ found: 1 });
+    expect((await owner.post(`/api/ontologies/${o.id}/zenodo/check`).expect(200)).body).toEqual({ found: 1, waiting: 0 });
     expect(await get<Release>('releases', r.id)).toMatchObject({ doi, doiAddedBy: 'zenodo' });
     expect((await get<Release>('releases', before.id))!.doi).toBeUndefined();
     expect((await project()).zenodo).toMatchObject({ conceptDoi });
     // Three days on, a version Zenodo never archived is no longer looked for.
     const late = await published(o.id, '0.3.0', new Date(clock.now().getTime() - DOI_LOOK_FOR_MS - 60_000).toISOString());
     await mint(repo, '0.3.0');
-    expect(await checkDois(await project())).toBe(0);
+    expect((await checkDois(await project())).found).toBe(0);
     expect((await get<Release>('releases', late.id))!.doi).toBeUndefined();
-    // The sweep looks each ontology up at most every half hour.
-    await published(o.id, '0.4.0');
+    // The sweep looks each ontology up at most every half hour, then finds it.
+    const fourth = await published(o.id, '0.4.0');
     await mint(repo, '0.4.0');
     expect(await sweepDois()).toBe(0);
+    await put<OntologyProject>('ontologies', { ...(await project()), zenodo: { ...(await project()).zenodo!, checkedAt: new Date(Date.now() - 31 * 60_000).toISOString() } });
+    expect(await sweepDois()).toBeGreaterThanOrEqual(1);
+    expect((await get<Release>('releases', fourth.id))!.doi).toMatch(/^10\.5281\/zenodo\./);
+  });
+
+  it('takes no stranger’s record for the version: only one of the repository’s own concept, once that is known', async () => {
+    const repo = `plot-society/strangers-${Date.now()}`;
+    const ours = await mint(repo, '1.0.0');
+    // Someone uploads a record of their own to Zenodo naming the same tag: a different concept.
+    await fetch(`${base}/__datacite/mint`, { method: 'POST', body: JSON.stringify({ repo: `${repo}-copy`, version: '1.0.0', tagOf: repo }) });
+    expect(await findZenodoDoi(repo, '1.0.0', ours.conceptDoi)).toEqual({ doi: ours.doi, conceptDoi: ours.conceptDoi });
+    // Not knowing the concept yet, two concepts for one tag are too many to choose from.
+    expect(await findZenodoDoi(repo, '1.0.0')).toBeUndefined();
+  });
+
+  it('forgets Zenodo when the ontology stops publishing to GitHub', async () => {
+    const owner = await person();
+    const { o } = await withHome(owner);
+    await owner.put(`/api/ontologies/${o.id}/zenodo`).send({ on: true }).expect(200);
+    await owner.delete(`/api/ontologies/${o.id}/github`).expect(200);
+    expect((await get<OntologyProject>('ontologies', o.id))!.zenodo).toBeUndefined();
   });
 
   it('lets owners and stewards add a version’s DOI by hand, and nobody else', async () => {
@@ -114,6 +135,14 @@ describe('DOIs through Zenodo', () => {
     const r = await published(o.id, '1.0.0');
     const reader = await person('contributor');
     expect((await reader.put(`/api/ontologies/${o.id}/releases/${r.id}/doi`).send({ doi: '10.5281/zenodo.1' })).status).toBe(403);
+    // A steward who isn't an owner may add one, and look up DOIs, but not switch DOIs on.
+    const link = (await owner.post(`/api/ontologies/${o.id}/invites`).send({ roles: ['steward'] }).expect(201)).body.link as string;
+    const steward = await person('reviewer');
+    await steward.post(`/api/invites/${link.split('/join/')[1]}/accept`).send({}).expect(200);
+    expect((await steward.put(`/api/ontologies/${o.id}/releases/${r.id}/doi`).send({ doi: '10.5281/zenodo.76' }).expect(200)).body.doi).toBe('10.5281/zenodo.76');
+    await steward.post(`/api/ontologies/${o.id}/zenodo/check`).expect(200);
+    expect((await steward.put(`/api/ontologies/${o.id}/zenodo`).send({ on: true })).status).toBe(403);
+    expect((await owner.put(`/api/ontologies/${o.id}/releases/${r.id}/doi`).send({ doi: '10.5281/zenodo.{1}' })).status).toBe(400);
     expect((await owner.put(`/api/ontologies/${o.id}/releases/${r.id}/doi`).send({ doi: 'not a doi' })).status).toBe(400);
     const set = await owner.put(`/api/ontologies/${o.id}/releases/${r.id}/doi`).send({ doi: 'https://doi.org/10.5281/zenodo.77' }).expect(200);
     expect(set.body).toMatchObject({ doi: '10.5281/zenodo.77', doiAddedBy: 'hand' });

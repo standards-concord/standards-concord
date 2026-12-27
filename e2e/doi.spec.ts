@@ -76,7 +76,9 @@ test('an owner switches DOIs on, and each new version’s DOI appears on its pag
   await expect(page.getByRole('link', { name: minted.doi })).toBeVisible();
 });
 
-test('an owner adds a DOI by hand; a contributor sees DOIs but can’t switch them on or add one', async ({ page, browser }) => {
+test('an owner adds a DOI by hand; a contributor sees DOIs but can’t switch them on or add one', async ({ page, browser, consoleGuard }) => {
+  // The DOI that isn't one is refused on purpose.
+  consoleGuard.allow(/status of 400/);
   await signIn(page, { name: `DOI owner ${uniq()}`, role: 'steward' });
   const o = await ontologyWithHome(page);
   const release = await publishVersion(page, o.id);
@@ -86,6 +88,23 @@ test('an owner adds a DOI by hand; a contributor sees DOIs but can’t switch th
   await doi.getByRole('textbox', { name: 'DOI' }).fill('https://doi.org/10.5281/zenodo.555');
   await doi.getByRole('button', { name: 'Save' }).click();
   await expect(doi).toContainText('DOI: 10.5281/zenodo.555 (added by hand)');
+  // Something that isn't a DOI is refused with how one looks; Remove takes it away again.
+  await doi.getByRole('button', { name: 'Change' }).click();
+  await doi.getByRole('textbox', { name: 'DOI' }).fill('zenodo 555');
+  await doi.getByRole('button', { name: 'Save' }).click();
+  await expect(doi.getByText('A DOI looks like 10.5281/zenodo.1234567.')).toBeVisible();
+  await doi.getByRole('button', { name: 'Remove' }).click();
+  await expect(doi.getByRole('button', { name: 'Add a DOI by hand' })).toBeVisible();
+  await doi.getByRole('button', { name: 'Add a DOI by hand' }).click();
+  await doi.getByRole('textbox', { name: 'DOI' }).fill('10.5281/zenodo.555');
+  await doi.getByRole('button', { name: 'Save' }).click();
+  await expect(doi).toContainText('DOI: 10.5281/zenodo.555 (added by hand)');
+
+  // Turned on, then off again from the details.
+  await json(await page.request.put(`/api/ontologies/${o.id}/zenodo`, { data: { on: true } }));
+  const row = await details(page, o.id);
+  await row.getByRole('button', { name: 'Turn off' }).click();
+  await expect(row).toContainText('Not set up.');
 
   const other = await browser.newPage();
   try {

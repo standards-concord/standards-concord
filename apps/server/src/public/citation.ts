@@ -86,7 +86,8 @@ export function bibtex(c: Citation): string {
     ['title', `{${bib(c.title)}}`],
     ['year', year],
     ['version', c.version && bib(c.version)],
-    ['doi', c.doi && bib(c.doi)],
+    // DOIs are kept to characters BibTeX reads as written (zenodo.ts), and escaping would change them.
+    ['doi', c.doi],
     ['url', c.url],
     ['note', c.version ? `Version ${bib(c.version)}` : 'Working draft'],
   ];
