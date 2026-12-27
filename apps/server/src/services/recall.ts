@@ -54,6 +54,11 @@ export class BookingError extends Error {
  * its booking by more than about seven hours.
  */
 export const BOT_LIFETIME = { waiting_room_timeout: 20 * 60, noone_joined_timeout: 20 * 60, in_call_recording_timeout: 6 * 60 * 60 };
+/** Recall.ai makes the bot leave once it has been in the call this long, recording or not (botHours.ts holds the time). */
+const stayAtMost = (seconds: number) => {
+  const s = Math.min(BOT_LIFETIME.in_call_recording_timeout, Math.floor(seconds));
+  return { ...BOT_LIFETIME, in_call_recording_timeout: s, in_call_not_recording_timeout: s };
+};
 
 /** The answers to a booking that mean Recall.ai read it and made no bot from its key. */
 const DEFINITE_REFUSALS = new Set([400, 422]);
@@ -77,7 +82,7 @@ export const recall = {
    * time (it asks for at least ten minutes' notice to guarantee a bot is free).
    */
   /** bookingId identifies this booking attempt, so a lost one is told apart from later ones. */
-  async createBot(opts: { meetingUrl: string; webhookUrl: string; joinAt?: string; postPromptsToChat: boolean; meetingId: string; bookingId?: string; boardUrl?: string }) {
+  async createBot(opts: { meetingUrl: string; webhookUrl: string; joinAt?: string; postPromptsToChat: boolean; meetingId: string; bookingId?: string; boardUrl?: string; /** The most time the bot may spend in the call (botHours.ts). */ inCallSeconds?: number }) {
     const intro = opts.postPromptsToChat
       ? `Hi, I'm ${config.meetBot.botName}. I'm transcribing this call to capture use cases and terms for the ontology, and I'll post the odd clarifying question here in the chat.`
       : `Hi, I'm ${config.meetBot.botName}. I'm transcribing this call to capture use cases and terms for the ontology. For now my suggestions go to the facilitator in Concord, not this chat; I'll say here if that changes.`;
@@ -94,7 +99,7 @@ export const recall = {
           // Lets a lost booking be found again (see findBots).
           metadata: { concord_meeting: opts.meetingId, ...(opts.bookingId ? { concord_booking: opts.bookingId } : {}) },
           ...(opts.joinAt ? { join_at: opts.joinAt } : {}),
-          automatic_leave: BOT_LIFETIME,
+          automatic_leave: opts.inCallSeconds ? stayAtMost(opts.inCallSeconds) : BOT_LIFETIME,
           chat: { on_bot_join: { send_to: 'everyone', message: intro } },
           // The call board as the bot's shared screen, from the moment it joins (docs/call-board.md).
           ...(opts.boardUrl ? { output_media: { screenshare: { kind: 'webpage', config: { url: opts.boardUrl } } } } : {}),

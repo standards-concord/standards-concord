@@ -11,6 +11,7 @@ import { parseCancellations, parseOccurrences, type CalendarOccurrence } from '.
 import { findProject } from './ontologies.js';
 import { beginBooking, beginRelease, background, bump, drive, driveDue, droppable, idleBot, lanesIdle, normalise, releasingCount, settled, tracked } from './botLifecycle.js';
 import { pruneBoardKeys } from './boardShare.js';
+import { botHours, releaseUnusedBotTime } from './botHours.js';
 import { botActive, botOutstanding, dropMeeting, emit, endLiveMeeting, lastLineTime, meetingLock, NO_BOT_PROVIDER, pruneSecrets, recordSeriesApproval, saveMeeting, seriesApproved } from './meetings.js';
 import { recall } from './recall.js';
 import { allUsers, logActivity } from './users.js';
@@ -53,6 +54,7 @@ export async function meetBotInfo(): Promise<MeetBotInfo> {
     postToChatDefault: config.meetBot.postToChatDefault,
     lastSync: last ? { at: last.at, ok: last.ok, events: last.events, error: last.error } : undefined,
     cancelling: await releasingCount() || undefined,
+    hours: await botHours(),
   };
 }
 
@@ -615,6 +617,8 @@ export async function dispatchDue(now = new Date(), opts: { wait?: boolean } = {
   for (const m of await calendarMeetings()) await planOne(m.id, now);
   await pruneSecrets();
   await pruneBoardKeys();
+  // Bookings let go before their time give their bot hours back.
+  await releaseUnusedBotTime(now.getTime());
   const runs = await driveDue(now.getTime());
   if (opts.wait !== false) await Promise.all(runs);
 }

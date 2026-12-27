@@ -19,6 +19,7 @@ import { filterAsync } from '../asyncList.js';
 import { adoptInPlace, background, beginBooking, beginRelease, bump, dismissUnconfirmed, drive, driveStrays, idleBot, knownGone, MAX_DISMISSED, normalise, noteStray, settled, tracked } from './botLifecycle.js';
 import { recall } from './recall.js';
 import { boardUrl, forgetBoardKey } from './boardShare.js';
+import { settleMeeting } from './botHours.js';
 import { allUseCases, canSee, createUseCase, getUseCase, inMeetingAudience, refOf, setMeetingRule } from './useCases.js';
 import { logActivity } from './users.js';
 
@@ -1023,6 +1024,8 @@ export function finishCall(meetingId: string): Promise<Meeting> {
   const run = (async () => {
     // The bot has gone, and with it the shared board: its key opens nothing from now on.
     await forgetBoardKey(meetingId);
+    // Its time counts against the month's bot hours as it was, not as it was held.
+    await settleMeeting(meetingId);
     const m = await getMeeting(meetingId);
     emit(m, { type: 'status', status: m.status, bot: m.bot });
     return m.transcript.length && m.status !== 'analysed' && !analysing(m) ? analyseMeeting(m) : m;

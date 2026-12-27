@@ -36,6 +36,16 @@ Upcoming calls are listed at the top of the Meetings tab, refreshed every 30 sec
 
 By default the bot's prompts only show on the meeting's page in Concord, for the facilitator to raise. Each call has a **Post prompts in the Meet chat automatically** switch (also offered when inviting the bot), and each prompt has a **Post in the Meet chat** button for posting just that one. The bot transcribes either way. When it joins, it says in the chat which of the two it will do, and it posts a short notice whenever a facilitator changes the setting during the call. Agree with the people in the call before switching automatic posting on. `MEET_BOT_POST_TO_CHAT=true` makes posting the default for calls that arrive by invite. Google Meet limits chat messages to 500 characters, so longer prompts are shortened.
 
+## What a bot costs
+
+Recall.ai charges for every hour a bot spends in a call, including time in the waiting room, on the account whose key Concord uses (about $0.65 an hour on its pay-as-you-go plan after the first 5 free hours, at the time of writing; a bigger bot variant may cost more). So Concord limits it:
+
+- **A monthly limit.** `MEET_BOT_MONTHLY_HOURS` (4 by default, inside the free hours) is the most bot time Concord books in a UTC month. Each booking holds the most its bot could cost against the month the call is in: 20 minutes in the waiting room plus its longest stay. A booking that doesn't fit is refused, and the call says why; Concord tries again each minute, so it books once an earlier call finishes or is cancelled. Once a bot has gone, only the time it was actually there counts, and a bot cancelled before its start time counts nothing. `0` books no bots.
+- **A limit per call.** Recall.ai makes each bot leave half an hour after its invite's end time, or after `MEET_BOT_MAX_CALL_HOURS` (2 by default) for calls with no end time or a longer one.
+- The hours used this month, and the limit, show when bringing the bot in and above upcoming calls.
+
+The count errs on the side of caution: a bot let go after its start time keeps its whole holding, since it may have been in the call. Recall.ai's dashboard shows what was actually billed. Totals are kept in the database, so they survive restarts and demo resets, and use real time, not the demo clock.
+
 Each call also has a **Share the call board in the call** switch: the bot shows the [call board](call-board.md) as its screen. `MEET_BOT_SHARE_BOARD=true` makes that the default for calls that arrive by invite, and `RECALL_BOT_VARIANT` (such as `web_4_core`) books the bigger bot Recall.ai suggests for showing a page.
 
 ## Setting it up
@@ -51,7 +61,7 @@ Each call also has a **Share the call board in the call** switch: the bot shows 
    vercel env add MEET_BOT_ICS_URL production    # the secret iCal address
    ```
 
-   Optional: `RECALL_REGION`, `MEET_BOT_NAME` (the name shown in the call, "Concord co-facilitator" by default), `MEET_BOT_DEFAULT_ONTOLOGY`, `MEET_BOT_POST_TO_CHAT`, `MEET_BOT_SHARE_BOARD` and `RECALL_BOT_VARIANT`.
+   Optional: `RECALL_REGION`, `MEET_BOT_NAME` (the name shown in the call, "Concord co-facilitator" by default), `MEET_BOT_DEFAULT_ONTOLOGY`, `MEET_BOT_POST_TO_CHAT`, `MEET_BOT_SHARE_BOARD`, `RECALL_BOT_VARIANT`, `MEET_BOT_MONTHLY_HOURS` and `MEET_BOT_MAX_CALL_HOURS` (see [What a bot costs](#what-a-bot-costs)).
 
    `PUBLIC_URL` must be the server's public HTTPS address, because Recall.ai sends the live transcript to `PUBLIC_URL/api/webhooks/recall`.
 

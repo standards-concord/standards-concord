@@ -5,6 +5,7 @@ import { newId, newToken } from '../ids.js';
 import { dropMeeting, emit, finishCall, meetingLock, saveMeeting } from './meetings.js';
 import { BookingError, IDEMPOTENCY_KEY_MS, recall } from './recall.js';
 import { boardUrl } from './boardShare.js';
+import { HoursUsedUp, refundBooking, reserveBotTime } from './botHours.js';
 import { keepAlive } from '../keepAlive.js';
 import { withLease } from '../lease.js';
 
@@ -446,8 +447,20 @@ async function webhookSecret(meetingId: string) { return transaction(async () =>
 /** Sends the record's booking (again), exactly as first recorded, under its idempotency key. */
 async function send(m: Tracked): Promise<{ id: string } | { refused: boolean; error: string }> {
   const b = m.bot;
+  // Bot time is held against the month's limit first; a month with too little left books nothing.
+  let inCallSeconds: number;
+  try {
+    const planned = m.calendar ? (Date.parse(m.calendar.end) - Date.parse(m.calendar.start)) / 1000 : undefined;
+    ({ inCallSeconds } = await reserveBotTime(b.bookingId!, m.id, b.joinAt ? Date.parse(b.joinAt) : Date.parse(b.bookedAt ?? new Date().toISOString()), {
+      plannedSeconds: planned && planned > 0 ? planned : undefined,
+    }));
+  } catch (err) {
+    if (err instanceof HoursUsedUp) return { refused: true, error: err.message };
+    throw err;
+  }
   try {
     const bot = await recall.createBot({
+      inCallSeconds,
       meetingId: m.id,
       bookingId: b.bookingId,
       meetingUrl: b.bookedUrl ?? m.meetingUrl!,
@@ -459,6 +472,8 @@ async function send(m: Tracked): Promise<{ id: string } | { refused: boolean; er
     return { id: bot.id };
   } catch (err) {
     const uncertain = !(err instanceof BookingError) || err.uncertain;
+    // Refused outright: no bot was made, so none of the time held was used.
+    if (!uncertain) await refundBooking(b.bookingId!);
     return { refused: !uncertain, error: (err as Error).message };
   }
 }
