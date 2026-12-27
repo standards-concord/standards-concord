@@ -108,7 +108,8 @@ test.describe('no ODI branding', () => {
     await expect(page).toHaveURL(/\/o\/[^/]+$/);
     await settle(page);
     await page.getByRole('button', { name: 'Ontology details' }).click();
-    const details = page.getByRole('definition').filter({ hasText: /^https:\/\/w3id\.org\/concord\/allotment-plots-[a-z0-9-]+$/ });
+    // The IRI itself, not its whole row: the row also says whether the address works.
+    const details = page.getByRole('definition').getByText(/^https:\/\/w3id\.org\/concord\/allotment-plots-[a-z0-9-]+$/);
     await expect(details).toHaveCount(1);
     const iri = (await details.innerText()).trim();
     const slug = iri.split('/').pop()!;
