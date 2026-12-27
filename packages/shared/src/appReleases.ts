@@ -66,6 +66,10 @@ export const APP_RELEASES: AppRelease[] = [
         roles: ['steward', 'contributor'],
         to: '{o}/meetings',
         ask: 'Did drafting a change in the call save you time afterwards? What did it get wrong?',
+      },
+    ],
+  },
+  {
     version: '0.82.0',
     date: '2026-12-27',
     title: 'Cite an ontology, and a repository that explains itself',
