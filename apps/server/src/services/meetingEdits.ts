@@ -39,6 +39,27 @@ export interface MeetingChange {
 }
 
 /** The transcript after these edits, and where each remaining line moved to. */
+/**
+ * Asks to Concord heard in lines that went (docs/call-drafts.md) go with them: a draft asked for there is dropped,
+ * and so is an ask to change one, unless the draft is already a change request, which keeps what it quoted.
+ */
+function dropAsks(m: Meeting, gone: string[]) {
+  if (!m.callDrafts) return;
+  const lost = new Set(gone);
+  m.callDrafts = m.callDrafts
+    .filter((d) => d.status === 'opened' || !d.from || !lost.has(d.from))
+    .map((d) => {
+      if (d.status === 'opened') return d;
+      // A ready draft's note of an ask it couldn't take may quote what went.
+      const { error: _error, ...stripped } = d;
+      const rest = d.status === 'ready' ? stripped : d;
+      if (!d.revisions.some((r) => r.from && lost.has(r.from))) return rest;
+      // All it drafted drew on what went: only the asks that are left are kept, to draft it again from.
+      const { title: _t, summary: _s, ops: _o, edits: _e, warnings: _w, tests: _x, analysis: _a, aiDrafting: _d, startedAt: _st, runId: _r, ...kept } = rest;
+      return { ...kept, revisions: d.revisions.filter((r) => !r.from || !lost.has(r.from)), applied: 0, status: 'failed' as const, error: 'An ask this drew on was removed from the transcript. Ask for a change to it to draft it again.', rev: d.rev + 1 };
+    });
+}
+
 function applyLines(m: Meeting, edits: TranscriptEdit[]) {
   const byIndex = new Map(edits.map((e) => [e.index, e]));
   const moved = new Map<number, number>();
@@ -129,6 +150,7 @@ export async function editMeeting(id: string, user: User, change: MeetingChange)
         // What W3C-style minutes marked comes from the lines' marks: a line that went takes its mark with it.
         if (m.minutes) m.minutes = { ...m.minutes, ...minutedItems(m.transcript, m.minutes) };
         m.facilitatorPrompts = [];
+        dropAsks(m, gone);
         // The old analysis quotes what went, and one still running was given it: neither is kept.
         delete m.analysis;
         delete m.analysisClaim;

@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.83.0',
+    version: '0.84.0',
     date: '2026-12-27',
     pr: 65,
     title: 'Reads W3C minutes as the scribe marked them',
@@ -82,6 +82,23 @@ export const APP_RELEASES: AppRelease[] = [
         detail: 'When minutes mention GitHub issues, the meeting page lists them with a short comment for each, linking to the minutes. Copy it into the issue, or copy one line for W3C’s gb bot to post from IRC.',
         roles: ['steward'],
         to: '{o}/meetings',
+      },
+    ],
+  },
+  {
+    version: '0.83.0',
+    date: '2026-12-27',
+    pr: 66,
+    title: 'Propose changes from inside a call',
+    changes: [
+      {
+        id: 'call-drafts',
+        type: 'feat',
+        title: 'Ask Concord to draft a change during a call',
+        detail: 'In a call with Concord’s bot, say “Concord, propose that we add…”, or type it on the call’s page. Concord drafts the edits and shows them on the call board and the page; “Concord, make the definition shorter” revises the draft. A facilitator opens it as a change request with one click, and it then follows the usual review. Nothing said in the call opens one by itself.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/meetings',
+        ask: 'Did drafting a change in the call save you time afterwards? What did it get wrong?',
       },
     ],
   },

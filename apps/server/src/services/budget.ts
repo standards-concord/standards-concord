@@ -42,6 +42,9 @@ export async function withTriageBudget<T>(user: { id: string; simulated?: boolea
   }
 }
 
+/** Whether this person has a change being checked or drafted right now (so `withTriageBudget` would wait for it). */
+export const triageBusy = (user: { id: string }) => inFlight.has(user.id) && current.getStore() !== user.id;
+
 /** Whether `withTriageBudget` would run for this person right now (without using any of their budget). */
 export function triageBudgetAvailable(user: { id: string; simulated?: boolean }): boolean {
   if (user.simulated || user.id === CONCORD_DRAFTER_ID || current.getStore() === user.id) return true;

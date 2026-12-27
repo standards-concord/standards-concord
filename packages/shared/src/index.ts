@@ -869,9 +869,59 @@ export interface FacilitatorPrompt {
   postError?: string;
   /** A server run posting it right now, until when (ms): one post at a time, whichever server instance asks. */
   postClaim?: { token: string; until: number };
+  /** The call's draft this says was drafted (docs/call-drafts.md): the call board shows the draft itself instead. */
+  callDraft?: string;
   /** A post was interrupted before Concord heard whether it went through, so it may already be in the chat. */
   postUncertain?: boolean;
 }
+
+/**
+ * A change drafted from inside a call: someone said “Concord, propose that…” (or typed it on the call's page), Concord
+ * drafted the edits, and a facilitator may open it as a change request with one click. Nothing said in the call opens
+ * one by itself (docs/call-drafts.md).
+ */
+export interface CallDraft {
+  id: string;
+  /** What was asked for, in the words used. */
+  request: string;
+  /** Who asked: the speaker the transcript names, or the person who typed it. */
+  askedBy: string;
+  /** Seconds into the call, for a spoken request. */
+  t?: number;
+  at: string;
+  /** Asks to change the draft since (“Concord, make the definition shorter”), oldest first. */
+  revisions: { text: string; by: string; at: string; from?: string }[];
+  /** How many of `revisions` the edits include; asks past it are still being drafted. */
+  applied?: number;
+  status: 'drafting' | 'ready' | 'failed' | 'opened';
+  /** When the current drafting run started (ms, real time); after CALL_DRAFT_STALE_MS it has stopped. */
+  startedAt?: number;
+  /** Which drafting run is the current one: a run that was given up on and started again keeps out of its way. */
+  runId?: string;
+  /** The transcript line a spoken ask was heard in (“speaker: text”), so removing that line removes it. */
+  from?: string;
+  /** Bumped by every ask, so only the newest drafting run's answer is kept. */
+  rev: number;
+  title?: string;
+  summary?: string;
+  ops?: ChangeOp[];
+  /** The edits in words, for the call board and the call's page. */
+  edits?: string[];
+  warnings?: string[];
+  tests?: { question: string; sparql: string; exampleData?: string }[];
+  analysis?: AiAnalysis;
+  aiDrafting?: AiDrafting;
+  error?: string;
+  /** A run opening it as a change request right now, until when (ms): one at a time, on any server. */
+  openClaim?: { token: string; until: number };
+  changeRequest?: { id: string; number: number; openedBy: string; openedAt: string };
+}
+
+/** How long a drafting run of a call's draft may take before it counts as stopped (docs/call-drafts.md). */
+export const CALL_DRAFT_STALE_MS = 5 * 60_000;
+/** Whether Concord is still drafting it (a run that has gone quiet for too long has stopped, and can be asked again). */
+export const callDraftRunning = (d: Pick<CallDraft, 'status' | 'startedAt'>, now = Date.now()) =>
+  d.status === 'drafting' && (d.startedAt === undefined || now - d.startedAt < CALL_DRAFT_STALE_MS);
 
 /** Where a calendar-invited call came from: the bot's calendar feed or an uploaded .ics invite. */
 export interface MeetingCalendarInfo {
@@ -996,6 +1046,8 @@ export interface Meeting {
   transcript: TranscriptLine[];
   /** Suggestions the co-lead bot made during the call (gaps, follow-up questions). */
   facilitatorPrompts: FacilitatorPrompt[];
+  /** Changes people asked Concord to draft during the call (“Concord, propose that…”), oldest first. */
+  callDrafts?: CallDraft[];
   analysis?: MeetingAnalysis;
   /** What W3C-style minutes (an IRC log, scribe notes or scribe.perl's HTML) said for themselves. */
   minutes?: MeetingMinutes;
