@@ -367,7 +367,21 @@ export interface OntologyProject {
   startedFromFile?: boolean;
   ownerIds: string[];
   governance: GovernancePolicy;
-  github?: { repo: string; branch: string; path: string };
+  github?: {
+    repo: string;
+    /** The branch Concord keeps: the repository's default branch on GitHub. */
+    branch: string;
+    path: string;
+    /** The placeholder commit in a repository Concord made, which its first publish replaces, once (githubPublisher.ts). */
+    seed?: string;
+    /** Set when connected through the "Concord publishing" GitHub App: GitHub's ids, which survive renames. */
+    repoId?: string;
+    installationId?: string;
+    connectedBy?: string;
+    connectedAt?: string;
+    /** GitHub said the App can no longer reach it: removed from the repository, uninstalled, or the repository deleted. */
+    lost?: 'uninstalled' | 'removed' | 'deleted';
+  };
   /**
    * An ontology whose IRI is a w3id.org name of its own (https://w3id.org/<name>): whether that address works yet.
    * Set when it is created with such a name, or when an owner asks w3id.org for it. See ownW3idName.

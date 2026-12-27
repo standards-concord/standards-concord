@@ -231,6 +231,11 @@ export type FeedbackScope = { pathway?: FeedbackSubmission['pathway']; since?: s
 export type FeedbackChatResponse = { reply: string; answers: FeedbackAnswers; done: boolean; nextQuestionId?: string };
 export type FeedbackSummary = { summary: string; themes: { theme: string; count: number }[] };
 export type W3idNameCheck = { state: 'free' } | { state: 'taken' | 'invalid' | 'unknown'; message: string };
+/** An ontology's home on GitHub, through the Concord publishing app. */
+export type GithubHome = ({ enabled: true; url: string; newOrganisation: string } | { enabled: false }) & {
+  repo?: { name: string; url: string; lost?: 'uninstalled' | 'removed' | 'deleted'; throughApp: boolean };
+  job?: { status: 'pending' | 'done' | 'quarantined' | 'cancelled'; reason?: string };
+};
 export type W3idRequest = { name: string; file: string; rules: string; url: string; w3id?: W3idState };
 
 export type NewOntologyInput = {
@@ -361,6 +366,10 @@ export const api = {
   createOntology: (body: NewOntologyInput) => post<OntologySummary>('/api/ontologies', body),
   checkW3idName: (name: string) => get<W3idNameCheck>(`/api/w3id/check?name=${e(name)}`),
   askW3id: (id: string, body: { name: string; github: string; sent?: boolean }) => post<W3idRequest>(`/api/ontologies/${e(id)}/w3id/request`, body),
+  githubHome: (id: string) => get<GithubHome>(`/api/ontologies/${e(id)}/github`),
+  connectGithub: (id: string, body: { mode: 'new' | 'existing'; name: string }) => post<{ url: string }>(`/api/ontologies/${e(id)}/github/connect`, body),
+  retryGithubPublish: (id: string) => post<unknown>(`/api/ontologies/${e(id)}/github/retry`, {}),
+  disconnectGithub: (id: string) => del<unknown>(`/api/ontologies/${e(id)}/github`),
   checkW3idAddress: (id: string) => post<{ w3id?: W3idState }>(`/api/ontologies/${e(id)}/w3id/check`, {}),
   updateOntology: (id: string, body: { title?: string; description?: string; domain?: string }) => patch<OntologySummary>(`/api/ontologies/${e(id)}`, body),
   archiveOntology: (id: string) => post<OntologySummary>(`/api/ontologies/${e(id)}/archive`, {}),
