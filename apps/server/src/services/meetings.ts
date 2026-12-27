@@ -90,7 +90,7 @@ export async function visibleMeeting(m: Meeting, user: User | undefined): Promis
   // A withdrawn call whose bots are all gone is only kept to keep looking for a dismissed booking: it is gone for everyone.
   if (m.withdrawn && tracked(m) && settled(m.bot)) return undefined;
   // A claim's token is only for the run that made it, whoever is looking.
-  const drafts = m.callDrafts ? { callDrafts: m.callDrafts.map(({ openClaim: _claim, ...d }) => d) } : {};
+  const drafts = m.callDrafts ? { callDrafts: m.callDrafts.map(({ openClaim: _claim, runId: _run, ...d }) => d) } : {};
   if (await canFacilitate(m, user)) return { ...m, ...drafts };
   if (m.calendar?.approval === 'pending' || m.withdrawn) return undefined;
   const { meetingUrl: _url, ...rest } = m;

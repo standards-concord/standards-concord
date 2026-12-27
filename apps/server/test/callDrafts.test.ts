@@ -64,6 +64,10 @@ describe('proposing changes from a call', () => {
     expect(callAsk('Hey Concord, could you please propose adding a Shift class?')).toEqual({ kind: 'propose', text: 'adding a Shift class' });
     expect(callAsk('Concord, add a class called Rota as a subclass of Session.')).toEqual({ kind: 'propose', text: 'add a class called Rota as a subclass of Session' });
     expect(callAsk('OK Concord, also add a property called shift length.')).toEqual({ kind: 'revise', text: 'also add a property called shift length' });
+    // Captions don't break lines where sentences start, so an ask after another sentence is heard too.
+    expect(callAsk('Yeah, I agree. Concord, propose that we add a class called Shift.')).toEqual({ kind: 'propose', text: 'add a class called Shift' });
+    expect(callAsk('OK great. Concord, make the definition shorter.')).toEqual({ kind: 'revise', text: 'make the definition shorter' });
+    expect(callAsk('Yes. The Concord draft looks good to me.')).toBeUndefined();
   });
 
   it('drafts a spoken ask, revises it when asked, and a facilitator opens it as one change request, however many times they click', async () => {
@@ -215,6 +219,11 @@ describe('proposing changes from a call', () => {
     await lanesIdle();
     expect((await as(owner, 'post', `/meetings/${m.id}/end`)).status).toBeLessThan(300);
     await lanesIdle();
+    // What the drafter wrote from the removed ask goes too, as does a note quoting an ask it couldn't take.
+    await mutateMeeting(m.id, (x) => {
+      const kept = x.callDrafts!.find((d) => d.request.includes('Kept'))!;
+      Object.assign(kept, { title: 'Kept, with a private note', summary: 'Adds Kept and a private note property.', warnings: ['private note may clash'], error: 'Concord couldn’t make the change asked for (“Secret Project too”): offline. Ask again.' });
+    });
     const ended = await read(m.id);
     const at = (text: string) => ended.transcript.findIndex((l) => l.text.includes(text));
     const lines = ['Secret Project', 'private note'].map((w) => ({ index: at(w), was: ended.transcript[at(w)].text, remove: true }));

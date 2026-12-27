@@ -6,7 +6,7 @@ import { HttpError } from '../db.js';
 import { newId, newToken } from '../ids.js';
 import { CHANGE_DRAFTER } from '../llm/prompts.js';
 import { drafted } from './aiDisclosure.js';
-import { triageBudgetAvailable, withTriageBudget } from './budget.js';
+import { triageBudgetAvailable, triageBusy, withTriageBudget } from './budget.js';
 import { background } from './botLifecycle.js';
 import { createChangeRequest, draftFromNaturalLanguage } from './changeRequests.js';
 import { emit, getMeeting, mutateMeeting, postPrompt, requireFacilitator } from './meetings.js';
@@ -33,10 +33,10 @@ const held = (c?: { until: number }) => !!c && c.until > Date.now();
 
 /* What was said ------------------------------------------------------------------------------------------------ */
 
-// An ask starts the line with Concord's name, after at most a word like “hey” or “OK”, so talk about Concord (“the
+// An ask starts a sentence with Concord's name, after at most a word like “hey” or “OK”, so talk about Concord (“the
 // Concord draft looks good”, “does Concord make these public?”) isn't heard as one. Captions often spell the name
 // “Concorde”, and may lose the comma after it.
-const NAME = String.raw`^\s*(?:(?:hey|hi|ok|okay|so|right|alright|and|um|uh|now)[,\s]+){0,2}concorde?\b[,:.!]?\s*(?:(?:please|can you|could you|would you)[,\s]+){0,2}`;
+const NAME = String.raw`(?:^|[.?!]\s+)\s*(?:(?:hey|hi|ok|okay|so|right|alright|and|um|uh|now)[,\s]+){0,2}concorde?\b[,:.!]?\s*(?:(?:please|can you|could you|would you)[,\s]+){0,2}`;
 const PROPOSE = new RegExp(`${NAME}(?:(?:propose|draft|suggest)\\s+(?:(?:(?:a change\\s+)?(?:that|to)\\s+(?:we\\s+)?|we\\s+)(?:please\\s+)?(.{6,})|((?:a|an|adding|creating|renaming|removing|deprecating|splitting|merging)\\b.{6,}))|((?:add|create|introduce|define) (?:a|an|the|new)\\b.{6,}))`, 'i');
 const REVISE = new RegExp(`${NAME}((?:(?:make|change) (?:it|the|that|this)|revise|rename|shorten|reword|(?:drop|remove) (?:it|the|that|this)|also (?:add|make|change|remove|drop|rename|include|say))\\b.{3,})`, 'i');
 
@@ -70,6 +70,7 @@ export function onCallLine(m: Meeting, line: { speaker: string; text: string; t?
 
 /** Typed asks count against that person's drafting allowance, as a change request would: refused now, not later. */
 function allowed(user?: User) {
+  if (user && triageBusy(user)) throw new HttpError(429, 'Concord is still drafting what you asked for last. Try again in a moment.');
   if (user && !triageBudgetAvailable(user)) throw new HttpError(429, 'You have asked for a lot of drafts just now. Try again in a few minutes.');
 }
 
@@ -89,6 +90,7 @@ export async function requestDraft(meetingId: string, request: string, askedBy: 
     applied: 0,
     status: 'drafting',
     startedAt: Date.now(),
+    runId: newToken(),
     rev: 1,
   };
   const m = await mutateMeeting(meetingId, (x) => {
@@ -97,7 +99,7 @@ export async function requestDraft(meetingId: string, request: string, askedBy: 
     x.callDrafts = [...(x.callDrafts ?? []), d];
   });
   emit(m, { type: 'meeting', meeting: m });
-  void background(write(meetingId, d.id, opts.user));
+  void background(write(meetingId, d.id, d.runId!, opts.user));
   return m;
 }
 
@@ -110,6 +112,7 @@ export async function reviseDraft(meetingId: string, draftId: string | undefined
   if (text.length < 3) throw new HttpError(400, 'Say what should change in the draft.');
   let start = false;
   let id = '';
+  const runId = newToken();
   const m = await mutateMeeting(meetingId, (x) => {
     const d = draftId ? x.callDrafts?.find((c) => c.id === draftId) : current(x);
     if (!d) throw new HttpError(404, 'There is no draft to change.');
@@ -125,12 +128,13 @@ export async function reviseDraft(meetingId: string, draftId: string | undefined
     if (start) {
       d.status = 'drafting';
       d.startedAt = Date.now();
+      d.runId = runId;
     }
     delete d.error;
     id = d.id;
   });
   emit(m, { type: 'meeting', meeting: m });
-  if (start) void background(write(meetingId, id, opts.user));
+  if (start) void background(write(meetingId, id, runId, opts.user));
   return m;
 }
 
@@ -141,19 +145,20 @@ const askText = (d: CallDraft) => (d.revisions.length ? `${d.request}\n\nChanges
  * Drafts the edits with Concord's usual change drafting, then keeps them if nobody asked again meanwhile; if they did,
  * it drafts again with the new asks, so the newest answer is the one kept.
  */
-async function write(meetingId: string, draftId: string, user?: User) {
+async function write(meetingId: string, draftId: string, runId: string, user?: User) {
   try {
-    for (let run = 0; run <= MAX_REVISIONS + 1; run++) if (!(await writeOnce(meetingId, draftId, user))) return;
+    for (let run = 0; run <= MAX_REVISIONS + 1; run++) if (!(await writeOnce(meetingId, draftId, runId, user))) return;
   } catch (err) {
     console.warn(`[call-draft] ${meetingId}: ${(err as Error).message}`);
   }
 }
 
 /** One drafting run; true when asks came in meanwhile, so it should run again. */
-async function writeOnce(meetingId: string, draftId: string, user?: User): Promise<boolean> {
+async function writeOnce(meetingId: string, draftId: string, runId: string, user?: User): Promise<boolean> {
   const m = await getMeeting(meetingId);
   const d = m.callDrafts?.find((c) => c.id === draftId);
-  if (!d || d.status !== 'drafting') return false;
+  // Not the current run (this one was given up on as stopped, and another started): it leaves the draft to that one.
+  if (!d || d.status !== 'drafting' || d.runId !== runId) return false;
   const rev = d.rev;
   const applied = d.applied ?? 0;
   let done: Partial<CallDraft>;
@@ -199,13 +204,14 @@ async function writeOnce(meetingId: string, draftId: string, user?: User): Promi
   let again = false;
   const fresh = await mutateMeeting(meetingId, (x) => {
     const c = x.callDrafts?.find((y) => y.id === draftId);
-    if (!c || c.status !== 'drafting') return;
+    if (!c || c.status !== 'drafting' || c.runId !== runId) return;
     if (c.rev !== rev) {
       again = true;
       c.startedAt = Date.now();
       return;
     }
     delete c.startedAt;
+    delete c.runId;
     if (done.status === 'failed' && c.ops) {
       // A draft that was ready stays as it was: the asks it couldn't take are dropped, and the page says which.
       const lost = c.revisions.splice(applied);
@@ -273,6 +279,7 @@ export async function openDraft(meetingId: string, draftId: string, user: User):
           const c = x.callDrafts?.find((y) => y.id === draftId);
           if (!c || c.status !== 'ready' || c.openClaim?.token !== token) throw new HttpError(409, 'This draft was changed while it was being opened. Check it and open it again.');
           delete c.openClaim;
+          delete c.error;
           c.status = 'opened';
           c.changeRequest = { id: saved.id, number: saved.number, openedBy: user.name, openedAt: clock.iso() };
         });

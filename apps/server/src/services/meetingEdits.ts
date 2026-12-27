@@ -48,10 +48,13 @@ function dropAsks(m: Meeting, gone: string[]) {
   m.callDrafts = m.callDrafts
     .filter((d) => d.status === 'opened' || !d.from || !lost.has(d.from))
     .map((d) => {
-      if (d.status === 'opened' || !d.revisions.some((r) => r.from && lost.has(r.from))) return d;
-      const keep = d.revisions.filter((r) => !r.from || !lost.has(r.from));
-      // Its edits drew on what went: it is drafted again from what is left.
-      return { ...d, revisions: keep, applied: 0, ops: undefined, edits: undefined, status: 'failed' as const, error: 'An ask this drew on was removed from the transcript. Ask for a change to it to draft it again.', rev: d.rev + 1 };
+      if (d.status === 'opened') return d;
+      // A note of an ask it couldn't take may quote what went.
+      const { error: _error, ...rest } = d;
+      if (!d.revisions.some((r) => r.from && lost.has(r.from))) return rest;
+      // All it drafted drew on what went: only the asks that are left are kept, to draft it again from.
+      const { title: _t, summary: _s, ops: _o, edits: _e, warnings: _w, tests: _x, analysis: _a, aiDrafting: _d, startedAt: _st, runId: _r, ...kept } = rest;
+      return { ...kept, revisions: d.revisions.filter((r) => !r.from || !lost.has(r.from)), applied: 0, status: 'failed' as const, error: 'An ask this drew on was removed from the transcript. Ask for a change to it to draft it again.', rev: d.rev + 1 };
     });
 }
 

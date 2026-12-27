@@ -884,6 +884,8 @@ export interface CallDraft {
   status: 'drafting' | 'ready' | 'failed' | 'opened';
   /** When the current drafting run started (ms, real time); after CALL_DRAFT_STALE_MS it has stopped. */
   startedAt?: number;
+  /** Which drafting run is the current one: a run that was given up on and started again keeps out of its way. */
+  runId?: string;
   /** The transcript line a spoken ask was heard in (“speaker: text”), so removing that line removes it. */
   from?: string;
   /** Bumped by every ask, so only the newest drafting run's answer is kept. */

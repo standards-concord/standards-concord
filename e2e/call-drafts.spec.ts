@@ -22,7 +22,8 @@ test.describe('Changes drafted in a call', () => {
     await settle(page);
     const card = page.getByRole('region', { name: 'Changes drafted in the call' });
     await expect(card.getByText('No changes drafted yet.')).toBeVisible();
-    await card.getByLabel('Ask Concord to draft a change').fill(`Add a class called ${term} as a subclass of Session`);
+    // A long ask with several edits, so the board has a full draft panel to fit.
+    await card.getByLabel('Ask Concord to draft a change').fill(`Add a class called ${term} as a subclass of Session, with a property called ${term} start time, a property called ${term} end time and a property called ${term} volunteer count`);
     await card.getByRole('button', { name: 'Draft it' }).click();
     const draft = card.getByRole('listitem', { name: /^Draft: / });
     await expect(draft.getByText('Waiting for a facilitator to open it')).toBeVisible({ timeout: 30_000 });
@@ -45,7 +46,14 @@ test.describe('Changes drafted in a call', () => {
     await screen.goto(`${shared.pathname}${shared.hash}`);
     await expect(screen.getByTestId('board-draft')).toContainText(term);
     await expect(screen.getByTestId('board-draft-state')).toHaveText('Waiting for a facilitator to confirm');
-    expect(await screen.evaluate(() => document.scrollingElement!.scrollHeight <= window.innerHeight)).toBe(true);
+    // The page never scrolls, so check that what it shows fits: every panel, and every line in it, is inside the window.
+    const outside = await screen.evaluate(() =>
+      [...document.querySelectorAll('main section, main section li, main section p')]
+        .filter((e) => e.getBoundingClientRect().height > 0)
+        .filter((e) => { const r = e.getBoundingClientRect(); const box = e.closest('section')!.getBoundingClientRect(); return r.bottom > window.innerHeight + 0.5 || r.bottom > box.bottom + 0.5; })
+        .map((e) => (e.textContent ?? '').slice(0, 60)),
+    );
+    expect(outside).toEqual([]);
     await bot.close();
 
     // Asked to change it, it is drafted again with the ask.
