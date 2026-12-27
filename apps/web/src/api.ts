@@ -458,6 +458,8 @@ export const api = {
   /** The address Concord opens to share the board (for the people who run the call). */
   requestCallDraft: (id: string, request: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts`, { request }),
   reviseCallDraft: (id: string, draftId: string, instruction: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts/${e(draftId)}/revise`, { instruction }),
+  putVoteToCall: (id: string, changeRequestId: string) => put<Meeting>(`/api/meetings/${e(id)}/call-vote`, { changeRequestId }),
+  takeVoteFromCall: (id: string) => del<Meeting>(`/api/meetings/${e(id)}/call-vote`),
   openCallDraft: (id: string, draftId: string) => post<{ meeting: Meeting; changeRequest: { id: string; number: number } }>(`/api/meetings/${e(id)}/call-drafts/${e(draftId)}/open`),
   sharedBoardLink: (id: string) => get<{ url: string }>(`/api/meetings/${e(id)}/board-link`),
   updateMeeting: (id: string, changes: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),

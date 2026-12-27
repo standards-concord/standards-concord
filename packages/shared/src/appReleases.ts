@@ -53,6 +53,23 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.84.0',
+    date: '2026-12-27',
+    pr: 0,
+    title: 'Vote on a change request during a call',
+    changes: [
+      {
+        id: 'call-votes',
+        type: 'feat',
+        title: 'Put a change request to the call for a vote',
+        detail: 'During a call with Concord’s bot, a facilitator can put a change request that is in review or voting to the call. The call board and the call’s chat show it with a link, and people vote on its page, signed in as themselves, so a vote said aloud or typed in the chat doesn’t count. The board shows only how many have voted, not who voted which way, and the usual rules decide when the vote closes.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/meetings',
+        ask: 'Did voting during the call work for your group? Was it clear where to vote?',
+      },
+    ],
+  },
+  {
     version: '0.83.0',
     date: '2026-12-27',
     pr: 66,
