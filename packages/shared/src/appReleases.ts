@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.84.0',
+    version: '0.85.0',
     date: '2026-12-27',
     pr: 69,
     title: 'Vote on a change request during a call',
@@ -66,6 +66,22 @@ export const APP_RELEASES: AppRelease[] = [
         roles: ['steward', 'contributor'],
         to: '{o}/meetings',
         ask: 'Did voting during the call work for your group? Was it clear where to vote?',
+      },
+    ],
+  },
+  {
+    version: '0.84.0',
+    date: '2026-12-27',
+    pr: 68,
+    title: 'A home on GitHub for your ontology',
+    changes: [
+      {
+        id: 'github-home',
+        type: 'feat',
+        title: 'Give an ontology a repository on GitHub',
+        detail: 'An owner can now give an ontology its own repository on GitHub from its Overview: pick a name, choose your account or an organisation on GitHub, and Concord makes the repository and publishes each released version there, with a GitHub release for each.',
+        roles: ['steward'],
+        ask: 'Was it clear which GitHub account the repository would go in?',
       },
     ],
   },
@@ -89,6 +105,7 @@ export const APP_RELEASES: AppRelease[] = [
   {
     version: '0.82.0',
     date: '2026-12-27',
+    pr: 67,
     title: 'Cite an ontology, and a repository that explains itself',
     changes: [
       {

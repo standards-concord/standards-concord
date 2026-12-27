@@ -36,12 +36,23 @@ export class PublishRefused extends Error {}
 export interface PublishTarget {
   repo: string;
   token: string;
-  /** The commit main should end at. */
+  /** The branch Concord keeps (its default branch on GitHub): main unless the repository was made with another. */
+  branch?: string;
+  /** The commit the branch should end at. */
   commit: string;
-  /** Where Concord last confirmed main on GitHub: main found behind it was moved back by someone. */
+  /** Where Concord last confirmed the branch on GitHub: a branch found behind it was moved back by someone. */
   confirmedMain?: string;
-  /** Published releases whose commits are in the target's history: each gets an annotated tag v<version>. */
-  releases: Pick<Release, 'version' | 'commit' | 'publishedAt'>[];
+  /**
+   * The placeholder commit Concord put in a repository it made (GitHub's API can't add history to an empty one). A
+   * branch still at exactly this commit is replaced, once, by Concord's history; anywhere else the usual rules hold.
+   */
+  seed?: string;
+  /**
+   * Published releases whose commits are in the target's history: each gets an annotated tag v<version>, and, with
+   * `githubReleases`, a GitHub Release named `title` with `notes` (what Zenodo archives and gives a DOI).
+   */
+  releases: (Pick<Release, 'version' | 'commit' | 'publishedAt'> & { title?: string; notes?: string })[];
+  githubReleases?: boolean;
 }
 
 export interface PublishHooks {
@@ -154,8 +165,22 @@ async function objectsIn(tree: string, trees: Map<string, TreeEntry[]>, into = n
  * PublishPaused to carry on later (main has moved as far as it got), PublishRefused for something publishing again
  * won't fix, or whatever `checkpoint` throws.
  */
-export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks): Promise<{ commits: number; tags: number }> {
+export interface Published {
+  commits: number;
+  tags: number;
+  /** GitHub Releases made this run (with `githubReleases`). */
+  releases?: number;
+  /**
+   * The history and tags are all on GitHub, but some GitHub Releases are still to make: `later` (out of writes, or
+   * GitHub's limit; not before `notBefore`) or `refused` (GitHub's reason). They are tried again on the next run.
+   */
+  releasesLeft?: { later?: boolean; notBefore?: number; refused?: string };
+}
+
+export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks): Promise<Published> {
   const gh = client(target.repo, target.token, (hooks.api ?? 'https://api.github.com').replace(/\/$/, ''));
+  const branch = target.branch ?? 'main';
+  if (!/^[A-Za-z0-9._/-]+$/.test(branch) || branch.includes('..') || branch.startsWith('/') || branch.endsWith('/')) throw new PublishRefused(`${branch} isn't a branch name Concord publishes to.`);
   const every = hooks.every ?? 1;
   let writes = 0;
   const outOfWrites = () => {
@@ -186,7 +211,7 @@ export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks
   if (repoRes.status !== 200 || !repoRes.body.node_id) throw refused(`access to ${target.repo}`, repoRes);
   const repositoryId = repoRes.body.node_id;
   const readMain = async () => {
-    const res = await gh.rest<{ object?: { sha: string } }>('GET', '/git/ref/heads/main');
+    const res = await gh.rest<{ object?: { sha: string } }>('GET', `/git/ref/heads/${branch}`);
     if (res.status === 409) throw new PublishRefused(`github.com/${target.repo} is empty, and GitHub can't add history to an empty repository through its API. Push the history to it once with git, then publish again.`);
     if (res.status === 404) return undefined;
     if (res.status !== 200) throw refused('reading main', res);
@@ -198,15 +223,19 @@ export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks
     return new Map((res.body ?? []).map((r) => [r.ref, r.object.sha]));
   };
   const remote = await readMain();
-  if (remote && remote !== target.commit && !((await readObject(remote))?.type === 'commit' && (await isAncestor(remote, target.commit))))
-    throw new PublishRefused(`main on github.com/${target.repo} has commits Concord doesn't have (it is at ${remote}), so nothing was published.`);
-  // main behind where Concord last saw it was moved back by someone: moving it forward again would undo that.
   const confirmed = target.confirmedMain;
-  if (confirmed && remote !== confirmed && !(remote && (await isAncestor(confirmed, remote))))
-    throw new PublishRefused(`main on github.com/${target.repo} was moved back (to ${remote ?? 'nothing'}) after Concord published ${confirmed}, so nothing was published: publishing again would undo that.`);
+  // Still at the placeholder Concord made, and Concord has never published there: the placeholder is replaced. Once
+  // Concord has confirmed its own history there, a branch put back to the placeholder was moved back by someone.
+  const seeded = !!target.seed && remote === target.seed && !confirmed;
+  const have = seeded ? undefined : remote;
+  if (!seeded && remote && remote !== target.commit && !((await readObject(remote))?.type === 'commit' && (await isAncestor(remote, target.commit))))
+    throw new PublishRefused(`${branch} on github.com/${target.repo} has commits Concord doesn't have (it is at ${remote}), so nothing was published.`);
+  // main behind where Concord last saw it was moved back by someone: moving it forward again would undo that.
+  if (!seeded && confirmed && remote !== confirmed && !(remote && (await isAncestor(confirmed, remote))))
+    throw new PublishRefused(`${branch} on github.com/${target.repo} was moved back (to ${remote ?? 'nothing'}) after Concord published ${confirmed}, so nothing was published: publishing again would undo that.`);
   // Where main is now, checked, is recorded before anything else: main already at the target (an update that took
   // effect just before a crash, say) is otherwise never confirmed, and moving it back later would go unnoticed.
-  if (remote && remote !== confirmed) await hooks.confirm?.(remote);
+  if (remote && remote !== confirmed && !seeded) await hooks.confirm?.(remote);
 
   /**
    * Moves main from exactly what was read to `after`, then reads it back. main anywhere but `before` or `after` was
@@ -218,7 +247,8 @@ export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks
     let answer: Awaited<ReturnType<typeof gh.graphql>> | undefined;
     try {
       answer = await gh.graphql('mutation ($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }', {
-        input: { repositoryId, refUpdates: [{ name: 'refs/heads/main', beforeOid: before ?? ZERO, afterOid: after }] },
+        // Only from the placeholder is the move not forward; it is still from exactly the value read.
+        input: { repositoryId, refUpdates: [{ name: `refs/heads/${branch}`, beforeOid: before ?? ZERO, afterOid: after, ...(seeded && before === target.seed ? { force: true } : {}) }] },
       });
     } catch (err) {
       if (!(err instanceof PublishPaused)) throw err;
@@ -226,7 +256,7 @@ export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks
     }
     const main = await readMain();
     if (main === after) return await hooks.confirm?.(after);
-    if (main !== before) throw new PublishRefused(`main on github.com/${target.repo} moved while Concord was publishing (it is at ${main ?? 'nothing'}), so publishing stopped.`);
+    if (main !== before) throw new PublishRefused(`${branch} on github.com/${target.repo} moved while Concord was publishing (it is at ${main ?? 'nothing'}), so publishing stopped.`);
     if (!answer) throw new PublishPaused('GitHub didn’t confirm moving main; publishing carries on later.');
     throw new PublishRefused(`GitHub refused to move main (${answer.body.errors?.map((e) => e.message).join('; ') || answer.status}), so publishing stopped.`);
   };
@@ -259,9 +289,9 @@ export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks
   await tagsToMake();
 
   // Commits, parents first. A commit's tree is sent where it differs from its first parent's (already on GitHub).
-  const commits = await toSend(target.commit, remote);
+  const commits = await toSend(target.commit, have);
   const line = new Set<string>();
-  for (let sha: string | undefined = target.commit; sha && sha !== remote; sha = (await readCommit(sha)).parents[0]) line.add(sha);
+  for (let sha: string | undefined = target.commit; sha && sha !== have; sha = (await readCommit(sha)).parents[0]) line.add(sha);
   let lastOnLine = remote;
   const trees = new Map<string, TreeEntry[]>();
   try {
@@ -319,9 +349,32 @@ export async function publishToGitHub(target: PublishTarget, hooks: PublishHooks
   const main = await readMain();
   const tags = await readTags();
   const wrong = [
-    ...(main === target.commit ? [] : ['refs/heads/main']),
+    ...(main === target.commit ? [] : [`refs/heads/${branch}`]),
     ...target.releases.map(releaseTag).filter((t) => tags.get(`refs/tags/${t.name}`) !== t.sha).map((t) => `refs/tags/${t.name}`),
   ];
   if (wrong.length) throw new PublishRefused(`${wrong.join(', ')} on github.com/${target.repo} moved while Concord was publishing, so publishing stopped.`);
-  return { commits: commits.length, tags: made };
+  if (!target.githubReleases) return { commits: commits.length, tags: made };
+
+  // A GitHub Release for each version, oldest first, made once and never changed: Zenodo archives each new one. The
+  // history is already all there, so a Release that can't be made now doesn't undo that: it is reported, and made later.
+  let released = 0;
+  try {
+    for (const r of target.releases) {
+      const tag = `v${r.version}`;
+      const there = await gh.rest<{ html_url?: string }>('GET', `/releases/tags/${encodeURIComponent(tag)}`);
+      if (there.status === 200) continue;
+      if (there.status !== 404) throw refused(`reading the release ${tag}`, there);
+      await grant(0, true);
+      const res = await gh.rest<{ errors?: { code?: string }[] }>('POST', '/releases', { tag_name: tag, target_commitish: r.commit, name: `${r.title ?? target.repo} ${r.version}`, body: r.notes ?? `Release ${r.version}`, draft: false, prerelease: false });
+      // Already made (an earlier try that went unanswered): nothing to do.
+      if (res.status === 422 && res.body.errors?.some((e) => e.code === 'already_exists')) continue;
+      if (res.status !== 201) throw refused(`making the release ${tag}`, res);
+      released++;
+    }
+  } catch (err) {
+    if (err instanceof PublishPaused) return { commits: commits.length, tags: made, releases: released, releasesLeft: { later: true, notBefore: err.notBefore } };
+    if (err instanceof PublishRefused) return { commits: commits.length, tags: made, releases: released, releasesLeft: { refused: err.message } };
+    throw err;
+  }
+  return { commits: commits.length, tags: made, releases: released };
 }

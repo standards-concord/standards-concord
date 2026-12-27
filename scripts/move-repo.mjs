@@ -55,8 +55,8 @@ if (arg === '--check') {
     if (text == null) continue;
     for (const m of text.matchAll(repoRef)) {
       // A host isn't an owner. (When the org and repo share a name, "github.com/<org>" itself
-      // looks like "<owner>/<name>".)
-      const isHost = /(^|[^\w])(github\.com|ghcr\.io)$/.test(m[1]);
+      // looks like "<owner>/<name>", and so does GitHub's "organizations/<org>" settings path.)
+      const isHost = /(^|[^\w])(github\.com|ghcr\.io|organizations)$/.test(m[1]);
       if (m[1].toLowerCase() !== oldOwner.toLowerCase() && !isHost) stale.push(`${f}: ${m[0]}`);
     }
     for (const m of text.matchAll(registryName)) if (m[1] !== oldOwner) stale.push(`${f}: ${m[0]}`);
@@ -85,6 +85,8 @@ const rules = [
   [new RegExp(`io\\.github\\.${esc(oldOwner)}/concord\\b`, 'g'), `io.github.${newOwner}/concord`],
   [new RegExp(`repo owned by ${esc(oldOwner)}\\b`, 'g'), `repo owned by ${newOwner}`],
   [new RegExp(`belongs to \`${esc(oldOwner)}\``, 'g'), `belongs to \`${newOwner}\``],
+  // GitHub's organisation settings pages (the prefilled App registration links in docs/github-app.md).
+  [new RegExp(`github\\.com/organizations/${esc(oldOwner)}/`, 'g'), `github.com/organizations/${newOwner}/`],
 ];
 
 const changed = [];
