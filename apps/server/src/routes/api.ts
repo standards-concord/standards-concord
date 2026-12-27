@@ -58,6 +58,7 @@ import * as callVotes from '../services/callVotes.js';
 import * as boardShare from '../services/boardShare.js';
 import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange, setMinutesLink } from '../services/meetingEdits.js';
 import { fetchMinutes } from '../services/minutesImport.js';
+import * as ircListen from '../services/ircListen.js';
 import {
   competencyTests,
   createProject,
@@ -401,6 +402,14 @@ export function apiRouter(): Router {
     const p = await transaction(async () => {
       const current = await mustFindProject(found.id);
       const edits: { title?: string; description?: string; domain?: string } = {};
+      if (b.ircChannel !== undefined) {
+        const channel = ircListen.cleanChannel(b.ircChannel);
+        if (channel !== current.ircChannel) {
+          if (channel) current.ircChannel = channel;
+          else delete current.ircChannel;
+          await logActivity({ ontologyId: current.id, actorId: user.id, type: 'ontology.updated', message: channel ? `set the group’s IRC channel to ${channel}` : 'removed the group’s IRC channel', link: `/o/${current.id}/meetings` });
+        }
+      }
       if (b.title !== undefined) edits.title = str(typeof b.title === 'string' ? b.title.trim() : b.title, 'title', 200);
       // Creation has no separate description or domain limit: both use the JSON body limit.
       for (const field of ['description', 'domain'] as const) {
@@ -782,6 +791,8 @@ export function apiRouter(): Router {
     if (m && meetings.simulationRunning(m)) void keepAlive(meetings.advanceSimulation(m.id)).catch((err) => console.warn(`[meeting-sim] ${(err as Error).message}`));
     // An analysis whose run died is started again (see meetings.recoverAnalysis).
     if (m) meetings.recoverAnalysis(m);
+    // So is a channel Concord was listening to and lost (see ircListen.checkLost).
+    if (m?.source === 'irc' && m.status === 'live') void keepAlive(ircListen.checkLost(m)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
     res.json(m);
   });
   r.patch('/meetings/:id', async (req, res) => {
@@ -859,6 +870,8 @@ export function apiRouter(): Router {
   r.post('/meetings/:id/end', async (req, res) => {
     const m = await meetings.getMeeting(String(req.params.id));
     await meetings.requireFacilitator(m, requireUser(req), 'end this call');
+    // A call followed in an IRC channel ends by Concord leaving the channel.
+    if (m.source === 'irc') return void res.json(await ircListen.stopListening(m.id, requireUser(req)));
     await meetings.stopSimulation(m.id);
     res.json(await voted(await meetings.endLiveMeeting(m.id)));
   });
@@ -887,6 +900,23 @@ export function apiRouter(): Router {
     const { url, raw } = await fetchMinutes(str(req.body?.url, 'url', 2000));
     res.status(201).json(await meetings.uploadTranscript(p, user, optStr(req.body?.title), raw, heldOn, { url }));
   });
+  // Concord listening to the group's IRC channel during a call (services/ircListen.ts).
+  r.post('/ontologies/:id/meetings/irc', async (req, res) => {
+    const p = await project(req);
+    res.status(201).json(await ircListen.startListening(p, requireUser(req), optStr(req.body?.title)));
+  });
+  r.post('/meetings/:id/irc/stop', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json(await ircListen.stopListening(String(req.params.id), user));
+  });
+  // The relay's reports: no session, only the key it was started with.
+  r.post('/irc/relay/:meetingId', async (req, res) => {
+    const auth = req.get('authorization') ?? '';
+    const key = /^Bearer (\S{1,200})$/.exec(auth)?.[1];
+    res.set('Cache-Control', 'no-store');
+    res.json(await ircListen.relayReport(String(req.params.meetingId), key, req.body ?? {}));
+  });
   r.put('/meetings/:id/minutes-link', async (req, res) => {
     const user = requireUser(req);
     await meetingFor(req);
@@ -910,6 +940,7 @@ export function apiRouter(): Router {
     const m = await visible(req);
     if (meetings.simulationRunning(m)) void keepAlive(meetings.advanceSimulation(m.id)).catch((err) => console.warn(`[meeting-sim] ${(err as Error).message}`));
     meetings.recoverAnalysis(m);
+    if (m.source === 'irc' && m.status === 'live') void keepAlive(ircListen.checkLost(m)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
     const asked = Math.floor(Number(req.query.from));
     // A cursor past the end (or none) gets the whole transcript.
     const from = Number.isFinite(asked) && asked >= 0 && asked <= m.transcript.length ? asked : 0;

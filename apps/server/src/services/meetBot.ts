@@ -53,6 +53,7 @@ export async function meetBotInfo(): Promise<MeetBotInfo> {
     postToChatDefault: config.meetBot.postToChatDefault,
     lastSync: last ? { at: last.at, ok: last.ok, events: last.events, error: last.error } : undefined,
     cancelling: await releasingCount() || undefined,
+    irc: { enabled: config.irc.enabled, server: config.irc.server.host },
   };
 }
 

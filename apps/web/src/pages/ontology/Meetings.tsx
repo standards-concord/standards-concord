@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Meeting, MeetBotInfo } from '@concord/shared';
 import { meetingDate } from '@concord/shared';
-import { Bot, CalendarClock, CalendarPlus, ClipboardPaste, FileUp, Link2, Mail, Play, Plus, Radio, Repeat, Users, Video } from 'lucide-react';
+import { Bot, CalendarClock, CalendarPlus, ClipboardPaste, FileUp, Hash, Link2, Mail, Play, Plus, Radio, Repeat, Users, Video } from 'lucide-react';
 import { Popover } from '../../components/Disclosure';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
@@ -24,6 +24,12 @@ export function MeetingStatus({ m }: { m: Meeting }) {
         Bot joining
       </Badge>
     );
+  if (m.status === 'live' && m.source === 'irc')
+    return (
+      <Badge tone="danger" icon={Radio}>
+        {m.irc?.state === 'starting' ? 'Joining the channel' : m.irc?.state === 'stopping' ? 'Leaving the channel' : 'Listening'}
+      </Badge>
+    );
   if (m.status === 'live')
     return (
       <Badge tone="danger" icon={Radio}>
@@ -41,6 +47,7 @@ const SOURCE_LABEL: Record<Meeting['source'], string> = {
   'calendar-invite': 'Google Meet (calendar invite)',
   simulation: 'Simulated call',
   'google-drive': 'Google Drive',
+  irc: 'IRC channel',
 };
 
 /** "12 Nov 2026", or "uploaded 24 Dec 2026" when nobody has said when it was held. A day has no time zone, so it is read as local. */
@@ -131,6 +138,61 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
         <p className="text-xs text-muted">Concord reads the title and date from W3C minutes. Fill them in only to change them.</p>
         <p className="text-xs text-muted">Everyone in the working group will be able to read it. You can correct it, remove lines or delete it afterwards.</p>
         <InlineError error={upload.error} />
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * Concord listens to the group's IRC channel during a call: owners and stewards set the channel (once), and anyone who
+ * runs calls starts it. It only listens: it says once who it is, and leaves when asked.
+ */
+function IrcDialog({ onClose, server }: { onClose: () => void; server: string }) {
+  const { id, ontology, hasRole, reload } = useOntology();
+  const nav = useNavigate();
+  const mayChange = hasRole('owner', 'steward');
+  const [channel, setChannel] = useState(ontology?.ircChannel ?? '');
+  const [title, setTitle] = useState('');
+  const start = useAction(async () => {
+    const want = channel.trim();
+    if (mayChange && want !== (ontology?.ircChannel ?? '')) {
+      await api.updateOntology(id, { ircChannel: want });
+      await reload();
+    }
+    const m = await api.listenToIrc(id, title.trim() || undefined);
+    onClose();
+    nav(`/o/${id}/meetings/${m.id}`);
+  });
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Listen to the IRC channel"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={start.pending} disabled={!channel.trim()} onClick={() => void start.run()}>
+            Start listening
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <p className="text-sm">
+          Concord joins the channel on {server} and keeps what the scribe and everyone else write, as minutes for this call. Lines marked ACTION, RESOLVED or Topic are kept as marked.
+        </p>
+        <Field label="The group’s IRC channel" hint={mayChange ? 'Saved for the group’s next calls too.' : 'Only the ontology’s owners and stewards can change it.'}>
+          <Input value={channel} onChange={(e) => setChannel(e.target.value)} placeholder="#dpvcg" readOnly={!mayChange} />
+        </Field>
+        <Field label="Title (optional)">
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={channel.trim() ? `Call in ${channel.trim().startsWith('#') ? channel.trim() : `#${channel.trim()}`}` : 'Working group call'} />
+        </Field>
+        <p className="text-xs text-muted">
+          W3C channels are public and logged. Concord says once who it is and that it only listens, and writes nothing else there. Anyone in the channel can make it leave by saying “concord, bye”.
+        </p>
+        <InlineError error={start.error} />
       </div>
     </Dialog>
   );
@@ -449,7 +511,8 @@ export function MeetingsTab() {
   const canFacilitate = useCanFacilitate()();
   const upcoming = (list.data ?? []).filter((m) => m.status === 'scheduled').sort((a, b) => (a.calendar?.start ?? '').localeCompare(b.calendar?.start ?? ''));
   const past = (list.data ?? []).filter((m) => m.status !== 'scheduled');
-  const [dialog, setDialog] = useState<'upload' | 'bot'>();
+  const [dialog, setDialog] = useState<'upload' | 'bot' | 'irc'>();
+  const irc = bot?.irc?.enabled ? bot.irc : undefined;
   const [notice, setNotice] = useState<string>();
   const simulate = useAction(async () => {
     const m = await api.simulateMeeting(id, 'Simulated working-group call');
@@ -494,6 +557,7 @@ export function MeetingsTab() {
             <div role="menu" aria-label="Add meeting" className="flex flex-col">
               <MenuItem icon={FileUp} title="Upload a transcript" body="Google Meet or Gemini notes, .vtt or .srt, an IRC log, or a link to W3C minutes" onClick={() => setDialog('upload')} />
               {canFacilitate && <MenuItem icon={Video} title="Invite the co-lead bot" body={bot?.inviteEmail ? 'Through Google Calendar, now, or from an .ics' : 'Join a call now, or from an .ics'} onClick={() => setDialog('bot')} />}
+              {canFacilitate && irc && <MenuItem icon={Hash} title="Listen to the IRC channel" body={`Keep the minutes as the scribe writes them on ${irc.server}`} onClick={() => setDialog('irc')} />}
               <MenuItem icon={Play} title="Run a simulated meeting" body="A scripted call, with the bot co-facilitating" onClick={() => void simulate.run()} />
             </div>
           </Popover>
@@ -512,6 +576,13 @@ export function MeetingsTab() {
         />
         <ActionCard icon={Play} title="Run a simulated live meeting" body="Watch a scripted call unfold in real time, with the bot co-facilitating." onClick={() => void simulate.run()} cta="Start simulation" loading={simulate.pending} />
       </div>
+      )}
+      {list.data && !populated && canFacilitate && irc && (
+        <div className="-mt-3 mb-6">
+          <Button size="sm" icon={Hash} onClick={() => setDialog('irc')}>
+            Listen to the IRC channel
+          </Button>
+        </div>
       )}
       <InlineError error={simulate.error} />
       {notice && (
@@ -551,6 +622,7 @@ export function MeetingsTab() {
         </Card>
       )}
       <UploadDialog open={dialog === 'upload'} onClose={() => setDialog(undefined)} />
+      {dialog === 'irc' && irc && <IrcDialog onClose={() => setDialog(undefined)} server={irc.server} />}
       {dialog === 'bot' && <BotDialog open onClose={() => setDialog(undefined)} onScheduled={(n) => {
             setNotice(n);
             void list.reload();

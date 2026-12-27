@@ -17,6 +17,7 @@
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@sparq-org/sparq": "0.1.8",
     "@vercel/functions": "3.10.1",
+    "@vercel/sandbox": "5.4.1",
     "arctic": "^3.7.0",
     "cookie-parser": "^1.4.7",
     "express": "5",
