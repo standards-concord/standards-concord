@@ -14,7 +14,7 @@ import { useOntology } from './Layout';
 import { useSession } from '../../lib/session';
 import { usePageTitle } from '../../lib/pageTitle';
 import { DeleteMeetingDialog, EditMeetingDialog, TranscriptEditor } from '../../components/MeetingEdit';
-import { ChatToggle, MeetingStatus, useCanFacilitate, whenHeld } from './Meetings';
+import { ChatToggle, MeetingStatus, ShareToggle, useCanFacilitate, whenHeld } from './Meetings';
 import { IssuesCard, LineMarkBadge, MarkedItems, MinutesCard, lineText } from './MinutesRecord';
 
 const SPEAKER_COLORS = ['#2563eb', '#c2410c', '#15803d', '#9333ea', '#be185d', '#0e7490', '#a16207', '#4f46e5'];
@@ -113,7 +113,10 @@ export function MeetingDetailPage() {
 
   const analyse = useAction(async () => m.setData(await api.analyseMeeting(meetingId)));
   const canFacilitate = useCanFacilitate();
-  const update = useAction(async (changes: { postPromptsToChat?: boolean; skip?: boolean; approve?: boolean }) => m.setData(await api.updateMeeting(meetingId, changes)));
+  const update = useAction(async (changes: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) => m.setData(await api.updateMeeting(meetingId, changes)));
+  // What Concord shares in the call, for the people who run it to check: only while it is sharing.
+  const sharing = live && !!m.data?.boardShared && !!m.data && canFacilitate(m.data);
+  const sharedLink = useAsync(() => (sharing ? api.sharedBoardLink(meetingId) : Promise.resolve(undefined)), [sharing, meetingId]);
   const end = useAction(async () => {
     try {
       m.setData(await api.endMeeting(meetingId));
@@ -244,6 +247,9 @@ export function MeetingDetailPage() {
               {mt.chatNoticeError}
             </p>
           )}
+          <div className="mt-3">
+            <ShareToggle m={mt} onChange={(v) => void update.run({ shareBoard: v })} disabled={update.pending} />
+          </div>
         </div>
       )}
       <ul className="divide-y divide-line">
@@ -353,6 +359,11 @@ export function MeetingDetailPage() {
             <LinkButton to={`/o/${id}/meetings/${mt.id}/board`} target="_blank" rel="noopener" icon={Presentation}>
               Open the call board<span className="sr-only"> (opens in a new tab)</span>
             </LinkButton>
+          )}
+          {sharing && sharedLink.data && (
+            <a href={sharedLink.data.url} target="_blank" rel="noopener noreferrer" className="text-sm text-accent underline underline-offset-2">
+              See what Concord shares<span className="sr-only"> (opens in a new tab)</span>
+            </a>
           )}
           {live && mayRun && (
             <Button icon={PhoneOff} loading={end.pending} onClick={() => void end.run()}>

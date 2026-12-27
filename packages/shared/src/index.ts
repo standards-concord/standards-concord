@@ -930,6 +930,8 @@ export interface Meeting {
     /** When the booking asks the bot to join, and whether its greeting says it will post in the chat: resent unchanged. */
     joinAt?: string;
     chat?: boolean;
+    /** Whether the booking asks the bot to share the call board as its screen from the moment it joins: resent unchanged. */
+    share?: boolean;
     /** Releasing: take the bot out of the call (leave) or cancel its booking (cancel) first. */
     release?: 'cancel' | 'leave';
     /** Releasing: what follows once Recall.ai confirms. done for End call; idle when the call may book again. */
@@ -969,6 +971,14 @@ export interface Meeting {
   chatNoticeError?: string;
   /** A server run sending a notice about chat posting right now, until when (ms). */
   chatNoticeClaim?: { token: string; until: number };
+  /** When true, the co-lead bot shares the call board (docs/call-board.md) as its screen in the call. */
+  shareBoard?: boolean;
+  /** Whether the bot is sharing the board, as Recall.ai last confirmed (set from the booking when it joins). */
+  boardShared?: boolean;
+  /** Starting or stopping the shared board failed; it is retried as the call goes on. */
+  boardShareError?: string;
+  /** A server run starting or stopping the shared board right now, until when (ms). */
+  boardShareClaim?: { token: string; until: number };
   /** When the last transcript line arrived (server time, ms): kept on the record so every server instance sees it. */
   lastLineAt?: number;
   /** How many lines the transcript had when the co-lead bot last looked for a suggestion (paces its suggestions). */
