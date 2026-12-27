@@ -98,7 +98,8 @@ export function issueComment(m: { title: string; heldOn?: string; minutes?: Meet
     if (distinct.size < 2) return [{ from: topic.line, to: end }];
     return links.flatMap((l, i) => {
       if (!sameIssue(l as IssueRef, ref)) return [];
-      const next = links.slice(i + 1).find((x) => !sameIssue(x as IssueRef, ref));
+      // Issues linked on the same line (a topic about #12 and #15) share what follows.
+      const next = links.slice(i + 1).find((x) => !sameIssue(x as IssueRef, ref) && x.line > l.line);
       return [{ from: l.line, to: Math.min(next?.line ?? end, end) }];
     });
   })();

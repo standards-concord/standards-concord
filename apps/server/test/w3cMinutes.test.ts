@@ -526,3 +526,48 @@ describe('what the second review found', () => {
     expect(meetingMinutes(parseMinutes(fixture('rrsagent.txt'))!).cut).toBeUndefined();
   });
 });
+
+/**
+ * From the third review. Each test names what used to go wrong, so none is taken for redundant.
+ */
+describe('what the third review found', () => {
+  const log = (lines: string[]) => lines.map((l, i) => `10:00:${String(i % 60).padStart(2, '0')} ${l}`).join('\n');
+
+  it('gives a resolution to every issue a topic’s title names', () => {
+    // "Topic: Labels #12 and #15" then "RESOLVED: close both" went only on #15.
+    const m = { title: 'X', minutes: meetingMinutes(parseMinutes(log(['<a> scribe: a', '<a> repo: w3c/dpv', '<a> Topic: Labels #12 and #15', '<a> RESOLVED: close both']))!) };
+    for (const n of [12, 15]) expect(issueComment(m, issuesDiscussed(m.minutes).find((x) => x.ref.number === n)!.ref).markdown).toMatch(/close both/);
+  });
+
+  it('keeps found decisions that differ from a short marked one', () => {
+    // A short marked item swallowed different found ones that shared its words.
+    const cases: [string, string][] = [
+      ['Pat to review PR', 'Pat to review the privacy section'],
+      ['Publish DPV 2.1', 'Publish DPV primer as a Note'],
+      ['Publish DPV 2.1', 'Do not publish DPV 2.2 yet'],
+      ['close #12', 'Close issue 15'],
+      ['Adopt proposal A', 'The group did not adopt proposal B'],
+      ['Approved', 'Charter approved'],
+    ];
+    for (const [marked, found] of cases) {
+      const merged = mergeMarked({ summary: '', useCases: [], terms: [], competencyQuestions: [], disagreements: [], openQuestions: [], decisions: [found], actions: [] }, { decisions: [{ text: marked, line: 0 }], actions: [] });
+      expect(merged.decisions, `${marked} / ${found}`).toEqual([marked, found]);
+    }
+  });
+
+  it('still reads pasted scribe text that holds some markup as W3C minutes', () => {
+    // Two lines of <div> made pasted minutes count as an HTML fragment, so they weren't read as minutes.
+    expect(detectMinutes(['Topic: markup', '<div>one</div>', '<div>two</div>', 'RESOLVED: use divs', 'ACTION: Bo to write it up', 'present+ Bo'].join('\n'))).toBe('scribe-text');
+  });
+
+  it('keeps a stamped line from someone whose nick is a tag name', () => {
+    // "<li> I would write <b>bold</b>" from a person called li was dropped as HTML.
+    expect(readIrcLog('10:00:02 <li> I would write <b>bold</b>').map((e) => e.text)).toEqual(['I would write <b>bold</b>']);
+  });
+
+  it('marks a cut only when something was left out', () => {
+    // Exactly 20,000 lines and a trailing newline were said to be cut.
+    const lines = Array.from({ length: 19_998 }, (_, i) => `10:00:00 <a> line ${i}`);
+    expect(meetingMinutes(parseMinutes(`${log(['<a> scribe: a', '<a> Topic: t'])}\n${lines.join('\n')}\n`)!).cut).toBeUndefined();
+  });
+});

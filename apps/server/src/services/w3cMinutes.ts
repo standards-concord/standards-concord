@@ -47,6 +47,15 @@ const MAX_NAMES = 500;
 const MAX_EDITS = 500;
 /** Characters the s///, i/// and v/// corrections may look through in all, before the rest are left undone. */
 const EDIT_BUDGET = 40_000_000;
+/** Whether anything but blank lines comes after the lines that are read. */
+function beyondLines(raw: string): boolean {
+  let at = -1;
+  for (let n = 0; n < MAX_LINES; n++) {
+    at = raw.indexOf('\n', at + 1);
+    if (at < 0) return false;
+  }
+  return /\S/.test(raw.slice(at + 1));
+}
 const linesOf = (raw: string) => raw.replace(/\r\n?/g, '\n').split('\n', MAX_LINES).map((l) => (l.length > MAX_LINE ? l.slice(0, MAX_LINE) : l));
 
 // A timestamp before the line, in the forms scribe.perl knows: RRSAgent's 20:41:27, mIRC's [19:35], irssi's ISO
@@ -72,7 +81,7 @@ function logLine(raw: string): { nick: string; text: string; t?: number } | fals
   const { rest, t } = stampOf(raw.trimEnd().replace(/^\s+/, ''));
   const said = SAYS.exec(rest) ?? BIP.exec(rest);
   // "<p>Alice: hi</p>" is HTML, not someone called p.
-  if (said && HTML_TAGS.has(said[1].toLowerCase()) && /<\/[a-z][\w-]*\s*>\s*$/i.test(said[2])) return undefined;
+  if (said && t === undefined && HTML_TAGS.has(said[1].toLowerCase()) && new RegExp(`</${said[1]}\\s*>\\s*$`, 'i').test(said[2])) return undefined;
   if (said) {
     // RRSAgent logs joins and parts as the person saying so: "<pkra> pkra has joined #aria".
     const joined = /^(\S+) has (?:(?:joined|left) #|quit\b)/i.exec(said[2]);
@@ -134,8 +143,11 @@ export function looksHtml(raw: string): boolean {
   const closes = start.match(/<\/(?:p|div|h[1-6]|li|section|title)\s*>/gi)?.length ?? 0;
   if (!closes) return false;
   if (lines.filter((l) => TAG_LINE.test(l)).length >= 0.6 * lines.length) return true;
-  // A pasted fragment whose paragraphs wrap: several block ends, and hardly anyone speaking as a log.
-  return closes >= 2 && lines.filter((l) => logKind(l) === 'said').length < 0.3 * lines.length && lines.filter((l) => TAG_LINE.test(l)).length >= 2;
+  // A pasted fragment whose paragraphs wrap: it starts with a tag, has several block ends, hardly anyone speaks as in
+  // a log, and it isn't scribe text that happens to hold some markup.
+  if (!TAG_LINE.test(lines[0]) || closes < 2) return false;
+  const markers = new Set(lines.flatMap((l) => MARKERS.filter(([, re]) => re.test(l.trim())).map(([name]) => name)));
+  return markers.size < 2 && lines.filter((l) => logKind(l) === 'said').length < 0.3 * lines.length;
 }
 
 /** A line as detection counts it: someone speaking, the log's own lines (stamped, or a join), or not a log line. */
@@ -341,7 +353,7 @@ export function scribeHtmlLines(html: string): string[] | undefined {
   })();
   let blocks = 0;
   for (const b of blocksOf(main)) {
-    if (out.length >= MAX_LINES) break;
+    if (out.length > MAX_LINES) break;
     const tag = b.tag;
     const cls = (attr(b.attrs, 'class') ?? '').toLowerCase();
     let inner = b.inner.length > MAX_LINE * 4 ? b.inner.slice(0, MAX_LINE * 4) : b.inner;
@@ -578,7 +590,7 @@ function topicTitle(raw: string): string {
     .replace(/https?:\/\/(?!github\.com\/[\w.-]+\/[\w.-]+\/discussions\/)\S+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return t || title.slice(2).trim();
+  return t || title.slice(2).trim() || title;
 }
 
 /** An edit command: s/old/new/ (g: every earlier line, G: every line), i/where/line, v/where/. */
@@ -928,9 +940,11 @@ export function parseMinutes(raw: string, hint: { url?: string } = {}): ParsedMi
   const format = detectMinutes(text);
   if (!format) return undefined;
   let parsed: ParsedMinutes;
+  let htmlCut = false;
   if (format === 'scribe-html') {
     const lines = scribeHtmlLines(text);
     if (!lines) return undefined;
+    htmlCut = lines.length > MAX_LINES;
     parsed = scribeLines(lines.slice(0, MAX_LINES).map((l) => ({ text: l.slice(0, MAX_LINE) })), 'scribe-html');
   } else if (format === 'irc-log') {
     parsed = scribeLines(applyEdits(readIrcLog(text)), 'irc-log');
@@ -943,7 +957,7 @@ export function parseMinutes(raw: string, hint: { url?: string } = {}): ParsedMi
   }
   if (!parsed.lines.length) return undefined;
   // Say so when the caps left some out (never for real minutes, which are far smaller).
-  if (format !== 'scribe-html' ? text.split('\n', MAX_LINES + 1).length > MAX_LINES : parsed.lines.length >= MAX_LINES) parsed.header.cut = true;
+  if (format === 'scribe-html' ? htmlCut : beyondLines(text)) parsed.header.cut = true;
   parsed.heldOn ??= dayFromUrl(parsed.header.minutesUrl) ?? dayFromUrl(hint.url);
   return parsed;
 }
@@ -1001,7 +1015,8 @@ export function linesForAnalysis(lines: TranscriptLine[]): string {
 
 /** Words that say nothing about what was decided or who acts: "Pat will draft text" is "Pat to draft text". */
 const FILLER = new Set('the and will shall should would can could for with that this these those are was were has have had been group agreed agree agrees resolved resolve decided decide also then'.split(' '));
-const wordSet = (t: string) => new Set((t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((w) => !FILLER.has(w)));
+const wordSet = (t: string) => new Set((t.toLowerCase().match(/\p{L}{3,}|\p{N}+/gu) ?? []).filter((w) => !FILLER.has(w)));
+const NEGATION = /\b(?:not|no|never|don['’]?t|doesn['’]?t|won['’]?t|isn['’]?t|aren['’]?t|didn['’]?t|cannot|can['’]?t|without|reject(?:s|ed)?|declined?)\b/i;
 /**
  * Whether two sentences say the same: most of the longer one's words are in both. Short ones only when they have the
  * same words, or "RESOLVED: Approved" would swallow everything found that mentions approving.
@@ -1012,11 +1027,13 @@ function repeats(a: string, b: string) {
   if (!x.size || !y.size) return false;
   let both = 0;
   for (const w of x) if (y.has(w)) both++;
+  // "Adopt proposal A" is not "The group did not adopt proposal B".
+  if (NEGATION.test(a) !== NEGATION.test(b)) return false;
   const [small, large] = x.size <= y.size ? [x.size, y.size] : [y.size, x.size];
-  // All of the shorter one's words, and not much more said in the other: "Meet weekly" is "The group will meet weekly",
-  // but "Approved" is not "The group approved moving the weekly call to Thursdays".
-  if (both === small && large <= 2 * small) return true;
-  return small >= 4 && both / large >= 0.75;
+  // Short ones: all of the shorter one's words and at most one more, so "Meet weekly" is "The group will meet weekly"
+  // but "Approved" is not "Charter approved", nor "Pat to review PR" "Pat to review the privacy section".
+  if (small < 4) return small >= 2 && both === small && large <= small + 1;
+  return both / large >= 0.75;
 }
 
 /** Marked decisions and actions first, then the ones the analysis found that don't repeat one; sets fromMinutes. */
