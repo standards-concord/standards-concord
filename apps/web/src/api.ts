@@ -456,6 +456,9 @@ export const api = {
   sharedBoardUpdates: (id: string, key: string, from: number) =>
     request<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>('GET', `/api/call-board/${e(id)}/updates?from=${from}`, undefined, { headers: { 'X-Board-Key': key } }),
   /** The address Concord opens to share the board (for the people who run the call). */
+  requestCallDraft: (id: string, request: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts`, { request }),
+  reviseCallDraft: (id: string, draftId: string, instruction: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts/${e(draftId)}/revise`, { instruction }),
+  openCallDraft: (id: string, draftId: string) => post<{ meeting: Meeting; changeRequest: { id: string; number: number } }>(`/api/meetings/${e(id)}/call-drafts/${e(draftId)}/open`),
   sharedBoardLink: (id: string) => get<{ url: string }>(`/api/meetings/${e(id)}/board-link`),
   updateMeeting: (id: string, changes: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
   /** Put a finished meeting right. `keepUseCases` leaves the use cases made from the changed lines shared. */

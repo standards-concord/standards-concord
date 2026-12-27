@@ -21,4 +21,6 @@ The bot's browser isn't signed in, so it opens `/call-board#meeting=<id>&key=<ke
 
 Recall.ai suggests a bigger bot for bots that show a web page. Set `RECALL_BOT_VARIANT` (for example `web_4_core`) to book one for Google Meet; it costs more per hour. Recall.ai's documentation was out of reach when this was built, so check the screen share and the variant in a first real call.
 
-Still to come: letting people propose changes and vote from the call, and later answering out loud and stopping when someone talks over it, with a chat-only mode for groups that don't want it to speak.
+Changes asked for in the call show on the board as **Draft change** while it is on: see [call-drafts.md](call-drafts.md).
+
+Still to come: voting from the call, and later answering out loud and stopping when someone talks over it, with a chat-only mode for groups that don't want it to speak.

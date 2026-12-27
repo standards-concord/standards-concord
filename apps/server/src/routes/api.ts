@@ -52,6 +52,7 @@ import { listTemplates } from '../services/governance.js';
 import { mediaFile, mediaIndex, mediaRedirect, MEDIA_TYPES } from '../services/media.js';
 import * as meetBot from '../services/meetBot.js';
 import * as meetings from '../services/meetings.js';
+import * as callDrafts from '../services/callDrafts.js';
 import * as boardShare from '../services/boardShare.js';
 import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange } from '../services/meetingEdits.js';
 import {
@@ -802,6 +803,25 @@ export function apiRouter(): Router {
     const m = await meetings.getMeeting(String(req.params.id));
     await meetings.requireFacilitator(m, requireUser(req), 'post in the call’s chat');
     res.json(await meetings.postPrompt(m.id, Number(req.params.index)));
+  });
+  // Changes drafted from the call (services/callDrafts.ts): anyone who can see the call asks; facilitators open them.
+  r.post('/meetings/:id/call-drafts', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    await callDrafts.requestDraft(String(req.params.id), str(req.body?.request, 'request', 1000), user.name, { user });
+    res.json(await meetingFor(req));
+  });
+  r.post('/meetings/:id/call-drafts/:draftId/revise', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    await callDrafts.reviseDraft(String(req.params.id), String(req.params.draftId), str(req.body?.instruction, 'instruction', 1000), user.name, { user });
+    res.json(await meetingFor(req));
+  });
+  r.post('/meetings/:id/call-drafts/:draftId/open', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    const { changeRequest } = await callDrafts.openDraft(String(req.params.id), String(req.params.draftId), user);
+    res.json({ meeting: await meetingFor(req), changeRequest });
   });
   r.post('/meetings/:id/analyse', async (req, res) => {
     const user = requireUser(req);
