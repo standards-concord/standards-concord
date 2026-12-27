@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { get, list, put, reserveCounters, transaction } from '../db.js';
 import { anyHeld, historyApproved } from '../public/holds.js';
 import { isAncestor, readFile } from './gitdb.js';
+import { installationToken, publishAppSettings } from './githubApp.js';
 import { publishToGitHub, PublishPaused, PublishRefused } from './githubPublisher.js';
 import { onNoLongerPublic } from './useCases.js';
 
@@ -117,7 +118,8 @@ async function notAllowed(job: GitHubPublishJob): Promise<string | undefined> {
   const block = await get<PublishBlock>('kv', blockId(job.ontologyId));
   if (block) return block.reason;
   if (project.github?.repo !== job.repo) return `the ontology no longer publishes to ${job.repo}`;
-  if (!config.github.publishToken) return 'no GitHub publish token is set';
+  if (project.github?.lost) return { uninstalled: 'Concord publishing was uninstalled on GitHub', removed: 'Concord publishing was removed from the repository on GitHub', deleted: 'the repository was deleted on GitHub' }[project.github.lost];
+  if (project.github?.installationId ? !publishAppSettings() : !config.github.publishToken) return 'no way to sign in to GitHub is set up';
   if (await anyHeld(project)) return 'a version is waiting for a steward’s approval';
   if (!(await historyApproved(project))) return 'its history predates publication approval';
   return undefined;
@@ -147,14 +149,30 @@ export async function runGitHubPublishes(opts: RunOptions = {}): Promise<void> {
   for (const job of await list<GitHubPublishJob>('kv', OUTBOX)) await runGitHubPublish(job.ontologyId, opts);
 }
 
+/**
+ * The credential a publish run uses for this ontology: an installation token for its one repository, minted now,
+ * when it was connected through the App; else the site-wide token, for a repository set by hand; else none.
+ */
+async function publishCredential(project: OntologyProject): Promise<{ token: string; scope: string } | undefined> {
+  const s = publishAppSettings();
+  if (project.github?.installationId && project.github.repoId) {
+    if (!s) return undefined;
+    return { token: await installationToken(s, project.github.installationId, project.github.repoId, { contents: 'write' }), scope: project.github.installationId };
+  }
+  return config.github.publishToken ? { token: config.github.publishToken, scope: 'token' } : undefined;
+}
+
+/** Tokens this process minted, kept out of anything it logs (they last an hour). */
+const minted = new Set<string>();
+const scrub = (message: string) => [config.github.publishToken, ...minted].reduce<string>((m, t) => (t ? m.replaceAll(t, '***') : m), message);
+
 /** Carries out one ontology's job, if it is due; logs rather than throws. */
 export async function runGitHubPublish(ontologyId: string, opts: RunOptions = {}): Promise<void> {
   try {
     await runJob(jobId(ontologyId), opts);
   } catch (err) {
-    const token = config.github.publishToken;
     const message = (err as Error).message;
-    console.warn(`[github] ${ontologyId}: ${token ? message.replaceAll(token, '***') : message}`);
+    console.warn(`[github] ${ontologyId}: ${scrub(message)}`);
   }
 }
 
@@ -189,13 +207,18 @@ async function runJob(id: string, opts: RunOptions): Promise<void> {
     const project = await get<OntologyProject>('ontologies', job.ontologyId);
     // Each GitHub Release carries the notes as published in that version's files (public by then).
     const named = await Promise.all(releases.map(async (r) => ({ ...r, title: project?.title, notes: (await readFile(r.commit!, `releases/${r.version}/RELEASE_NOTES.md`))?.replace(/^# .*\n+(Version IRI: .*\n+)?/, '').trim() || undefined })));
-    // Each write counts against the hour it is made in.
-    const spend = async (keep: number) => await reserveCounters([{ id: `github-writes:${new Date().toISOString().slice(0, 13)}`, max: WRITES_PER_HOUR - keep }], OUTBOX);
+    const credential = project && (await publishCredential(project));
+    if (!credential) throw new Cancelled('no way to sign in to GitHub is set up');
+    if (minted.size > 200) minted.clear();
+    minted.add(credential.token);
+    // Each write counts against the hour it is made in, for that credential: one busy installation can't use up
+    // another's share.
+    const spend = async (keep: number) => await reserveCounters([{ id: `github-writes:${credential.scope}:${new Date().toISOString().slice(0, 13)}`, max: WRITES_PER_HOUR - keep }], OUTBOX);
     const confirm = async (main: string) => {
       if (!(await whileHeld(id, token, job.repo, (j) => ({ ...j, githubMain: main })))) throw new LeaseLost('another worker took over this job');
     };
     const published = await publishToGitHub(
-      { repo: job.repo, token: config.github.publishToken!, branch: project?.github?.branch || 'main', seed: project?.github?.seed, commit: job.commit, confirmedMain: job.githubMain, releases: named, githubReleases: true },
+      { repo: job.repo, token: credential.token, branch: project?.github?.branch || 'main', seed: project?.github?.seed, commit: job.commit, confirmedMain: job.githubMain, releases: named, githubReleases: true },
       { api: opts.api ?? config.github.publishApi, every: opts.every, checkpoint, spend, confirm },
     );
     // Done: in one transaction, and only while this worker still holds the job, give each release its link (on the

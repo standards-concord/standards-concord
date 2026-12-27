@@ -725,7 +725,8 @@ async function publishToGitHub(project: OntologyProject, r: Release): Promise<vo
     return;
   }
   const token = config.github.publishToken;
-  if (!project.github || !token) return;
+  // A home made through the Concord publishing App is published by the outbox, which only the database store has.
+  if (!project.github || project.github.installationId || !token) return;
   if ((await anyHeld(project)) || !(await historyApproved(project))) {
     console.log(`[release] not pushing ${project.slug} to GitHub: ${(await anyHeld(project)) ? 'a version is waiting for a steward’s approval' : 'its history predates publication approval'}`);
     return;

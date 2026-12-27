@@ -172,12 +172,13 @@ export function createGithubStub(opts = {}) {
           held: app.held.length,
           revoked: app.revoked,
           tokenRequests: app.tokenRequests,
-          installations: [...app.installations].map(([id, i]) => ({ id, repos: i.repos.map((r) => repoById(r)?.full_name) })),
-          repos: [...app.repos.values()].map((r) => ({ id: r.id, full_name: r.full_name, files: Object.fromEntries([...r.branches].map(([b, f]) => [b, Object.fromEntries(f)])), pulls: r.pulls })),
+          installations: [...app.installations].map(([id, i]) => ({ id, account: i.account, repos: i.repos.map((r) => repoById(r)?.full_name) })),
+          repos: [...app.repos.values()].map((r) => ({ id: r.id, full_name: r.full_name, description: r.description, homepage: r.homepage, private: r.private, files: Object.fromEntries([...r.branches].map(([b, f]) => [b, Object.fromEntries(f)])), pulls: r.pulls })),
         });
       if (req.method === 'POST' && p === '/__app/next-install') {
         const b = json();
-        app.nextInstall = { repos: b.repos ?? ['example/family-finder'], readOnly: b.readOnly ?? [] };
+        // account: whose installation it is ({ login, type }); cannotCreate: the person may not create repositories there.
+        app.nextInstall = { repos: b.repos ?? ['example/family-finder'], readOnly: b.readOnly ?? [], account: b.account, cannotCreate: !!b.cannotCreate };
         for (const name of app.nextInstall.repos) repoNamed(name);
         return send(200, { repos: app.nextInstall.repos.map((n) => ({ full_name: n, id: repoNamed(n).id })) });
       }
@@ -207,12 +208,14 @@ export function createGithubStub(opts = {}) {
 
       /* ---------------- the GitHub App: GitHub's side ---------------- */
       // The install page: install on what /__app/next-install set up, and send the browser back to Concord.
-      if (req.method === 'GET' && (mm = m(/^\/apps\/[^/]+\/installations\/new$/))) {
+      if (req.method === 'GET' && (mm = m(/^\/apps\/([^/]+)\/installations\/new$/))) {
         const id = String(++app.nextInstallation);
-        app.installations.set(id, { repos: app.nextInstall.repos.map((n) => repoNamed(n).id), readOnly: app.nextInstall.readOnly.map((n) => repoNamed(n).id) });
+        app.installations.set(id, { repos: app.nextInstall.repos.map((n) => repoNamed(n).id), readOnly: app.nextInstall.readOnly.map((n) => repoNamed(n).id), account: app.nextInstall.account ?? { login: 'example', type: 'Organization' } });
         const code = `stub-code-${randomUUID()}`;
         app.codes.set(code, id);
-        const back = new URL(opts.callbackUrl ?? 'http://localhost/api/github-app/setup');
+        // The publishing App ("Concord publishing") comes back to its own callback.
+        const appChecksBack = opts.callbackUrl ?? 'http://localhost/api/github-app/setup';
+        const back = new URL(mm[1] === (opts.publishSlug ?? 'concord-publishing') ? appChecksBack.replace('/api/github-app/setup', '/api/github-publish/setup') : appChecksBack);
         back.searchParams.set('code', code);
         back.searchParams.set('installation_id', id);
         back.searchParams.set('setup_action', 'install');
@@ -234,6 +237,27 @@ export function createGithubStub(opts = {}) {
         // As GitHub does, each repository says what the signed-in person may do with it.
         const permissions = (id) => (inst.readOnly?.includes(id) ? { admin: false, maintain: false, push: false, triage: false, pull: true } : { admin: false, maintain: false, push: true, triage: true, pull: true });
         return send(200, { total_count: inst.repos.length, repositories: inst.repos.map((id) => repoById(id)).map((r) => ({ id: Number(r.id), full_name: r.full_name, permissions: permissions(r.id) })) });
+      }
+      // The installations the signed-in person can see: theirs.
+      if (req.method === 'GET' && p === '/user/installations') {
+        const id = app.userTokens.get(auth?.replace(/^Bearer /, ''));
+        if (!id) return send(401, { message: 'Bad credentials' });
+        return send(200, { total_count: 1, installations: [{ id: Number(id), account: app.installations.get(id).account }] });
+      }
+      // Creating a repository with the person's own token: GitHub gives the App access to repositories it creates.
+      if (req.method === 'POST' && (mm = m(/^\/orgs\/([^/]+)\/repos$/) ?? m(/^\/user\/repos$/))) {
+        const id = app.userTokens.get(auth?.replace(/^Bearer /, ''));
+        if (!id) return send(401, { message: 'Bad credentials' });
+        const installation = app.installations.get(id);
+        const owner = mm[1] ? decodeURIComponent(mm[1]) : installation.account.login;
+        if (app.nextInstall.cannotCreate) return send(403, { message: 'You need admin access to the organization to create repositories' });
+        const b = json();
+        const fullName = `${owner}/${b.name}`;
+        if (app.repos.has(fullName.toLowerCase())) return send(422, { message: 'Repository creation failed.', errors: [{ field: 'name', message: 'name already exists on this account' }] });
+        const r = { id: String(++app.nextRepoId), full_name: fullName, default_branch: 'main', branches: new Map(), pulls: [], description: b.description, homepage: b.homepage, private: !!b.private };
+        app.repos.set(fullName.toLowerCase(), r);
+        installation.repos.push(r.id);
+        return send(201, { id: Number(r.id), full_name: r.full_name, default_branch: r.default_branch, private: r.private });
       }
       if (req.method === 'DELETE' && m(/^\/applications\/[^/]+\/token$/)) {
         const token = json().access_token;
@@ -287,18 +311,23 @@ export function createGithubStub(opts = {}) {
           if (req.method === 'PUT') {
             if (!may(r, 'contents') || (path.startsWith('.github/workflows/') && !may(r, 'workflows'))) return send(403, { message: 'Resource not accessible by integration' });
             const b = json();
-            const files = r.branches.get(b.branch);
+            // On an empty repository, the first file makes the first commit, on the default branch.
+            if (r.branches.size === 0) r.branches.set(b.branch ?? r.default_branch, new Map());
+            const files = r.branches.get(b.branch ?? r.default_branch);
             if (!files) return send(404, { message: 'Branch not found' });
             if (files.has(path) && b.sha !== sha(files.get(path))) return send(409, { message: 'sha does not match' });
             const text = Buffer.from(b.content, 'base64').toString('utf8');
             files.set(path, text);
-            return send(201, { content: { sha: sha(text) } });
+            return send(201, { content: { sha: sha(text) }, commit: { sha: `${b.branch ?? r.default_branch}-head` } });
           }
         }
         if (req.method === 'GET' && (mm = rest.match(/^\/git\/ref\/heads\/(.+)$/))) {
+          if (r.branches.size === 0) return send(409, { message: 'Git Repository is empty.' });
           const b = decodeURIComponent(mm[1]);
           return r.branches.has(b) ? send(200, { object: { sha: `${b}-head` } }) : send(404, { message: 'Not Found' });
         }
+        // Every branch here has history: a commit with a parent, so not a placeholder Concord made.
+        if (req.method === 'GET' && (mm = rest.match(/^\/git\/commits\/(.+)$/))) return send(200, { sha: mm[1], parents: [{ sha: 'older' }], tree: { sha: 'tree' } });
         if (req.method === 'POST' && rest === '/git/refs') {
           if (!may(r, 'contents')) return send(403, { message: 'Resource not accessible by integration' });
           const b = json().ref.replace(/^refs\/heads\//, '');

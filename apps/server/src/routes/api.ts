@@ -21,6 +21,7 @@ import { newId } from '../ids.js';
 import { llm } from '../llm/provider.js';
 import { mountAppChecks } from './appChecks.js';
 import { mountGithubApp } from './githubApp.js';
+import { mountGithubPublish } from './githubRepo.js';
 import { getAgentReport, listAgentReports, reportGap, sparql } from '../services/agents.js';
 import { reconcile as reconcileAutopilot, turtleDiff } from '../services/appChecks.js';
 import * as crs from '../services/changeRequests.js';
@@ -189,6 +190,9 @@ const PUBLIC_READS = [
   /^\/github-app\/setup$/,
   // The call board as the co-lead bot shares it: the route checks the call's board key (services/boardShare.ts).
   /^\/call-board\/[^/]+(\/updates)?$/,
+  // Likewise for the publishing App.
+  /^\/github-publish$/,
+  /^\/github-publish\/setup$/,
 ];
 
 /** An app's CI also reads the ontology each proposed change would produce, with its app token. */
@@ -1256,6 +1260,7 @@ export function apiRouter(): Router {
   /* ---------------------- connected apps and autopilot ---------------- */
   mountAppChecks(r);
   mountGithubApp(r);
+  mountGithubPublish(r);
 
   /* ------------------------------ simulation ------------------------- */
   // The ontology to simulate, the demo unless another is named: refused for one other people really use.

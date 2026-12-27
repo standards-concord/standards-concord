@@ -49,3 +49,37 @@ The workflow uses the action from its public home, `standards-concord/app-check@
 3. **Starting runs.** When a change is submitted or its edits change, or a merge moves the working draft, Concord compares a fingerprint of what there is to test (the draft and every open change's revision) with what it last started a run for, and starts `concord.yml` on the default branch with `workflow_dispatch`. At most one run per app every two minutes, and none once the app's owner has left the ontology. A claim is recorded before GitHub is asked, so two processes can't both start one; only a run GitHub accepted counts as done, and a claim whose process stopped halfway runs out after five minutes. A refusal (no workflow yet, App removed) is shown on the page and retried after 15 minutes. A sweep every minute (on Vercel: the cron) catches anything a request didn't. **Start a run now** skips the wait. When the workflow pull request is merged, GitHub's `pull_request` webhook makes Concord start a run straight away, once per merge (a redelivered webhook is ignored), and a run that was being started for the old workflow at the time doesn’t count as the run for the new one.
 4. **Signing in.** With no token, the action asks GitHub for an OIDC token with audience `concord-app-check:<app id>` and sends it to `POST /api/app-checks/session`. If it comes from the pinned repository (by id), Concord uses it up and returns a run token (`cnr_…`, six hours) that works like the app token for the rest of the run, while the app stays linked to that repository. Each try asks GitHub for a fresh OIDC token, since each can be used once. Live run tokens are never dropped to make room for new ones; past 500 at once, new runs are asked to wait. The working-draft result still carries a fresh OIDC token, so these runs are verified for autopilot exactly as token runs are.
 5. **Unlinking.** Uninstalling the App, removing the repository from it, or **Stop using GitHub** on the page unlinks the app and drops its run tokens. Suspending the App pauses runs until it is unsuspended. Results already reported stay.
+
+# Concord publishing (an ontology's home on GitHub)
+
+A second, narrower App lets an ontology's owner give it a repository on GitHub from its Overview (**Ontology details → On GitHub → Give it a home on GitHub**). The app-checks App keeps its permissions, so nobody who installed it is asked to approve more.
+
+Code: `apps/server/src/services/githubRepo.ts` (connecting, webhooks), `apps/server/src/routes/githubRepo.ts`, the publishing App's settings in `githubApp.ts` (`publishAppSettings`), publishing itself in `githubOutbox.ts` and `githubPublisher.ts`, the page in `apps/web/src/components/GithubHome.tsx`. Tests: `apps/server/test/githubRepo.test.ts`, `githubPublisher.test.ts` and `e2e/github-home.spec.ts`, against the same stand-in GitHub.
+
+## Registering it
+
+In the standards-concord organisation's Settings on GitHub: Developer settings → GitHub Apps → **New GitHub App**.
+
+| Setting | Value |
+| --- | --- |
+| Name | Concord publishing (its URL name, the slug, must then be `concord-publishing`, or set `GITHUB_PUBLISH_APP_SLUG` to what GitHub gives) |
+| Homepage URL | `https://standards-concord.vercel.app` |
+| Callback URL | `https://standards-concord.vercel.app/api/github-publish/setup` |
+| Expire user authorization tokens | On |
+| Request user authorization (OAuth) during installation | **On** (Concord creates the repository with the installer's own one-time token, so GitHub checks they may) |
+| Setup URL | Blank |
+| Redirect on update | On |
+| Webhook | Active, URL `https://standards-concord.vercel.app/api/github-publish/webhook`, secret = `GITHUB_PUBLISH_APP_WEBHOOK_SECRET` |
+| Repository permissions | Contents: read and write. Repository creation: read and write (if it isn't offered, Administration: read and write). Metadata: read (mandatory). |
+| Organisation and account permissions | None |
+| Subscribe to events | Installation target, Repository (installation and installation repository events are always sent) |
+| Where can it be installed | Any account |
+
+Then six variables in Vercel (Production; Sensitive for the key and the two secrets): `GITHUB_PUBLISH_APP_ID`, `GITHUB_PUBLISH_APP_SLUG`, `GITHUB_PUBLISH_APP_PRIVATE_KEY`, `GITHUB_PUBLISH_APP_WEBHOOK_SECRET` (`openssl rand -hex 32`), `GITHUB_PUBLISH_APP_CLIENT_ID`, `GITHUB_PUBLISH_APP_CLIENT_SECRET`, read the same ways as the app-checks ones. All six, or the Overview doesn't offer it. `GITHUB_APP_API_URL` and `GITHUB_APP_WEB_URL` apply to both Apps.
+
+## How it works
+
+1. **Connecting.** The owner picks a new repository (its name, by default the ontology's slug) or an empty one they already have, and presses **Continue on GitHub**. Concord signs a state (ontology, person, choice, 15 minutes) and sends them to the App's install page, where they pick the account: their own, or an organisation. GitHub has no way for an app to create an organisation, so the dialog links to GitHub's free-organisation page for anyone who wants one. Back at the callback, Concord checks the state and the person, trades the one-time code for their token, finds the installation's account, and with that token creates the repository there (public, described with the ontology's title) or checks they can push to the one they named; then revokes the token. An organisation whose owner must approve the App first comes back with a message saying so.
+2. **The first commit.** GitHub's API can't add history to an empty repository, so Concord puts one placeholder README in it and keeps that commit's id as `github.seed`. The first publish replaces exactly that commit, once, by compare-and-swap; after that the branch is refused as before if anyone else's commit is on it. An existing repository is accepted only if it is empty, holds only that placeholder, or already holds Concord's history.
+3. **Publishing.** Each release is published by the outbox (the database store; the git store, used only in development, doesn't publish these) with an installation token minted for that run, narrowed to the one repository and `contents: write`, and never stored; tokens are scrubbed from logs. Each version also gets a GitHub Release (which is what Zenodo archives). The write budget is counted per installation.
+4. **Changes on GitHub.** Matched by GitHub's ids: a renamed or transferred repository keeps its home; a deleted one, a repository taken off the App, or the App uninstalled marks the home as lost, the Overview says why, and publishing stops. **Stop publishing there** (owners) removes the link and leaves the repository on GitHub. **Try again** (owners and stewards) retries a publish that failed.

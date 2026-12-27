@@ -14,6 +14,7 @@ import { publicRouter } from './public/routes.js';
 import { validationRouter } from './public/validate.js';
 import { apiRouter } from './routes/api.js';
 import { mountGithubAppWebhook } from './routes/githubApp.js';
+import { mountGithubPublishWebhook } from './routes/githubRepo.js';
 import { feedRoutes } from './routes/feeds.js';
 import { forkResolver } from './routes/forkResolver.js';
 import { dailyCron, scheduleAfterRequests } from './services/scheduler.js';
@@ -68,6 +69,7 @@ export function createApp(): express.Express {
   app.use(oauthRoutes);
   app.all('/mcp', express.json({ limit: config.bodyLimits.json }), mcpHandler);
   mountGithubAppWebhook(app);
+  mountGithubPublishWebhook(app);
   // The daily Vercel Cron call: everything scheduled, due or not.
   app.get('/api/cron/daily', dailyCron);
   app.use('/api', apiRouter());

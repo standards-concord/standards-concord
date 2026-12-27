@@ -932,7 +932,7 @@ describe('GitHub publishing outbox', () => {
     });
     const api = await gh.listen();
     // Counters left by an earlier run on the same database don't count.
-    const count = async (hour: string) => (await get<{ count: number }>('kv', `github-writes:${hour}`))?.count ?? 0;
+    const count = async (hour: string) => (await get<{ count: number }>('kv', `github-writes:token:${hour}`))?.count ?? 0;
     const before = { '2031-03-01T10': await count('2031-03-01T10'), '2031-03-01T11': await count('2031-03-01T11') };
     const used = async (hour: keyof typeof before) => (await count(hour)) - before[hour];
     try {
