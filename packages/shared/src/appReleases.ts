@@ -71,7 +71,7 @@ export const APP_RELEASES: AppRelease[] = [
         id: 'bot-hours-limit',
         type: 'feat',
         title: 'A monthly limit on Recall.ai bot hours',
-        detail: 'Recall.ai charges for each hour a bot is in a call. Concord now books no more bot time in a month than the site allows (4 hours unless it sets another limit, inside Recall.ai’s free hours), and each bot leaves half an hour after its call was due to end. The Meetings page shows the hours used so far this month.',
+        detail: 'Recall.ai charges for each hour a bot is in a call. Concord now books no more bot time in a month than the site allows (4 hours unless it sets another limit), and each bot leaves half an hour after its call was due to end. The Meetings page shows the hours used so far this month.',
         roles: ['steward'],
         to: '{o}/meetings',
       },

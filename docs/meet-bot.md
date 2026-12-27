@@ -38,9 +38,9 @@ By default the bot's prompts only show on the meeting's page in Concord, for the
 
 ## What a bot costs
 
-Recall.ai charges for every hour a bot spends in a call, including time in the waiting room, on the account whose key Concord uses (about $0.65 an hour on its pay-as-you-go plan after the first 5 free hours, at the time of writing; a bigger bot variant may cost more). So Concord limits it:
+Recall.ai charges for every hour a bot spends in a call, including time in the waiting room, on the account whose key Concord uses (about $0.65 an hour on its pay-as-you-go plan at the time of writing, after a one-off 5 free hours for a new account, not 5 a month; a bigger bot variant may cost more). So Concord limits it:
 
-- **A monthly limit.** `MEET_BOT_MONTHLY_HOURS` (4 by default, inside the free hours) is the most bot time Concord books in a UTC month. Each booking holds the most its bot could cost against the month the call is in: 20 minutes in the waiting room plus its longest stay. A booking that doesn't fit is refused, and the call says why; Concord tries again each minute, so it books once an earlier call finishes or is cancelled. Once a bot has gone, only the time it was actually there counts, and a bot cancelled before its start time counts nothing. `0` books no bots.
+- **A monthly limit.** `MEET_BOT_MONTHLY_HOURS` (4 by default: about $2.60 a month at most once the free hours are used) is the most bot time Concord books in a UTC month. Each booking holds the most its bot could cost against the month the call is in: 20 minutes in the waiting room plus its longest stay. A booking that doesn't fit is refused, and the call says why; Concord tries again each minute, so it books once an earlier call finishes or is cancelled. Once a bot has gone, only the time it was actually there counts, and a bot cancelled before its start time counts nothing. `0` books no bots.
 - **A limit per call.** Recall.ai makes each bot leave half an hour after its invite's end time, or after `MEET_BOT_MAX_CALL_HOURS` (2 by default) for calls with no end time or a longer one. A call that runs on past that loses its bot.
 - The hours used this month, and the limit, show when bringing the bot in and above upcoming calls.
 
