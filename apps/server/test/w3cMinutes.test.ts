@@ -425,3 +425,104 @@ describe('what the first review found', () => {
     expect(meetingMinutes(p).topics[0].refs[0].url).toBe('https://github.com/w3c/dpv/discussions/12');
   });
 });
+
+/**
+ * From the second review. Each test names what used to go wrong, so none is taken for redundant.
+ */
+describe('what the second review found', () => {
+  const log = (lines: string[]) => lines.map((l, i) => `10:${String(Math.floor(i / 60) % 60).padStart(2, '0')}:${String(i % 60).padStart(2, '0')} ${l}`).join('\n');
+
+  it('never lets corrections grow a line without bound', () => {
+    // 40 lines of s/e/ee/G doubled a line each time until V8 aborted the whole server, from a 927-byte upload.
+    const at = performance.now();
+    const doubling = parseMinutes(log([...Array.from({ length: 40 }, () => '<a> s/e/ee/G'), '<a> scribe: a', '<a> Topic: eeee']))!;
+    expect(Math.max(...doubling.lines.map((l) => l.text.length))).toBeLessThanOrEqual(4000);
+    const pasted = parseMinutes(['Topic: eeee', ...Array.from({ length: 40 }, () => 's/e/ee/g'), 'RESOLVED: e'].join('\n'))!;
+    expect(Math.max(...pasted.lines.map((l) => l.text.length))).toBeLessThanOrEqual(4000);
+    const wide = parseMinutes(log(['<a> scribe: a', '<a> Topic: t', ...Array.from({ length: 120 }, () => `<a> ${'e'.repeat(3900)}`), `<a> s/e/${'x'.repeat(3900)}/g`]))!;
+    expect(Math.max(...wide.lines.map((l) => l.text.length))).toBeLessThanOrEqual(4000);
+    expect(performance.now() - at).toBeLessThan(4000);
+  });
+
+  it('reads many repositories and issue numbers in linear time', () => {
+    // Topic titles naming hundreds of repositories, and #N lines against them, took 7 to 20 seconds.
+    const at = performance.now();
+    const topics = Array.from({ length: 480 }, (_, i) => `<a> Topic: t${i} ${Array.from({ length: 300 }, (_, j) => `a/b${i * 300 + j}#1`).join(' ')}`);
+    const p = parseMinutes(log(['<a> scribe: a', ...topics]))!;
+    expect(p.header.repos.length).toBeLessThanOrEqual(500);
+    const refs = parseMinutes(log(['<a> scribe: a', ...Array.from({ length: 480 }, (_, i) => `<a> repo+ o/zz${i}`), '<a> Topic: t', ...Array.from({ length: 3000 }, (_, i) => `<a> RESOLVED: ${Array.from({ length: 60 }, (_, j) => `zz${(i + j) % 480}#${j + 1}`).join(' ')}`)]))!;
+    meetingMinutes(refs);
+    expect(performance.now() - at).toBeLessThan(6000);
+  });
+
+  it('puts a topic’s own resolution in its issue’s comment, even when it names another issue', () => {
+    // "close as a duplicate of #2300" under a topic about #2409 went only to #2300's comment.
+    const p = parseMinutes(log(['<a> scribe: a', '<a> repo: w3c/aria', '<a> Topic: Focus order #2409', '<a> RESOLVED: close as a duplicate of #2300', '<a> ACTION: Pat to update the tests']))!;
+    const m = { title: 'ARIA', minutes: meetingMinutes(p) };
+    const c = issueComment(m, issuesDiscussed(m.minutes).find((x) => x.ref.number === 2409)!.ref).markdown;
+    expect(c).toMatch(/Resolved: close as a duplicate of #2300/);
+    expect(c).toMatch(/Action: Pat to update the tests/);
+  });
+
+  it('gives a resolution to the issue a triage came back to', () => {
+    // After returning to issue 1, its resolution went to issue 2: only an issue's first link was kept.
+    const p = parseMinutes(
+      log([
+        '<a> scribe: a',
+        '<a> Topic: Triage',
+        '<gb> https://github.com/w3c/aria/issues/1 -> Issue 1 One (by x)',
+        '<a> RESOLVED: r one',
+        '<gb> https://github.com/w3c/aria/issues/2 -> Issue 2 Two (by x)',
+        '<a> RESOLVED: r two',
+        '<gb> https://github.com/w3c/aria/issues/1 -> Issue 1 One (by x)',
+        '<a> RESOLVED: back on one',
+      ]),
+    )!;
+    const m = { title: 'ARIA', minutes: meetingMinutes(p) };
+    const of = (n: number) => issueComment(m, issuesDiscussed(m.minutes).find((x) => x.ref.number === n)!.ref).markdown;
+    expect(of(1)).toMatch(/r one[\s\S]*back on one/);
+    expect(of(2)).toMatch(/r two/);
+    expect(of(2)).not.toMatch(/back on one|r one/);
+  });
+
+  it('knows HTML that starts with an XML prolog or a comment, and a fragment whose paragraphs wrap', () => {
+    // These were read as IRC logs from people called "p", "title" and "h1", tags and all.
+    const page = '<p>Alice: hi there</p>\n<p>Bob: and you</p>';
+    for (const lead of ['<?xml version="1.0" encoding="UTF-8"?>\n', '<!-- saved from url=(0040)https://www.w3.org/ -->\n']) {
+      const text = `${lead}<title>Minutes</title>\n<h1>Minutes</h1>\n${page}`;
+      expect(looksHtml(text)).toBe(true);
+      expect(detectMinutes(text)).toBeUndefined();
+    }
+    expect(looksHtml('<p>Alice said that\nwe should go on\nand on.</p>\n<p>Bob agreed.</p>')).toBe(true);
+    expect(htmlToText('<p>Alice said that\nwe should go on</p>')).not.toMatch(/</);
+  });
+
+  it('keeps a topic’s title as written, and loses an address only in Zakim’s link form', () => {
+    // "New Issue Triage (https://…)" became "New Issue Triage (", "Review of https://…" became "Review of", and a
+    // discussion linked in a topic title lost its link.
+    const p = parseMinutes(log(['<a> scribe: a', '<a> Topic: Review of https://w3c.github.io/dpv/', '<a> Topic: New Issue Triage (https://tinyurl.com/x)', '<a> Topic: Ideas https://github.com/w3c/dpv/discussions/12', '<Zakim> agendum 4 -- -> Fuel https://example.org/a -- taken up [from a]']))!;
+    const m = meetingMinutes(p);
+    expect(m.topics.map((t) => t.title)).toEqual(['Review of https://w3c.github.io/dpv/', 'New Issue Triage (https://tinyurl.com/x)', 'Ideas https://github.com/w3c/dpv/discussions/12', 'Fuel']);
+    expect(m.topics[2].refs[0]?.url).toBe('https://github.com/w3c/dpv/discussions/12');
+  });
+
+  it('counts "Pat will draft text" as a repeat of the marked "Pat to draft text"', () => {
+    // After the first fix a short marked item needed exactly the same words, so both were shown.
+    const found = { summary: '', useCases: [], terms: [], competencyQuestions: [], disagreements: [], openQuestions: [], decisions: ['The group will meet weekly'], actions: [{ action: 'Pat will draft text' }] };
+    const merged = mergeMarked(found, { decisions: [{ text: 'Meet weekly', line: 0 }], actions: [{ text: 'Pat to draft text', line: 1 }] });
+    expect(merged.decisions).toEqual(['Meet weekly']);
+    expect(merged.actions).toHaveLength(1);
+  });
+
+  it('drops only joins and parts of the channel', () => {
+    // "<bob> bob has left the call early" was dropped as a part.
+    const events = readIrcLog(['10:00:00 <bob> bob has left the call early, FYI', '10:00:01 <bob> bob has joined #x'].join('\n'));
+    expect(events.map((e) => e.text)).toEqual(['bob has left the call early, FYI']);
+  });
+
+  it('says when very long minutes were only partly read', () => {
+    const p = parseMinutes(log(['<a> scribe: a', '<a> Topic: t', ...Array.from({ length: 20_100 }, (_, i) => `<a> line ${i}`)]))!;
+    expect(meetingMinutes(p).cut).toBe(true);
+    expect(meetingMinutes(parseMinutes(fixture('rrsagent.txt'))!).cut).toBeUndefined();
+  });
+});

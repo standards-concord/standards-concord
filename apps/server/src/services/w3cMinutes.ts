@@ -22,7 +22,7 @@ import {
  * Pure: no I/O, and nothing from meetings.ts.
  */
 
-export type MinutesHeader = Pick<MeetingMinutes, 'format' | 'chairs' | 'scribes' | 'present' | 'regrets' | 'agendaUrl' | 'previousUrl' | 'repos' | 'minutesUrl'>;
+export type MinutesHeader = Pick<MeetingMinutes, 'format' | 'chairs' | 'scribes' | 'present' | 'regrets' | 'agendaUrl' | 'previousUrl' | 'repos' | 'minutesUrl' | 'cut'>;
 export interface ParsedMinutes {
   lines: TranscriptLine[];
   header: MinutesHeader;
@@ -71,9 +71,11 @@ function stampOf(line: string): { rest: string; t?: number } {
 function logLine(raw: string): { nick: string; text: string; t?: number } | false | undefined {
   const { rest, t } = stampOf(raw.trimEnd().replace(/^\s+/, ''));
   const said = SAYS.exec(rest) ?? BIP.exec(rest);
+  // "<p>Alice: hi</p>" is HTML, not someone called p.
+  if (said && HTML_TAGS.has(said[1].toLowerCase()) && /<\/[a-z][\w-]*\s*>\s*$/i.test(said[2])) return undefined;
   if (said) {
     // RRSAgent logs joins and parts as the person saying so: "<pkra> pkra has joined #aria".
-    const joined = /^(\S+) has (?:joined|left|quit)\b/i.exec(said[2]);
+    const joined = /^(\S+) has (?:(?:joined|left) #|quit\b)/i.exec(said[2]);
     if (joined && nickKey(joined[1]) === nickKey(said[1])) return false;
     return { nick: said[1], text: said[2], t };
   }
@@ -117,16 +119,23 @@ export function readIrcLog(raw: string): IrcEvent[] {
 /* Detection                                                                 */
 /* ------------------------------------------------------------------------ */
 
-const TAG_LINE = /^\s*<\/?(?:p|div|h[1-6]|section|main|article|header|footer|nav|ul|ol|li|dl|dt|dd|table|tr|td|th|pre|blockquote|span|a|br|hr|meta|link|title|img|em|strong|cite)\b[^<>]*>/i;
+const TAG_LINE = /^\s*(?:<!--|<!doctype\b|<\?xml\b|<\/?(?:html|head|body|style|script|p|div|h[1-6]|section|main|article|header|footer|nav|ul|ol|li|dl|dt|dd|table|tr|td|th|pre|blockquote|span|a|br|hr|meta|link|title|img|em|strong|cite)\b[^<>]*>)/i;
 /**
  * Whether the text is an HTML page: it starts as one, or most of its lines start with a tag. A log or a transcript
  * where someone mentions </p> is not.
  */
 export function looksHtml(raw: string): boolean {
-  if (/^\s*(?:<!doctype html|<html[\s>]|<head[\s>]|<body[\s>])/i.test(raw)) return true;
   const start = raw.slice(0, 50_000);
+  // A BOM, an XML prolog and comments may come first ("<!-- saved from url=… -->").
+  const lead = start.replace(/^\uFEFF/, '').replace(/^(?:\s*<\?xml\b[^<>]*>|\s*<!--[^]*?-->)*/i, '');
+  if (/^\s*(?:<!doctype html|<html[\s>]|<head[\s>]|<body[\s>])/i.test(lead)) return true;
   const lines = start.split('\n', 200).filter((l) => l.trim());
-  return lines.length > 0 && lines.filter((l) => TAG_LINE.test(l)).length >= 0.6 * lines.length && /<\/(?:p|div|h[1-6]|li|section)\s*>/i.test(start);
+  if (!lines.length) return false;
+  const closes = start.match(/<\/(?:p|div|h[1-6]|li|section|title)\s*>/gi)?.length ?? 0;
+  if (!closes) return false;
+  if (lines.filter((l) => TAG_LINE.test(l)).length >= 0.6 * lines.length) return true;
+  // A pasted fragment whose paragraphs wrap: several block ends, and hardly anyone speaking as a log.
+  return closes >= 2 && lines.filter((l) => logKind(l) === 'said').length < 0.3 * lines.length && lines.filter((l) => TAG_LINE.test(l)).length >= 2;
 }
 
 /** A line as detection counts it: someone speaking, the log's own lines (stamped, or a join), or not a log line. */
@@ -372,6 +381,7 @@ export function scribeHtmlLines(html: string): string[] | undefined {
 /* The scribe's conventions                                                  */
 /* ------------------------------------------------------------------------ */
 
+const HTML_TAGS = new Set('a abbr b blockquote body br cite code dd div dl dt em h1 h2 h3 h4 h5 h6 head header hr html i img li link main meta nav ol p pre script section span strong style table td th title tr ul'.split(' '));
 const BOTS = new Set(['zakim', 'rrsagent', 'agendabot', 'trackbot', 'gb', 'ghurlbot', 'github-bot', 'rssagent', 'logbot', 'chanserv', 'nickserv', 'concord']);
 const GH_BOTS = new Set(['gb', 'ghurlbot', 'github-bot']);
 /** Header lines: who chaired, scribed and came, links, repositories. Read wherever they appear. */
@@ -447,13 +457,26 @@ function repoName(text: string, owner: string): string | undefined {
 /** The GitHub issues and pull requests a line points to. A bare #123 needs a repository the minutes named. */
 export function issueRefs(text: string, repos: string[]): IssueRef[] {
   const out: IssueRef[] = [];
+  const seen = new Set<string>();
   const add = (repo: string, n: string, kind = 'issues') => {
     const number = Number(n);
-    if (!number || out.some((r) => r.repo.toLowerCase() === repo.toLowerCase() && r.number === number)) return;
+    const key = `${repo.toLowerCase()}#${number}`;
+    if (!number || seen.has(key) || out.length >= 50) return;
+    seen.add(key);
     out.push({ repo, number, url: `https://github.com/${repo}/${kind}/${number}` });
   };
   const last = repos.at(-1);
-  const ownerOf = (name: string) => repos.find((r) => r.split('/')[1].toLowerCase() === name.toLowerCase()) ?? `${last?.split('/')[0] ?? 'w3c'}/${name}`;
+  let byName: Map<string, string> | undefined;
+  const ownerOf = (name: string) => {
+    if (!byName) {
+      byName = new Map();
+      for (const r of repos) {
+        const n = r.split('/')[1]?.toLowerCase();
+        if (n && !byName.has(n)) byName.set(n, r);
+      }
+    }
+    return byName.get(name.toLowerCase()) ?? `${last?.split('/')[0] ?? 'w3c'}/${name}`;
+  };
   let rest = text.replace(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(issues|pull|discussions)\/(\d+)[^\s)]*/gi, (_, repo: string, kind: string, n: string) => {
     add(repo, n, kind.toLowerCase());
     return ' ';
@@ -546,13 +569,16 @@ function actionOf(text: string, scribe: boolean): { body?: string; owner?: strin
 
 /** "-> New Issue Triage https://…" as Zakim and scribes link it: the words, an issue as owner/repo#N, no other address. */
 function topicTitle(raw: string): string {
-  const t = raw
-    .replace(/^\s*->\s*/, '')
+  const title = raw.trim();
+  // Only Zakim's link form, "-> words address" or "-> address words", loses its address; other titles stay as written.
+  if (!title.startsWith('->')) return title;
+  const t = title
+    .slice(2)
     .replace(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)[^\s)]*/gi, '$1#$2')
-    .replace(/https?:\/\/\S+/g, '')
+    .replace(/https?:\/\/(?!github\.com\/[\w.-]+\/[\w.-]+\/discussions\/)\S+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return t || raw.trim();
+  return t || title.slice(2).trim();
 }
 
 /** An edit command: s/old/new/ (g: every earlier line, G: every line), i/where/line, v/where/. */
@@ -580,6 +606,19 @@ function editOf(text: string): Edit | undefined {
   return undefined;
 }
 
+/** Every `old` in `text` made `neu`, never past MAX_LINE: corrections that grow a line can't blow up memory. */
+function replaceAll(text: string, old: string, neu: string): string {
+  if (!old) return text;
+  let out = '';
+  let at = 0;
+  for (let i = text.indexOf(old); i >= 0 && out.length < MAX_LINE; i = text.indexOf(old, at)) {
+    out += text.slice(at, i) + neu;
+    at = i + old.length;
+  }
+  out += text.slice(at);
+  return out.length > MAX_LINE ? out.slice(0, MAX_LINE) : out;
+}
+
 /** The log with its s///, i/// and v/// corrections made, as scribe.perl makes them. gb's own s|…| lines aren't edits. */
 function applyEdits(events: IrcEvent[]): IrcEvent[] {
   const out: IrcEvent[] = [];
@@ -592,8 +631,11 @@ function applyEdits(events: IrcEvent[]): IrcEvent[] {
     const edit = GH_BOTS.has(nickKey(e.nick)) || BOTS.has(nickKey(e.nick)) ? undefined : editOf(text);
     if (!edit) {
       let t = e.text;
-      for (const f of forward) t = t.split(f.old).join(f.neu);
-      budget -= forward.length * t.length;
+      for (const f of forward) {
+        if (budget <= 0) break;
+        t = replaceAll(t, f.old, f.neu);
+        budget -= 2 * t.length;
+      }
       out.push({ ...e, text: t });
       continue;
     }
@@ -601,8 +643,9 @@ function applyEdits(events: IrcEvent[]): IrcEvent[] {
     if (edit.kind === 's') {
       if (edit.flag) {
         for (const o of out) {
-          budget -= o.text.length;
-          o.text = o.text.split(edit.old).join(edit.neu);
+          if (budget <= 0) break;
+          o.text = replaceAll(o.text, edit.old, edit.neu);
+          budget -= 2 * o.text.length;
         }
         if (edit.flag === 'G') forward.push({ old: edit.old, neu: edit.neu });
         continue;
@@ -611,7 +654,7 @@ function applyEdits(events: IrcEvent[]): IrcEvent[] {
         budget -= out[k].text.length;
         const at = out[k].text.lastIndexOf(edit.old);
         if (at < 0) continue;
-        out[k].text = out[k].text.slice(0, at) + edit.neu + out[k].text.slice(at + edit.old.length);
+        out[k].text = (out[k].text.slice(0, at) + edit.neu + out[k].text.slice(at + edit.old.length)).slice(0, MAX_LINE);
         break;
       }
     } else if (edit.kind === 'i') {
@@ -814,7 +857,7 @@ function readLine(s: State, nick: string, raw: string, t: number | undefined, is
     const m = re.exec(text);
     if (m && text.slice(m[0].length).trim()) {
       const body = mark === 'topic' || mark === 'subtopic' ? topicTitle(text.slice(m[0].length)) : text.slice(m[0].length).trim();
-      if (mark === 'topic' || mark === 'subtopic') for (const r of issueRefs(body, [])) if (!s.header.repos.includes(r.repo)) s.header.repos.push(r.repo);
+      if (mark === 'topic' || mark === 'subtopic') uniqPush(s.header.repos, issueRefs(body, []).map((r) => r.repo));
       return said(s, NOTES_SPEAKER, body, t, nick, mark);
     }
   }
@@ -899,6 +942,8 @@ export function parseMinutes(raw: string, hint: { url?: string } = {}): ParsedMi
     );
   }
   if (!parsed.lines.length) return undefined;
+  // Say so when the caps left some out (never for real minutes, which are far smaller).
+  if (format !== 'scribe-html' ? text.split('\n', MAX_LINES + 1).length > MAX_LINES : parsed.lines.length >= MAX_LINES) parsed.header.cut = true;
   parsed.heldOn ??= dayFromUrl(parsed.header.minutesUrl) ?? dayFromUrl(hint.url);
   return parsed;
 }
@@ -936,6 +981,7 @@ export function minutedItems(lines: TranscriptLine[], header: Pick<MinutesHeader
         topic = { title: r.title ? `${ref} ${r.title}` : ref, line, refs: [] };
         topics.push(topic);
       }
+      (topic.links ??= []).push({ repo: r.repo, number: r.number, line });
       if (!topic.refs.some((x) => x.repo === r.repo && x.number === r.number)) topic.refs.push(r);
       else topic.refs = topic.refs.map((x) => (x.repo === r.repo && x.number === r.number && !x.title ? r : x));
       return;
@@ -953,7 +999,9 @@ export function linesForAnalysis(lines: TranscriptLine[]): string {
   return lines.map((l) => `${l.mark ? `[${MARK_PREFIX[l.mark]}] ` : ''}${l.speaker}: ${l.text}`).join('\n');
 }
 
-const wordSet = (t: string) => new Set(t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+/** Words that say nothing about what was decided or who acts: "Pat will draft text" is "Pat to draft text". */
+const FILLER = new Set('the and will shall should would can could for with that this these those are was were has have had been group agreed agree agrees resolved resolve decided decide also then'.split(' '));
+const wordSet = (t: string) => new Set((t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((w) => !FILLER.has(w)));
 /**
  * Whether two sentences say the same: most of the longer one's words are in both. Short ones only when they have the
  * same words, or "RESOLVED: Approved" would swallow everything found that mentions approving.
@@ -964,8 +1012,11 @@ function repeats(a: string, b: string) {
   if (!x.size || !y.size) return false;
   let both = 0;
   for (const w of x) if (y.has(w)) both++;
-  if (Math.min(x.size, y.size) < 4) return both === x.size && both === y.size;
-  return both / Math.max(x.size, y.size) >= 0.75;
+  const [small, large] = x.size <= y.size ? [x.size, y.size] : [y.size, x.size];
+  // All of the shorter one's words, and not much more said in the other: "Meet weekly" is "The group will meet weekly",
+  // but "Approved" is not "The group approved moving the weekly call to Thursdays".
+  if (both === small && large <= 2 * small) return true;
+  return small >= 4 && both / large >= 0.75;
 }
 
 /** Marked decisions and actions first, then the ones the analysis found that don't repeat one; sets fromMinutes. */

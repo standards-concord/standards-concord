@@ -16,7 +16,8 @@ const NOT_ALLOWED = 'Concord can read minutes from w3.org, w3id.org and GitHub. 
 /** Tests only (never in production): one http://localhost origin that is fetched too. */
 const testOrigin = () => {
   const o = process.env.NODE_ENV === 'production' ? undefined : process.env.MINUTES_IMPORT_TEST_ORIGIN?.trim().replace(/\/$/, '');
-  return o && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/.test(o) ? o : undefined;
+  if (!o || !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/i.test(o)) return undefined;
+  return new URL(o).origin;
 };
 
 function extraOrigins(): string[] {

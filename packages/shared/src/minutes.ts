@@ -34,6 +34,8 @@ export interface MinutesTopic {
   line: number;
   sub?: boolean;
   refs: IssueRef[];
+  /** Every line in the topic where an issue was linked, in order: a triage may come back to one. */
+  links?: { repo: string; number: number; line: number }[];
 }
 
 /** What W3C-style minutes say for themselves, read without AI. */
@@ -56,6 +58,8 @@ export interface MeetingMinutes {
   actions: MinutedAction[];
   issues: MinutedItem[];
   proposals: MinutedItem[];
+  /** Only part of very long minutes was read. */
+  cut?: boolean;
 }
 
 /** The GitHub issues a meeting's minutes point to, once each, with the topic each first came up under. */
@@ -83,19 +87,26 @@ export function issueComment(m: { title: string; heldOn?: string; minutes?: Meet
   const name = [m.title, m.heldOn].filter(Boolean).join(', ');
   const topics = minutes?.topics ?? [];
   const topic = topics.find((t) => t.refs.some((r) => sameIssue(r, ref)));
-  // What came up under it: an item that names the issue, or, with no issue named, one in the stretch of its topic
-  // that is about it. When a topic links several issues (a triage), that is from the issue's own link to the next.
-  const span = (() => {
-    if (!topic) return undefined;
+  // What came up under it: an item that names the issue, or one in a stretch of its topic that is about it, unless it
+  // names another issue linked in that topic. A topic about one issue is all about it; in a triage, each stretch runs
+  // from a link to the issue to the next link to another.
+  const spans = (() => {
+    if (!topic) return [];
     const end = topics.find((t) => t.line > topic.line)?.line ?? Infinity;
-    if (topic.refs.length < 2) return { from: topic.line, to: end };
-    const at = topic.refs.find((r) => sameIssue(r, ref))?.line ?? topic.line;
-    const next = topic.refs.map((r) => r.line ?? topic.line).filter((l) => l > at).sort((a, b) => a - b)[0];
-    return { from: at, to: Math.min(next ?? end, end) };
+    const links = [...topic.refs.filter((r) => (r.line ?? topic.line) === topic.line).map((r) => ({ ...r, line: topic.line })), ...(topic.links ?? [])].sort((a, b) => a.line - b.line);
+    const distinct = new Set(links.map((l) => `${l.repo.toLowerCase()}#${l.number}`));
+    if (distinct.size < 2) return [{ from: topic.line, to: end }];
+    return links.flatMap((l, i) => {
+      if (!sameIssue(l as IssueRef, ref)) return [];
+      const next = links.slice(i + 1).find((x) => !sameIssue(x as IssueRef, ref));
+      return [{ from: l.line, to: Math.min(next?.line ?? end, end) }];
+    });
   })();
+  const inTopic = (r: IssueRef) => !!topic?.refs.some((x) => sameIssue(x, r));
   const under = (x: MinutedItem) => {
-    if (x.refs?.length) return x.refs.some((r) => sameIssue(r, ref));
-    return !!span && x.line > span.from && x.line < span.to;
+    if (x.refs?.some((r) => sameIssue(r, ref))) return true;
+    if (x.refs?.some((r) => inTopic(r))) return false;
+    return spans.some((sp) => x.line > sp.from && x.line < sp.to);
   };
   const decisions = (minutes?.decisions ?? []).filter(under);
   const actions = (minutes?.actions ?? []).filter(under);

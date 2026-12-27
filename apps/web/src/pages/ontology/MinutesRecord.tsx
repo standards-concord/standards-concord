@@ -103,6 +103,7 @@ export function MinutesCard({ m, mayEdit, onSaved }: { m: Meeting; mayEdit: bool
           </form>
         )}
         <InlineError error={save.error} />
+        {minutes.cut && <p className="text-xs text-warn">These minutes are very long, so only their first 20,000 lines were read.</p>}
         {minutes.topics.length > 0 && (
           <Disclosure title={`Topics (${minutes.topics.length})`}>
             <ol className="space-y-1">
