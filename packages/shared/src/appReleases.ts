@@ -55,7 +55,7 @@ export const APP_RELEASES: AppRelease[] = [
   {
     version: '0.80.0',
     date: '2026-12-27',
-    pr: 0,
+    pr: 63,
     title: 'Concord shares the call board in the call',
     changes: [
       {
