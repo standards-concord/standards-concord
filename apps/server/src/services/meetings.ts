@@ -19,6 +19,7 @@ import { filterAsync } from '../asyncList.js';
 import { adoptInPlace, background, beginBooking, beginRelease, bump, dismissUnconfirmed, drive, driveStrays, idleBot, knownGone, MAX_DISMISSED, normalise, noteStray, settled, tracked } from './botLifecycle.js';
 import { recall } from './recall.js';
 import { boardUrl, forgetBoardKey } from './boardShare.js';
+import { onCallLine } from './callDrafts.js';
 import { allUseCases, canSee, createUseCase, getUseCase, inMeetingAudience, refOf, setMeetingRule } from './useCases.js';
 import { logActivity } from './users.js';
 
@@ -100,6 +101,7 @@ export async function visibleMeeting(m: Meeting, user: User | undefined): Promis
     boardShareError: problem(m.boardShareError),
     boardShareClaim: undefined,
     facilitatorPrompts: m.facilitatorPrompts.map((q) => ({ ...q, postError: problem(q.postError) })),
+    ...(m.callDrafts ? { callDrafts: m.callDrafts.map(({ openClaim: _claim, ...d }) => d) } : {}),
     // Only what the page shows: whether a bot is booked and how it's doing.
     bot: b && {
       provider: b.provider,
@@ -606,6 +608,8 @@ export async function onLiveLine(
   });
   if (!accepted) return false;
   emit(m, { type: 'line', line });
+  // “Concord, propose that…”: drafted in the background (callDrafts.ts).
+  onCallLine(m, line);
   // A notice about chat posting that failed earlier is retried as the call goes on.
   if (m.chatNoticeError || (m.bot?.status === 'in-call' && m.source !== 'simulation' && !!m.postPromptsToChat !== !!m.chatModeAnnounced)) await announceChatMode(meetingId).catch(() => undefined);
   // So is a shared board that couldn't be started or stopped.

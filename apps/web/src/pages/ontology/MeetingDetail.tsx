@@ -15,6 +15,7 @@ import { useSession } from '../../lib/session';
 import { usePageTitle } from '../../lib/pageTitle';
 import { DeleteMeetingDialog, EditMeetingDialog, TranscriptEditor } from '../../components/MeetingEdit';
 import { ChatToggle, MeetingStatus, ShareToggle, useCanFacilitate, whenHeld } from './Meetings';
+import { CallDraftsCard } from '../../components/CallDrafts';
 
 const SPEAKER_COLORS = ['#2563eb', '#c2410c', '#15803d', '#9333ea', '#be185d', '#0e7490', '#a16207', '#4f46e5'];
 
@@ -90,6 +91,15 @@ export function MeetingDetailPage() {
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waitingBot, processing]);
+
+  // A change being drafted after the call (during it, the live updates bring it).
+  const drafting = !live && !!m.data?.callDrafts?.some((d) => d.status === 'drafting');
+  useEffect(() => {
+    if (!drafting) return;
+    const t = setInterval(() => void m.reload(), 2000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drafting]);
 
   // A call from a calendar invite: check now and then for the bot being booked or joining.
   useEffect(() => {
@@ -275,6 +285,8 @@ export function MeetingDetailPage() {
   );
   // After the call, show a summary first; transcript, prompts and extracted items are a click away.
   const showViews = !live && !scheduled && !processing;
+  // Changes drafted in the call: asked for during it, and kept after it until a facilitator opens them.
+  const draftsCard = !scheduled && <CallDraftsCard m={mt} ontologyId={id} mayOpen={mayRun} onChange={(x) => m.setData(x)} />;
 
   return (
     <div>
@@ -418,6 +430,7 @@ export function MeetingDetailPage() {
 
       {showViews && a ? (
         <>
+          {!!mt.callDrafts?.length && <div className="mb-4">{draftsCard}</div>}
           <Segmented
             className="mb-4"
             label="Meeting views"
@@ -443,6 +456,7 @@ export function MeetingDetailPage() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
           {transcriptCard}
           <div className="space-y-4">
+            {(live || !!mt.callDrafts?.length) && draftsCard}
             {promptsCard}
             {a ? (
               <SummaryView a={a} />

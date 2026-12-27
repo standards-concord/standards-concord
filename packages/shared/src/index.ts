@@ -861,6 +861,40 @@ export interface FacilitatorPrompt {
   postUncertain?: boolean;
 }
 
+/**
+ * A change drafted from inside a call: someone said “Concord, propose that…” (or typed it on the call's page), Concord
+ * drafted the edits, and a facilitator may open it as a change request with one click. Nothing said in the call opens
+ * one by itself (docs/call-drafts.md).
+ */
+export interface CallDraft {
+  id: string;
+  /** What was asked for, in the words used. */
+  request: string;
+  /** Who asked: the speaker the transcript names, or the person who typed it. */
+  askedBy: string;
+  /** Seconds into the call, for a spoken request. */
+  t?: number;
+  at: string;
+  /** Asks to change the draft since (“Concord, make the definition shorter”), oldest first. */
+  revisions: { text: string; by: string; at: string }[];
+  status: 'drafting' | 'ready' | 'failed' | 'opened';
+  /** Bumped by every ask, so only the newest drafting run's answer is kept. */
+  rev: number;
+  title?: string;
+  summary?: string;
+  ops?: ChangeOp[];
+  /** The edits in words, for the call board and the call's page. */
+  edits?: string[];
+  warnings?: string[];
+  tests?: { question: string; sparql: string; exampleData?: string }[];
+  analysis?: AiAnalysis;
+  aiDrafting?: AiDrafting;
+  error?: string;
+  /** A run opening it as a change request right now, until when (ms): one at a time, on any server. */
+  openClaim?: { token: string; until: number };
+  changeRequest?: { id: string; number: number; openedBy: string; openedAt: string };
+}
+
 /** Where a calendar-invited call came from: the bot's calendar feed or an uploaded .ics invite. */
 export interface MeetingCalendarInfo {
   /** Stable key of this occurrence (event UID plus its start), used to avoid joining twice. */
@@ -984,6 +1018,8 @@ export interface Meeting {
   transcript: TranscriptLine[];
   /** Suggestions the co-lead bot made during the call (gaps, follow-up questions). */
   facilitatorPrompts: FacilitatorPrompt[];
+  /** Changes people asked Concord to draft during the call (“Concord, propose that…”), oldest first. */
+  callDrafts?: CallDraft[];
   analysis?: MeetingAnalysis;
   /** 'scheduled': a calendar invite the bot will join when the call starts. */
   status: 'scheduled' | 'live' | 'processing' | 'analysed' | 'error';

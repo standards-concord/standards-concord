@@ -247,8 +247,10 @@ function BoardScreen({
   const scheduled = mt.status === 'scheduled';
   const processing = mt.status === 'processing';
   const recent = mt.transcript.slice(-3);
-  const points = [...mt.facilitatorPrompts].reverse().slice(0, 3);
   const ended = !live && !scheduled;
+  // The newest change drafted in the call, while it is on (docs/call-drafts.md).
+  const draft = live ? mt.callDrafts?.at(-1) : undefined;
+  const points = [...mt.facilitatorPrompts].reverse().slice(0, draft ? 2 : 3);
 
   return (
     // Sized to the window and never scrolling: a shared screen shows only what fits.
@@ -330,26 +332,55 @@ function BoardScreen({
           )}
         </div>
 
-        <section aria-labelledby="board-points" className="min-h-0 overflow-hidden rounded-2xl border border-line bg-surface p-5">
-          <h2 id="board-points" className="text-sm font-semibold tracking-wide text-muted uppercase">
-            Points raised
-          </h2>
-          {points.length ? (
-            <ul className="mt-3 space-y-4" aria-label="Points the co-lead bot raised">
-              {points.map((p, i) => (
-                <li key={mt.facilitatorPrompts.length - i} className="flex gap-3 text-lg leading-snug">
-                  {p.posted ? <MessageSquare className="mt-1 size-5 shrink-0 text-accent" aria-hidden /> : <Lightbulb className="mt-1 size-5 shrink-0 text-warn" aria-hidden />}
-                  <span className="line-clamp-4">
-                    <span className="sr-only">{p.posted ? 'Posted in the chat: ' : 'Not posted in the chat: '}</span>
-                    {p.text}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-3 text-lg text-muted">{live ? 'Listening for gaps…' : 'No points were raised.'}</p>
+        <div className="flex min-h-0 flex-col gap-5">
+          {draft && (
+            <section aria-labelledby="board-draft" className="shrink-0 rounded-2xl border border-line bg-surface p-5" data-testid="board-draft">
+              <h2 id="board-draft" className="text-sm font-semibold tracking-wide text-muted uppercase">
+                Draft change
+              </h2>
+              <p className="mt-3 line-clamp-2 text-xl leading-snug font-semibold">{draft.title || draft.request}</p>
+              {!!draft.edits?.length && (
+                <ul className="mt-2 list-disc space-y-1 pl-6 text-base" aria-label="Drafted edits">
+                  {draft.edits.slice(0, 3).map((e, i) => (
+                    <li key={i} className="line-clamp-2">
+                      {e}
+                    </li>
+                  ))}
+                  {draft.edits.length > 3 && <li className="list-none text-muted">And {draft.edits.length - 3} more</li>}
+                </ul>
+              )}
+              <p className="mt-2 text-sm font-medium text-accent" data-testid="board-draft-state">
+                {draft.status === 'drafting'
+                  ? 'Drafting…'
+                  : draft.status === 'failed'
+                    ? 'Concord couldn’t draft this.'
+                    : draft.status === 'opened'
+                      ? `Opened as change request #${draft.changeRequest?.number}`
+                      : 'Waiting for a facilitator to confirm'}
+              </p>
+            </section>
           )}
-        </section>
+          <section aria-labelledby="board-points" className="min-h-0 overflow-hidden rounded-2xl border border-line bg-surface p-5">
+            <h2 id="board-points" className="text-sm font-semibold tracking-wide text-muted uppercase">
+              Points raised
+            </h2>
+            {points.length ? (
+              <ul className="mt-3 space-y-4" aria-label="Points the co-lead bot raised">
+                {points.map((p, i) => (
+                  <li key={mt.facilitatorPrompts.length - i} className="flex gap-3 text-lg leading-snug">
+                    {p.posted ? <MessageSquare className="mt-1 size-5 shrink-0 text-accent" aria-hidden /> : <Lightbulb className="mt-1 size-5 shrink-0 text-warn" aria-hidden />}
+                    <span className="line-clamp-4">
+                      <span className="sr-only">{p.posted ? 'Posted in the chat: ' : 'Not posted in the chat: '}</span>
+                      {p.text}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-lg text-muted">{live ? 'Listening for gaps…' : 'No points were raised.'}</p>
+            )}
+          </section>
+        </div>
       </main>
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-8 py-3 text-sm text-muted">

@@ -81,6 +81,24 @@ export function boardMeeting(m: Meeting): Meeting {
     ...(m.bot ? { bot: { provider: m.bot.provider, status: m.bot.status } } : {}),
     transcript: m.transcript.map((l) => ({ speaker: l.speaker, text: l.text, ...(l.t !== undefined ? { t: l.t } : {}) })),
     facilitatorPrompts: m.facilitatorPrompts.map((p) => ({ at: p.at, t: p.t, text: p.text, posted: p.posted })),
+    // Drafted changes as the board shows them: what was asked, the edits in words, and whether a facilitator opened it.
+    ...(m.callDrafts?.length
+      ? {
+          callDrafts: m.callDrafts.map((d) => ({
+            id: d.id,
+            request: d.request,
+            askedBy: d.askedBy,
+            at: d.at,
+            revisions: d.revisions.map((r) => ({ text: r.text, by: r.by, at: r.at })),
+            status: d.status,
+            rev: d.rev,
+            title: d.title,
+            summary: d.summary,
+            edits: d.edits,
+            ...(d.changeRequest ? { changeRequest: { id: '', number: d.changeRequest.number, openedBy: d.changeRequest.openedBy, openedAt: d.changeRequest.openedAt } } : {}),
+          })),
+        }
+      : {}),
     ...(m.analysis ? { analysis: { summary: m.analysis.summary, decisions: m.analysis.decisions, useCases: [], terms: [], competencyQuestions: [], disagreements: [], openQuestions: [] } } : {}),
   };
 }
