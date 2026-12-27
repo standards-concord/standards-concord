@@ -17,6 +17,7 @@ import type {
 } from '@concord/shared';
 import { ROLE_INFO, roleWord, sameChangeRules, shownStatus, voteRulesOf } from '@concord/shared';
 import { clock, nowFor, ontologyOffset } from '../clock.js';
+import { config } from '../config.js';
 import { transaction, get, HttpError, list, mustGet, put, remove } from '../db.js';
 import { newId, slugify } from '../ids.js';
 import { GOVERNANCE_TEMPLATES, template } from './governance.js';
@@ -168,6 +169,9 @@ function ownNamespace(typed: string): string {
   if (!/^(https?:\/\/|urn:)[^/#?]/i.test(namespace) || !isSafeNamespace(namespace)) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
   if (/\?|#./.test(namespace)) throw new HttpError(400, 'The namespace can’t have a ? in it, or a # anywhere but the end.');
   if (PUBLISHED.has(bareAddress(namespace))) throw new HttpError(400, `${namespace} belongs to a published vocabulary. Choose an address of your own, and use its terms from there.`);
+  // Addresses under Concord's own base are made from an ontology's short name, so typing one would let it take another's.
+  if (`${bareAddress(namespace)}/`.startsWith(`${bareAddress(config.ontologyIriBase)}/`))
+    throw new HttpError(400, `Addresses under ${config.ontologyIriBase} are made by Concord. Leave the address empty to get one, or choose an address of your own.`);
   return namespace;
 }
 
@@ -213,7 +217,7 @@ export async function createProject(
   } else if (input.seedTurtle) graph = await OntologyGraph.fromTurtle(input.seedTurtle);
   else {
     const namespace = input.namespace === undefined ? undefined : ownNamespace(input.namespace);
-    const iri = namespace ? namespace.replace(/[#/]$/, '') : `https://w3id.org/odi/${slug}`;
+    const iri = namespace ? namespace.replace(/[#/]$/, '') : `${config.ontologyIriBase}/${slug}`;
     graph = OntologyGraph.empty({
       iri,
       namespace: namespace ?? `${iri}#`,
@@ -272,14 +276,15 @@ export async function createProject(
 
 export const DEMO_SLUG = 'volunteering';
 async function uniqueSlug(base: string) {
-  // "fed" is taken by federation releases (/def/fed/...). The demo's address is kept for it: while a reset is
-  // under way nothing has it, and an ontology that took it would stop the demo being seeded again.
+  // "fed" is taken by federation releases (/def/fed/...), and "alpha" by Concord's own tester vocabulary
+  // (https://w3id.org/concord/alpha#), which shares the default IRI base. The demo's address is kept for it:
+  // while a reset is under way nothing has it, and an ontology that took it would stop the demo being seeded again.
   const all = await list<OntologyProject>('ontologies');
-  const taken = new Set(['fed', DEMO_SLUG, ...all.map((o) => o.slug)]);
+  const taken = new Set(['fed', 'alpha', DEMO_SLUG, ...all.map((o) => o.slug)]);
   // The address made from it may be one that someone typed for another ontology.
   const addresses = new Set(all.flatMap((o) => [o.ontologyIRI, o.namespace?.replace(/[#/]$/, '')]));
   let s = base;
-  for (let i = 2; taken.has(s) || addresses.has(`https://w3id.org/odi/${s}`); i++) s = `${base}-${i}`;
+  for (let i = 2; taken.has(s) || addresses.has(`${config.ontologyIriBase}/${s}`); i++) s = `${base}-${i}`;
   return s;
 }
 

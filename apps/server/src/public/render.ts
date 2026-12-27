@@ -9,6 +9,7 @@ import { formatDate, publicPage } from './shell.js';
 import { fragment, ownTerm, ownTermsView, pageIds, termAnchors } from './anchors.js';
 import { memberReportUrl, reportChoices } from './reportForm.js';
 import { SKILL_FILE, skillName } from './skill.js';
+import { SHARED_W3ID_TARGET } from './w3id.js';
 
 export { PAGE_GENERATOR } from './shell.js';
 
@@ -79,7 +80,7 @@ export interface OntologyPageInput {
   examples?: WorkedExample[];
   /** Prefix for example downloads; empty in the stored release page. */
   exampleBase?: string;
-  persistentId?: { service: string; file: string; rules: string };
+  persistentId?: { service: string; file: string; rules: string; shared?: boolean };
   generatedAt: string;
 }
 
@@ -572,10 +573,15 @@ ${agentSection(input)}
   <pre class="code cite"><code>${esc(citation)}</code></pre>
 </section>
 ${
-  input.persistentId
+  input.persistentId?.shared
     ? `<section class="block">
   <h2>Persistent identifiers</h2>
-  <p>The ontology’s IRIs are under ${esc(input.persistentId.service)}, which redirects them here. If they don’t resolve yet, the redirect below needs adding to <code>${esc(input.persistentId.file)}</code>.</p>
+  <p>The ontology’s IRIs are under ${esc(input.persistentId.service)}, which redirects every ontology made with Concord to its page on ${esc(new URL(SHARED_W3ID_TARGET).host)}.</p>
+</section>`
+    : input.persistentId
+    ? `<section class="block">
+  <h2>Persistent identifiers</h2>
+  <p>The ontology’s IRIs are under ${esc(input.persistentId.service)}, which redirects them here. If they don’t resolve yet, the redirect below needs adding as <code>${esc(input.persistentId.file)}</code> in <a href="https://github.com/perma-id/w3id.org" rel="noreferrer">perma-id/w3id.org</a>, with the maintainer’s name and GitHub username filled in.</p>
   <details><summary>Redirect rules</summary><pre class="code"><code>${esc(input.persistentId.rules)}</code></pre></details>
 </section>`
     : ''
