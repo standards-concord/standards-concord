@@ -30,6 +30,14 @@ test.describe('Changes drafted in a call', () => {
     await expect(draft.getByText('Asked by E2E draft facilitator')).toBeVisible();
     await expect(draft.getByRole('list', { name: 'Edits' })).toContainText(term);
 
+    // Three more edits asked for (the offline assistant adds one each time), so the board has a full draft panel to fit.
+    const meeting = (await (await page.request.get(`/api/meetings/${m.id}`)).json()) as { callDrafts: { id: string }[] };
+    for (const what of ['start time', 'end time', 'volunteer count']) {
+      const res = await page.request.post(`/api/meetings/${m.id}/call-drafts/${meeting.callDrafts[0].id}/revise`, { data: { instruction: `Also add a property called ${term} ${what}` } });
+      expect(res.ok(), `revise: ${res.status()}`).toBeTruthy();
+      await expect.poll(async () => ((await (await page.request.get(`/api/meetings/${m.id}`)).json()) as { callDrafts: { status: string }[] }).callDrafts[0].status).toBe('ready');
+    }
+
     // The call board shows it, waiting for a facilitator.
     await page.goto(`/o/${demo.id}/meetings/${m.id}/board`);
     await expect(page.getByTestId('board-draft')).toContainText(term);
@@ -46,7 +54,8 @@ test.describe('Changes drafted in a call', () => {
     await screen.goto(`${shared.pathname}${shared.hash}`);
     await expect(screen.getByTestId('board-draft')).toContainText(term);
     await expect(screen.getByTestId('board-draft-state')).toHaveText('Waiting for a facilitator to confirm');
-    // The page never scrolls, so check that what it shows fits: every panel, and every line in it, is inside the window.
+    await expect(screen.getByTestId('board-draft').getByText(/^And \d+ more$/)).toBeVisible();
+    // The page never scrolls (this call has no co-lead point under the draft, so that case isn't measured here), so check that what it shows fits: every panel, and every line in it, is inside the window.
     const outside = await screen.evaluate(() =>
       [...document.querySelectorAll('main section, main section li, main section p')]
         .filter((e) => e.getBoundingClientRect().height > 0)

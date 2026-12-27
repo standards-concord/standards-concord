@@ -70,7 +70,7 @@ export function onCallLine(m: Meeting, line: { speaker: string; text: string; t?
 
 /** Typed asks count against that person's drafting allowance, as a change request would: refused now, not later. */
 function allowed(user?: User) {
-  if (user && triageBusy(user)) throw new HttpError(429, 'Concord is still drafting what you asked for last. Try again in a moment.');
+  if (user && triageBusy(user)) throw new HttpError(429, 'Concord is still working on the last change you asked for. Try again in a moment.');
   if (user && !triageBudgetAvailable(user)) throw new HttpError(429, 'You have asked for a lot of drafts just now. Try again in a few minutes.');
 }
 

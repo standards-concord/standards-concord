@@ -49,8 +49,9 @@ function dropAsks(m: Meeting, gone: string[]) {
     .filter((d) => d.status === 'opened' || !d.from || !lost.has(d.from))
     .map((d) => {
       if (d.status === 'opened') return d;
-      // A note of an ask it couldn't take may quote what went.
-      const { error: _error, ...rest } = d;
+      // A ready draft's note of an ask it couldn't take may quote what went.
+      const { error: _error, ...stripped } = d;
+      const rest = d.status === 'ready' ? stripped : d;
       if (!d.revisions.some((r) => r.from && lost.has(r.from))) return rest;
       // All it drafted drew on what went: only the asks that are left are kept, to draft it again from.
       const { title: _t, summary: _s, ops: _o, edits: _e, warnings: _w, tests: _x, analysis: _a, aiDrafting: _d, startedAt: _st, runId: _r, ...kept } = rest;

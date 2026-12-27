@@ -31,7 +31,7 @@ Change requests are public in the ontology, so the button says so: the asker's w
 
 - At most 20 drafts waiting (drafting or ready) per call, and 60 kept in all. Past that, typed asks are refused and spoken ones are ignored. Opening one as a change request makes room.
 - At most 10 asks to change one draft, typed or spoken.
-- A typed ask that starts a drafting run counts against the asker's drafting allowance, as drafting a change request does, and is refused straight away when it is used up, or while Concord is still drafting that person's last typed ask. A typed change to a draft that is already being drafted joins that run and doesn't count again. Spoken asks can't be tied to a signed-in person, so only the limits above cap them.
+- A typed ask that starts a drafting run counts against the asker's drafting allowance, as drafting a change request does, and is refused straight away when it is used up, or while Concord is still working on the last change that person asked for (a draft, or a change request being checked). A typed change to a draft that is already being drafted joins that run and doesn't count again. Spoken asks can't be tied to a signed-in person, so only the limits above cap them.
 - Drafts nobody opens stay on the call's page after the call, so they can be opened later. Asked for then, they are drafted but nothing is said in the call.
 - Removing or correcting a transcript line after the call removes a draft asked for in it, and an ask to change a draft heard in it (that draft is then drafted again from what is left, when someone asks for a change to it). A draft already opened keeps what its change request quoted.
 - The call board shows only the newest draft, and never the raw edits data.
