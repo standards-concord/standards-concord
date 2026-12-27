@@ -153,7 +153,8 @@ export function looksHtml(raw: string): boolean {
 /** A line as detection counts it: someone speaking, the log's own lines (stamped, or a join), or not a log line. */
 function logKind(line: string): 'said' | 'log' | undefined {
   const l = logLine(line);
-  if (l) return 'said';
+  // "<p>Alice said <em>this</em>" unstamped is markup, not someone called p.
+  if (l) return l.t === undefined && HTML_TAGS.has(l.nick.toLowerCase()) ? undefined : 'said';
   if (l === false && (stampOf(line.trim()).t !== undefined || SAYS.test(line.trim()))) return 'log';
   return undefined;
 }
@@ -1015,13 +1016,16 @@ export function linesForAnalysis(lines: TranscriptLine[]): string {
 
 /** Words that say nothing about what was decided or who acts: "Pat will draft text" is "Pat to draft text". */
 const FILLER = new Set('the and will shall should would can could for with that this these those are was were has have had been group agreed agree agrees resolved resolve decided decide also then'.split(' '));
-const wordSet = (t: string) => new Set((t.toLowerCase().match(/\p{L}{3,}|\p{N}+/gu) ?? []).filter((w) => !FILLER.has(w)));
+// Numbers whole ("2.1", "15:00"), and a single capital as a name ("proposal A").
+const wordSet = (t: string) => new Set((t.match(/\p{L}{3,}|\p{N}+(?:[.:]\p{N}+)*|\b\p{Lu}\b/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !FILLER.has(w)));
+const sameText = (a: string, b: string) => a.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === b.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const NEGATION = /\b(?:not|no|never|don['’]?t|doesn['’]?t|won['’]?t|isn['’]?t|aren['’]?t|didn['’]?t|cannot|can['’]?t|without|reject(?:s|ed)?|declined?)\b/i;
 /**
  * Whether two sentences say the same: most of the longer one's words are in both. Short ones only when they have the
  * same words, or "RESOLVED: Approved" would swallow everything found that mentions approving.
  */
 function repeats(a: string, b: string) {
+  if (sameText(a, b)) return true;
   const x = wordSet(a);
   const y = wordSet(b);
   if (!x.size || !y.size) return false;

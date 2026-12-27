@@ -571,3 +571,22 @@ describe('what the third review found', () => {
     expect(meetingMinutes(parseMinutes(`${log(['<a> scribe: a', '<a> Topic: t'])}\n${lines.join('\n')}\n`)!).cut).toBeUndefined();
   });
 });
+
+describe('what the fourth review found', () => {
+  const merge = (marked: string, found: string) => mergeMarked({ summary: '', useCases: [], terms: [], competencyQuestions: [], disagreements: [], openQuestions: [], decisions: [found], actions: [] }, { decisions: [{ text: marked, line: 0 }], actions: [] }).decisions;
+  it('merges a found item that is the marked one word for word, however short', () => {
+    // "Approved" and "Ship it" were shown twice.
+    expect(merge('Approved', 'approved.')).toEqual(['Approved']);
+    expect(merge('Ship it', 'Ship it')).toEqual(['Ship it']);
+  });
+  it('tells versions, times and lettered proposals apart', () => {
+    // "Publish DPV 2.2" was taken for a repeat of "Publish DPV 2.1", and "proposal B" of "proposal A".
+    expect(merge('Publish DPV 2.1', 'Publish DPV 2.2')).toHaveLength(2);
+    expect(merge('Meet at 15:00', 'Meet at 16:00')).toHaveLength(2);
+    expect(merge('Adopt proposal A', 'Adopt proposal B')).toHaveLength(2);
+  });
+  it('does not take unstamped markup for a log', () => {
+    // "<p>Alice said <em>this</em>" lines were read as a log from someone called p.
+    expect(detectMinutes('<p>Alice said <em>this</em>\n<li><a href="#x">Agenda</a>\n<p>Bob: fine')).toBeUndefined();
+  });
+});
