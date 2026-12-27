@@ -36,6 +36,8 @@ Upcoming calls are listed at the top of the Meetings tab, refreshed every 30 sec
 
 By default the bot's prompts only show on the meeting's page in Concord, for the facilitator to raise. Each call has a **Post prompts in the Meet chat automatically** switch (also offered when inviting the bot), and each prompt has a **Post in the Meet chat** button for posting just that one. The bot transcribes either way. When it joins, it says in the chat which of the two it will do, and it posts a short notice whenever a facilitator changes the setting during the call. Agree with the people in the call before switching automatic posting on. `MEET_BOT_POST_TO_CHAT=true` makes posting the default for calls that arrive by invite. Google Meet limits chat messages to 500 characters, so longer prompts are shortened.
 
+Each call also has a **Share the call board in the call** switch: the bot shows the [call board](call-board.md) as its screen. `MEET_BOT_SHARE_BOARD=true` makes that the default for calls that arrive by invite, and `RECALL_BOT_VARIANT` (such as `web_4_core`) books the bigger bot Recall.ai suggests for showing a page.
+
 ## Setting it up
 
 1. **Create the bot's Google account**, for example `concord.odi@gmail.com` (a Google Workspace account works too). In its Google Calendar settings, under *Event settings > Add invitations to my calendar*, choose **From everyone**, so invites from people it hasn't met appear on its calendar.
@@ -49,7 +51,7 @@ By default the bot's prompts only show on the meeting's page in Concord, for the
    vercel env add MEET_BOT_ICS_URL production    # the secret iCal address
    ```
 
-   Optional: `RECALL_REGION`, `MEET_BOT_NAME` (the name shown in the call, "Concord co-facilitator" by default), `MEET_BOT_DEFAULT_ONTOLOGY` and `MEET_BOT_POST_TO_CHAT`.
+   Optional: `RECALL_REGION`, `MEET_BOT_NAME` (the name shown in the call, "Concord co-facilitator" by default), `MEET_BOT_DEFAULT_ONTOLOGY`, `MEET_BOT_POST_TO_CHAT`, `MEET_BOT_SHARE_BOARD` and `RECALL_BOT_VARIANT`.
 
    `PUBLIC_URL` must be the server's public HTTPS address, because Recall.ai sends the live transcript to `PUBLIC_URL/api/webhooks/recall`.
 

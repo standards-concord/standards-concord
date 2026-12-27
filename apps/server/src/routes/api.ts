@@ -52,6 +52,7 @@ import { listTemplates } from '../services/governance.js';
 import { mediaFile, mediaIndex, mediaRedirect, MEDIA_TYPES } from '../services/media.js';
 import * as meetBot from '../services/meetBot.js';
 import * as meetings from '../services/meetings.js';
+import * as boardShare from '../services/boardShare.js';
 import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange } from '../services/meetingEdits.js';
 import {
   competencyTests,
@@ -186,6 +187,8 @@ const PUBLIC_READS = [
   // Whether this Concord has a GitHub App; and where GitHub sends the installer back (it checks who they are).
   /^\/github-app$/,
   /^\/github-app\/setup$/,
+  // The call board as the co-lead bot shares it: the route checks the call's board key (services/boardShare.ts).
+  /^\/call-board\/[^/]+(\/updates)?$/,
 ];
 
 /** An app's CI also reads the ontology each proposed change would produce, with its app token. */
@@ -731,12 +734,13 @@ export function apiRouter(): Router {
       .json(
         await meetings.inviteBot(await project(req), requireUser(req), optStr(req.body?.title) ?? 'Working group call', str(req.body?.meetingUrl, 'meetingUrl', 300), {
           postPromptsToChat: req.body?.postPromptsToChat === true,
+          shareBoard: req.body?.shareBoard === true,
         }),
       );
   });
   r.post('/ontologies/:id/meetings/calendar', async (req, res) => {
     await requireRole((await project(req)).id, requireUser(req), meetings.FACILITATOR_ROLES, 'schedule the co-lead bot');
-    res.status(201).json(await meetBot.scheduleFromInvite(await project(req), requireUser(req), str(req.body?.ics, 'ics', 2_000_000), { postPromptsToChat: req.body?.postPromptsToChat === true }));
+    res.status(201).json(await meetBot.scheduleFromInvite(await project(req), requireUser(req), str(req.body?.ics, 'ics', 2_000_000), { postPromptsToChat: req.body?.postPromptsToChat === true, ...(typeof req.body?.shareBoard === 'boolean' ? { shareBoard: req.body.shareBoard } : {}) }));
   });
   r.get('/meet-bot', async (_req, res) => res.json(await meetBot.meetBotInfo()));
   r.post('/meet-bot/sync', async (req, res) => {
@@ -753,6 +757,7 @@ export function apiRouter(): Router {
       await meetings.simulateCall(await project(req), requireUser(req), optStr(req.body?.title) ?? '', {
         ...(Number.isFinite(delay) ? { delayMs: delay } : {}),
         postPromptsToChat: req.body?.postPromptsToChat === true,
+        shareBoard: req.body?.shareBoard === true,
       }),
     );
   });
@@ -777,7 +782,7 @@ export function apiRouter(): Router {
       await meetingFor(req);
       return void res.json(await editMeeting(String(req.params.id), user, { title: b.title === undefined ? undefined : str(b.title, 'title', 300), heldOn: parseHeldOn(b.heldOn), lines: parseLineEdits(b.lines), keepUseCases: b.keepUseCases === true }));
     }
-    res.json(await meetings.updateMeeting(String(req.params.id), requireUser(req), { postPromptsToChat: bool(b.postPromptsToChat), skip: bool(b.skip), approve: bool(b.approve) }));
+    res.json(await meetings.updateMeeting(String(req.params.id), requireUser(req), { postPromptsToChat: bool(b.postPromptsToChat), shareBoard: bool(b.shareBoard), skip: bool(b.skip), approve: bool(b.approve) }));
   });
   r.post('/meetings/:id/change-preview', async (req, res) => {
     const user = requireUser(req);
@@ -833,6 +838,37 @@ export function apiRouter(): Router {
     // A cursor past the end (or none) gets the whole transcript.
     const from = Number.isFinite(asked) && asked >= 0 && asked <= m.transcript.length ? asked : 0;
     res.json({ meeting: { ...m, transcript: [] }, from, lines: m.transcript.slice(from) });
+  });
+  // The address the bot opens to share the board: for the people who run the call, to see what the call sees.
+  r.get('/meetings/:id/board-link', async (req, res) => {
+    const m = await visible(req);
+    await meetings.requireFacilitator(m, req.user, 'see the shared call board’s address for');
+    // Only while the bot is there to share it: a key made otherwise would open nothing.
+    if (!boardShare.opensBoard(m)) throw new HttpError(409, 'Concord’s bot isn’t in this call, so nothing is shared.');
+    res.json({ url: await boardShare.boardUrl(m.id) });
+  });
+  // The call board as the bot shares it: opened with the call's board key, not a sign-in (see services/boardShare).
+  const keyed = async (req: Request) => {
+    const m = await boardShare.meetingForKey(String(req.params.id), req.get('x-board-key'));
+    if (meetings.simulationRunning(m)) void keepAlive(meetings.advanceSimulation(m.id)).catch((err) => console.warn(`[meeting-sim] ${(err as Error).message}`));
+    return m;
+  };
+  r.get('/call-board/:id', async (req, res) => {
+    const m = await keyed(req);
+    const p = await getProject(m.ontologyId);
+    res.set('Cache-Control', 'no-store');
+    // Only the terms' names and definitions, which is all the board looks for. A working draft held for review
+    // before it is published is kept back, as it is from anyone signed out: the board then shows no terms.
+    const terms = (await isHeld(p, 'draft')) ? undefined : (await ontologyStore.at(p, 'working')).view();
+    res.json({ meeting: boardShare.boardMeeting(m), ontology: { id: p.id, slug: p.slug, title: p.title }, view: boardShare.boardView(terms) });
+  });
+  r.get('/call-board/:id/updates', async (req, res) => {
+    const m = await keyed(req);
+    const asked = Math.floor(Number(req.query.from));
+    const from = Number.isFinite(asked) && asked >= 0 && asked <= m.transcript.length ? asked : 0;
+    const shown = boardShare.boardMeeting(m);
+    res.set('Cache-Control', 'no-store');
+    res.json({ meeting: { ...shown, transcript: [] }, from, lines: shown.transcript.slice(from) });
   });
   r.post('/webhooks/recall', async (req, res) => {
     await meetings.recallWebhook(String(req.query.meeting), String(req.query.secret), req.body);

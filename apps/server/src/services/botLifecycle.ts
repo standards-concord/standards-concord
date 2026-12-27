@@ -4,6 +4,7 @@ import { transaction, get, list, put } from '../db.js';
 import { newId, newToken } from '../ids.js';
 import { dropMeeting, emit, finishCall, meetingLock, saveMeeting } from './meetings.js';
 import { BookingError, IDEMPOTENCY_KEY_MS, recall } from './recall.js';
+import { boardUrl } from './boardShare.js';
 import { keepAlive } from '../keepAlive.js';
 import { withLease } from '../lease.js';
 
@@ -163,6 +164,7 @@ export function beginBooking(m: Meeting, joinAt: string | undefined, at: Date) {
     bookedAt: at.toISOString(),
     joinAt,
     chat: !!m.postPromptsToChat,
+    share: !!m.shareBoard,
     attempts: 0,
     fault: b?.fault,
     ...(b ? carry(b) : {}),
@@ -451,6 +453,7 @@ async function send(m: Tracked): Promise<{ id: string } | { refused: boolean; er
       meetingUrl: b.bookedUrl ?? m.meetingUrl!,
       joinAt: b.joinAt,
       postPromptsToChat: !!b.chat,
+      ...(b.share ? { boardUrl: await boardUrl(m.id) } : {}),
       webhookUrl: `${config.publicUrl}/api/webhooks/recall?meeting=${m.id}&secret=${await webhookSecret(m.id)}`,
     });
     return { id: bot.id };

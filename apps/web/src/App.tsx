@@ -37,6 +37,7 @@ const InterviewPage = lazyPage('interview', () => import('./pages/ontology/Inter
 const MeetingsTab = lazyPage('meetings', () => import('./pages/ontology/Meetings').then((m) => ({ default: m.MeetingsTab })));
 const MeetingDetailPage = lazyPage('meetingdetail', () => import('./pages/ontology/MeetingDetail').then((m) => ({ default: m.MeetingDetailPage })));
 const CallBoardPage = lazyPage('callboard', () => import('./pages/ontology/CallBoard').then((m) => ({ default: m.CallBoardPage })));
+const SharedCallBoardPage = lazyPage('callboard', () => import('./pages/ontology/CallBoard').then((m) => ({ default: m.SharedCallBoardPage })));
 const ChangeRequestsTab = lazyPage('changes', () => import('./pages/ontology/ChangeRequests').then((m) => ({ default: m.ChangeRequestsTab })));
 const ChangeRequestPage = lazyPage('changerequestdetail', () => import('./pages/ontology/ChangeRequestDetail').then((m) => ({ default: m.ChangeRequestPage })));
 const ForksTab = lazyPage('forks', () => import('./pages/ontology/Forks').then((m) => ({ default: m.ForksTab })));
@@ -161,6 +162,8 @@ function Routed() {
           <Route path="/admin/feedback" element={<RequireUser><AdminFeedbackPage /></RequireUser>} />
           {/* The call board fills the window, outside the ontology's pages, so it can be shared in a call. */}
           <Route path="/o/:id/meetings/:meetingId/board" element={<RequireUser><CallBoardPage /></RequireUser>} />
+          {/* The board as Concord shares it in a call: opened with the call's key (in the #fragment), not a sign-in. */}
+          <Route path="/call-board" element={<SharedCallBoardPage />} />
           <Route path="/o/:id" element={<RequireUser><OntologyLayout /></RequireUser>}>
             <Route index element={<OverviewTab />} />
             <Route path="browse" element={<BrowseTab />} />
