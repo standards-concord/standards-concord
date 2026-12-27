@@ -149,11 +149,13 @@ test.describe('progressive disclosure', () => {
     await expect(table.getByRole('columnheader')).toHaveText(['Change', 'Stage', 'Size', 'Updated']);
     await expect(table.getByRole('row')).toHaveCount(Math.min(open.length, 8) + 1);
     await table.getByRole('link', { name: new RegExp(`#${open[0].number}`) }).first().waitFor();
-    // A steward sees the changes waiting on them, each a link to act on.
+    // A steward sees the changes waiting on them, each a link to act on. A problem someone reported is one of them
+    // ("Look at #n"): this used to expect only the other verbs, so it failed whenever change-requests.spec's bug
+    // report ran before it in the same shard and, after clocks.spec moved the demo clock, sorted first.
     const asks = page.getByTestId('overview-asks');
     await expect(asks.getByRole('heading', { name: /waiting for you/ })).toBeVisible();
     const first = asks.getByRole('link').first();
-    await expect(first).toHaveText(/^(Review|Vote on|Merge|Revise) #\d+: /);
+    await expect(first).toHaveText(/^(Review|Vote on|Merge|Revise|Approve|Look at) #\d+: /);
     await first.click();
     await expect(page).toHaveURL(new RegExp(`/o/${demo.id}/changes/`));
   });
