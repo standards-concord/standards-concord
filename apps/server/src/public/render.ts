@@ -10,6 +10,7 @@ import { fragment, ownTerm, ownTermsView, pageIds, termAnchors } from './anchors
 import { memberReportUrl, reportChoices } from './reportForm.js';
 import { SKILL_FILE, skillName } from './skill.js';
 import { SHARED_W3ID_TARGET } from './w3id.js';
+import { bibtex, citationOf, CITATION_FILE } from './citation.js';
 
 export { PAGE_GENERATOR } from './shell.js';
 
@@ -540,6 +541,7 @@ ${reportDialog}`;
   const turtle = input.downloads.find((d) => d.mediaType === 'text/turtle');
   const citeAuthors = meta.creators.length ? meta.creators.filter((c) => !isIri(c)).join(', ') : meta.publisher && !isIri(meta.publisher) ? meta.publisher : '';
   const citeDate = input.release?.publishedAt ?? meta.issued;
+  const bib = bibtex(citationOf(meta, { title: project.title, ontologyIRI: project.ontologyIRI, version: input.kind === 'release' ? input.version : undefined, date: citeDate }));
   const citation = `${citeAuthors ? `${citeAuthors}. ` : ''}${meta.title ?? project.title}. ${input.kind === 'release' ? `Version ${input.version}` : 'Working draft'}${citeDate ? `, ${formatDate(citeDate)}` : ''}. ${input.kind === 'release' && meta.versionIRI ? meta.versionIRI : project.ontologyIRI}`;
   const download = `
 <section class="block">
@@ -571,6 +573,8 @@ ${agentSection(input)}
 <section class="block">
   <h2>Cite this ${input.kind === 'release' ? 'version' : 'draft'}</h2>
   <pre class="code cite"><code>${esc(citation)}</code></pre>
+  <details><summary>BibTeX</summary><p><button type="button" class="btn btn-ghost copy" data-copy="${esc(bib)}" aria-label="Copy the BibTeX">${COPY_ICON} Copy</button></p><pre class="code"><code>${esc(bib)}</code></pre></details>
+  <p><a href="${esc(`${input.exampleBase ?? ''}${CITATION_FILE}`)}" download>Download CITATION.cff</a>, for reference managers and GitHub’s “Cite this repository”.</p>
 </section>
 ${
   input.persistentId?.shared

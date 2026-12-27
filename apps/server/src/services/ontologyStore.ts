@@ -618,6 +618,17 @@ export const gitStore = {
     }
   },
 
+  /** A file at the top of the repository as it is now (README.md, CITATION.cff: repoFiles.ts). */
+  async readRepoFile(project: Pick<OntologyProject, 'slug'>, name: string): Promise<string | undefined> {
+    if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(name) || name.split('/').some((part) => part === '.' || part === '..')) return undefined;
+    await this.ensureSynced(project);
+    try {
+      return await git(repoDir(project), ['show', `${await this.head(project)}:${name}`], {}, { raw: true });
+    } catch {
+      return undefined;
+    }
+  },
+
   /**
    * Commits a new working draft on top of `base` (default: the current draft),
    * together with `record` (see `advanceTo`). Throws 409, changing nothing, if
@@ -640,6 +651,7 @@ export const gitStore = {
     base?: string,
     /** Runs inside the transaction that moves the draft (see advanceTo): throwing writes nothing. */
     record?: (commit: string) => Promise<void> | void,
+    rootFiles: Record<string, string | null> = {},
   ): Promise<string> {
     const dir = repoDir(project);
     const parent = base ?? await this.head(project);
@@ -651,7 +663,8 @@ export const gitStore = {
       /* first release */
     }
     // The released file and the working draft are identical at release time.
-    const all: Record<string, string> = {
+    const all: Record<string, string | null> = {
+      ...rootFiles,
       [FILE]: turtle,
       [`releases/${version}/${FILE}`]: turtle,
       'CHANGELOG.md': `# Changelog\n\n## ${version} — ${new Date().toISOString().slice(0, 10)}\n\n${notes.trim()}\n\n${prev}`,
@@ -945,6 +958,7 @@ export interface OntologyStoreApi {
   workingAt(project: Pick<OntologyProject, 'slug'>): Promise<{ graph: OntologyGraph; head: string }>;
   at(project: Pick<OntologyProject, 'slug'>, ref: string | undefined): Promise<OntologyGraph>;
   readReleaseFile(project: Pick<OntologyProject, 'slug'>, version: string, name: string): Promise<string | undefined>;
+  readRepoFile(project: Pick<OntologyProject, 'slug'>, name: string): Promise<string | undefined>;
   commitWorking(project: OntologyProject, graph: OntologyGraph, message: string, author: CommitAuthor, base?: string, record?: (commit: string) => Promise<void> | void): Promise<string>;
   writeRelease(
     project: OntologyProject,
@@ -955,6 +969,8 @@ export interface OntologyStoreApi {
     author: CommitAuthor,
     base?: string,
     record?: (commit: string) => Promise<void> | void,
+    /** Files at the top of the repository, rewritten with the release (repoFiles.ts). */
+    rootFiles?: Record<string, string | null>,
   ): Promise<string>;
   updateReleaseFiles(project: Pick<OntologyProject, 'slug'>, files: Record<string, Record<string, string | null>>, message: string): Promise<string>;
   updateRepoFile(project: Pick<OntologyProject, 'slug'>, name: string, content: string, message: string): Promise<string>;
