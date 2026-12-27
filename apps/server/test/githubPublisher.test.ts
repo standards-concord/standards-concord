@@ -732,6 +732,23 @@ describe('GitHub publishing outbox', () => {
     }
   });
 
+  it('links every version it read back, also an older one released before the repository was connected', async () => {
+    // Only the release the job was made for used to get its link: one released earlier, or linked to a repository
+    // the ontology used to publish to, kept no link or the old one.
+    const { project, releases } = await setUp();
+    await put('releases', { ...releases[0], githubUrl: 'https://github.com/example/old-home/releases/tag/v1.0.0' }, project.id);
+    const gh = gitHubStandIn();
+    const api = await gh.listen();
+    try {
+      await transaction(async () => await enqueueGitHubPublish(project, releases[1]));
+      await withToken(() => runGitHubPublish(project.id, { api }));
+      expect((await get<Release>('releases', releases[0].id))!.githubUrl).toBe('https://github.com/example/pub/releases/tag/v1.0.0');
+      expect((await get<Release>('releases', releases[1].id))!.githubUrl).toBe('https://github.com/example/pub/releases/tag/v2.0.0');
+    } finally {
+      gh.close();
+    }
+  });
+
   it('makes GitHub Releases in version order, 9 before 10', async () => {
     // Versions used to be sorted as text, so 10.0.0 came before 9.0.0.
     const { project, releases, r2 } = await setUp();

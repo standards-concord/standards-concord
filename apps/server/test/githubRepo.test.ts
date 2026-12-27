@@ -175,6 +175,15 @@ describe('a home on GitHub', () => {
     await nextInstall({ account: { login: `keeper-${n}`, type: 'User' } });
     expect((await connect(owner, o.id, { mode: 'new', name: `mine-${n}` })).searchParams.get('github')).toBe('connected');
     expect((await get<OntologyProject>('ontologies', o.id))!.github!.repo).toBe(`keeper-${n}/mine-${n}`);
+    // Someone else's personal account (GitHub would make it in the installer's own): refused, nothing made.
+    const other = await ontology(owner);
+    const name = `theirs-${n}`;
+    await nextInstall({ account: { login: `someone-${n}`, type: 'User' }, installer: `keeper-${n}` });
+    expect((await connect(owner, other.id, { mode: 'new', name })).searchParams.get('github_error')).toMatch(/only create a repository in your own account or an organisation/);
+    expect((await stubState()).repos.some((r) => r.full_name.endsWith(`/${name}`))).toBe(false);
+    // An organisation where they may not create repositories.
+    await nextInstall({ account: { login: 'plot-society', type: 'Organization' }, cannotCreate: true });
+    expect((await connect(owner, other.id, { mode: 'new', name })).searchParams.get('github_error')).toMatch(/didn’t let you create a repository in plot-society/);
   });
 
   it('refuses a simulated working-group member, and the demo ontology', async () => {
@@ -226,6 +235,12 @@ describe('a home on GitHub', () => {
     await enqueueGitHubPublish((await get<OntologyProject>('ontologies', o.id))!, { id: `rel_none_${n}`, commit: 'b'.repeat(40) });
     await runGitHubPublish(o.id, { api: base });
     expect(await githubPublishJob(o.id)).toMatchObject({ status: 'quarantined', reason: expect.stringMatching(/GitHub didn’t let Concord publishing into plot-society\/outbox-.+ \(404\)/) });
+    // Fixed, an owner presses Try again: the stopped job starts again.
+    await put<OntologyProject>('ontologies', { ...(await get<OntologyProject>('ontologies', o.id))!, github: g });
+    await owner.post(`/api/ontologies/${o.id}/github/retry`).expect(200);
+    const restarted = await githubPublishJob(o.id);
+    expect(restarted?.status).toBe('pending');
+    expect(restarted?.reason).toBeUndefined();
 
     // Lost: nothing more is sent, with the reason.
     await put<OntologyProject>('ontologies', { ...(await get<OntologyProject>('ontologies', o.id))!, github: { ...g, lost: 'uninstalled' } });
@@ -263,8 +278,13 @@ describe('a home on GitHub', () => {
     await enqueueGitHubPublish((await get<OntologyProject>('ontologies', d.o.id))!, { id: `rel_none_${n}`, commit: 'd'.repeat(40) });
     await deliver('repository', { action: 'renamed', installation: { id: Number(d.g.installationId) }, repository: { id: Number(d.g.repoId), full_name: `plot-society/renamed-d-${n}` } });
     expect((await githubPublishJob(d.o.id))?.repo).toBe(`plot-society/renamed-d-${n}`);
+    // Moved to another account where the App is installed: that installation's news and tokens from now on.
+    await deliver('repository', { action: 'transferred', installation: { id: 424242 }, repository: { id: Number(d.g.repoId), full_name: `plot-club/renamed-d-${n}` } });
+    expect((await get<OntologyProject>('ontologies', d.o.id))!.github).toMatchObject({ repo: `plot-club/renamed-d-${n}`, installationId: '424242' });
+    expect((await githubPublishJob(d.o.id))?.repo).toBe(`plot-club/renamed-d-${n}`);
+    await deliver('repository', { action: 'renamed', installation: { id: 424242 }, repository: { id: Number(d.g.repoId), full_name: `plot-society/renamed-d-${n}` } });
     // Delivered twice, it changes nothing more.
     await deliver('repository', { action: 'renamed', installation: { id: Number(d.g.installationId) }, repository: { id: Number(d.g.repoId), full_name: `plot-society/renamed-d-${n}` } });
-    expect((await get<OntologyProject>('ontologies', d.o.id))!.github).toMatchObject({ repo: `plot-society/renamed-d-${n}`, repoId: d.g.repoId, installationId: d.g.installationId });
+    expect((await get<OntologyProject>('ontologies', d.o.id))!.github).toMatchObject({ repo: `plot-society/renamed-d-${n}`, repoId: d.g.repoId, installationId: '424242' });
   });
 });

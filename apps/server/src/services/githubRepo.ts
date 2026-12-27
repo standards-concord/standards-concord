@@ -3,7 +3,7 @@ import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, list, put, transaction } from '../db.js';
 import { gh, GithubError, installationToken, installerRepos, publishAppSettings, readLabelled, signLabelled, withInstallerToken, type GithubAppSettings } from './githubApp.js';
-import { enqueueGitHubPublish, followRename, githubPublishJob } from './githubOutbox.js';
+import { enqueueGitHubPublish, followRename, githubPublishJob, restartGitHubPublish } from './githubOutbox.js';
 import { isAncestor, readObject } from './gitdb.js';
 import { requireRole } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -135,13 +135,13 @@ export async function finishConnect(query: Record<string, unknown>, actor: User 
     const info = await gh<RepoInfo>(s, `/repositories/${repo.id}`, { token });
     const branch = info.default_branch || 'main';
     // Another ontology's home is refused before anything is written to it (and again when saving, below).
-    const held = (x: OntologyProject) => x.id !== project.id && (x.github?.repoId === repo.id || x.github?.repo.toLowerCase() === info.full_name.toLowerCase());
+    // By GitHub's id; by name only for a home set by hand, which has no id (an App-linked one's name can be stale).
+    const held = (x: OntologyProject) => x.id !== project.id && (x.github?.repoId === repo.id || (!x.github?.repoId && x.github?.repo.toLowerCase() === info.full_name.toLowerCase()));
     if ((await list<OntologyProject>('ontologies')).some(held)) throw new HttpError(409, `${info.full_name} is already the home of another ontology on Concord.`);
     const seed = await firstCommit(s, token, info.full_name, branch, project);
     const linked = await transaction(async () => {
       await requireRole(project.id, actor, ['owner'], 'give this ontology a home on GitHub');
       const p = (await get<OntologyProject>('ontologies', project.id))!;
-      // By GitHub's id, and by name for a home set by hand (which has no id).
       if ((await list<OntologyProject>('ontologies')).some(held)) throw new HttpError(409, `${info.full_name} is already the home of another ontology on Concord.`);
       const same = p.github?.repoId === repo.id;
       const github: NonNullable<OntologyProject['github']> = { repo: info.full_name, branch, path: '', repoId: repo.id, installationId, seed: seed ?? (same ? p.github?.seed : undefined), connectedBy: actor.id, connectedAt: clock.iso() };
@@ -203,7 +203,8 @@ export async function retryPublish(ontologyId: string, actor: User | undefined) 
   await requireRole(ontologyId, actor, ['owner', 'steward'], 'publish this ontology to GitHub again');
   const project = (await get<OntologyProject>('ontologies', ontologyId))!;
   if (!project.github) throw new HttpError(409, 'This ontology has no home on GitHub.');
-  await publishLatest(project);
+  // A stopped job starts again where it was; with none, the latest version is published.
+  if (!(await restartGitHubPublish(project))) await publishLatest(project);
   return await githubPublishJob(ontologyId);
 }
 
@@ -248,21 +249,28 @@ export async function onPublishWebhook(event: string, payload: Record<string, un
     const g = p.github;
     if (!g?.installationId || !g.repoId) continue;
     // Only what changed, applied to the home as it is when written.
-    let change: Partial<NonNullable<OntologyProject['github']>> | undefined;
-    if (event === 'installation' && action === 'deleted' && g.installationId === installation) change = { lost: 'uninstalled' };
-    else if (event === 'installation_repositories' && action === 'removed' && g.installationId === installation && removed.includes(g.repoId)) change = { lost: 'removed' };
-    else if (event === 'installation_target' && action === 'renamed' && g.installationId === installation && account?.login && oldLogin && g.repo.toLowerCase().startsWith(`${oldLogin.toLowerCase()}/`)) change = { repo: `${account.login}/${g.repo.slice(oldLogin.length + 1)}` };
+    let change: ((now: NonNullable<OntologyProject['github']>) => Partial<NonNullable<OntologyProject['github']>> | undefined) | undefined;
+    if (event === 'installation' && action === 'deleted' && g.installationId === installation) change = () => ({ lost: 'uninstalled' });
+    else if (event === 'installation_repositories' && action === 'removed' && g.installationId === installation && removed.includes(g.repoId)) change = () => ({ lost: 'removed' });
+    else if (event === 'installation_target' && action === 'renamed' && g.installationId === installation && account?.login && oldLogin) {
+      const login = account.login;
+      // From the name as it is when written: a rename of the repository may have come meanwhile.
+      change = (now) => (now.repo.toLowerCase().startsWith(`${oldLogin.toLowerCase()}/`) ? { repo: `${login}/${now.repo.slice(oldLogin.length + 1)}` } : undefined);
+    }
     // A repository's id is GitHub's own and never reused, so its events match by id alone: a transfer to another
     // account with the App installed comes from that installation.
     else if (event === 'repository' && repo?.id !== undefined && String(repo.id) === g.repoId) {
-      if (action === 'deleted') change = { lost: 'deleted' };
-      else if ((action === 'renamed' || action === 'transferred') && repo.full_name) change = { repo: repo.full_name, ...(action === 'transferred' && installation ? { installationId: installation } : {}) };
+      const fullName = repo.full_name;
+      if (action === 'deleted') change = () => ({ lost: 'deleted' });
+      else if ((action === 'renamed' || action === 'transferred') && fullName) change = () => ({ repo: fullName, ...(action === 'transferred' && installation ? { installationId: installation } : {}) });
     }
     if (!change) continue;
-    const delta = change;
+    const changeOf = change;
     await transaction(async () => {
       const now = await get<OntologyProject>('ontologies', p.id);
       if (!now?.github || now.github.repoId !== g.repoId || now.github.installationId !== g.installationId) return;
+      const delta = changeOf(now.github);
+      if (!delta) return;
       if (delta.repo && delta.repo !== now.github.repo) await followRename(p.id, now.github.repo, delta.repo);
       await put<OntologyProject>('ontologies', { ...now, github: { ...now.github, ...delta } });
     });

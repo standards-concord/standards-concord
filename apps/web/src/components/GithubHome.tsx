@@ -33,19 +33,18 @@ export function GithubHomeRow({ o, isOwner, canRetry }: { o: OntologySummary; is
   }
   const mayOffer = h.enabled && isOwner && !o.demo && !o.archivedAt;
   if (!h.repo && !mayOffer) return null;
+  const state = publishingState(h, { isOwner, canRetry, mayOffer });
   return (
     <RowShell>
       {h.repo ? (
         <span className="block space-y-1">
           <a className={proseLink} href={h.repo.url} target="_blank" rel="noreferrer">github.com/{h.repo.name}</a>
-          <span className="block text-xs" role="status" aria-label="How publishing to GitHub is going">
-            {h.repo.lost ? LOST[h.repo.lost] : !h.job ? <span className="text-muted">Each version is published there once it’s released.</span> : h.job.status === 'done' ? <span className="text-muted">Up to date with the latest version.{h.job.reason ? ` ${h.job.reason}` : ''}</span> : h.job.status === 'pending' ? 'Publishing the latest version there.' : `The last version couldn’t be published there${h.job.reason ? `: ${h.job.reason}` : '.'}`}
-          </span>
-          {(isOwner || canRetry) && (
+          <span className={`block text-xs${state.quiet ? ' text-muted' : ''}`} role="status" aria-label="How publishing to GitHub is going">{state.message}</span>
+          {(state.retry || state.setUpAgain || state.stop) && (
             <span className="flex flex-wrap gap-2">
-              {canRetry && h.repo.throughApp && !h.repo.lost && h.job && h.job.status !== 'done' && h.job.status !== 'pending' && <Button variant="ghost" size="sm" loading={retry.pending} onClick={() => void retry.run()}>Try again</Button>}
-              {isOwner && h.repo.lost && mayOffer && <Button variant="ghost" size="sm" onClick={() => setSetting(true)}>Set it up again</Button>}
-              {isOwner && <Button variant="ghost" size="sm" onClick={() => setStopping(true)}>Stop publishing there</Button>}
+              {state.retry && <Button variant="ghost" size="sm" loading={retry.pending} onClick={() => void retry.run()}>Try again</Button>}
+              {state.setUpAgain && <Button variant="ghost" size="sm" onClick={() => setSetting(true)}>Set it up again</Button>}
+              {state.stop && <Button variant="ghost" size="sm" onClick={() => setStopping(true)}>Stop publishing there</Button>}
             </span>
           )}
           {!!retry.error && <InlineError error={retry.error} />}
@@ -60,6 +59,24 @@ export function GithubHomeRow({ o, isOwner, canRetry }: { o: OntologySummary; is
       {stopping && h.repo && <StopDialog o={o} repo={h.repo.name} onClose={() => setStopping(false)} onStopped={() => { setStopping(false); void home.reload(); }} />}
     </RowShell>
   );
+}
+
+/**
+ * What the row says about publishing there, and which buttons it offers: Try again (owners and stewards) only for a
+ * publish that stopped, through the app, while the home isn't lost; Set it up again (owners) once it is lost.
+ */
+export function publishingState(h: GithubHome, who: { isOwner: boolean; canRetry: boolean; mayOffer: boolean }) {
+  const r = h.repo;
+  const j = h.job;
+  const stopped = !!j && (j.status === 'quarantined' || j.status === 'cancelled');
+  const message = !r ? '' : r.lost ? LOST[r.lost] : !j ? 'Each version is published there once it’s released.' : j.status === 'done' ? `Up to date with the latest version.${j.reason ? ` ${j.reason}` : ''}` : j.status === 'pending' ? 'Publishing the latest version there.' : `The last version couldn’t be published there${j.reason ? `: ${j.reason}` : '.'}`;
+  return {
+    message,
+    quiet: !!r && !r.lost && (!j || j.status === 'done'),
+    retry: !!r && who.canRetry && r.throughApp && !r.lost && stopped,
+    setUpAgain: !!r?.lost && who.isOwner && who.mayOffer,
+    stop: !!r && who.isOwner,
+  };
 }
 
 function RowShell({ children }: { children: React.ReactNode }) {

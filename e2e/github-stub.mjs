@@ -142,7 +142,7 @@ export function createGithubStub(opts = {}) {
       if (req.method === 'GET' && p === '/user') {
         // A person's own token (from an App installation) is them: the installation's account, for a personal one.
         const installed = app.userTokens.get(auth?.replace(/^Bearer /, ''));
-        if (installed) return send(200, { login: app.installations.get(installed).account.login });
+        if (installed) return send(200, { login: app.installations.get(installed).installer ?? app.installations.get(installed).account.login });
         return send(200, { login: 'concord-e2e-bot' });
       }
       // No triage comments in e2e: an empty list, so withdrawal has none to delete.
@@ -185,7 +185,8 @@ export function createGithubStub(opts = {}) {
         // account: whose installation it is ({ login, type }); cannotCreate: the person may not create repositories there;
         // empty: repositories (among repos) that exist with no commits yet.
         for (const name of b.empty ?? []) if (!app.repos.has(name.toLowerCase())) app.repos.set(name.toLowerCase(), { id: String(++app.nextRepoId), full_name: name, default_branch: 'main', branches: new Map(), pulls: [] });
-        app.nextInstall = { repos: b.repos ?? ['example/family-finder'], readOnly: b.readOnly ?? [], account: b.account, cannotCreate: !!b.cannotCreate };
+        // installer: who installs it (their login), when not the account itself.
+        app.nextInstall = { repos: b.repos ?? ['example/family-finder'], readOnly: b.readOnly ?? [], account: b.account, cannotCreate: !!b.cannotCreate, installer: b.installer };
         for (const name of app.nextInstall.repos) repoNamed(name);
         return send(200, { repos: app.nextInstall.repos.map((n) => ({ full_name: n, id: repoNamed(n).id })) });
       }
@@ -217,7 +218,7 @@ export function createGithubStub(opts = {}) {
       // The install page: install on what /__app/next-install set up, and send the browser back to Concord.
       if (req.method === 'GET' && (mm = m(/^\/apps\/([^/]+)\/installations\/new$/))) {
         const id = String(++app.nextInstallation);
-        app.installations.set(id, { repos: app.nextInstall.repos.map((n) => repoNamed(n).id), readOnly: app.nextInstall.readOnly.map((n) => repoNamed(n).id), account: app.nextInstall.account ?? { login: 'example', type: 'Organization' } });
+        app.installations.set(id, { repos: app.nextInstall.repos.map((n) => repoNamed(n).id), readOnly: app.nextInstall.readOnly.map((n) => repoNamed(n).id), account: app.nextInstall.account ?? { login: 'example', type: 'Organization' }, installer: app.nextInstall.installer });
         const code = `stub-code-${randomUUID()}`;
         app.codes.set(code, id);
         // The publishing App ("Concord publishing") comes back to its own callback.

@@ -163,7 +163,8 @@ async function publishCredential(project: OntologyProject): Promise<{ token: str
     } catch (err) {
       // The App was suspended or removed, or the repository taken off it, and the news hasn't come: trying again in
       // five minutes won't help, so it stops and says why, and an owner or steward can try again once it's fixed.
-      if (err instanceof GithubError && [401, 403, 404, 422].includes(err.githubStatus ?? 0)) throw new PublishRefused(`GitHub didn’t let Concord publishing into ${project.github.repo} (${err.githubStatus}): check the app is still installed there and not suspended`);
+      // Not 401 (Concord's own App key, an operator's fix) or a 403 for a rate limit: those are tried again.
+      if (err instanceof GithubError && ([404, 422].includes(err.githubStatus) || (err.githubStatus === 403 && !/rate limit/i.test(err.message)))) throw new PublishRefused(`GitHub didn’t let Concord publishing into ${project.github.repo} (${err.githubStatus}): check the app is still installed there and not suspended`);
       throw err;
     }
   }
@@ -182,6 +183,16 @@ export async function runGitHubPublish(ontologyId: string, opts: RunOptions = {}
     const message = (err as Error).message;
     console.warn(`[github] ${ontologyId}: ${scrub(message)}`);
   }
+}
+
+/** Try again: a stopped job for the ontology's repository starts again. False if there is none to start. */
+export async function restartGitHubPublish(project: OntologyProject): Promise<boolean> {
+  return await transaction(async () => {
+    const job = await get<GitHubPublishJob>('kv', jobId(project.id));
+    if (!job || job.repo !== project.github?.repo || (job.status !== 'quarantined' && job.status !== 'cancelled')) return false;
+    await put('kv', { ...job, status: 'pending', reason: undefined, notBefore: undefined, lease: undefined, updatedAt: new Date().toISOString() }, OUTBOX);
+    return true;
+  });
 }
 
 /** A repository renamed or moved on GitHub: its job follows it (call in the transaction that changes the home). */
