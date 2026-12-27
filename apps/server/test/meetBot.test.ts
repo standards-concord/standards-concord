@@ -484,7 +484,6 @@ describe('invite-by-email', () => {
     const reader = request.agent(app);
     await reader.post('/api/auth/demo').send({ userId: gareth.id });
     expect((await reader.get(`/api/meetings/${m.id}/board-link`)).status).toBe(403);
-    // Others see that sharing went wrong, never Recall.ai's words (which can echo the Meet link).
 
     // Switched off in the call: the bot stops sharing.
     expect((await sam.patch(`/api/meetings/${m.id}`).send({ shareBoard: false })).status).toBe(200);
@@ -502,6 +501,7 @@ describe('invite-by-email', () => {
     calls.length = 0;
     await say('Shifts repeat every week.');
     expect(calls.filter((c) => c.url.includes('/output_media/'))).toEqual([]);
+    // Review r1: others used to get Recall.ai's own words, which can echo the Meet link, and the claim's token.
     const seen = await reader.get(`/api/meetings/${m.id}`);
     expect(seen.body.boardShareError).toBe('Something went wrong with the bot; a facilitator can see the details.');
     expect(seen.body.boardShareClaim).toBeUndefined();
@@ -513,15 +513,23 @@ describe('invite-by-email', () => {
     expect(m.boardShareError).toBeUndefined();
     expect(calls.filter((c) => c.url === `/bot/${m.bot!.botId}/output_media/` && c.method === 'POST').map((c) => c.body)).toEqual([{ screenshare: { kind: 'webpage', config: { url: shared.href } } }]);
 
-    // Once the call is over and written up, the key opens nothing.
+    // Once the call is over and the bot has gone, the key opens nothing: it is forgotten when the bot leaves, without
+    // anyone presenting it (the bot's browser is gone by then), and no new one is handed out for the call.
     await dispatchDue(at('2026-11-10T16:20:00Z'));
     await meetBotIdle();
-    expect((await getMeeting(m.id)).status).toBe('analysed');
-    expect((await request(app).get(`/api/call-board/${m.id}`).set('X-Board-Key', key)).status).toBe(404);
-    // Review r1: writing the call up again put it back to "processing", which the key used to open again. The key is
-    // forgotten once the call is over, and no new one is handed out for it.
+    m = await getMeeting(m.id);
+    expect(m.status).toBe('analysed');
     expect((await list<{ id: string }>('kv')).some((k) => k.id === `board-key:${m.id}`)).toBe(false);
+    expect((await request(app).get(`/api/call-board/${m.id}`).set('X-Board-Key', key)).status).toBe(404);
     expect((await sam.get(`/api/meetings/${m.id}/board-link`)).status).toBe(409);
+    // Review r2: an edit that writes the call up again puts it back to "processing" with no write-up, and a write-up
+    // that fails puts it back to "live"; a key left over used to open the call again in both. With no bot, it doesn't.
+    await put('kv', { id: `board-key:${m.id}`, key });
+    for (const status of ['processing', 'live'] as const) {
+      await saveMeeting({ ...(await getMeeting(m.id)), status, analysis: undefined });
+      expect((await request(app).get(`/api/call-board/${m.id}`).set('X-Board-Key', key)).status, status).toBe(404);
+    }
+    await remove('kv', `board-key:${m.id}`);
   });
 
   // Review r1 of step 4: the scheduled tick returns before its requests to Recall.ai finish (each call's lane runs

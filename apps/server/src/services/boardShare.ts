@@ -36,15 +36,17 @@ const same = (a: string, b: string) => {
 };
 
 /**
- * Whether a key opens the call now: while it is live; just before, once a bot is booked (the bot opens the board as it
- * joins, which can be before Concord has heard anyone and marked the call live); and while its first write-up is
- * made. Not once the call has been written up, even when it is written up again later.
+ * Whether a key opens the call now: only while the call's bot is there to share the board, or about to join. That is
+ * a live call, or one still scheduled whose bot is booked (the bot opens the board as it joins, which can be before
+ * Concord has heard anyone and marked the call live). Never once the bot has gone: not while the call is written up,
+ * not when it is written up again after an edit, and not when a failed write-up puts it back to live.
  */
 function open(m: Meeting) {
-  if (m.withdrawn) return false;
-  if (m.status === 'live') return true;
-  if (m.status === 'scheduled') return m.bot?.provider === 'recall' && (m.bot.phase === 'booking' || m.bot.phase === 'booked');
-  return m.status === 'processing' && !m.analysis;
+  if (m.withdrawn || (m.status !== 'live' && m.status !== 'scheduled')) return false;
+  const b = m.bot;
+  if (b?.provider === 'recall') return b.phase === 'booking' || b.phase === 'booked';
+  // A simulated call's bot is there while the simulation runs.
+  return m.status === 'live' && b?.provider === 'simulated' && !!m.simulation && !m.simulation.stopped && !m.simulation.finished;
 }
 
 /**
@@ -58,8 +60,6 @@ export async function meetingForKey(meetingId: string, key: string | undefined):
   if (!stored || !same(stored, key)) throw gone;
   const m = await get<Meeting>('meetings', meetingId);
   if (m && open(m)) return m;
-  // A call that is over has no more use for its key.
-  if (m && (m.status === 'analysed' || m.status === 'error')) await forgetBoardKey(meetingId);
   throw gone;
 }
 

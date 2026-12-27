@@ -18,7 +18,7 @@ import { withLock } from '../locks.js';
 import { filterAsync } from '../asyncList.js';
 import { adoptInPlace, background, beginBooking, beginRelease, bump, dismissUnconfirmed, drive, driveStrays, idleBot, knownGone, MAX_DISMISSED, normalise, noteStray, settled, tracked } from './botLifecycle.js';
 import { recall } from './recall.js';
-import { boardUrl } from './boardShare.js';
+import { boardUrl, forgetBoardKey } from './boardShare.js';
 import { allUseCases, canSee, createUseCase, getUseCase, inMeetingAudience, refOf, setMeetingRule } from './useCases.js';
 import { logActivity } from './users.js';
 
@@ -1021,6 +1021,8 @@ export function finishCall(meetingId: string): Promise<Meeting> {
   const running = finishing.get(meetingId);
   if (running) return running;
   const run = (async () => {
+    // The bot has gone, and with it the shared board: its key opens nothing from now on.
+    await forgetBoardKey(meetingId);
     const m = await getMeeting(meetingId);
     emit(m, { type: 'status', status: m.status, bot: m.bot });
     return m.transcript.length && m.status !== 'analysed' && !analysing(m) ? analyseMeeting(m) : m;
@@ -1177,6 +1179,7 @@ async function finishSimulation(id: string): Promise<false> {
     mine = true;
   });
   if (!mine) return false;
+  await forgetBoardKey(id);
   emit(done, { type: 'status', status: done.status, bot: done.bot });
   await analyseMeeting(done);
   return false;
