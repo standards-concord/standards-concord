@@ -90,6 +90,22 @@ describe('bot hours', () => {
     await reserveBotTime('book-current', current, t('2026-11-10T16:00:00Z'), { now: t('2026-11-10T14:56:00Z') });
     await releaseUnusedBotTime(t('2026-11-10T14:56:00Z'));
     expect((await botHours(now)).usedHours).toBe(2.42);
+    // Review r2: a meeting with a bot Concord found and hasn't yet removed (a dismissed booking's bot turns up as one)
+    // keeps its bookings held, on the tick and when the call is written up.
+    const strayed = await call('book-stray');
+    await reserveBotTime('book-stray', strayed, t('2026-11-10T17:00:00Z'), { now: t('2026-11-10T14:58:00Z') });
+    const held = (await botHours(now)).usedHours;
+    await setBot(strayed, { phase: 'done', strays: ['bot-9'] });
+    await releaseUnusedBotTime(t('2026-11-10T14:59:00Z'));
+    await settleMeeting(strayed, t('2026-11-10T14:59:00Z'));
+    expect((await botHours(now)).usedHours).toBe(held);
+    await setBot(strayed, { phase: 'done', dismissed: [{ bookingId: 'book-stray', url: 'https://meet.google.com/abc-defg-hij' }] });
+    await settleMeeting(strayed, t('2026-11-10T14:59:00Z'));
+    expect((await botHours(now)).usedHours).toBe(held);
+    await setBot(strayed, { phase: 'done' });
+    await settleMeeting(strayed, t('2026-11-10T14:59:00Z'));
+    expect((await botHours(now)).usedHours).toBe(2.42);
+
     // Review r1: the same booking sent again after it was given back is held again, as it goes out unchanged.
     await setBot(current, { phase: 'idle' });
     await releaseUnusedBotTime(t('2026-11-10T14:57:00Z'));

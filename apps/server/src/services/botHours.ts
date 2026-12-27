@@ -1,6 +1,6 @@
 import type { Meeting } from '@concord/shared';
 import { config } from '../config.js';
-import { get, list, put, remove, transaction } from '../db.js';
+import { get, listWhere, put, remove, transaction } from '../db.js';
 
 /**
  * A limit on the hours Recall.ai's bots spend in calls each month, so Concord can't run up a bill (Recall.ai charges
@@ -22,6 +22,7 @@ export const OVERRUN_SECONDS = 30 * 60;
 
 interface Reservation {
   id: string;
+  kind: 'bot-hours';
   bookingId: string;
   meetingId: string;
   month: string;
@@ -76,7 +77,7 @@ export async function reserveBotTime(bookingId: string, meetingId: string, start
       );
     const stay = opts.plannedSeconds ? Math.max(MIN_CALL_SECONDS, Math.min(perCallSeconds(), opts.plannedSeconds + OVERRUN_SECONDS)) : perCallSeconds();
     const seconds = Math.min(left, BOT_WAIT_SECONDS + stay);
-    await put<Reservation>('kv', { id: RES(bookingId), bookingId, meetingId, month, seconds, start });
+    await put<Reservation>('kv', { id: RES(bookingId), kind: 'bot-hours', bookingId, meetingId, month, seconds, start });
     await put<Month>('kv', { id: MONTH(month), seconds: total + seconds });
     return { inCallSeconds: seconds - BOT_WAIT_SECONDS };
   });
@@ -100,32 +101,41 @@ export async function refundBooking(bookingId: string) {
   if (r) await settle(r, 0);
 }
 
-/** The meeting's bot has gone: its bookings used the time from when they were due to join until now. */
-export async function settleMeeting(meetingId: string, now = Date.now()) {
-  for (const r of await unsettled()) if (r.meetingId === meetingId) await settle(r, r.start <= now ? (now - r.start) / 1000 : 0);
+/** Whether a booking's bot may still be in (or join) the call, so its whole holding must stay. */
+function mayStillJoin(r: Reservation, b: Meeting['bot'], callOver: boolean) {
+  if (b?.provider !== 'recall') return false;
+  // Concord gave up cancelling it, or a bot was found it hasn't yet removed (a dismissed booking's bot turns up as one).
+  if (b.dismissed?.some((d) => d.bookingId === r.bookingId) || b.strays?.length) return true;
+  return !callOver && b.bookingId === r.bookingId && (b.phase === 'booking' || b.phase === 'booked' || b.phase === 'releasing');
 }
 
-const reservations = async () => (await list<{ id: string }>('kv')).filter((k): k is Reservation => k.id.startsWith('bot-hours:booking:'));
-const unsettled = async () => (await reservations()).filter((r) => r.used === undefined);
+/** The meeting's bot has gone: its bookings used the time from when they were due to join until now. */
+export async function settleMeeting(meetingId: string, now = Date.now()) {
+  const b = (await get<Meeting>('meetings', meetingId))?.bot;
+  for (const r of await unsettled(meetingId)) if (!mayStillJoin(r, b, true)) await settle(r, (now - r.start) / 1000);
+}
+
+/** All reservations, or one meeting's, read by an indexed field rather than the whole document store. */
+const reservations = async (meetingId?: string) =>
+  (meetingId ? await listWhere<Reservation>('kv', 'meetingId', meetingId) : await listWhere<Reservation>('kv', 'kind', 'bot-hours')).filter((k) => k.id.startsWith('bot-hours:booking:'));
+const unsettled = async (meetingId?: string) => (await reservations(meetingId)).filter((r) => r.used === undefined);
 /** Settled reservations are kept a while (a resend may still come), then dropped. */
 const KEEP_SETTLED_MS = 40 * 24 * 3600_000;
 
 /**
  * Bookings Concord has let go (skipped, cancelled, moved or re-booked, or the call deleted) count the time from when
  * their bot was due until now, which is nothing for one let go before its time. A booking still being cancelled, or
- * one Concord gave up cancelling, keeps its whole holding: its bot may still join. Runs every minute (dispatchDue),
- * so a release counts within a minute of being confirmed.
+ * one Concord gave up cancelling, keeps its whole holding: its bot may still join. Runs for a meeting each time its
+ * bot's record is moved on (botLifecycle.ts work(), where a cancel is confirmed), and for all on each tick as a
+ * backstop.
  */
-export async function releaseUnusedBotTime(now = Date.now()) {
-  for (const r of await reservations()) {
+export async function releaseUnusedBotTime(now = Date.now(), meetingId?: string) {
+  for (const r of await reservations(meetingId)) {
     if (r.used !== undefined) {
       if (now - r.start > KEEP_SETTLED_MS) await remove('kv', r.id);
       continue;
     }
-    const b = (await get<Meeting>('meetings', r.meetingId))?.bot;
-    const live = b?.provider === 'recall' && b.bookingId === r.bookingId && (b.phase === 'booking' || b.phase === 'booked' || b.phase === 'releasing');
-    const unconfirmed = b?.provider === 'recall' && b.dismissed?.some((d) => d.bookingId === r.bookingId);
-    if (!live && !unconfirmed) await settle(r, (now - r.start) / 1000);
+    if (!mayStillJoin(r, (await get<Meeting>('meetings', r.meetingId))?.bot, false)) await settle(r, (now - r.start) / 1000);
   }
 }
 

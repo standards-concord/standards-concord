@@ -5,7 +5,7 @@ import { newId, newToken } from '../ids.js';
 import { dropMeeting, emit, finishCall, meetingLock, saveMeeting } from './meetings.js';
 import { BookingError, IDEMPOTENCY_KEY_MS, recall } from './recall.js';
 import { boardUrl } from './boardShare.js';
-import { HoursUsedUp, refundBooking, reserveBotTime } from './botHours.js';
+import { HoursUsedUp, refundBooking, releaseUnusedBotTime, reserveBotTime } from './botHours.js';
 import { keepAlive } from '../keepAlive.js';
 import { withLease } from '../lease.js';
 
@@ -332,7 +332,11 @@ export function driveStrays(id: string, skip?: Set<string>): Promise<void> {
     strayQueued.set(id, keepAlive(next));
     return next;
   }
-  const run = leased(id, () => cancelStrays(id, undefined, skip))
+  const run = leased(id, async () => {
+    await cancelStrays(id, undefined, skip);
+    // Once its last stray is gone, a meeting's let-go bookings give their time back.
+    await releaseUnusedBotTime(Date.now(), id);
+  })
     .catch((err) => console.warn(`[meet-bot] ${id}: ${(err as Error).message}`))
     .finally(() => lanes.delete(id));
   // Kept running after the response or scheduled run that started it (Vercel's waitUntil): a lane is a request to Recall.ai.
@@ -394,6 +398,8 @@ async function work(id: string, now?: number) {
     (m) => !!m.withdrawn && droppable(m.bot),
     () => undefined,
   );
+  // A cancel confirmed just now gives back the bot time held for it, counted to now rather than to the next tick.
+  await releaseUnusedBotTime(Date.now(), id);
 }
 
 /** Once the bot (and every stray) is confirmed gone from a finished call, what it heard is analysed. */

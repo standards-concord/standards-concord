@@ -566,11 +566,11 @@ describe('invite-by-email', () => {
       await dispatchDue(at('2026-11-10T14:49:00Z'));
       expect((await getMeeting(m.id)).bot?.phase).toBe('releasing');
       expect((await meetBotInfo()).hours?.usedHours).toBe(1.33);
-      // Once the cancel is confirmed before the call, none of it was used.
+      // Once the cancel is confirmed before the call, none of it was used. Review r2: that is counted as the cancel is
+      // confirmed; it used to wait for the next tick, which on Vercel can come after the call's start, and then counted.
       stubMode.failCancel = false;
       await dispatchDue(at('2026-11-10T14:52:00Z'));
       await meetBotIdle();
-      await dispatchDue(at('2026-11-10T14:53:00Z'));
       expect((await getMeeting(m.id)).bot?.phase).toBe('idle');
       expect((await meetBotInfo()).hours?.usedHours).toBe(0);
     } finally {
