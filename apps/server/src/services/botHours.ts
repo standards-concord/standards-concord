@@ -115,7 +115,7 @@ export async function settleMeeting(meetingId: string, now = Date.now()) {
   for (const r of await unsettled(meetingId)) if (!mayStillJoin(r, b, true)) await settle(r, (now - r.start) / 1000);
 }
 
-/** All reservations, or one meeting's, read by an indexed field rather than the whole document store. */
+/** All reservations, or one meeting's, picked out by a field in the database (a scan of kv, which is small). */
 const reservations = async (meetingId?: string) =>
   (meetingId ? await listWhere<Reservation>('kv', 'meetingId', meetingId) : await listWhere<Reservation>('kv', 'kind', 'bot-hours')).filter((k) => k.id.startsWith('bot-hours:booking:'));
 const unsettled = async (meetingId?: string) => (await reservations(meetingId)).filter((r) => r.used === undefined);

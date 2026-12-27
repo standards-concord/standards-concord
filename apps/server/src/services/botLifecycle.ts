@@ -371,6 +371,16 @@ export function drive(id: string, now?: number): Promise<void> {
 }
 
 async function work(id: string, now?: number) {
+  try {
+    await workOn(id, now);
+  } finally {
+    // A cancel confirmed just now gives back the bot time held for it, counted to now rather than to the next tick
+    // (also when the run stopped early: the meeting was deleted, or no longer has a bot).
+    await releaseUnusedBotTime(Date.now(), id);
+  }
+}
+
+async function workOn(id: string, now?: number) {
   const first = await get<Meeting>('meetings', id);
   if (!first) return;
   normalise(first);
@@ -398,8 +408,6 @@ async function work(id: string, now?: number) {
     (m) => !!m.withdrawn && droppable(m.bot),
     () => undefined,
   );
-  // A cancel confirmed just now gives back the bot time held for it, counted to now rather than to the next tick.
-  await releaseUnusedBotTime(Date.now(), id);
 }
 
 /** Once the bot (and every stray) is confirmed gone from a finished call, what it heard is analysed. */
