@@ -55,7 +55,7 @@ export const APP_RELEASES: AppRelease[] = [
   {
     version: '0.84.0',
     date: '2026-12-27',
-    pr: 0,
+    pr: 69,
     title: 'Vote on a change request during a call',
     changes: [
       {
