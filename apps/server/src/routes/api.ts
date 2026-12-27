@@ -865,8 +865,7 @@ export function apiRouter(): Router {
     await seenMeeting(req);
     const m = await meetings.getMeeting(String(req.params.id));
     await meetings.requireAnalyst(m, user);
-    // A call Concord is following in an IRC channel is written up when Concord leaves: stop it first.
-    if (m.source === 'irc' && m.status === 'live') throw new HttpError(409, 'Concord is still listening in the channel. Stop listening first, and the call is written up then.');
+    ircListen.refuseWhileListening(m);
     res.json(await voted(await meetings.meetingView(await meetings.analyseMeeting(m), user)));
   });
   r.post('/meetings/:id/end', async (req, res) => {
@@ -937,6 +936,7 @@ export function apiRouter(): Router {
     const user = requireUser(req);
     await seenMeeting(req);
     const m = await meetings.getMeeting(String(req.params.id));
+    ircListen.refuseWhileListening(m);
     // Analysing first is only for those who may analyse it.
     if (!m.analysis) await meetings.requireAnalyst(m, user);
     const out = await meetings.proposeFromMeeting(m, user);

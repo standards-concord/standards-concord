@@ -200,9 +200,11 @@ export async function runRelay(opts) {
       if (flushing && !final) return;
       flushing = true;
       lastFlush = Date.now();
-      const batch = lines.slice(0, MAX_PER_REPORT);
+      // The last report takes everything held: there is no next one.
+      const take = final ? MAX_HELD : MAX_PER_REPORT;
+      const batch = lines.slice(0, take);
       const evs = events;
-      lines = lines.slice(MAX_PER_REPORT);
+      lines = lines.slice(take);
       events = [];
       try {
         const answer = (await report({ lines: batch, events: evs, nick, joined, ageMs: Date.now() - started, final })) ?? {};

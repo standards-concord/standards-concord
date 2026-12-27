@@ -265,12 +265,39 @@ describe('listening', () => {
     }
   }, 60_000);
 
+  // A successor that couldn't join was started again at every report, every two seconds, until the first relay's limit.
+  it('a handover that fails is not retried at every report', async () => {
+    const holders = await Promise.all(['concord_', 'concord__', 'concord___', 'concord____'].map((n) => ircPerson(n, '#harbour-z')));
+    try {
+      config.irc.relayMaxMs = 40_000;
+      const p = await group('#harbour-z');
+      const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+      await until('Concord in the channel', () => inChannel('#harbour-z', 'concord'));
+      await until('a successor tried', async () => ((await record(id))?.relays.length ?? 0) >= 2, 45_000);
+      // The first carries on meanwhile (its own limit is at 35 s; the handover started at 30 s).
+      expect(inChannel('#harbour-z', 'concord')).toBe(true);
+      // Two more reports' time: before, each started another successor.
+      await new Promise((r) => setTimeout(r, 4500));
+      const r = (await record(id))!;
+      expect(r.relays).toHaveLength(2);
+      expect((r as Rec & { handovers?: number }).handovers).toBe(1);
+      config.irc.relayMaxMs = undefined;
+      await as(owner, 'post', `/meetings/${id}/irc/stop`);
+      await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
+    } finally {
+      config.irc.relayMaxMs = undefined;
+      for (const h of holders) h.close();
+    }
+  }, 120_000);
+
   it('cannot be written up while Concord is still listening', async () => {
     const p = await group('#harbour-v');
     const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
     await until('Concord listening', async () => (await meeting(id)).irc?.state === 'listening');
     const early = await as(owner, 'post', `/meetings/${id}/analyse`);
     expect(early.status).toBe(409);
+    // Proposing from it would write it up too.
+    expect((await as(owner, 'post', `/meetings/${id}/propose`)).status).toBe(409);
     expect((await meeting(id)).irc?.state).toBe('listening');
     await as(owner, 'post', `/meetings/${id}/irc/stop`);
     await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
@@ -324,10 +351,10 @@ describe('listening', () => {
   });
 
   // A relay with a time limit (a Vercel Sandbox: 45 minutes on the free plan) is replaced before it runs out.
-  it('hands over to a fresh connection, keeping every line once', { timeout: 90_000 }, async () => {
-    // Lead five seconds: the successor starts at 15 s, and the first relay's own limit is 17.5 s, so it leaves because
-    // it was told to, with time to spare on a slow machine.
-    config.irc.relayMaxMs = 20_000;
+  it('hands over to a fresh connection, keeping every line once', { timeout: 120_000 }, async () => {
+    // Lead ten seconds: the successor starts at 30 s, and the first relay's own limit is 35 s, so it leaves because it
+    // was told to, with time to spare on a slow machine.
+    config.irc.relayMaxMs = 40_000;
     const p = await group('#harbour-h');
     const before = new Set(running.keys());
     const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
@@ -337,7 +364,7 @@ describe('listening', () => {
     const talk = setInterval(() => irc.say('#harbour-h', 'ana', `line ${++n}`), 250);
     try {
       // The second connection joins as concord_, the first leaves, and the second takes the nick back.
-      await until('the successor', () => inChannel('#harbour-h', 'concord_'), 30_000);
+      await until('the successor', () => inChannel('#harbour-h', 'concord_'), 45_000);
       await until('the first gone, the nick back', () => irc.state().quits.includes('concord') && inChannel('#harbour-h', 'concord') && !inChannel('#harbour-h', 'concord_'), 20_000);
       await new Promise((r) => setTimeout(r, 1500));
       // The first left because Concord handed over, not at its own limit.

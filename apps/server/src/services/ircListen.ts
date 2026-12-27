@@ -44,6 +44,9 @@ const HEARTBEAT_WRITE_MS = 15_000;
 /** Asking a relay to take the plain nick back: at most this many times, this far apart (someone may hold it). */
 const NICK_ASKS = 3;
 const NICK_ASK_GAP_MS = 60_000;
+/** A handover is tried at most this many times per relay limit, this far apart. */
+const HANDOVER_TRIES = 3;
+const HANDOVER_GAP_MS = 60_000;
 
 type Relay = {
   id: string;
@@ -76,6 +79,9 @@ type IrcRecord = {
   log: Heard[];
   lastLineAt?: number;
   startedAt: number;
+  /** Handovers tried (a successor started), and when last: a successor that can't join isn't retried every report. */
+  handovers?: number;
+  handoverAt?: number;
 };
 
 const KV = (meetingId: string) => `irc:${meetingId}`;
@@ -121,8 +127,12 @@ export async function startListening(project: OntologyProject, user: User, title
   if (config.irc.runner === 'vercel-sandbox' && !config.irc.server.secure && !isIP(config.irc.server.host))
     throw new HttpError(409, 'From a Vercel Sandbox Concord can only reach an IRC server over TLS (ircs://). Change IRC_SERVER.');
   let already = (await listMeetings(project.id)).find((m) => m.source === 'irc' && m.status === 'live');
-  // One that lost its connection and nobody has opened since is ended now, rather than block a new one.
-  if (already && (await checkLost(already)).status !== 'live') already = undefined;
+  // One that lost its connection and nobody has opened since is ended now (written up in the background), rather than
+  // block a new one.
+  if (already) {
+    const now = await checkLost(already, { wait: false });
+    if (now.status !== 'live' || now.irc?.state === 'stopped' || now.irc?.state === 'error') already = undefined;
+  }
   if (already) throw new HttpError(409, `Concord is already listening in ${already.irc?.channel ?? channel}. Stop that first.`);
   const name = typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : `Call in ${channel}`;
   const m = await newMeeting(project, user, name, 'irc', {
@@ -240,6 +250,7 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
   const known = await readRecord(meetingId);
   if (!known?.relays.some((r) => sameHash(r.keyHash, kh))) throw new HttpError(401, 'Not a relay of this call');
   let successor: { relay: Relay; key: string; channel: string } | undefined;
+  let endedSandbox: Relay | undefined;
   let ended = false;
   let changed = false;
   const answer: RelayAnswer = {};
@@ -251,6 +262,8 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     const shape = () => JSON.stringify({ ...rec, log: rec.log.length, relays: rec.relays.map((r) => ({ ...r, lastReportAt: 0 })) });
     const before = shape();
     const lastWritten = relay.lastReportAt ?? 0;
+    // A twin line's mark (alsoBy) isn't in shape(): kept here so it is written.
+    let marked = false;
     const found = await get<Meeting>('meetings', meetingId);
     if (!found) {
       // The call was deleted while Concord was listening.
@@ -271,7 +284,10 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     for (const e of !wasGone && Array.isArray(body?.events) ? body.events.slice(0, 20) : []) {
       if (e?.type === 'joined' && !relay.joined) {
         relay.joined = true;
-        if (relay.successor) for (const r of rec.relays) if (r !== relay && live(r)) r.leaving ??= 'handover';
+        if (relay.successor) {
+          for (const r of rec.relays) if (r !== relay && live(r)) r.leaving ??= 'handover';
+          rec.handovers = 0; // it worked: the next relay's limit gets its own tries
+        }
         if (x.irc && x.irc.state === 'starting') {
           x.irc = { ...x.irc, state: 'listening', joinedAt: clock.iso(), nick: relay.nick };
           changed = true;
@@ -300,6 +316,7 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
       const twin = recent.find((h) => h.by !== relay.id && !h.alsoBy?.includes(relay.id) && h.nick === heard.nick && h.text === heard.text && Math.abs(h.t - heard.t) < SAME_LINE_MS);
       if (twin) {
         twin.alsoBy = [...(twin.alsoBy ?? []), relay.id];
+        marked = true;
         continue;
       }
       if (rec.log.length >= MAX_LOG) {
@@ -324,15 +341,23 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     const limit = lifetime();
     if (
       limit && !wasGone && !rec.stop && relay.joined && !relay.leaving && body?.final !== true &&
-      now - relay.startedAt > limit - handoverLead(limit) && !rec.relays.some((r) => r !== relay && live(r)) && x.irc
+      now - relay.startedAt > limit - handoverLead(limit) && !rec.relays.some((r) => r !== relay && live(r)) && x.irc &&
+      // One that failed (the channel closed to new joins, a ban, no sandbox to be had) is tried again a minute later,
+      // a few times at most; the relay otherwise carries on to its own limit.
+      (rec.handovers ?? 0) < HANDOVER_TRIES && now - (rec.handoverAt ?? 0) >= HANDOVER_GAP_MS
     ) {
+      rec.handovers = (rec.handovers ?? 0) + 1;
+      rec.handoverAt = now;
       const k = newToken();
       const next: Relay = { id: newToken().slice(4, 16), keyHash: hash(k), nick: `${config.irc.nick}_`, startedAt: now, successor: true };
       rec.relays.push(next);
       successor = { relay: next, key: k, channel: x.irc.channel };
     }
 
-    if (body?.final) relay.gone = true;
+    if (body?.final) {
+      relay.gone = true;
+      if (relay.sandbox) endedSandbox = { ...relay };
+    }
     // Relays that stopped reporting are gone: their sandbox ended, or the connection did.
     for (const r of rec.relays) if (live(r) && r !== relay && now - (r.lastReportAt ?? r.startedAt) > LOST_MS) r.gone = true;
 
@@ -372,9 +397,11 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
       if (x.irc) x.irc = { ...x.irc, state: x.irc.error && !x.irc.joinedAt ? 'error' : 'stopped', stoppedAt: clock.iso(), stopReason: x.irc.stopReason ?? rec.stop };
       changed = true;
     }
-    if (changed || shape() !== before || now - lastWritten >= HEARTBEAT_WRITE_MS) await put('kv', rec);
+    if (changed || marked || shape() !== before || now - lastWritten >= HEARTBEAT_WRITE_MS) await put('kv', rec);
     return changed ? saveMeeting(x) : x;
   });
+  // A relay that has left has nothing more to do in its sandbox.
+  if (endedSandbox) void keepAlive(stopSandbox(endedSandbox)).catch(() => undefined);
   if (!m) return answer;
   if (changed) emit(m, { type: 'meeting', meeting: m });
   if (successor) {
@@ -391,10 +418,16 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
         return !!rec && !rec.relays.some(live);
       });
       if (over) await checkLost(await getMeeting(meetingId));
-    });
+    }).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
   }
   if (ended) void keepAlive(finish(meetingId)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
   return answer;
+}
+
+/** A call Concord is still following is written up when it leaves, not before (by analysing or proposing from it). */
+export function refuseWhileListening(m: Meeting) {
+  if (m.source === 'irc' && m.status === 'live')
+    throw new HttpError(409, 'Concord is still listening in the channel. Stop listening first, and the call is written up then.');
 }
 
 /* ------------------------------------------------------------------------------------------------ stopping */
@@ -428,7 +461,7 @@ export async function stopListening(meetingId: string, user: User): Promise<Meet
  * A call whose relays all went silent (a sandbox that was stopped, a server that restarted) is ended when someone
  * next looks at it, so it doesn't stay live for ever.
  */
-export async function checkLost(m: Meeting): Promise<Meeting> {
+export async function checkLost(m: Meeting, { wait = true }: { wait?: boolean } = {}): Promise<Meeting> {
   if (m.source !== 'irc' || m.status !== 'live') return m;
   const rec = await readRecord(m.id);
   const now = Date.now();
@@ -448,6 +481,10 @@ export async function checkLost(m: Meeting): Promise<Meeting> {
   });
   if (!x) return await getMeeting(m.id);
   emit(x, { type: 'meeting', meeting: x });
+  if (!wait) {
+    void keepAlive(finish(m.id)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
+    return x;
+  }
   return await finish(m.id);
 }
 
