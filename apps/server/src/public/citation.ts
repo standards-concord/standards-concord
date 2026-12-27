@@ -61,16 +61,17 @@ export function citationCff(c: Citation): string {
     ...c.authors.map((a) => `  - name: ${q(a)}`),
     ...(c.version ? [`version: ${q(c.version)}`] : []),
     ...(c.date && /^\d{4}-\d{2}-\d{2}$/.test(c.date) ? [`date-released: ${c.date}`] : []),
-    `url: ${q(c.url)}`,
+    // The format allows only web addresses here (a urn: IRI would make the file invalid).
+    ...(/^https?:\/\//.test(c.url) ? [`url: ${q(c.url)}`] : []),
     ...(c.repository ? [`repository-code: ${q(c.repository)}`] : []),
     ...(spdx ? [`license: ${spdx}`] : c.licence ? [`license-url: ${q(c.licence)}`] : []),
   ];
   return `${lines.join('\n')}\n`;
 }
 
-/** BibTeX braces and backslashes are the only characters that break an entry; the rest is kept as written. */
-const BIB_ESCAPES: Record<string, string> = { '\\': '\\textbackslash{}', '{': '\\{', '}': '\\}' };
-const bib = (s: string) => s.replace(/[\\{}]/g, (ch) => BIB_ESCAPES[ch]);
+/** Characters BibTeX or LaTeX treat as commands, escaped; the rest is kept as written. */
+const BIB_ESCAPES: Record<string, string> = { '\\': '\\textbackslash{}', '{': '\\{', '}': '\\}', '&': '\\&', '%': '\\%', '#': '\\#', _: '\\_', $: '\\$', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}' };
+const bib = (s: string) => s.replace(/[\\{}&%#_$~^]/g, (ch) => BIB_ESCAPES[ch]);
 
 export function bibtex(c: Citation): string {
   const year = c.date?.slice(0, 4);

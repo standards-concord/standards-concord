@@ -241,7 +241,7 @@ test.describe('Public ontology page', () => {
     await expect(page.getByRole('link', { name: 'perma-id/w3id.org' })).toBeVisible();
   });
 
-  test('a visitor copies the citation as BibTeX and downloads CITATION.cff', async ({ page }) => {
+  test('a visitor finds the citation as BibTeX and downloads CITATION.cff', async ({ page }) => {
     await page.goto(`${PAGE}/1.0.0#tab-download`);
     await expect(page.getByRole('heading', { name: 'Cite this version' })).toBeVisible();
     await page.getByText('BibTeX', { exact: true }).click();

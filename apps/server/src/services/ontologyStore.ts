@@ -651,7 +651,7 @@ export const gitStore = {
     base?: string,
     /** Runs inside the transaction that moves the draft (see advanceTo): throwing writes nothing. */
     record?: (commit: string) => Promise<void> | void,
-    rootFiles: Record<string, string> = {},
+    rootFiles: Record<string, string | null> = {},
   ): Promise<string> {
     const dir = repoDir(project);
     const parent = base ?? await this.head(project);
@@ -663,7 +663,7 @@ export const gitStore = {
       /* first release */
     }
     // The released file and the working draft are identical at release time.
-    const all: Record<string, string> = {
+    const all: Record<string, string | null> = {
       ...rootFiles,
       [FILE]: turtle,
       [`releases/${version}/${FILE}`]: turtle,
@@ -970,7 +970,7 @@ export interface OntologyStoreApi {
     base?: string,
     record?: (commit: string) => Promise<void> | void,
     /** Files at the top of the repository, rewritten with the release (repoFiles.ts). */
-    rootFiles?: Record<string, string>,
+    rootFiles?: Record<string, string | null>,
   ): Promise<string>;
   updateReleaseFiles(project: Pick<OntologyProject, 'slug'>, files: Record<string, Record<string, string | null>>, message: string): Promise<string>;
   updateRepoFile(project: Pick<OntologyProject, 'slug'>, name: string, content: string, message: string): Promise<string>;

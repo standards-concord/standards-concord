@@ -166,12 +166,12 @@ export const dbStore = {
     author: CommitAuthor,
     base?: string,
     record?: (commit: string) => Promise<void> | void,
-    rootFiles: Record<string, string> = {},
+    rootFiles: Record<string, string | null> = {},
   ): Promise<string> {
     const parent = base ?? (await this.head(project));
     const turtle = await graph.toTurtle();
     const prev = ((await readFile(parent, 'CHANGELOG.md')) ?? '').replace(/^# Changelog\n+/, '');
-    const all: Record<string, string> = {
+    const all: Record<string, string | null> = {
       ...rootFiles,
       [FILE]: turtle,
       [`releases/${version}/${FILE}`]: turtle,

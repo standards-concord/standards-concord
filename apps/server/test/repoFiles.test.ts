@@ -36,6 +36,9 @@ describe('citing an ontology', () => {
     expect(b).toMatch(/^@misc\{allotmentplots2026,/);
     expect(b).toContain('author = {{Ana Lima} and {Plot Society}}');
     expect(b).toContain('title = {{Allotment \\{plots\\}}}');
+    expect(bibtex({ ...c, title: 'Rates & fees: 100% of plot_size #1' })).toContain('Rates \\& fees: 100\\% of plot\\_size \\#1');
+    // A urn: address isn't allowed as CITATION.cff's url, so it is left out rather than make the file invalid.
+    expect(citationCff({ ...c, url: 'urn:x-plots:1' })).not.toContain('url:');
     // Every brace opened is closed: the entry reads as one.
     expect((b.match(/(?<!\\)\{/g) ?? []).length).toBe((b.match(/(?<!\\)\}/g) ?? []).length);
   });
@@ -64,11 +67,13 @@ describe('the files at the top of an ontology’s repository', () => {
     expect(Object.keys(files).sort()).toEqual(['.github/ISSUE_TEMPLATE/config.yml', '.github/ISSUE_TEMPLATE/problem.yml', '.github/ISSUE_TEMPLATE/suggest-a-term.yml', 'CITATION.cff', 'CONTRIBUTING.md', 'LICENSE', 'README.md']);
     // New ontologies get CC BY 4.0: the full text, as GitHub and Zenodo look for.
     expect(files.LICENSE).toContain('Creative Commons Attribution 4.0 International');
-    expect(files.LICENSE.length).toBeGreaterThan(10_000);
+    expect(files.LICENSE!.length).toBeGreaterThan(10_000);
     expect(files['README.md']).toContain(`<${project.ontologyIRI}>`);
     expect(files['README.md']).toContain(`/o/${project.id}>`);
-    for (const form of ['config.yml', 'problem.yml', 'suggest-a-term.yml']) expect(() => parse(files[`.github/ISSUE_TEMPLATE/${form}`])).not.toThrow();
-    expect(parse(files['.github/ISSUE_TEMPLATE/config.yml']).contact_links[0].url).toContain(`/o/${project.id}`);
+    for (const form of ['config.yml', 'problem.yml', 'suggest-a-term.yml']) expect(() => parse(files[`.github/ISSUE_TEMPLATE/${form}`]!)).not.toThrow();
+    expect(parse(files['.github/ISSUE_TEMPLATE/config.yml']!).contact_links[0].url).toContain(`/o/${project.id}`);
+    // With its licence taken away, the release takes LICENSE away too, rather than leave the old one.
+    expect(repoFiles(project, await OntologyGraph.fromTurtle(ttl()), { version: '0.2.0', date: '2026-12-28' }).LICENSE).toBeNull();
   });
 
   it('are written into the release commit, beside the ontology', async () => {

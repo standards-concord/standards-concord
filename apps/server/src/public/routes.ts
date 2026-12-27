@@ -310,7 +310,9 @@ export async function releasePageFiles(
   const requirements = given ?? await releaseRequirements(project, release.version);
   const examples = givenExamples ?? await liveExamples(project, graph);
   const input = await pageInput(project, release.version, config.publicUrl, { relativeDownloads: true, release, graph, requirements, examples, migration });
-  return { 'index.html': renderOntologyPage(input), [SKILL_FILE]: renderAgentSkill(input), [REQUIREMENTS_SNAPSHOT]: snapshotFile(requirements), ...exampleFiles(examples, graph.ontologyIRI) };
+  // CITATION.cff beside the page, which links to it.
+  const cite = citationCff(citationOf(graph.metadata(), { title: project.title, ontologyIRI: project.ontologyIRI, version: release.version, date: release.publishedAt, repository: project.github ? `https://github.com/${project.github.repo}` : undefined }));
+  return { 'index.html': renderOntologyPage(input), [SKILL_FILE]: renderAgentSkill(input), [CITATION_FILE]: cite, [REQUIREMENTS_SNAPSHOT]: snapshotFile(requirements), ...exampleFiles(examples, graph.ontologyIRI) };
 }
 
 /** Files of a release made from its ontology alone. The rest quote use cases. */

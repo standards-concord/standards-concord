@@ -36,7 +36,6 @@ import { someAsync } from '../asyncList.js';
 import { syncUseCasesForCR } from './traceability.js';
 import { getUser, logActivity } from './users.js';
 import { repoFiles } from './repoFiles.js';
-import { CITATION_FILE } from '../public/citation.js';
 
 const LEVEL_ORDER: ChangeLevel[] = ['patch', 'minor', 'major'];
 const maxLevel = (levels: ChangeLevel[]) => levels.reduce<ChangeLevel>((m, l) => (LEVEL_ORDER.indexOf(l) > LEVEL_ORDER.indexOf(m) ? l : m), 'patch');
@@ -678,8 +677,6 @@ async function publishNow(stale: Release, actor: User | undefined, expectedVersi
   // commits carry no names.
   // README, LICENSE, CITATION.cff and the rest at the top of the repository, from this version's metadata.
   const rootFiles = repoFiles(project, stamped, { version: r.version, date: publishedAt.slice(0, 10) });
-  // Also beside the version's files, where its stored page links to it.
-  files[CITATION_FILE] = rootFiles[CITATION_FILE];
   await ontologyStore.writeRelease(project, r.version, stamped, files, publicNotes, { name: 'Concord' }, base, async (commit) => {
     // Compare with the original draft, but check and commit the contents used to build the files.
     const latest = await mustGet<Release>('releases', r.id);

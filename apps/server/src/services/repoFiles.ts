@@ -11,14 +11,14 @@ import { PUBLIC_BASE } from '../public/w3id.js';
  * repository is opened on GitHub (or anywhere a copy is kept). They are part of Concord's own history, never added
  * on GitHub, because the publisher only ever pushes commits Concord made (githubPublisher.ts).
  */
-export function repoFiles(project: OntologyProject, graph: OntologyGraph, release: { version: string; date: string }): Record<string, string> {
+export function repoFiles(project: OntologyProject, graph: OntologyGraph, release: { version: string; date: string }): Record<string, string | null> {
   const meta = graph.metadata();
   const repository = project.github ? `https://github.com/${project.github.repo}` : undefined;
   const citation = citationOf(meta, { title: project.title, ontologyIRI: project.ontologyIRI, version: release.version, date: release.date, repository });
   const page = `${config.publicUrl}${PUBLIC_BASE}/${encodeURIComponent(project.slug)}`;
   const group = `${config.webUrl}/o/${project.id}`;
   const licence = knownLicence(meta.license);
-  const files: Record<string, string> = {
+  const files: Record<string, string | null> = {
     'README.md': readme(project, meta, { version: release.version, page, group, licenceName: licence?.name }),
     [CITATION_FILE]: citationCff(citation),
     'CONTRIBUTING.md': contributing(project.title, group),
@@ -27,8 +27,11 @@ export function repoFiles(project: OntologyProject, graph: OntologyGraph, releas
     '.github/ISSUE_TEMPLATE/suggest-a-term.yml': termForm(),
   };
   // GitHub and Zenodo recognise a licence from its full text, so only a licence Concord has the text of gets one.
-  if (licence) files.LICENSE = licence.text(citation.authors.join(', '), Number(release.date.slice(0, 4)));
+  // The year is when the ontology was started, so the file doesn't change with every release.
+  if (licence) files.LICENSE = licence.text(citation.authors.join(', '), Number((project.createdAt || release.date).slice(0, 4)));
   else if (meta.license) files.LICENSE = `This ontology is published under the licence at ${meta.license}\n`;
+  // A licence taken away is taken away from the repository too.
+  else files.LICENSE = null;
   return files;
 }
 
