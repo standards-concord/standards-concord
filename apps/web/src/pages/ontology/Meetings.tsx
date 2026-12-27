@@ -379,8 +379,8 @@ export function BotHours({ bot }: { bot?: MeetBotInfo }) {
   return (
     <span data-testid="bot-hours" className={usedUp ? 'text-warn' : undefined}>
       {' '}
-      Recall.ai bot hours this month: {hoursText(h.usedHours)} of {hoursText(h.limitHours)} used, counting bots booked for calls still to come. Each call’s bot leaves after {hoursText(h.maxCallHours)}.
-      {usedUp && ' The limit is used up, so no bot can be booked until next month.'}
+      Recall.ai bot hours this month: {hoursText(h.usedHours)} of {hoursText(h.limitHours)} used, counting bots booked for calls still to come. Each bot leaves half an hour after its call’s end time, and after {hoursText(h.maxCallHours)} at most.
+      {usedUp && ' The limit is used up: no more bots are booked until calls already booked finish or are cancelled, or the month ends.'}
     </span>
   );
 }

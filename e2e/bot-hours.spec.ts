@@ -35,14 +35,14 @@ test.describe('Recall.ai bot hours', () => {
     await withRecall(page, { usedHours: 1.33, limitHours: 4, maxCallHours: 2 });
     let dialog = await openBotDialog(page, demo.id);
     await expect(dialog.getByTestId('bot-hours')).toHaveText(
-      'Recall.ai bot hours this month: 1.3 hours of 4 hours used, counting bots booked for calls still to come. Each call’s bot leaves after 2 hours.',
+      'Recall.ai bot hours this month: 1.3 hours of 4 hours used, counting bots booked for calls still to come. Each bot leaves half an hour after its call’s end time, and after 2 hours at most.',
     );
     await dialog.getByRole('button', { name: 'Done' }).or(dialog.getByRole('button', { name: 'Cancel' })).click();
 
     await page.unroute('**/api/meet-bot');
     await withRecall(page, { usedHours: 3.8, limitHours: 4, maxCallHours: 2 });
     dialog = await openBotDialog(page, demo.id);
-    await expect(dialog.getByTestId('bot-hours')).toContainText('The limit is used up, so no bot can be booked until next month.');
+    await expect(dialog.getByTestId('bot-hours')).toContainText('The limit is used up: no more bots are booked until calls already booked finish or are cancelled, or the month ends.');
   });
 
   test('with the simulated bot, no hours are shown; and a contributor can’t bring a bot in at all', async ({ page, request }) => {

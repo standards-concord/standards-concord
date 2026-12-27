@@ -67,23 +67,35 @@ describe('bot hours', () => {
     expect(await reserveBotTime('book-c', c, t('2026-11-10T17:00:00Z'), { now: now })).toEqual({ inCallSeconds: 2 * HOUR });
   });
 
-  it('gives back the time of a booking let go before its bot was due, but not of one that may have been in a call', async () => {
+  it('counts a booking let go from when its bot was due, and keeps the time of one whose bot may still join', async () => {
     const now = t('2026-11-10T14:45:00Z');
     const early = await call('book-early');
     const late = await call('book-late');
-    await reserveBotTime('book-early', early, t('2026-11-10T15:00:00Z'), { now: now });
-    await reserveBotTime('book-late', late, t('2026-11-10T14:50:00Z'), { now: now });
+    await reserveBotTime('book-early', early, t('2026-11-10T15:00:00Z'), { now });
+    await reserveBotTime('book-late', late, t('2026-11-10T14:50:00Z'), { now });
     expect((await botHours(now)).usedHours).toBe(4);
-    // Both calls are skipped at 14:55: one bot wasn't due until 15:00, the other was due at 14:50.
-    for (const m of [early, late]) await put('meetings', { ...(await get<Meeting>('meetings', m))!, bot: { provider: 'recall', phase: 'idle', gen: 2, status: 'scheduled' } } as Meeting);
+    const setBot = async (m: string, bot: Record<string, unknown>) => put('meetings', { ...(await get<Meeting>('meetings', m))!, bot: { provider: 'recall', gen: 2, status: 'scheduled', ...bot } } as unknown as Meeting);
+    // Review r1: both are skipped at 14:55, but Recall.ai hasn't confirmed either cancel, or Concord gave up asking.
+    // Their bots may still join, so nothing goes back (it used to, for the one not yet due).
+    await setBot(early, { phase: 'releasing', bookingId: 'book-early' });
+    await setBot(late, { phase: 'idle', dismissed: [{ bookingId: 'book-late', url: 'https://meet.google.com/abc-defg-hij' }] });
     await releaseUnusedBotTime(t('2026-11-10T14:55:00Z'));
-    // The early one never joined; the late one might have, so its time stays held (the limit errs on the safe side).
-    expect((await botHours(now)).usedHours).toBe(1.67);
+    expect((await botHours(now)).usedHours).toBe(4);
+    // Confirmed: the one not yet due used nothing, and the other counts from 14:50 (it may have been in the call).
+    for (const m of [early, late]) await setBot(m, { phase: 'idle' });
+    await releaseUnusedBotTime(t('2026-11-10T14:55:00Z'));
+    expect((await botHours(now)).usedHours).toBe(0.08);
     // A booking still current isn't touched, however early.
     const current = await call('book-current', 'booking');
     await reserveBotTime('book-current', current, t('2026-11-10T16:00:00Z'), { now: t('2026-11-10T14:56:00Z') });
     await releaseUnusedBotTime(t('2026-11-10T14:56:00Z'));
-    expect((await botHours(now)).usedHours).toBe(4);
+    expect((await botHours(now)).usedHours).toBe(2.42);
+    // Review r1: the same booking sent again after it was given back is held again, as it goes out unchanged.
+    await setBot(current, { phase: 'idle' });
+    await releaseUnusedBotTime(t('2026-11-10T14:57:00Z'));
+    expect((await botHours(now)).usedHours).toBe(0.08);
+    expect(await reserveBotTime('book-current', current, t('2026-11-10T16:00:00Z'), { now: t('2026-11-10T14:57:30Z') })).toEqual({ inCallSeconds: 2 * HOUR });
+    expect((await botHours(now)).usedHours).toBe(2.42);
   });
 
   it('holds a calendar call’s own length plus half an hour, within the per-call limit, in the month the call is in', async () => {

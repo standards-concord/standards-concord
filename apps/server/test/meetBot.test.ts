@@ -555,8 +555,60 @@ describe('invite-by-email', () => {
       expect(booking.automatic_leave).toMatchObject({ waiting_room_timeout: 1200, in_call_recording_timeout: 3600, in_call_not_recording_timeout: 3600 });
       expect((await getMeeting(m.id)).bot?.error).toBeUndefined();
       expect((await meetBotInfo()).hours).toEqual({ usedHours: 1.33, limitHours: 3, maxCallHours: 1 });
+
+      // Review r1: skipped while Recall.ai won't confirm the cancel, the bot may still join, so its time stays held.
+      // It used to be given back as soon as the cancel was asked for, so a bot that joined anyway counted nothing.
+      const sky = await steward('Steward Hours');
+      stubMode.failCancel = true;
+      await sky.patch(`/api/meetings/${m.id}`).send({ skip: true });
+      await dispatchDue(at('2026-11-10T14:48:00Z'));
+      await meetBotIdle();
+      await dispatchDue(at('2026-11-10T14:49:00Z'));
+      expect((await getMeeting(m.id)).bot?.phase).toBe('releasing');
+      expect((await meetBotInfo()).hours?.usedHours).toBe(1.33);
+      // Once the cancel is confirmed before the call, none of it was used.
+      stubMode.failCancel = false;
+      await dispatchDue(at('2026-11-10T14:52:00Z'));
+      await meetBotIdle();
+      await dispatchDue(at('2026-11-10T14:53:00Z'));
+      expect((await getMeeting(m.id)).bot?.phase).toBe('idle');
+      expect((await meetBotInfo()).hours?.usedHours).toBe(0);
     } finally {
       Object.assign(config.meetBot, { monthlyHours: 100_000, maxCallHours: 6 });
+      stubMode.failCancel = false;
+    }
+  });
+
+  it('gives back the bot hours of a booking Recall.ai refused, and counts a call’s once its bot has gone', async () => {
+    writeFeed(oneOff({ start: '2026-11-10T15:00:00Z', end: '2026-11-10T16:00:00Z' }));
+    await sync(at('2026-11-10T14:00:00Z'));
+    let [m] = await calendarMeetings();
+    try {
+      Object.assign(config.meetBot, { monthlyHours: 3, maxCallHours: 1 });
+      // Review r1: nothing checked that a refused booking gives its time back. Recall.ai refuses it outright: no bot.
+      stubMode.rejectCreate = true;
+      await dispatchDue(at('2026-11-10T14:46:00Z'));
+      await meetBotIdle();
+      expect((await getMeeting(m.id)).bot?.error).toBeTruthy();
+      expect((await meetBotInfo()).hours?.usedHours).toBe(0);
+      stubMode.rejectCreate = false;
+      await dispatchDue(at('2026-11-10T14:47:00Z'));
+      await meetBotIdle();
+      expect((await meetBotInfo()).hours?.usedHours).toBe(1.33);
+      // The bot joins and the call ends: once the bot has gone, its holding is swapped for the time it was there
+      // (nothing here, as these tests' wall clock is before the call; botHours.test.ts checks the counting).
+      await dispatchDue(at('2026-11-10T15:00:30Z'));
+      const secret = (await list<{ id: string; secret: string }>('kv')).find((k) => k.id === `meeting-secret:${m.id}`)!.secret;
+      await recallWebhook(m.id, secret, { event: 'transcript.data', data: { data: { participant: { name: 'Aisha Rahman' }, words: [{ text: 'Shifts.', start_timestamp: { relative: 5 } }] } } });
+      await dispatchDue(at('2026-11-10T16:20:00Z'));
+      await meetBotIdle();
+      m = await getMeeting(m.id);
+      expect(m.status).toBe('analysed');
+      expect((await meetBotInfo()).hours?.usedHours).toBe(0);
+      expect((await list<{ id: string; used?: number }>('kv')).find((k) => k.id.startsWith('bot-hours:booking:'))?.used).toBe(0);
+    } finally {
+      Object.assign(config.meetBot, { monthlyHours: 100_000, maxCallHours: 6 });
+      stubMode.rejectCreate = false;
     }
   });
 

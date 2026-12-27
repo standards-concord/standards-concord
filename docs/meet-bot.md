@@ -41,10 +41,12 @@ By default the bot's prompts only show on the meeting's page in Concord, for the
 Recall.ai charges for every hour a bot spends in a call, including time in the waiting room, on the account whose key Concord uses (about $0.65 an hour on its pay-as-you-go plan after the first 5 free hours, at the time of writing; a bigger bot variant may cost more). So Concord limits it:
 
 - **A monthly limit.** `MEET_BOT_MONTHLY_HOURS` (4 by default, inside the free hours) is the most bot time Concord books in a UTC month. Each booking holds the most its bot could cost against the month the call is in: 20 minutes in the waiting room plus its longest stay. A booking that doesn't fit is refused, and the call says why; Concord tries again each minute, so it books once an earlier call finishes or is cancelled. Once a bot has gone, only the time it was actually there counts, and a bot cancelled before its start time counts nothing. `0` books no bots.
-- **A limit per call.** Recall.ai makes each bot leave half an hour after its invite's end time, or after `MEET_BOT_MAX_CALL_HOURS` (2 by default) for calls with no end time or a longer one.
+- **A limit per call.** Recall.ai makes each bot leave half an hour after its invite's end time, or after `MEET_BOT_MAX_CALL_HOURS` (2 by default) for calls with no end time or a longer one. A call that runs on past that loses its bot.
 - The hours used this month, and the limit, show when bringing the bot in and above upcoming calls.
 
-The count errs on the side of caution: a bot let go after its start time keeps its whole holding, since it may have been in the call. Recall.ai's dashboard shows what was actually billed. Totals are kept in the database, so they survive restarts and demo resets, and use real time, not the demo clock.
+The count errs on the side of caution. A booking let go (skipped, moved, cancelled) counts from its start time until Concord had it cancelled, which is nothing for one let go in time; one Recall.ai hasn't confirmed cancelling, or that Concord gave up cancelling, keeps its whole holding, since its bot may still join. Totals are kept in the database, so they survive restarts and demo resets, and use real time, not the demo clock. Recall.ai's dashboard shows what was actually billed.
+
+Known limits: bots booked before this limit existed (before 0.80.0) aren't counted and keep the old six-hour stay, so check the dashboard after upgrading, or skip and re-enable their calls to book them afresh. A call that runs past the end of a month counts wholly in the month it started.
 
 Each call also has a **Share the call board in the call** switch: the bot shows the [call board](call-board.md) as its screen. `MEET_BOT_SHARE_BOARD=true` makes that the default for calls that arrive by invite, and `RECALL_BOT_VARIANT` (such as `web_4_core`) books the bigger bot Recall.ai suggests for showing a page.
 
