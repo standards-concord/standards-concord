@@ -39,6 +39,8 @@ const handoverLead = (limit: number) => Math.min(5 * 60_000, limit / 4);
 const SAME_LINE_MS = 15_000;
 const MAX_LOG = 20_000;
 const MAX_BATCH = 1000;
+/** A relay's last report carries all it still holds (irc/relay.mjs MAX_HELD). */
+const MAX_HELD = 5000;
 /** A relay that only reports "still here" is written down at most this often. */
 const HEARTBEAT_WRITE_MS = 15_000;
 /** Asking a relay to take the plain nick back: at most this many times, this far apart (someone may hold it). */
@@ -286,7 +288,9 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
         relay.joined = true;
         if (relay.successor) {
           for (const r of rec.relays) if (r !== relay && live(r)) r.leaving ??= 'handover';
-          rec.handovers = 0; // it worked: the next relay's limit gets its own tries
+          // It worked: the next relay's limit gets its own tries, with no wait carried over.
+          rec.handovers = 0;
+          rec.handoverAt = undefined;
         }
         if (x.irc && x.irc.state === 'starting') {
           x.irc = { ...x.irc, state: 'listening', joinedAt: clock.iso(), nick: relay.nick };
@@ -304,7 +308,7 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     }
 
     // What was said, once: during a handover both relays hear it. Only a live call takes lines.
-    const lines = !wasGone && x.status === 'live' && Array.isArray(body?.lines) ? body.lines.slice(0, MAX_BATCH) : [];
+    const lines = !wasGone && x.status === 'live' && Array.isArray(body?.lines) ? body.lines.slice(0, body.final === true ? MAX_HELD : MAX_BATCH) : [];
     const ourNicks = rec.relays.filter(live).map((r) => r.nick);
     const recent = rec.log.slice(-400);
     for (const l of lines) {
@@ -383,7 +387,8 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
         }
       }
     }
-    if (x.irc && relay.joined && x.irc.nick !== relay.nick && !relay.leaving && !relay.gone) {
+    // The nick the page shows is the one relay listening (during a handover, the one not leaving).
+    if (x.irc && relay.joined && x.irc.nick !== relay.nick && !relay.leaving && !relay.gone && !rec.relays.some((r) => r !== relay && live(r) && r.joined && !r.leaving)) {
       x.irc = { ...x.irc, nick: relay.nick };
       changed = true;
     }

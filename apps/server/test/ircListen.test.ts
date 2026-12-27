@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import net from 'node:net';
@@ -210,6 +210,29 @@ describe('listening', () => {
     for (const t of ['q+', 'q-', 'q+', '+1', '+1']) irc.say('#harbour-q', 'ana', t);
     const live = await until('every line', async () => ((await meeting(id)).transcript.length >= 5 ? meeting(id) : undefined));
     expect(live.transcript.map((l) => l.text)).toEqual(['q+', 'q-', 'q+', '+1', '+1']);
+    await as(owner, 'post', `/meetings/${id}/irc/stop`);
+    await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
+  });
+
+  // A report that only matched a line the other relay had passed on didn't write that down, so the same words said
+  // again a moment later, heard by that relay alone, were taken for the same line and dropped.
+  it('during a handover, a line both relays heard is kept once, and the same words said again are kept', async () => {
+    const p = await group('#harbour-k');
+    const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+    await until('Concord listening', async () => (await meeting(id)).irc?.state === 'listening');
+    // A second relay, as during a handover, reporting with a key of the test's own.
+    const key = `cnc_${randomUUID()}`;
+    await changeRecord(id, (r) => void r.relays.push({ id: 'second', keyHash: createHash('sha256').update(key).digest('hex'), nick: 'concord_', startedAt: Date.now(), lastReportAt: Date.now(), joined: true } as Rec['relays'][number]));
+    const report = (lines: { t: number; nick: string; text: string }[]) =>
+      request(app).post(`/api/irc/relay/${id}`).set('Authorization', `Bearer ${key}`).send({ lines, events: [], nick: 'concord_', joined: true, ageMs: 1000, final: false });
+    irc.say('#harbour-k', 'ana', '+1');
+    await until('the first relay’s line', async () => (await meeting(id)).transcript.length === 1);
+    const t = Date.now();
+    expect((await report([{ t, nick: 'ana', text: '+1' }])).status).toBe(200); // the same line: one +1
+    expect((await meeting(id)).transcript).toHaveLength(1);
+    expect((await report([{ t: t + 1000, nick: 'ana', text: '+1' }])).status).toBe(200); // said again: two
+    expect((await meeting(id)).transcript.map((l) => l.text)).toEqual(['+1', '+1']);
+    await changeRecord(id, (r) => void (r.relays.find((x) => (x as { id?: string }).id === 'second')!.gone = true));
     await as(owner, 'post', `/meetings/${id}/irc/stop`);
     await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
   });
