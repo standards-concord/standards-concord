@@ -9,13 +9,15 @@
 //   GET /__app shows what happened, POST /__app/next-install sets up the next installation,
 //   POST /__app/merge merges a pull request, POST /__app/hold and /__app/release keep workflow
 //   dispatches unanswered until released, POST /__app/reset forgets everything;
-// - GitHub Actions' OIDC issuer: GET /.well-known/jwks, and GET /__oidc/token mints a run's token.
+// - GitHub Actions' OIDC issuer: GET /.well-known/jwks, and GET /__oidc/token mints a run's token;
+// - a page of published minutes: GET /minutes/:file serves e2e/fixtures/minutes/:file, for adding minutes by link.
 //
 // Run as a script (`node e2e/github-stub.mjs`, PORT, GITHUB_APP_ID, GITHUB_APP_PUBLIC_KEY,
 // GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, CALLBACK_URL) or imported (createGithubStub).
 import { createPublicKey, createSign, generateKeyPairSync, randomUUID, verify } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const b64url = (v) => Buffer.from(v).toString('base64url');
 
@@ -110,6 +112,17 @@ export function createGithubStub(opts = {}) {
       let mm;
 
       if (req.method === 'GET' && p === '/healthz') return send(200, { ok: true });
+
+      /* ---------------- published minutes (W3C style) ---------------- */
+      const minutesFile = m(/^\/minutes\/([\w.-]+\.(?:html|txt))$/);
+      if (req.method === 'GET' && minutesFile) {
+        try {
+          const body = readFileSync(fileURLToPath(new URL(`./fixtures/minutes/${minutesFile[1]}`, import.meta.url)));
+          return res.writeHead(200, { 'content-type': minutesFile[1].endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8' }).end(body);
+        } catch {
+          return send(404, { message: 'Not Found' });
+        }
+      }
 
       /* ---------------- issues (feedback summaries) ---------------- */
       if (req.method === 'GET' && p === '/__issues') return send(200, issues);

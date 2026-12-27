@@ -1,0 +1,303 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { issueComment, issuesDiscussed, asMinutesLine } from '@concord/shared';
+import { heuristicAnalysis, parseTranscript } from '../src/services/meetings.js';
+import { detectMinutes, issueRefs, linesForAnalysis, meetingMinutes, mergeMarked, minutedItems, minutesDay, parseAction, parseMinutes, readIrcLog } from '../src/services/w3cMinutes.js';
+
+/**
+ * Minutes written the W3C way (scribe.perl's conventions), read as the scribe wrote them. What used to go wrong:
+ * Concord read them as plain notes, so the scribe's own RESOLVED and ACTION lines were left for the AI to find
+ * again, reworded or missed, and the decisions nobody marked were mixed in with them.
+ */
+
+const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../e2e/fixtures/minutes');
+const fixture = (name: string) => readFileSync(path.join(fixtures, name), 'utf8');
+
+describe('telling W3C minutes from anything else', () => {
+  it('knows each shape', () => {
+    expect(detectMinutes(fixture('rrsagent.txt'))).toBe('irc-log');
+    expect(detectMinutes(fixture('mirc.txt'))).toBe('irc-log');
+    expect(detectMinutes(fixture('irssi.txt'))).toBe('irc-log');
+    expect(detectMinutes(fixture('scribe-text.txt'))).toBe('scribe-text');
+    expect(detectMinutes(fixture('scribe.html'))).toBe('scribe-html');
+  });
+
+  // Ordinary minutes say "Action:" and "Decisions:" too: they must read exactly as before.
+  it('leaves ordinary minutes, transcripts and other HTML alone', () => {
+    expect(detectMinutes(fixture('plain-minutes.txt'))).toBeUndefined();
+    expect(parseMinutes(fixture('plain-minutes.txt'))).toBeUndefined();
+    expect(detectMinutes('Ana: hello\nBen: Action: send it\nDecision: agreed')).toBeUndefined();
+    expect(detectMinutes('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Ana>hello')).toBeUndefined();
+    expect(detectMinutes('<html><body><p>Our notes</p><p>Topic: lunch</p></body></html>')).toBeUndefined();
+    // One W3C marker alone isn't enough.
+    expect(detectMinutes('Notes from Tuesday\nTopic: lunch\nWe ate.')).toBeUndefined();
+  });
+});
+
+describe('an RRSAgent log', () => {
+  const p = parseMinutes(fixture('rrsagent.txt'))!;
+  const m = meetingMinutes(p);
+
+  it('reads who chaired, scribed, came and sent regrets, and the meeting itself', () => {
+    expect(p.title).toBe('Harbour Data CG call');
+    expect(p.heldOn).toBe('2026-12-09');
+    expect(m.chairs).toEqual(['Ada Quill']);
+    expect(m.scribes).toEqual(['Ben Okoro']);
+    expect(m.present).toEqual(['Ada Quill', 'Chloé Marin', 'Ben Okoro']);
+    expect(m.regrets).toEqual(['Dev Patel']);
+    expect(m.repos).toEqual(['example/harbour-vocab']);
+    expect(m.minutesUrl).toBe('https://www.w3.org/2026/12/09-hdcg-minutes.html');
+  });
+
+  it('keeps the scribe’s lines as people speaking, joins "..." lines, and applies s/// corrections', () => {
+    const said = p.lines.filter((l) => !l.mark).map((l) => `${l.speaker}: ${l.text}`);
+    expect(said).toContain('Chloé: yes, and harbour masters already measure it that way but older records use feet');
+    expect(said).toContain('Notes: agreed to record lengths in metres and convert the old ones');
+    expect(m.actions[0].text).toBe('Chloé to write the conversion guide for old records');
+    // Someone typing in the channel speaks for themself.
+    expect(said).toContain('chloe: sorry, my connection is bad');
+  });
+
+  it('drops the bots, the queue, commands and /me lines', () => {
+    const all = p.lines.map((l) => `${l.speaker} ${l.text}`).join('\n');
+    expect(all).not.toMatch(/Zakim|RRSAgent|q\+|ack chloe|sees chloe|make logs|end meeting|s\/conversion/);
+    // A "+1" typed in the channel is a straw poll, not something said.
+    expect(p.lines.some((l) => l.text === '+1')).toBe(false);
+  });
+
+  it('marks topics, decisions, actions, proposals and gb’s issue lines', () => {
+    expect(m.topics.map((t) => [t.title, t.refs.map((r) => `${r.repo}#${r.number} ${r.title}`)])).toEqual([
+      ['Berth lengths', ['example/harbour-vocab#12 Maximum berth length']],
+      ['Fuel dock opening hours', ['example/harbour-vocab#15 Opening hours of the fuel dock']],
+    ]);
+    expect(m.decisions.map((d) => [d.text, d.topic])).toEqual([['berth length is recorded in metres', 'Berth lengths']]);
+    expect(m.actions.map((a) => [a.text, a.owner, a.due ?? null])).toEqual([
+      ['Chloé to write the conversion guide for old records', 'Chloé', null],
+      // "action benok: …" names the scribe's nick, written as their name.
+      ['Ben Okoro: check the licence of the old opening hours data', 'Ben Okoro', '16 December'],
+    ]);
+    expect(m.proposals.map((x) => x.text)).toEqual(['reuse schema.org openingHours for the fuel dock']);
+  });
+
+  it('times lines from the start of the log', () => {
+    expect(p.lines[0].t).toBeGreaterThan(0);
+    expect(p.lines.at(-1)!.t).toBeLessThan(10 * 60);
+  });
+});
+
+describe('the other shapes say the same', () => {
+  it('reads mIRC and irssi logs like RRSAgent’s', () => {
+    for (const f of ['mirc.txt', 'irssi.txt']) {
+      const m = meetingMinutes(parseMinutes(fixture(f))!);
+      expect(m.topics.map((t) => t.title)).toEqual(['Berth lengths']);
+      expect(m.decisions.map((d) => d.text)).toEqual(['berth length is recorded in metres']);
+      expect(m.actions.map((a) => a.owner)).toEqual(['Chloé']);
+    }
+  });
+
+  it('reads a scribe’s notes typed in an editor', () => {
+    const p = parseMinutes(fixture('scribe-text.txt'))!;
+    const m = meetingMinutes(p);
+    expect(p.heldOn).toBe('2026-12-09');
+    expect(m.present).toEqual(['Ada Quill', 'Ben Okoro', 'Chloé Marin']);
+    expect(m.topics.map((t) => t.refs.map((r) => r.number))).toEqual([[12], [15]]);
+    // DPVCG's "… - Name" names the owner when they were there.
+    expect(m.actions.map((a) => [a.text, a.owner])).toEqual([
+      ['Chloé to write the conversion guide for old records', 'Chloé'],
+      ['check the licence of the old opening hours data', 'Ben'],
+    ]);
+  });
+
+  it('reads scribe.perl’s HTML, as groups publish it', () => {
+    const p = parseMinutes(fixture('scribe.html'), { url: 'https://example.github.io/harbour-vocab/meetings/meeting-2026-12-09' })!;
+    const m = meetingMinutes(p, { url: 'https://example.github.io/harbour-vocab/meetings/meeting-2026-12-09' });
+    expect(m.format).toBe('scribe-html');
+    expect(p.title).toBe('Harbour Data CG call');
+    expect(p.heldOn).toBe('2026-12-09');
+    expect(m.chairs).toEqual(['AdaQuill']);
+    expect(m.present).toEqual(['AdaQuill', 'BenOkoro', 'ChloéMarin']);
+    expect(m.agendaUrl).toBe('https://www.w3.org/events/meetings/0000-hdcg/20261209T133000/');
+    expect(m.previousUrl).toBe('https://example.github.io/harbour-vocab/meetings/meeting-2026-12-02');
+    expect(m.minutesUrl).toBe('https://example.github.io/harbour-vocab/meetings/meeting-2026-12-09');
+    expect(m.topics.map((t) => [t.title, !!t.sub, t.refs.map((r) => r.number)])).toEqual([
+      ['Berths', false, []],
+      ['Berth lengths', true, [12]],
+      ['Fuel dock opening hours', false, [15]],
+    ]);
+    expect(m.decisions.map((d) => d.text)).toEqual(['berth length is recorded in metres']);
+    expect(m.actions.map((a) => [a.text, a.owner])).toEqual([
+      ['Write the conversion guide for old records', 'Chloé'],
+      ['Check the licence of the old opening hours data, see example/harbour-vocab#16', 'Ben'],
+    ]);
+    // The summary of action items repeats the body: it isn't read twice.
+    expect(p.lines.filter((l) => l.mark === 'action')).toHaveLength(2);
+    // The unmarked summary is kept as a note, for the analysis to find.
+    expect(p.lines.some((l) => !l.mark && l.text === 'agreed to record lengths in metres and convert the old ones')).toBe(true);
+  });
+
+  it('falls back to the ordinary reading for HTML that isn’t scribe.perl’s', () => {
+    expect(parseMinutes('<html><body><div class=phone>x</div></body></html>')).toBeUndefined();
+  });
+});
+
+describe('the scribe’s commands', () => {
+  const log = (lines: string[]) => lines.map((l, i) => `10:0${Math.floor(i / 10)}:${String(i % 10).padStart(2, '0')} ${l}`).join('\n');
+
+  it('reads every form of an action', () => {
+    const p = parseMinutes(log(['<a> scribe: a', '<a> Topic: x', '<a> ACTION: Frank, Mary and Kate to propose a fix', '<a> action Ann: publish report 17', '<a> Action Fred to do something', '<a> action: alex to review chapter 1 - due 1 June']))!;
+    expect(meetingMinutes(p).actions.map((a) => [a.owner, a.due ?? null])).toEqual([
+      ['Frank, Mary, Kate', null],
+      ['Ann', null],
+      ['Fred', null],
+      ['alex', '1 June'],
+    ]);
+  });
+
+  it('applies s///, s///g and s///G, and drops one that matches nothing', () => {
+    const p = parseMinutes(log(['<a> scribe: a', '<a> Topic: Mary', '<a> Mary: hello Mary', '<a> s/Mary/Marie/', '<a> Bob: Mary again', '<a> s/again/once more/g', '<a> s/Bob/Rob/G', '<a> Bob: later', '<a> s/nothing here/x/']))!;
+    expect(p.lines.map((l) => `${l.speaker}: ${l.text}`)).toEqual(['Notes: Mary', 'Mary: hello Marie', 'Rob: Mary once more', 'Rob: later']);
+  });
+
+  it('inserts a forgotten topic with i///', () => {
+    const p = parseMinutes(log(['<a> scribe: a', '<a> Topic: first', '<a> Frank: this is about syntax', '<a> i/this is about/Topic: Issue LC82']))!;
+    expect(meetingMinutes(p).topics.map((t) => t.title)).toEqual(['first', 'Issue LC82']);
+  });
+
+  it('keeps verbatim text and escaped lines as written', () => {
+    const p = parseMinutes(log(['<a> scribe: a', '<a> Topic: code', '<a> ```', '<a> ACTION: not an action', '<a> ```', '<a> \\Topic: not a topic', '<a> \\Ben: not a speaker']))!;
+    const m = meetingMinutes(p);
+    expect(m.actions).toEqual([]);
+    expect(m.topics).toHaveLength(1);
+    expect(p.lines.map((l) => l.text)).toEqual(['code', 'ACTION: not an action', 'Topic: not a topic', 'Ben: not a speaker']);
+  });
+
+  it('takes Zakim’s agendum for a topic and its attendee list for who was there', () => {
+    const p = parseMinutes(log(['<a> scribe: a', '<Zakim> agendum 2 -- UTF16 PR issue -- taken up [from a]', '<Zakim> As of this point the attendees have been Ana, Ben', '<a> Ana: fine']))!;
+    const m = meetingMinutes(p);
+    expect(m.topics.map((t) => t.title)).toEqual(['UTF16 PR issue']);
+    expect(m.present).toEqual(['Ana', 'Ben']);
+  });
+
+  it('reads nobody’s "Name:" lines as someone else’s when no scribe is named', () => {
+    const p = parseMinutes(log(['<ann> Topic: x', '<ann> Ben: something', '<ann> RESOLVED: yes']))!;
+    expect(p.lines.map((l) => l.speaker)).toEqual(['Notes', 'ann', 'Notes']);
+  });
+
+  it('changes and removes scribes, chairs and people', () => {
+    const p = parseMinutes(log(['<a> chair: Ann, Bo', '<a> chair- Bo', '<b> chair+', '<a> scribe+ c', '<a> scribe+ d=Dee Dee', '<a> scribe- c', '<a> present: x, y', '<a> present- y', '<z> present+', '<a> Topic: t', '<d> Ann: hello', '<c> not minuted as anyone else']))!;
+    expect(p.header.chairs).toEqual(['Ann', 'b']);
+    expect(p.header.scribes).toEqual(['c', 'Dee Dee']);
+    expect(p.header.present).toEqual(['x', 'z']);
+    expect(p.lines.slice(1).map((l) => `${l.speaker}: ${l.text}`)).toEqual(['Ann: hello', 'c: not minuted as anyone else']);
+  });
+});
+
+describe('issue references', () => {
+  it('reads URLs, owner/repo#N, repo#N and #N with a repository', () => {
+    const refs = issueRefs('see https://github.com/w3c/dpv/pull/7, w3c/scribe2#3, dpv#9 and #11', ['w3c/dpv']);
+    expect(refs.map((r) => r.url)).toEqual(['https://github.com/w3c/dpv/pull/7', 'https://github.com/w3c/scribe2/issues/3', 'https://github.com/w3c/dpv/issues/9', 'https://github.com/w3c/dpv/issues/11']);
+  });
+  it('needs a repository for a bare #N, and leaves other addresses alone', () => {
+    expect(issueRefs('item #4', [])).toEqual([]);
+    expect(issueRefs('https://example.org/page.html#3 and a#b', ['w3c/dpv'])).toEqual([]);
+  });
+});
+
+describe('owners and dates', () => {
+  it('finds the owner only among the people there, by full or first name', () => {
+    expect(parseAction('Circulate the draft - Harsh', ['HarshPandit'])).toEqual({ text: 'Circulate the draft', owner: 'Harsh' });
+    expect(parseAction('Fix the links when submitting to w3c - Nobody', ['HarshPandit'])).toEqual({ text: 'Fix the links when submitting to w3c - Nobody' });
+    expect(parseAction('Fix #406 primer links when submitting to w3c', [])).toEqual({ text: 'Fix #406 primer links when submitting to w3c' });
+    expect(parseAction('Ben to draft the mapping by Friday', ['Ben Okoro'])).toEqual({ text: 'Ben to draft the mapping by Friday', owner: 'Ben', due: 'by Friday' });
+    // With nobody listed, a verb or a phrase isn't an owner.
+    expect(parseAction('Publish to the list', [])).toEqual({ text: 'Publish to the list' });
+    expect(parseAction('Publish the draft to the list', [])).toEqual({ text: 'Publish the draft to the list' });
+    expect(parseAction('Ana Lopez to share the list', [])).toEqual({ text: 'Ana Lopez to share the list', owner: 'Ana Lopez' });
+  });
+  it('reads the days minutes write', () => {
+    expect(minutesDay('19 NOV 2025')).toBe('2025-11-19');
+    expect(minutesDay('05 Dec 2002')).toBe('2002-12-05');
+    expect(minutesDay('December 16, 2026')).toBe('2026-12-16');
+    expect(minutesDay('2026-02-30')).toBeUndefined();
+  });
+});
+
+describe('what the analysis sees and keeps', () => {
+  const p = parseMinutes(fixture('rrsagent.txt'))!;
+  const m = meetingMinutes(p);
+
+  it('shows the model what was marked', () => {
+    const text = linesForAnalysis(p.lines);
+    expect(text).toContain('[DECISION] Notes: berth length is recorded in metres');
+    expect(text).toContain('[ACTION] Notes: Chloé to write the conversion guide for old records');
+    expect(text).toContain('[REF] Notes: example/harbour-vocab#12 Maximum berth length');
+  });
+
+  // Harsh's point: Concord helps most with what was agreed or promised without being marked.
+  it('offline, finds what was said but not marked, and never repeats a marked item', () => {
+    const found = heuristicAnalysis(p.lines.filter((l) => !l.mark), []);
+    const merged = mergeMarked(found, m);
+    expect(merged.fromMinutes).toEqual({ decisions: 1, actions: 2 });
+    expect(merged.decisions[0]).toBe('berth length is recorded in metres');
+    expect(merged.decisions.slice(1).join('\n')).toMatch(/agreed to record lengths in metres/);
+    expect(merged.actions!.slice(0, 2).map((a) => a.owner)).toEqual(['Chloé', 'Ben Okoro']);
+  });
+
+  it('drops a reworded repeat of a marked item', () => {
+    const merged = mergeMarked({ summary: '', useCases: [], terms: [], competencyQuestions: [], disagreements: [], openQuestions: [], decisions: ['Berth length is recorded in metres.', 'Use schema.org'], actions: [{ action: 'Chloé to write the conversion guide for the old records' }] }, m);
+    expect(merged.decisions).toEqual(['berth length is recorded in metres', 'Use schema.org']);
+    expect(merged.actions).toHaveLength(2);
+  });
+
+  it('works out the marks again when a line goes', () => {
+    const lines = p.lines.filter((l) => l.mark !== 'decision');
+    const again = minutedItems(lines, m);
+    expect(again.decisions).toEqual([]);
+    expect(again.actions[0].line).toBe(lines.findIndex((l) => l.mark === 'action'));
+  });
+});
+
+describe('the comment for each issue discussed', () => {
+  const p = parseMinutes(fixture('scribe.html'))!;
+  const m = { title: p.title!, heldOn: p.heldOn, minutes: meetingMinutes(p) };
+
+  it('lists each issue once, under the topic it came up in', () => {
+    expect(issuesDiscussed(m.minutes).map((i) => [i.ref.number, i.topic])).toEqual([
+      [12, 'Berth lengths'],
+      [15, 'Fuel dock opening hours'],
+      [16, 'Fuel dock opening hours'],
+    ]);
+  });
+
+  it('links to the minutes and says only what was marked', () => {
+    const c = issueComment(m, issuesDiscussed(m.minutes)[0].ref);
+    expect(c.markdown).toBe(
+      'This was discussed in [Harbour Data CG call, 2026-12-09](https://example.github.io/harbour-vocab/meetings/meeting-2026-12-09) under “Berth lengths”.\n\n- Resolved: berth length is recorded in metres\n- Action: Write the conversion guide for old records (Chloé)',
+    );
+    expect(c.irc).toBe('Note example/harbour-vocab#12: Discussed in https://example.github.io/harbour-vocab/meetings/meeting-2026-12-09 under “Berth lengths”');
+    expect(c.markdown).not.toMatch(/agreed to record/);
+  });
+
+  it('names the meeting without a link when there is none', () => {
+    const c = issueComment({ ...m, minutes: { ...m.minutes, minutesUrl: undefined } }, issuesDiscussed(m.minutes)[0].ref);
+    expect(c.markdown.split('\n')[0]).toBe('This was discussed in Harbour Data CG call, 2026-12-09 under “Berth lengths”.');
+  });
+
+  it('writes a found item as a minutes line', () => {
+    expect(asMinutesLine('decision', 'agreed to use metres')).toBe('RESOLVED: agreed to use metres');
+    expect(asMinutesLine('action', 'Draft the mapping', 'Ben')).toBe('ACTION: Ben to draft the mapping');
+    expect(asMinutesLine('action', 'Ben will draft the mapping', 'Ben')).toBe('ACTION: Ben will draft the mapping');
+  });
+});
+
+describe('reading a log line by line', () => {
+  it('drops joins, parts and /me, and joins lines mIRC broke', () => {
+    const events = readIrcLog(['<ann> This is a long', ' line mIRC broke', '* ann waves', '[10:00] -!- bob has joined #x', '[10:01] <bob> hi'].join('\n'));
+    expect(events.map((e) => `${e.nick}: ${e.text}`)).toEqual(['ann: This is a long line mIRC broke', 'bob: hi']);
+  });
+  it('still reads an ordinary transcript the old way', () => {
+    expect(parseTranscript(fixture('plain-minutes.txt')).some((l) => l.mark)).toBe(false);
+  });
+});

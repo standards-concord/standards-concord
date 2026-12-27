@@ -3,6 +3,7 @@
  * Ontology-level types come from @concord/core.
  */
 import type { VoteRules } from './decisions.js';
+import type { LineMark, MeetingMinutes } from './minutes.js';
 import type {
   ChangeClassification,
   ChangeLevel,
@@ -23,6 +24,7 @@ import type {
 } from '@concord/core/types';
 
 export * from './appReleases.js';
+export * from './minutes.js';
 
 export type {
   ChangeClassification,
@@ -828,6 +830,8 @@ export interface TranscriptLine {
   text: string;
   /** seconds from start */
   t?: number;
+  /** What W3C-style minutes marked the line as (a topic, RESOLVED, ACTION…): read as written, never by AI. */
+  mark?: LineMark;
 }
 
 /** The speaker of lines that name nobody: minutes, notes and headings, kept as written. */
@@ -843,6 +847,8 @@ export interface MeetingAnalysis {
   decisions: string[];
   /** Who agreed to do what, and when it is due as the call said it ("by 20 January"). Calls analysed before actions were looked for have none. */
   actions?: { action: string; owner?: string; due?: string }[];
+  /** For W3C-style minutes: how many of the first decisions and actions are the ones the minutes marked themselves. The rest were found by reading. */
+  fromMinutes?: { decisions: number; actions: number };
 }
 
 export interface FacilitatorPrompt {
@@ -975,6 +981,8 @@ export interface Meeting {
   /** Suggestions the co-lead bot made during the call (gaps, follow-up questions). */
   facilitatorPrompts: FacilitatorPrompt[];
   analysis?: MeetingAnalysis;
+  /** What W3C-style minutes (an IRC log, scribe notes or scribe.perl's HTML) said for themselves. */
+  minutes?: MeetingMinutes;
   /** 'scheduled': a calendar invite the bot will join when the call starts. */
   status: 'scheduled' | 'live' | 'processing' | 'analysed' | 'error';
   createdAt: string;
@@ -2270,7 +2278,9 @@ export interface SessionInfo {
  *
  * Meetings
  *  GET  /api/ontologies/:id/meetings                 -> Meeting[]  (working group members and whoever recorded each; 404s for anyone else)
- *  POST /api/ontologies/:id/meetings/upload {title, transcript (raw text: Google Meet/Gemini doc text, .vtt, .srt, or "Speaker: text" lines)} -> Meeting
+ *  POST /api/ontologies/:id/meetings/upload {title, transcript (raw text: Google Meet/Gemini doc text, .vtt, .srt, "Speaker: text" lines, W3C-style minutes, an IRC log or scribe.perl HTML), heldOn?} -> Meeting
+ *  POST /api/ontologies/:id/meetings/import {url (minutes or an IRC log on w3.org, w3id.org or GitHub), title?, heldOn?} -> Meeting   (20 an hour each)
+ *  PUT  /api/meetings/:id/minutes-link {url}         -> Meeting   (whoever added it, or an owner/steward/editor; '' clears it)
  *  POST /api/ontologies/:id/meetings/bot {title, meetingUrl, postPromptsToChat?} -> Meeting   (invites the co-lead bot)
  *  POST /api/ontologies/:id/meetings/calendar {ics, postPromptsToChat?} -> {meetings: Meeting[]; cancelled: number; cancelRetrying: number}   (imports a calendar invite or its cancellation)
  *  GET  /api/meet-bot                                -> MeetBotInfo

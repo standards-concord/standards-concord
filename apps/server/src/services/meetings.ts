@@ -20,6 +20,7 @@ import { adoptInPlace, background, beginBooking, beginRelease, bump, dismissUnco
 import { recall } from './recall.js';
 import { allUseCases, canSee, createUseCase, getUseCase, inMeetingAudience, refOf, setMeetingRule } from './useCases.js';
 import { logActivity } from './users.js';
+import { htmlToText, linesForAnalysis, meetingMinutes, mergeMarked, parseMinutes } from './w3cMinutes.js';
 
 export const getMeeting = async (id: string) => await mustGet<Meeting>('meetings', id);
 export const listMeetings = async (ontologyId: string) => (await list<Meeting>('meetings', ontologyId)).sort((a, b) => meetingDate(b).at.localeCompare(meetingDate(a).at) || b.createdAt.localeCompare(a.createdAt));
@@ -319,6 +320,10 @@ export async function analyseMeeting(m: Meeting, opts: { again?: boolean } = {})
   let value: MeetingAnalysis;
   try {
     const graph = await ontologyStore.working(project);
+    const minutes = m.minutes;
+    const said = minutes
+      ? `${[minutes.chairs.length && `Chair: ${minutes.chairs.join(', ')}.`, minutes.scribes.length && `Scribe: ${minutes.scribes.join(', ')}.`, minutes.present.length && `Present: ${minutes.present.join(', ')}.`].filter(Boolean).join(' ')}\n\n${linesForAnalysis(m.transcript)}`
+      : m.transcript.map((l) => `${l.speaker}: ${l.text}`).join('\n');
     ({ value } = await llm.json<MeetingAnalysis>({
       task: 'meeting-analysis',
       system: MEETING_ANALYST,
@@ -327,11 +332,13 @@ export async function analyseMeeting(m: Meeting, opts: { again?: boolean } = {})
       messages: [
         {
           role: 'user',
-          content: `Ontology being designed: ${project.title}. ${project.description}\n\nIts current terms (to recognise when people talk about something that already exists):\n${ontologyDigest(graph, 150)}\n\nTranscript of "${m.title}" (lines marked “${NOTES_SPEAKER}” are minutes or notes that name no speaker: ${NOTES_SPEAKER} is not a person):\n\n${m.transcript.map((l) => `${l.speaker}: ${l.text}`).join('\n')}`,
+          content: `Ontology being designed: ${project.title}. ${project.description}\n\nIts current terms (to recognise when people talk about something that already exists):\n${ontologyDigest(graph, 150)}\n\nTranscript of "${m.title}" (lines marked “${NOTES_SPEAKER}” are minutes or notes that name no speaker: ${NOTES_SPEAKER} is not a person):\n\n${said}`,
         },
       ],
-      fallback: () => heuristicAnalysis(m.transcript, graph.view().classes.map((c) => c.label ?? '')),
+      // Offline, the lines the minutes marked aren't read again: they come first, as written (mergeMarked).
+      fallback: () => heuristicAnalysis(minutes ? m.transcript.filter((l) => !l.mark) : m.transcript, graph.view().classes.map((c) => c.label ?? '')),
     }));
+    if (minutes) value = mergeMarked(value, minutes);
   } catch (err) {
     // Let go of the claim, so the call can be analysed again straight away.
     const back = await mutateMeeting(m.id, (x) => {
@@ -553,10 +560,22 @@ export async function newMeeting(project: OntologyProject, user: User, title: st
   });
 }
 
-export async function uploadTranscript(project: OntologyProject, user: User, title: string, raw: string, heldOn?: string) {
-  const transcript = parseTranscript(raw);
+/**
+ * A transcript, minutes or notes someone uploaded (or Concord fetched for them: `from`). W3C-style minutes and IRC
+ * logs keep what the scribe marked (w3cMinutes.ts); the title and date default to what the minutes say.
+ */
+export async function uploadTranscript(project: OntologyProject, user: User, title: string | undefined, raw: string, heldOn?: string, opts: { url?: string; fileName?: string } = {}) {
+  const from = opts.url ? { url: opts.url } : undefined;
+  const parsed = parseMinutes(raw, from);
+  const transcript = parsed ? parsed.lines : parseTranscript(/<\/(?:p|div|h[1-6]|body)>/i.test(raw.slice(0, 20_000)) ? htmlToText(raw) : raw);
   if (!transcript.length) throw new HttpError(400, 'There is no text in that file. Upload a transcript, minutes or notes as text.');
-  const m = await newMeeting(project, user, title, 'upload', { transcript, status: 'processing', ...(heldOn ? { heldOn } : {}) });
+  const day = heldOn || parsed?.heldOn;
+  const m = await newMeeting(project, user, title || parsed?.title || opts.fileName || 'Uploaded call', 'upload', {
+    transcript,
+    status: 'processing',
+    ...(day ? { heldOn: day } : {}),
+    ...(parsed ? { minutes: meetingMinutes(parsed, from) } : {}),
+  });
   await logActivity({ ontologyId: project.id, actorId: user.id, type: 'meeting.uploaded', message: `uploaded the transcript of “${m.title}”`, link: `/o/${project.id}/meetings/${m.id}` });
   return analyseMeeting(m);
 }

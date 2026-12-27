@@ -220,6 +220,9 @@ export const config = {
     postToChatDefault: bool(process.env.MEET_BOT_POST_TO_CHAT, false),
   },
 
+  /** More https origins (comma-separated, e.g. https://minutes.example.org) that minutes may be added from by link, besides w3.org, w3id.org and GitHub. */
+  minutesImportOrigins: process.env.MINUTES_IMPORT_ORIGINS?.trim() || undefined,
+
   stt: {
     /** Optional server-side speech-to-text for browsers without Web Speech API. */
     provider: process.env.STT_PROVIDER as 'openai' | undefined,

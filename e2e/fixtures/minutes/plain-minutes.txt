@@ -1,0 +1,10 @@
+Harbour group, 9 December 2026
+Present: Ada Quill, Ben Okoro
+
+Ada Quill: Should a berth record its maximum length?
+Ben Okoro: Yes, in metres.
+
+Decisions:
+- Lengths are recorded in metres.
+
+Action: Ben drafts the conversion table before the next call.
