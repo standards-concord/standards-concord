@@ -229,6 +229,18 @@ test.describe('Public ontology page', () => {
     await expect(page.getByText(/RewriteRule \^\(\.\+\)\$/)).toBeVisible();
   });
 
+  // The rules used to start with `Options +FollowSymLinks`, which w3id.org asks people not to add, and named no
+  // maintainer, which it requires: a pull request made from them would have been sent back.
+  test('the w3id.org redirect rules have no Options line and ask for the maintainer’s GitHub username', async ({ page }) => {
+    await page.goto(`${PAGE}#tab-download`);
+    await page.getByText('Redirect rules').click();
+    const rules = page.getByText(/RewriteRule \^\(\.\+\)\$/);
+    await expect(rules).toBeVisible();
+    expect(await rules.innerText()).not.toMatch(/^\s*Options\b/m);
+    expect(await rules.innerText()).toContain('GitHub username:');
+    await expect(page.getByRole('link', { name: 'perma-id/w3id.org' })).toBeVisible();
+  });
+
   test('the same IRI answers RDF clients with RDF', async ({ request }) => {
     const turtle = await request.get(`${PAGE}/1.0.0`, { headers: { Accept: 'text/turtle' } });
     expect(turtle.headers()['content-type']).toContain('text/turtle');
