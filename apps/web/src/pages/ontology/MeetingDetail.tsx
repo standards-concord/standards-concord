@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Meeting, MeetingAnalysis, UseCase } from '@concord/shared';
-import { useCaseLabel } from '@concord/shared';
+import { callDraftRunning, useCaseLabel } from '@concord/shared';
 import { ArrowLeft, Bot, CircleHelp, ClipboardList, Gavel, Lightbulb, ListChecks, MessageSquare, MessageSquareWarning, Pencil, PhoneOff, Presentation, Repeat, Send, ScanSearch, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
@@ -92,8 +92,8 @@ export function MeetingDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waitingBot, processing]);
 
-  // A change being drafted after the call (during it, the live updates bring it).
-  const drafting = !live && !!m.data?.callDrafts?.some((d) => d.status === 'drafting');
+  // A change being drafted after the call (during it, the live updates bring it). A run that stopped isn't waited for.
+  const drafting = !live && !!m.data?.callDrafts?.some((d) => callDraftRunning(d));
   useEffect(() => {
     if (!drafting) return;
     const t = setInterval(() => void m.reload(), 2000);

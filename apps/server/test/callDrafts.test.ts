@@ -5,8 +5,8 @@ import type { ChangeRequest, Meeting, OntologyProject, User } from '@concord/sha
 import { createApp } from '../src/app.js';
 import { get, list, openDb } from '../src/db.js';
 import { lanesIdle } from '../src/services/botLifecycle.js';
-import { callAsk, MAX_DRAFTS } from '../src/services/callDrafts.js';
-import { onLiveLine, stopSimulation } from '../src/services/meetings.js';
+import { callAsk, MAX_DRAFTS, MAX_REVISIONS } from '../src/services/callDrafts.js';
+import { mutateMeeting, onLiveLine, stopSimulation } from '../src/services/meetings.js';
 import { boardMeeting } from '../src/services/boardShare.js';
 import { createProject, setRoles } from '../src/services/ontologies.js';
 import { createSession, createUser } from '../src/services/users.js';
@@ -30,7 +30,7 @@ beforeAll(async () => {
   await setRoles(project.id, reviewer.id, ['member', 'reviewer']);
 }, 120_000);
 
-async function as(u: User | undefined, method: 'get' | 'post', path: string, body?: object) {
+async function as(u: User | undefined, method: 'get' | 'post' | 'patch', path: string, body?: object) {
   const r = request(app)[method](`/api${path}`).set('Cookie', u ? `concord_session=${await createSession(u.id, 'github')}` : '');
   return body ? await r.send(body) : await r;
 }
@@ -54,6 +54,16 @@ describe('proposing changes from a call', () => {
     expect(callAsk("Great. I'll ask Concord to write this up as use cases and a draft change request.")).toBeUndefined();
     expect(callAsk('I propose that we add a Shift class.')).toBeUndefined();
     expect(callAsk('Concord is good at this.')).toBeUndefined();
+    // Talk about Concord that has its words in it: an ask starts the line with its name (these used to be heard).
+    expect(callAsk('The Concord change request we opened last week is still in review.')).toBeUndefined();
+    expect(callAsk('Does Concord make these public?')).toBeUndefined();
+    expect(callAsk('Concord also has a review step for this.')).toBeUndefined();
+    expect(callAsk('The Concord draft looks good to me.')).toBeUndefined();
+    expect(callAsk('Concord draft looks good to me.')).toBeUndefined();
+    // How people actually ask.
+    expect(callAsk('Hey Concord, could you please propose adding a Shift class?')).toEqual({ kind: 'propose', text: 'adding a Shift class' });
+    expect(callAsk('Concord, add a class called Rota as a subclass of Session.')).toEqual({ kind: 'propose', text: 'add a class called Rota as a subclass of Session' });
+    expect(callAsk('OK Concord, also add a property called shift length.')).toEqual({ kind: 'revise', text: 'also add a property called shift length' });
   });
 
   it('drafts a spoken ask, revises it when asked, and a facilitator opens it as one change request, however many times they click', async () => {
@@ -102,11 +112,12 @@ describe('proposing changes from a call', () => {
     expect(fromCall.map((c) => c.id)).toEqual([crId]);
     const cr = fromCall[0];
     expect(cr).toMatchObject({ authorId: owner.id, status: 'draft', ops: d.ops });
-    expect(cr.description).toBe(`Drafted by Concord in the call “${m.title}”. Aisha Rahman asked: “add a class called Shift as a subclass of Session”. Then asked: “make the definition shorter” (Tom Okafor). Opened as a change request by Olive Owner.`);
+    expect(cr.description).toBe(`Drafted by Concord in the call “${m.title}”. Aisha Rahman asked: “add a class called Shift as a subclass of Session”. Then asked: “make the definition shorter” (Tom Okafor). Opened as a change request by Olive Owner. Names of people who spoke are as the call’s captions gave them.`);
     m = await read(m.id);
     expect(m.callDrafts![0]).toMatchObject({ status: 'opened', changeRequest: { id: crId, number: cr.number, openedBy: 'Olive Owner' } });
     expect(m.callDrafts![0].openClaim).toBeUndefined();
-    // Opened, it is changed as a change request, not from the call.
+    // Opened, it is changed as a change request, not from the call: typed or spoken.
+    expect((await as(owner, 'post', `/meetings/${m.id}/call-drafts/${d.id}/revise`, { instruction: 'Rename it to work shift' })).status).toBe(409);
     await say(m, 'Tom Okafor', 'Concord, rename it to work shift.', 120);
     await lanesIdle();
     expect((await read(m.id)).callDrafts![0].rev).toBe(2);
@@ -127,9 +138,15 @@ describe('proposing changes from a call', () => {
     expect((await as(outsider, 'post', `/meetings/${m.id}/call-drafts`, { request: 'Add a class called Leak' })).status).toBe(404);
     expect((await as(undefined, 'post', `/meetings/${m.id}/call-drafts`, { request: 'Add a class called Leak' })).status).toBe(401);
     expect((await as(member, 'post', `/meetings/${m.id}/call-drafts`, { request: '  ' })).status).toBe(400);
-    // Others see no claim tokens.
-    const seen = await as(member, 'get', `/meetings/${m.id}`);
-    expect(seen.body.callDrafts[0]).not.toHaveProperty('openClaim');
+    // While a facilitator's click is opening it, it can't be changed, and nobody (facilitators included) sees the claim's token.
+    await mutateMeeting(m.id, (x) => void (x.callDrafts![0].openClaim = { token: 'secret-claim', until: Date.now() + 60_000 }));
+    for (const who of [member, owner]) expect(JSON.stringify((await as(who, 'get', `/meetings/${m.id}`)).body)).not.toContain('secret-claim');
+    expect((await as(member, 'post', `/meetings/${m.id}/call-drafts/${d.id}/revise`, { instruction: 'Call it Shift rota' })).status).toBe(409);
+    // A claim that ran out is let go by the next ask, so the run that made it can't then mark the draft opened.
+    await mutateMeeting(m.id, (x) => void (x.callDrafts![0].openClaim = { token: 'old-claim', until: Date.now() - 1 }));
+    expect((await as(member, 'post', `/meetings/${m.id}/call-drafts/${d.id}/revise`, { instruction: 'Call it Shift rota' })).status).toBe(200);
+    expect((await read(m.id)).callDrafts![0].openClaim).toBeUndefined();
+    await lanesIdle();
     for (let i = 1; i < MAX_DRAFTS; i++) await say(m, 'Aisha Rahman', `Concord, propose that we add a class called Extra ${i}`, 200 + i);
     await lanesIdle();
     expect((await read(m.id)).callDrafts).toHaveLength(MAX_DRAFTS);
@@ -137,6 +154,79 @@ describe('proposing changes from a call', () => {
     await say(m, 'Aisha Rahman', 'Concord, propose that we add a class called Unheard', 400);
     await lanesIdle();
     expect((await read(m.id)).callDrafts).toHaveLength(MAX_DRAFTS);
+    // An opened draft is no longer waiting, so it makes room for another.
+    expect((await as(owner, 'post', `/meetings/${m.id}/call-drafts/${d.id}/open`)).status).toBe(200);
+    expect((await as(member, 'post', `/meetings/${m.id}/call-drafts`, { request: 'Add a class called Room Made' })).status).toBe(200);
+    await lanesIdle();
     await stopSimulation(m.id);
+  });
+
+  it('takes a run of asks one drafting run at a time, caps them, and starts again when a run stopped', async () => {
+    const m = await liveCall();
+    await as(member, 'post', `/meetings/${m.id}/call-drafts`, { request: 'Add a class called Venue as a subclass of Session' });
+    await lanesIdle();
+    const id = (await read(m.id)).callDrafts![0].id;
+    // Asks while it is drafting are taken up by the run that is going: none is lost, and the last answer has them all.
+    await Promise.all(['Also add a property called capacity', 'Also add a property called address', 'Rename it to Place'].map((instruction) => as(member, 'post', `/meetings/${m.id}/call-drafts/${id}/revise`, { instruction })));
+    await lanesIdle();
+    let d = (await read(m.id)).callDrafts![0];
+    expect(d).toMatchObject({ status: 'ready', rev: 4, applied: 3 });
+    expect(d.revisions).toHaveLength(3);
+    expect(d.startedAt).toBeUndefined();
+    // At most so many changes to one draft.
+    for (let i = d.revisions.length; i < MAX_REVISIONS; i++) expect((await as(member, 'post', `/meetings/${m.id}/call-drafts/${id}/revise`, { instruction: `Also add a property called p${i}` })).status).toBe(200);
+    await lanesIdle();
+    expect((await as(member, 'post', `/meetings/${m.id}/call-drafts/${id}/revise`, { instruction: 'Also add one more' })).status).toBe(409);
+    await say(m, 'Aisha Rahman', 'Concord, also add a property called unheard', 300);
+    await lanesIdle();
+    expect((await read(m.id)).callDrafts![0].revisions).toHaveLength(MAX_REVISIONS);
+
+    // A drafting run that stopped (its server went away) doesn't hold the draft for ever: it can't be opened, and an
+    // ask to change it starts it again.
+    await as(member, 'post', `/meetings/${m.id}/call-drafts`, { request: 'Add a class called Stalled as a subclass of Session' });
+    await lanesIdle();
+    await mutateMeeting(m.id, (x) => void Object.assign(x.callDrafts![1], { status: 'drafting', startedAt: Date.now() - 10 * 60_000 }));
+    const stuck = (await read(m.id)).callDrafts![1];
+    const refused = await as(owner, 'post', `/meetings/${m.id}/call-drafts/${stuck.id}/open`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatch(/stopped drafting/);
+    expect((await as(member, 'post', `/meetings/${m.id}/call-drafts/${stuck.id}/revise`, { instruction: 'Call it Paused' })).status).toBe(200);
+    await lanesIdle();
+    d = (await read(m.id)).callDrafts![1];
+    expect(d).toMatchObject({ status: 'ready', applied: 1 });
+
+    // After the call, a draft is still made, but nothing more is said in the call.
+    await as(owner, 'post', `/meetings/${m.id}/end`);
+    await lanesIdle();
+    const points = (await read(m.id)).facilitatorPrompts.length;
+    expect((await as(member, 'post', `/meetings/${m.id}/call-drafts`, { request: 'Add a class called Afterwards as a subclass of Session' })).status).toBe(200);
+    await lanesIdle();
+    const after = await read(m.id);
+    expect(after.callDrafts!.at(-1)!.status).toBe('ready');
+    expect(after.facilitatorPrompts).toHaveLength(points);
+  });
+
+  it('forgets an ask when the line it was heard in is removed from the transcript', async () => {
+    const m = await liveCall();
+    await say(m, 'Aisha Rahman', 'Concord, propose that we add a class called Secret Project as a subclass of Session.', 30);
+    await say(m, 'Tom Okafor', 'Concord, propose that we add a class called Kept as a subclass of Session.', 40);
+    await lanesIdle();
+    await say(m, 'Tom Okafor', 'Concord, also add a property called private note.', 50);
+    await lanesIdle();
+    expect((await as(owner, 'post', `/meetings/${m.id}/end`)).status).toBeLessThan(300);
+    await lanesIdle();
+    const ended = await read(m.id);
+    const at = (text: string) => ended.transcript.findIndex((l) => l.text.includes(text));
+    const lines = ['Secret Project', 'private note'].map((w) => ({ index: at(w), was: ended.transcript[at(w)].text, remove: true }));
+    const res = await as(owner, 'patch', `/meetings/${m.id}`, { lines });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const left = (await read(m.id)).callDrafts!;
+    // The draft asked for in a removed line is gone; the one whose change was asked for there drops that ask, and has
+    // to be drafted again from what is left.
+    expect(JSON.stringify(left)).not.toMatch(/Secret Project|private note/i);
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatchObject({ request: 'add a class called Kept as a subclass of Session', revisions: [], status: 'failed' });
+    expect(left[0].ops).toBeUndefined();
+    await lanesIdle();
   });
 });

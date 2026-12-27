@@ -792,7 +792,7 @@ export function apiRouter(): Router {
   r.post('/meetings/:id/call-drafts/:draftId/revise', async (req, res) => {
     const user = requireUser(req);
     await meetingFor(req);
-    await callDrafts.reviseDraft(String(req.params.id), String(req.params.draftId), str(req.body?.instruction, 'instruction', 1000), user.name, user);
+    await callDrafts.reviseDraft(String(req.params.id), String(req.params.draftId), str(req.body?.instruction, 'instruction', 1000), user.name, { user });
     res.json(await meetingFor(req));
   });
   r.post('/meetings/:id/call-drafts/:draftId/open', async (req, res) => {

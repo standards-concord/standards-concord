@@ -80,7 +80,7 @@ export function boardMeeting(m: Meeting): Meeting {
     shareBoard: m.shareBoard,
     ...(m.bot ? { bot: { provider: m.bot.provider, status: m.bot.status } } : {}),
     transcript: m.transcript.map((l) => ({ speaker: l.speaker, text: l.text, ...(l.t !== undefined ? { t: l.t } : {}) })),
-    facilitatorPrompts: m.facilitatorPrompts.map((p) => ({ at: p.at, t: p.t, text: p.text, posted: p.posted })),
+    facilitatorPrompts: m.facilitatorPrompts.map((p) => ({ at: p.at, t: p.t, text: p.text, posted: p.posted, ...(p.callDraft ? { callDraft: p.callDraft } : {}) })),
     // Drafted changes as the board shows them: what was asked, the edits in words, and whether a facilitator opened it.
     ...(m.callDrafts?.length
       ? {
@@ -91,6 +91,7 @@ export function boardMeeting(m: Meeting): Meeting {
             at: d.at,
             revisions: d.revisions.map((r) => ({ text: r.text, by: r.by, at: r.at })),
             status: d.status,
+            ...(d.startedAt !== undefined ? { startedAt: d.startedAt } : {}),
             rev: d.rev,
             title: d.title,
             summary: d.summary,

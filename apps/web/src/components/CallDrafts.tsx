@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import type { CallDraft, Meeting } from "@concord/shared";
+import { callDraftRunning, type CallDraft, type Meeting } from "@concord/shared";
 import { FilePlus2, GitPullRequestArrow } from "lucide-react";
 import { api } from "../api";
 import { useAction } from "../lib/hooks";
@@ -170,8 +170,11 @@ function DraftItem({
           ))}
         </ul>
       )}
-      {d.status === "failed" && (
-        <p className="text-xs text-danger">{d.error}</p>
+      {d.error && <p className="text-xs text-danger">{d.error}</p>}
+      {d.status === "drafting" && !callDraftRunning(d) && (
+        <p className="text-xs text-danger">
+          Concord stopped drafting this. Ask for a change to it to try again.
+        </p>
       )}
       {d.status !== "opened" && (
         <form
@@ -197,7 +200,7 @@ function DraftItem({
             size="sm"
             variant="ghost"
             loading={revise.pending}
-            disabled={instruction.trim().length < 3 || d.status === "drafting"}
+            disabled={instruction.trim().length < 3}
           >
             Revise
           </Button>
@@ -226,6 +229,8 @@ function DraftItem({
 }
 
 function DraftState({ d, ontologyId }: { d: CallDraft; ontologyId: string }) {
+  if (d.status === "drafting" && !callDraftRunning(d))
+    return <Badge tone="danger">Drafting stopped</Badge>;
   if (d.status === "drafting")
     return (
       <Badge tone="outline">

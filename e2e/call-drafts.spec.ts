@@ -1,4 +1,4 @@
-import { test, expect, settle, signIn, signInAsPersona, demoOntology, uniq } from './fixtures';
+import { test, expect, settle, signIn, signInAsPersona, demoOntology, returningVisitor, uniq } from './fixtures';
 
 /**
  * Proposing changes from inside a call (docs/call-drafts.md): someone asks Concord to draft a change (here typed on
@@ -8,7 +8,7 @@ import { test, expect, settle, signIn, signInAsPersona, demoOntology, uniq } fro
  */
 
 test.describe('Changes drafted in a call', () => {
-  test('a facilitator asks for a draft, sees it on the board, has it revised, and opens it as a change request', async ({ page, request }) => {
+  test('a facilitator asks for a draft, sees it on the board, has it revised, and opens it as a change request', async ({ page, request, browser, baseURL }) => {
     const demo = await demoOntology(request);
     await signIn(page, { name: 'E2E draft facilitator', role: 'steward' });
     const title = `E2E drafting call ${uniq()}`;
@@ -34,6 +34,20 @@ test.describe('Changes drafted in a call', () => {
     await expect(page.getByTestId('board-draft')).toContainText(term);
     await expect(page.getByTestId('board-draft-state')).toHaveText('Waiting for a facilitator to confirm');
 
+    // And so does the board Concord shares in the call, signed out, at the bot's screen size, without scrolling.
+    await page.goto(`/o/${demo.id}/meetings/${m.id}`);
+    await page.getByRole('switch', { name: 'Share the call board in the call' }).click();
+    const href = (await page.getByRole('link', { name: 'See what Concord shares (opens in a new tab)' }).getAttribute('href'))!;
+    const bot = await browser.newContext({ baseURL, viewport: { width: 1280, height: 720 } });
+    await returningVisitor(bot);
+    const screen = await bot.newPage();
+    const shared = new URL(href);
+    await screen.goto(`${shared.pathname}${shared.hash}`);
+    await expect(screen.getByTestId('board-draft')).toContainText(term);
+    await expect(screen.getByTestId('board-draft-state')).toHaveText('Waiting for a facilitator to confirm');
+    expect(await screen.evaluate(() => document.scrollingElement!.scrollHeight <= window.innerHeight)).toBe(true);
+    await bot.close();
+
     // Asked to change it, it is drafted again with the ask.
     await page.goto(`/o/${demo.id}/meetings/${m.id}`);
     await settle(page);
@@ -51,7 +65,7 @@ test.describe('Changes drafted in a call', () => {
     await link.click();
     await expect(page.getByText(`Drafted by Concord in the call “${title}”`)).toBeVisible({ timeout: 30_000 });
 
-    await page.request.post(`/api/meetings/${m.id}/end`);
+    expect((await page.request.post(`/api/meetings/${m.id}/end`)).ok()).toBeTruthy();
   });
 
   test('a reviewer can ask for a draft but not open it, and someone outside the call can do neither', async ({ page, request }) => {
@@ -78,6 +92,6 @@ test.describe('Changes drafted in a call', () => {
     expect((await page.request.post(`/api/meetings/${m.id}/call-drafts`, { data: { request: 'Add a class called Leak' } })).status()).toBe(404);
 
     await signIn(page, { name: 'E2E draft host', role: 'steward' });
-    await page.request.post(`/api/meetings/${m.id}/end`);
+    expect((await page.request.post(`/api/meetings/${m.id}/end`)).ok()).toBeTruthy();
   });
 });

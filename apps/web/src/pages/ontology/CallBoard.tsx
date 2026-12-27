@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft, Lightbulb, MessageSquare } from 'lucide-react';
-import type { Meeting, OntologyView, TranscriptLine } from '@concord/shared';
+import { callDraftRunning, type Meeting, type OntologyView, type TranscriptLine } from '@concord/shared';
 import { api, ApiError } from '../../api';
 import { useAsync } from '../../lib/hooks';
 import { usePageTitle } from '../../lib/pageTitle';
@@ -250,7 +250,8 @@ function BoardScreen({
   const ended = !live && !scheduled;
   // The newest change drafted in the call, while it is on (docs/call-drafts.md).
   const draft = live ? mt.callDrafts?.at(-1) : undefined;
-  const points = [...mt.facilitatorPrompts].reverse().slice(0, draft ? 2 : 3);
+  // A draft's own note in the chat would only repeat the panel; with the panel there is room for one point.
+  const points = [...mt.facilitatorPrompts].filter((p) => !p.callDraft).reverse().slice(0, draft ? 1 : 3);
 
   return (
     // Sized to the window and never scrolling: a shared screen shows only what fits.
@@ -351,7 +352,9 @@ function BoardScreen({
               )}
               <p className="mt-2 text-sm font-medium text-accent" data-testid="board-draft-state">
                 {draft.status === 'drafting'
-                  ? 'Drafting…'
+                  ? callDraftRunning(draft)
+                    ? 'Drafting…'
+                    : 'Concord stopped drafting this.'
                   : draft.status === 'failed'
                     ? 'Concord couldn’t draft this.'
                     : draft.status === 'opened'

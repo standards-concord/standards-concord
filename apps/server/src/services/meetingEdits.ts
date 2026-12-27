@@ -38,6 +38,23 @@ export interface MeetingChange {
 }
 
 /** The transcript after these edits, and where each remaining line moved to. */
+/**
+ * Asks to Concord heard in lines that went (docs/call-drafts.md) go with them: a draft asked for there is dropped,
+ * and so is an ask to change one, unless the draft is already a change request, which keeps what it quoted.
+ */
+function dropAsks(m: Meeting, gone: string[]) {
+  if (!m.callDrafts) return;
+  const lost = new Set(gone);
+  m.callDrafts = m.callDrafts
+    .filter((d) => d.status === 'opened' || !d.from || !lost.has(d.from))
+    .map((d) => {
+      if (d.status === 'opened' || !d.revisions.some((r) => r.from && lost.has(r.from))) return d;
+      const keep = d.revisions.filter((r) => !r.from || !lost.has(r.from));
+      // Its edits drew on what went: it is drafted again from what is left.
+      return { ...d, revisions: keep, applied: 0, ops: undefined, edits: undefined, status: 'failed' as const, error: 'An ask this drew on was removed from the transcript. Ask for a change to it to draft it again.', rev: d.rev + 1 };
+    });
+}
+
 function applyLines(m: Meeting, edits: TranscriptEdit[]) {
   const byIndex = new Map(edits.map((e) => [e.index, e]));
   const moved = new Map<number, number>();
@@ -126,6 +143,7 @@ export async function editMeeting(id: string, user: User, change: MeetingChange)
         const drew = drewOn(gone, transcript);
         m.transcript = transcript;
         m.facilitatorPrompts = [];
+        dropAsks(m, gone);
         // The old analysis quotes what went, and one still running was given it: neither is kept.
         delete m.analysis;
         delete m.analysisClaim;
