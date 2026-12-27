@@ -62,7 +62,7 @@ test.describe('Call board shared by Concord', () => {
       await expect(facilitator.getByTestId('share-state')).toContainText('The board isn’t shared in the call.');
       await expect(facilitator.getByRole('link', { name: /See what Concord shares/ })).toHaveCount(0);
 
-      // Once the call is over and written up, the key opens nothing and the board says it has finished.
+      // Once the call is over and its bot has gone, the key opens nothing and the board says it has finished.
       expect((await facilitator.request.post(`/api/meetings/${id}/end`)).ok()).toBeTruthy();
       await expect(page.getByText('This call board has finished.')).toBeVisible({ timeout: 40_000 });
       await expect(page.getByRole('region', { name: 'Just said' })).toHaveCount(0);

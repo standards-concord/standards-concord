@@ -7,8 +7,8 @@ import { newToken } from '../ids.js';
 /**
  * The call board as the co-lead bot shares it (docs/call-board.md). The bot's browser isn't signed in, so it opens
  * the board with a key for that one call: the key sits in the address's #fragment, which browsers never send to a
- * server, and the server takes it only from a header. A key opens only its own call, read-only, while the call is on
- * (live, or being written up), and only what the board shows.
+ * server, and the server takes it only from a header. A key opens only its own call, read-only, while the call's bot
+ * is there or about to join (see opensBoard), and only what the board shows.
  */
 
 const KV = (meetingId: string) => `board-key:${meetingId}`;
@@ -41,7 +41,7 @@ const same = (a: string, b: string) => {
  * Concord has heard anyone and marked the call live). Never once the bot has gone: not while the call is written up,
  * not when it is written up again after an edit, and not when a failed write-up puts it back to live.
  */
-function open(m: Meeting) {
+export function opensBoard(m: Meeting) {
   if (m.withdrawn || (m.status !== 'live' && m.status !== 'scheduled')) return false;
   const b = m.bot;
   if (b?.provider === 'recall') return b.phase === 'booking' || b.phase === 'booked';
@@ -59,7 +59,7 @@ export async function meetingForKey(meetingId: string, key: string | undefined):
   const stored = (await get<{ id: string; key: string }>('kv', KV(meetingId)))?.key;
   if (!stored || !same(stored, key)) throw gone;
   const m = await get<Meeting>('meetings', meetingId);
-  if (m && open(m)) return m;
+  if (m && opensBoard(m)) return m;
   throw gone;
 }
 

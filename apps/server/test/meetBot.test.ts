@@ -525,11 +525,13 @@ describe('invite-by-email', () => {
     // Review r2: an edit that writes the call up again puts it back to "processing" with no write-up, and a write-up
     // that fails puts it back to "live"; a key left over used to open the call again in both. With no bot, it doesn't.
     await put('kv', { id: `board-key:${m.id}`, key });
+    const after = await getMeeting(m.id);
     for (const status of ['processing', 'live'] as const) {
       await saveMeeting({ ...(await getMeeting(m.id)), status, analysis: undefined });
       expect((await request(app).get(`/api/call-board/${m.id}`).set('X-Board-Key', key)).status, status).toBe(404);
     }
     await remove('kv', `board-key:${m.id}`);
+    await saveMeeting(after);
   });
 
   // Review r1 of step 4: the scheduled tick returns before its requests to Recall.ai finish (each call's lane runs

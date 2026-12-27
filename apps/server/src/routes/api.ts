@@ -821,15 +821,14 @@ export function apiRouter(): Router {
   r.get('/meetings/:id/board-link', async (req, res) => {
     const m = await visible(req);
     await meetings.requireFacilitator(m, req.user, 'see the shared call board’s address for');
-    // Only while there is a call to share: a key made after it would open nothing.
-    if (m.status !== 'live' && m.status !== 'scheduled') throw new HttpError(409, 'This call is over, so nothing is shared.');
+    // Only while the bot is there to share it: a key made otherwise would open nothing.
+    if (!boardShare.opensBoard(m)) throw new HttpError(409, 'Concord’s bot isn’t in this call, so nothing is shared.');
     res.json({ url: await boardShare.boardUrl(m.id) });
   });
   // The call board as the bot shares it: opened with the call's board key, not a sign-in (see services/boardShare).
   const keyed = async (req: Request) => {
     const m = await boardShare.meetingForKey(String(req.params.id), req.get('x-board-key'));
     if (meetings.simulationRunning(m)) void keepAlive(meetings.advanceSimulation(m.id)).catch((err) => console.warn(`[meeting-sim] ${(err as Error).message}`));
-    meetings.recoverAnalysis(m);
     return m;
   };
   r.get('/call-board/:id', async (req, res) => {
