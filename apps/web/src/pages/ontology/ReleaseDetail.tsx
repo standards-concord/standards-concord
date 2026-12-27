@@ -14,6 +14,7 @@ import { CollapsibleCard, Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
 import { EntailmentReasons } from '../../components/EntailmentReasons';
 import { ReasonDialog } from '../../components/ReasonDialog';
+import { ReleaseDoi } from '../../components/Doi';
 import { Button, Card, CardHeader, CopyButton, ErrorCard, InlineError, Loading } from '../../components/ui';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
@@ -140,6 +141,7 @@ export function ReleaseDetailPage() {
                     </a>
                   )}
                 </p>
+                <ReleaseDoi ontologyId={id} release={r} canEdit={!ontology.demo && hasRole('owner', 'steward')} onChanged={() => void state.reload()} />
                 {/* Today's rules, not a record of the rules at the time: kept outside the approval history on purpose. */}
                 <PolicyGlance policy={ontology.governance} ontologyId={id} kind="release" title="Current release policy" className="mt-4 border-t border-line pt-3" />
               </Card>

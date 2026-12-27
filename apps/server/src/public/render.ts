@@ -58,7 +58,7 @@ export interface OntologyPageInput {
   kind: 'release' | 'draft';
   /** '1.0.0', or 'draft' for the working draft. */
   version: string;
-  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string; aiUse?: ReleaseAiUse; /** Where its migration script is, if it has one. */ migrationHref?: string; /** Terms it removed that its notes don't name. */ removedUnsaid?: string[] };
+  release?: { level: ChangeLevel; notes: string; publishedAt?: string; githubUrl?: string; doi?: string; aiUse?: ReleaseAiUse; /** Where its migration script is, if it has one. */ migrationHref?: string; /** Terms it removed that its notes don't name. */ removedUnsaid?: string[] };
   /** Every published release, newest first. */
   releases: PageRelease[];
   latestVersion?: string;
@@ -541,8 +541,9 @@ ${reportDialog}`;
   const turtle = input.downloads.find((d) => d.mediaType === 'text/turtle');
   const citeAuthors = meta.creators.length ? meta.creators.filter((c) => !isIri(c)).join(', ') : meta.publisher && !isIri(meta.publisher) ? meta.publisher : '';
   const citeDate = input.release?.publishedAt ?? meta.issued;
-  const bib = bibtex(citationOf(meta, { title: project.title, ontologyIRI: project.ontologyIRI, version: input.kind === 'release' ? input.version : undefined, date: citeDate }));
-  const citation = `${citeAuthors ? `${citeAuthors}. ` : ''}${meta.title ?? project.title}. ${input.kind === 'release' ? `Version ${input.version}` : 'Working draft'}${citeDate ? `, ${formatDate(citeDate)}` : ''}. ${input.kind === 'release' && meta.versionIRI ? meta.versionIRI : project.ontologyIRI}`;
+  const doi = input.kind === 'release' ? input.release?.doi : undefined;
+  const bib = bibtex(citationOf(meta, { title: project.title, ontologyIRI: project.ontologyIRI, version: input.kind === 'release' ? input.version : undefined, date: citeDate, doi }));
+  const citation = `${citeAuthors ? `${citeAuthors}. ` : ''}${meta.title ?? project.title}. ${input.kind === 'release' ? `Version ${input.version}` : 'Working draft'}${citeDate ? `, ${formatDate(citeDate)}` : ''}. ${doi ? `https://doi.org/${doi}` : input.kind === 'release' && meta.versionIRI ? meta.versionIRI : project.ontologyIRI}`;
   const download = `
 <section class="block">
   <h2>Formats</h2>
@@ -573,6 +574,7 @@ ${agentSection(input)}
 <section class="block">
   <h2>Cite this ${input.kind === 'release' ? 'version' : 'draft'}</h2>
   <pre class="code cite"><code>${esc(citation)}</code></pre>
+  ${doi ? `<p>DOI: <a href="https://doi.org/${esc(doi)}" rel="noreferrer">${esc(doi)}</a>, archived on Zenodo.</p>` : ''}
   <details><summary>BibTeX</summary><p><button type="button" class="btn btn-ghost copy" data-copy="${esc(bib)}" aria-label="Copy the BibTeX">${COPY_ICON} Copy</button></p><pre class="code"><code>${esc(bib)}</code></pre></details>
   <p><a href="${esc(`${input.exampleBase ?? ''}${CITATION_FILE}`)}" download>Download CITATION.cff</a>, for reference managers and GitHub’s “Cite this repository”.</p>
 </section>
@@ -606,6 +608,7 @@ ${project.github ? `<section class="block"><h2>Source</h2><p>Every release is a 
     version: input.kind === 'release' ? input.version : undefined,
     datePublished: input.release?.publishedAt?.slice(0, 10),
     license: meta.license,
+    sameAs: input.kind === 'release' && input.release?.doi ? `https://doi.org/${input.release.doi}` : undefined,
     creator: meta.creators.map((c) => (isIri(c) ? { '@id': c } : { '@type': 'Person', name: c })),
     publisher: meta.publisher ? (isIri(meta.publisher) ? { '@id': meta.publisher } : { '@type': 'Organization', name: meta.publisher }) : undefined,
     encoding: input.downloads.map((d) => ({ '@type': 'MediaObject', contentUrl: d.href, encodingFormat: d.mediaType })),

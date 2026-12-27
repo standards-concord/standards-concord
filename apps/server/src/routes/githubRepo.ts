@@ -2,6 +2,7 @@ import express, { type Express, type Router } from 'express';
 import { requireUser } from '../auth.js';
 import { HttpError } from '../db.js';
 import { publishAppSettings, signedByGithub } from '../services/githubApp.js';
+import { checkDoisNow, setReleaseDoi, setZenodo } from '../services/zenodo.js';
 import { disconnectGithub, finishConnect, githubHome, githubPublishStatus, onPublishWebhook, retryPublish, startConnect } from '../services/githubRepo.js';
 
 /** The "Concord publishing" App's webhook. Mounted ahead of the API's JSON parser: the signature is over the exact bytes. */
@@ -31,6 +32,13 @@ export function mountGithubPublish(r: Router) {
   r.get('/ontologies/:id/github', async (req, res) => res.json(await githubHome(String(req.params.id))));
   r.post('/ontologies/:id/github/connect', async (req, res) => res.json(await startConnect(String(req.params.id), requireUser(req), { mode: req.body?.mode, name: req.body?.name })));
   r.post('/ontologies/:id/github/retry', async (req, res) => res.json({ job: await retryPublish(String(req.params.id), requireUser(req)) }));
+  // DOIs through Zenodo: owners say it is switched on; owners and stewards look up or add a version's DOI.
+  r.put('/ontologies/:id/zenodo', async (req, res) => {
+    const p = await setZenodo(String(req.params.id), requireUser(req), req.body?.on === true);
+    res.json({ zenodo: p.zenodo });
+  });
+  r.post('/ontologies/:id/zenodo/check', async (req, res) => res.json(await checkDoisNow(String(req.params.id), requireUser(req))));
+  r.put('/ontologies/:id/releases/:releaseId/doi', async (req, res) => res.json(await setReleaseDoi(String(req.params.id), String(req.params.releaseId), requireUser(req), req.body?.doi)));
   r.delete('/ontologies/:id/github', async (req, res) => {
     await disconnectGithub(String(req.params.id), requireUser(req));
     res.json({ ok: true });

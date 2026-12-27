@@ -64,7 +64,7 @@ describe('the files at the top of an ontology’s repository', () => {
     const project = await createProject({ title: `Repo files ${Date.now()}`, description: 'Who rents which plot.', prefix: 'rf' }, owner);
     const graph = await ontologyStore.working(project);
     const files = repoFiles(project, graph, { version: '0.1.0', date: '2026-12-27' });
-    expect(Object.keys(files).sort()).toEqual(['.github/ISSUE_TEMPLATE/config.yml', '.github/ISSUE_TEMPLATE/problem.yml', '.github/ISSUE_TEMPLATE/suggest-a-term.yml', 'CITATION.cff', 'CONTRIBUTING.md', 'LICENSE', 'README.md']);
+    expect(Object.keys(files).sort()).toEqual(['.github/ISSUE_TEMPLATE/config.yml', '.github/ISSUE_TEMPLATE/problem.yml', '.github/ISSUE_TEMPLATE/suggest-a-term.yml', '.zenodo.json', 'CITATION.cff', 'CONTRIBUTING.md', 'LICENSE', 'README.md']);
     // New ontologies get CC BY 4.0: the full text, as GitHub and Zenodo look for.
     expect(files.LICENSE).toContain('Creative Commons Attribution 4.0 International');
     expect(files.LICENSE!.length).toBeGreaterThan(10_000);

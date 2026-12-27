@@ -229,6 +229,7 @@ export async function githubHome(ontologyId: string) {
     ...githubPublishStatus(),
     repo: project.github ? { name: project.github.repo, url: `https://github.com/${project.github.repo}`, lost: project.github.lost, throughApp: !!project.github.installationId } : undefined,
     job: current ? { status: current.status, reason: current.reason } : undefined,
+    zenodo: project.zenodo ? { on: project.zenodo.on, since: project.zenodo.since, conceptDoi: project.zenodo.conceptDoi } : undefined,
   };
 }
 

@@ -32,7 +32,7 @@ const DAY = 24 * 60 * MINUTE;
 
 /** The jobs, imported when first run so loading this module loads none of them. */
 const defaultJobs = async (): Promise<ScheduledJob[]> => {
-  const [{ runTick }, { meetBotTick }, { sweepRuns }, { processOutstanding }, { syncFeedbackSharing }, { carryOnSimulations }, { sweepW3id }] = await Promise.all([
+  const [{ runTick }, { meetBotTick }, { sweepRuns }, { processOutstanding }, { syncFeedbackSharing }, { carryOnSimulations }, { sweepW3id }, { sweepDois }] = await Promise.all([
     import('./simulation.js'),
     import('./meetBot.js'),
     import('./appGithub.js'),
@@ -40,6 +40,7 @@ const defaultJobs = async (): Promise<ScheduledJob[]> => {
     import('./feedback.js'),
     import('./meetings.js'),
     import('./w3id.js'),
+    import('./zenodo.js'),
   ]);
   return [
     // The governance clock: close review periods and votes, auto-merge, auto-draft releases, publish to GitHub.
@@ -54,6 +55,8 @@ const defaultJobs = async (): Promise<ScheduledJob[]> => {
     { name: 'simulations', every: MINUTE, run: carryOnSimulations },
     // Own w3id.org addresses not working yet: each is tried at most every half hour, and marked working once it is.
     { name: 'w3id', every: 5 * MINUTE, run: sweepW3id },
+    // Versions waiting for their DOI from Zenodo: each ontology looked up at most every half hour, for three days.
+    { name: 'dois', every: 5 * MINUTE, run: sweepDois },
     // Testers' pod feedback folders are shared with exactly ADMIN_WEBIDS.
     { name: 'feedback-sharing', every: DAY, run: syncFeedbackSharing },
   ];
