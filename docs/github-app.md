@@ -58,7 +58,9 @@ Code: `apps/server/src/services/githubRepo.ts` (connecting, webhooks), `apps/ser
 
 ## Registering it
 
-In the standards-concord organisation's Settings on GitHub: Developer settings → GitHub Apps → **New GitHub App**.
+In the standards-concord organisation's Settings on GitHub: Developer settings → GitHub Apps → **New GitHub App**, or open this link, which fills in everything below except the webhook secret (GitHub doesn't let a link set it) and "Expire user authorization tokens" (on by default):
+
+<https://github.com/organizations/standards-concord/settings/apps/new?name=Concord%20publishing&description=Publishes%20ontologies%20from%20Concord%20to%20their%20own%20repositories&url=https://standards-concord.vercel.app&callback_urls[]=https://standards-concord.vercel.app/api/github-publish/setup&request_oauth_on_install=true&setup_on_update=true&public=true&webhook_active=true&webhook_url=https://standards-concord.vercel.app/api/github-publish/webhook&events[]=repository&events[]=installation_target&contents=write&repository_creation=write&metadata=read>
 
 | Setting | Value |
 | --- | --- |
