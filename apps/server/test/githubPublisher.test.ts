@@ -45,6 +45,7 @@ function gitHubStandIn(opts: { writesBeforeLimit?: number; beforeRefUpdate?: () 
   let writes = 0;
   let posts = 0;
   const calls: string[] = [];
+  const releases = new Map<string, { tag_name: string; name: string; body: string; draft: boolean }>();
   const git = (args: string[], input?: string | Buffer, env: Record<string, string> = {}) =>
     execFileSync('git', ['--git-dir', bare, ...args], { input, env: { ...process.env, ...env }, stdio: 'pipe' }).toString().trim();
   const sha = (ref: string) => {
@@ -71,9 +72,21 @@ function gitHubStandIn(opts: { writesBeforeLimit?: number; beforeRefUpdate?: () 
         if (req.method !== 'GET' && opts.writesBeforeLimit !== undefined && writes++ >= opts.writesBeforeLimit)
           return send(403, { message: 'You have exceeded a secondary rate limit.' }, { 'retry-after': '60' });
         if (req.method === 'GET' && path === '') return send(200, { node_id: 'R_standin', full_name: 'example/pub' });
-        if (req.method === 'GET' && path === '/git/ref/heads/main') {
-          const at = sha('refs/heads/main');
-          return at ? send(200, { ref: 'refs/heads/main', object: { sha: at, type: 'commit' } }) : send(404, { message: 'Not Found' });
+        if (req.method === 'GET' && path.startsWith('/git/ref/heads/')) {
+          const ref = `refs/heads/${path.slice('/git/ref/heads/'.length)}`;
+          const at = sha(ref);
+          return at ? send(200, { ref, object: { sha: at, type: 'commit' } }) : send(404, { message: 'Not Found' });
+        }
+        // GitHub Releases: one per tag, made once.
+        if (req.method === 'GET' && path.startsWith('/releases/tags/')) {
+          const made = releases.get(decodeURIComponent(path.slice('/releases/tags/'.length)));
+          return made ? send(200, { ...made, html_url: `https://github.com/example/pub/releases/tag/${made.tag_name}` }) : send(404, { message: 'Not Found' });
+        }
+        if (req.method === 'POST' && path === '/releases') {
+          if (releases.has(body.tag_name)) return send(422, { message: 'Validation Failed', errors: [{ resource: 'Release', code: 'already_exists', field: 'tag_name' }] });
+          if (!sha(`refs/tags/${body.tag_name}`)) return send(422, { message: 'Validation Failed', errors: [{ code: 'invalid', field: 'tag_name' }] });
+          releases.set(body.tag_name, body);
+          return send(201, body);
         }
         if (req.method === 'GET' && path.startsWith('/git/matching-refs/tags/')) {
           const prefix = `refs/tags/${path.slice('/git/matching-refs/tags/'.length)}`;
@@ -137,6 +150,15 @@ function gitHubStandIn(opts: { writesBeforeLimit?: number; beforeRefUpdate?: () 
     git,
     sha,
     calls,
+    releases,
+    /** A repository GitHub made with one README commit on `branch`, as Concord's placeholder: returns its id. */
+    seed: (branch = 'main') => {
+      const blob = git(['hash-object', '-w', '--stdin'], 'Being developed on Concord.\n');
+      const tree = git(['mktree'], `100644 blob ${blob}\tREADME.md\n`);
+      const commit = git(['commit-tree', tree, '-m', 'Placeholder'], undefined, { GIT_AUTHOR_NAME: 'concord[bot]', GIT_AUTHOR_EMAIL: 'bot@example.org', GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: 'noreply@github.com' });
+      git(['update-ref', `refs/heads/${branch}`, commit]);
+      return commit;
+    },
     listen: () => new Promise<string>((resolve) => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))),
     close: () => {
       server.close();
@@ -295,6 +317,61 @@ describe('GitHub publisher', () => {
       gh.git(['tag', 'v1.0.0', r1]); // a lightweight tag someone made
       await expect(publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases }, { ...unlimited, api })).rejects.toThrow(/v1\.0\.0 .* another tag/);
       expect(gh.sha('refs/heads/main')).toBe(r1);
+    } finally {
+      gh.close();
+    }
+  });
+});
+
+describe('GitHub publisher, into a repository Concord made', () => {
+  it('replaces the placeholder commit, once, with the whole history', async () => {
+    const { r2, releases } = await history();
+    const gh = gitHubStandIn();
+    const api = await gh.listen();
+    try {
+      const seed = gh.seed();
+      expect(await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases, seed }, { ...unlimited, api })).toEqual({ commits: 7, tags: 2 });
+      expect(gh.sha('refs/heads/main')).toBe(r2);
+      gh.git(['fsck', '--strict', '--no-dangling']);
+      // Once: with the branch now at Concord's history, the placeholder means nothing, and the usual rules hold.
+      expect(await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases, seed }, { ...unlimited, api })).toEqual({ commits: 0, tags: 0 });
+    } finally {
+      gh.close();
+    }
+  });
+
+  it('refuses to replace a placeholder someone has added to, and publishes to the branch GitHub made', async () => {
+    const { r2, releases } = await history();
+    const gh = gitHubStandIn();
+    const api = await gh.listen();
+    try {
+      const seed = gh.seed('trunk');
+      // Someone committed on top of the placeholder: that is their work, not Concord's to replace.
+      const theirs = gh.git(['commit-tree', `${seed}^{tree}`, '-p', seed, '-m', 'Mine'], undefined, { GIT_AUTHOR_NAME: 'Someone', GIT_AUTHOR_EMAIL: 's@example.org', GIT_COMMITTER_NAME: 'Someone', GIT_COMMITTER_EMAIL: 's@example.org' });
+      gh.git(['update-ref', 'refs/heads/trunk', theirs]);
+      await expect(publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases, seed, branch: 'trunk' }, { ...unlimited, api })).rejects.toThrow(/trunk on github.com\/example\/pub has commits Concord doesn.t have/);
+      gh.git(['update-ref', 'refs/heads/trunk', seed]);
+      await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases, seed, branch: 'trunk' }, { ...unlimited, api });
+      expect(gh.sha('refs/heads/trunk')).toBe(r2);
+      expect(gh.sha('refs/heads/main')).toBeUndefined();
+      await expect(publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases, branch: '../main' }, { ...unlimited, api })).rejects.toBeInstanceOf(PublishRefused);
+    } finally {
+      gh.close();
+    }
+  });
+
+  it('makes a GitHub Release for each version, oldest first, once', async () => {
+    const { r2, releases } = await history();
+    const gh = gitHubStandIn();
+    const api = await gh.listen();
+    try {
+      const named = releases.map((r) => ({ ...r, title: 'Allotments', notes: `What changed in ${r.version}.` }));
+      expect(await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases: named, githubReleases: true }, { ...unlimited, api })).toEqual({ commits: 7, tags: 2, releases: 2 });
+      expect([...gh.releases.values()].map((r) => [r.tag_name, r.name, r.body, r.draft])).toEqual([
+        ['v1.0.0', 'Allotments 1.0.0', 'What changed in 1.0.0.', false],
+        ['v2.0.0', 'Allotments 2.0.0', 'What changed in 2.0.0.', false],
+      ]);
+      expect(await publishToGitHub({ repo: 'example/pub', token: 't', commit: r2, releases: named, githubReleases: true }, { ...unlimited, api })).toEqual({ commits: 0, tags: 0, releases: 0 });
     } finally {
       gh.close();
     }
@@ -621,6 +698,8 @@ describe('GitHub publishing outbox', () => {
       expect(gh.sha('refs/heads/main')).toBe(r2);
       expect(await githubPublishJob(project.id)).toMatchObject({ status: 'done', releaseIds: [] });
       expect((await get<Release>('releases', releases[1].id))!.githubUrl).toBe('https://github.com/example/pub/releases/tag/v2.0.0');
+      // That link is a GitHub Release, named for the ontology: what Zenodo archives (a bare tag sends it nothing).
+      expect([...gh.releases.values()].map((r) => r.name)).toEqual([`${project.title} 1.0.0`, `${project.title} 2.0.0`]);
     } finally {
       gh.close();
     }

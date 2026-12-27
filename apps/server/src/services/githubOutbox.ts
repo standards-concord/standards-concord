@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { OntologyProject, Release, UseCase } from '@concord/shared';
+import { compareVersions, type OntologyProject, type Release, type UseCase } from '@concord/shared';
 import { config } from '../config.js';
 import { get, list, put, reserveCounters, transaction } from '../db.js';
 import { anyHeld, historyApproved } from '../public/holds.js';
-import { isAncestor } from './gitdb.js';
+import { isAncestor, readFile } from './gitdb.js';
 import { publishToGitHub, PublishPaused, PublishRefused } from './githubPublisher.js';
 import { onNoLongerPublic } from './useCases.js';
 
@@ -184,14 +184,17 @@ async function runJob(id: string, opts: RunOptions): Promise<void> {
     const releases = [];
     for (const r of await list<Release>('releases', job.ontologyId))
       if (r.status === 'published' && r.commit && r.publishedAt && (r.commit === job.commit || (await isAncestor(r.commit, job.commit)))) releases.push(r);
-    releases.sort((a, b) => a.version.localeCompare(b.version));
+    releases.sort((a, b) => compareVersions(a.version, b.version));
+    const project = await get<OntologyProject>('ontologies', job.ontologyId);
+    // Each GitHub Release carries the notes as published in that version's files (public by then).
+    const named = await Promise.all(releases.map(async (r) => ({ ...r, title: project?.title, notes: (await readFile(r.commit!, `releases/${r.version}/RELEASE_NOTES.md`))?.replace(/^# .*\n+(Version IRI: .*\n+)?/, '').trim() || undefined })));
     // Each write counts against the hour it is made in.
     const spend = async (keep: number) => await reserveCounters([{ id: `github-writes:${new Date().toISOString().slice(0, 13)}`, max: WRITES_PER_HOUR - keep }], OUTBOX);
     const confirm = async (main: string) => {
       if (!(await whileHeld(id, token, job.repo, (j) => ({ ...j, githubMain: main })))) throw new LeaseLost('another worker took over this job');
     };
     await publishToGitHub(
-      { repo: job.repo, token: config.github.publishToken!, commit: job.commit, confirmedMain: job.githubMain, releases },
+      { repo: job.repo, token: config.github.publishToken!, branch: project?.github?.branch || 'main', seed: project?.github?.seed, commit: job.commit, confirmedMain: job.githubMain, releases: named, githubReleases: true },
       { api: opts.api ?? config.github.publishApi, every: opts.every, checkpoint, spend, confirm },
     );
     // Done: in one transaction, and only while this worker still holds the job, give each release its link (on the
