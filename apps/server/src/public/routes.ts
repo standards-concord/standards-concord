@@ -24,6 +24,7 @@ import { writtenOutput } from './outputs.js';
 import { persistentIdRules, PUBLIC_BASE, versionUrl } from './w3id.js';
 import { catalogueEntries, catalogueJsonLd, catalogueTurtle, renderCatalogue } from './catalogue.js';
 import { renderAgentSkill, SKILL_FILE } from './skill.js';
+import { CITATION_FILE, citationCff, citationOf } from './citation.js';
 
 export { PUBLIC_BASE };
 
@@ -753,6 +754,32 @@ export function publicRouter(): Router {
       res.set('Link', `<${input.pageUrl}>; rel="describedby"`);
       res.set('Content-Disposition', `inline; filename="${SKILL_FILE}"`);
       res.type('text/markdown; charset=utf-8').send(renderAgentSkill(input));
+    } catch (err) {
+      next(err);
+    }
+  });
+  // How to cite a version (or the draft), for reference managers: from its metadata, like the Cite section of its page.
+  r.get(`${PUBLIC_BASE}/:slug/:version/${CITATION_FILE}`, async (req, res, next) => {
+    try {
+      const project = await findProject(String(req.params.slug));
+      if (!project) throw new HttpError(404, 'Not found');
+      const requested = String(req.params.version);
+      const version = requested === 'latest' ? await latestVersion(project) ?? 'draft' : requested === 'working' ? 'draft' : requested;
+      if (version !== 'draft' && !(await ontologyStore.versions(project)).includes(version)) throw new HttpError(404, 'Not found');
+      res.set('Access-Control-Allow-Origin', '*');
+      if (await isHeld(project, version)) return held(res, project, version, 'turtle');
+      const graph = await readOntology(project, version, undefined);
+      const release = version === 'draft' ? undefined : (await publishedReleases(project.id)).find((x) => x.version === version);
+      const cite = citationOf(graph.metadata(), {
+        title: project.title,
+        ontologyIRI: project.ontologyIRI,
+        version: version === 'draft' ? undefined : version,
+        date: release?.publishedAt,
+        repository: project.github ? `https://github.com/${project.github.repo}` : undefined,
+      });
+      res.set('Cache-Control', requested === 'latest' || version === 'draft' ? 'no-cache' : 'public, max-age=300');
+      res.set('Content-Disposition', `attachment; filename="${CITATION_FILE}"`);
+      res.type('application/x-yaml; charset=utf-8').send(citationCff(cite));
     } catch (err) {
       next(err);
     }
