@@ -821,6 +821,8 @@ export function apiRouter(): Router {
   r.get('/meetings/:id/board-link', async (req, res) => {
     const m = await visible(req);
     await meetings.requireFacilitator(m, req.user, 'see the shared call board’s address for');
+    // Only while there is a call to share: a key made after it would open nothing.
+    if (m.status !== 'live' && m.status !== 'scheduled') throw new HttpError(409, 'This call is over, so nothing is shared.');
     res.json({ url: await boardShare.boardUrl(m.id) });
   });
   // The call board as the bot shares it: opened with the call's board key, not a sign-in (see services/boardShare).
@@ -834,7 +836,10 @@ export function apiRouter(): Router {
     const m = await keyed(req);
     const p = await getProject(m.ontologyId);
     res.set('Cache-Control', 'no-store');
-    res.json({ meeting: boardShare.boardMeeting(m), ontology: { id: p.id, slug: p.slug, title: p.title }, view: (await ontologyStore.at(p, 'working')).view() });
+    // Only the terms' names and definitions, which is all the board looks for. A working draft held for review
+    // before it is published is kept back, as it is from anyone signed out: the board then shows no terms.
+    const terms = (await isHeld(p, 'draft')) ? undefined : (await ontologyStore.at(p, 'working')).view();
+    res.json({ meeting: boardShare.boardMeeting(m), ontology: { id: p.id, slug: p.slug, title: p.title }, view: boardShare.boardView(terms) });
   });
   r.get('/call-board/:id/updates', async (req, res) => {
     const m = await keyed(req);

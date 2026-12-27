@@ -9,7 +9,8 @@ import { test, expect, expectNoCrash, returningVisitor, signIn, signInAsPersona,
  */
 test.describe('Call board shared by Concord', () => {
   test('a facilitator switches sharing on, and the board Concord shares follows the call signed out, until the call is over', async ({ page, browser, baseURL, request, consoleGuard }) => {
-    // Once the call is over the key opens nothing, which is the last thing this test checks.
+    // Once the call is over the key opens nothing, which is the last thing this test checks. The call takes about a
+    // minute (14 lines, 4 s apart), so it is still on when sharing is switched off below (review r1).
     consoleGuard.allow(/status of 404/);
     const demo = await demoOntology(request);
     const host = await browser.newContext({ baseURL });
@@ -17,7 +18,7 @@ test.describe('Call board shared by Concord', () => {
     const facilitator = await host.newPage();
     await signIn(facilitator, { name: 'E2E share facilitator', role: 'steward' });
     const title = `E2E shared board ${uniq()}`;
-    const r = await facilitator.request.post(`/api/ontologies/${demo.id}/meetings/simulate`, { data: { title, delayMs: 2500 } });
+    const r = await facilitator.request.post(`/api/ontologies/${demo.id}/meetings/simulate`, { data: { title, delayMs: 4000 } });
     expect(r.ok(), `simulate: ${r.status()}`).toBeTruthy();
     const id = ((await r.json()) as { id: string }).id;
     try {
@@ -99,6 +100,31 @@ test.describe('Call board shared by Concord', () => {
       await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
       await page.goto('/call-board');
       await expect(page.getByText('This call board has finished.')).toBeVisible();
+      await expect(page.getByRole('main')).toHaveCount(1);
+      await expectNoCrash(page);
+    } finally {
+      await request.post(`/api/meetings/${id}/end`);
+    }
+  });
+
+  // Review r1: nobody can press Retry on the bot's screen, and a first load that failed used to stay failed.
+  test('the shared board keeps trying when it can’t reach Concord at first', async ({ page, request, consoleGuard }) => {
+    consoleGuard.allow(/Failed to load resource|ERR_FAILED/);
+    const demo = await demoOntology(request);
+    expect((await request.post('/api/auth/demo', { data: { name: 'E2E share retry host', role: 'steward' } })).ok()).toBeTruthy();
+    const title = `E2E shared board retry ${uniq()}`;
+    const r = await request.post(`/api/ontologies/${demo.id}/meetings/simulate`, { data: { title, delayMs: 60_000, shareBoard: true } });
+    expect(r.ok(), `simulate: ${r.status()}`).toBeTruthy();
+    const id = ((await r.json()) as { id: string }).id;
+    try {
+      const link = await request.get(`/api/meetings/${id}/board-link`);
+      expect(link.ok(), `board-link: ${link.status()}`).toBeTruthy();
+      const shared = new URL(((await link.json()) as { url: string }).url);
+      await page.route(`**/api/call-board/${id}`, (route) => route.abort());
+      await page.goto(`${shared.pathname}${shared.hash}`);
+      await expect(page.getByText('Connecting to the call…')).toBeVisible();
+      await page.unroute(`**/api/call-board/${id}`);
+      await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible({ timeout: 15_000 });
       await expect(page.getByRole('main')).toHaveCount(1);
       await expectNoCrash(page);
     } finally {

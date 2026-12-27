@@ -97,6 +97,8 @@ export async function visibleMeeting(m: Meeting, user: User | undefined): Promis
   return {
     ...rest,
     chatNoticeError: problem(m.chatNoticeError),
+    boardShareError: problem(m.boardShareError),
+    boardShareClaim: undefined,
     facilitatorPrompts: m.facilitatorPrompts.map((q) => ({ ...q, postError: problem(q.postError) })),
     // Only what the page shows: whether a bot is booked and how it's doing.
     bot: b && {
@@ -770,10 +772,18 @@ export async function syncBoardShare(meetingId: string) {
     if (r.ok) {
       x.boardShared = want;
       delete x.boardShareError;
-    } else x.boardShareError = `Couldn’t ${want ? 'share the call board in' : 'stop sharing the call board in'} the call (${r.error}). Concord will try again.`;
+    } else {
+      x.boardShareError = `Couldn’t ${want ? 'share the call board in' : 'stop sharing the call board in'} the call (${r.error}). Concord will try again.`;
+      // Held off for a while, so a failing Recall.ai isn't asked again with every line heard (a switch by hand doesn't wait).
+      x.boardShareClaim = { token: SHARE_RETRY, until: Date.now() + SHARE_RETRY_MS };
+    }
   });
   emit(fresh, { type: 'meeting', meeting: fresh });
+  // Switched again while this one was being sent: put that right too.
+  if (r.ok && shareDue(fresh)) await syncBoardShare(meetingId);
 }
+const SHARE_RETRY = 'retry';
+export const SHARE_RETRY_MS = 30_000;
 
 /** Meeting options facilitators can change before or during a call. Every change is logged. */
 export async function updateMeeting(meetingId: string, user: User, patch: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) {
@@ -790,6 +800,7 @@ export async function updateMeeting(meetingId: string, user: User, patch: { post
     }
     if (patch.shareBoard !== undefined && patch.shareBoard !== !!m.shareBoard) {
       m.shareBoard = patch.shareBoard;
+      if (m.boardShareClaim?.token === SHARE_RETRY) delete m.boardShareClaim;
       // A simulated call has no bot to share anything: it pretends to, at once.
       if (m.source === 'simulation') m.boardShared = patch.shareBoard;
       changes.push(patch.shareBoard ? 'had the co-lead bot share the call board in' : 'stopped the co-lead bot sharing the call board in');
@@ -978,8 +989,12 @@ export async function recallWebhook(meetingId: string, secret: string, body: unk
         joined = !x.bot!.inCall;
         if (x.status === 'scheduled') x.status = 'live';
         x.bot!.inCall = true;
-        // A bot booked to share the board shares it from when it joins.
-        if (joined && x.boardShared === undefined) x.boardShared = !!x.bot!.share;
+        // A bot booked to share the board shares it from when it joins; what an earlier bot did says nothing about this one.
+        if (joined) {
+          x.boardShared = !!x.bot!.share;
+          delete x.boardShareError;
+          delete x.boardShareClaim;
+        }
         bump(x);
       },
     },

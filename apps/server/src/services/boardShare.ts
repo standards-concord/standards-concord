@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import type { Meeting } from '@concord/shared';
+import type { Meeting, OntologyView } from '@concord/shared';
 import { config } from '../config.js';
 import { get, HttpError, list, put, remove, transaction } from '../db.js';
 import { newToken } from '../ids.js';
@@ -35,8 +35,17 @@ const same = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-/** Calls whose board a key opens: the bot shares it only while it is in the call, and the summary follows straight after. */
-const OPEN: Meeting['status'][] = ['live', 'processing'];
+/**
+ * Whether a key opens the call now: while it is live; just before, once a bot is booked (the bot opens the board as it
+ * joins, which can be before Concord has heard anyone and marked the call live); and while its first write-up is
+ * made. Not once the call has been written up, even when it is written up again later.
+ */
+function open(m: Meeting) {
+  if (m.withdrawn) return false;
+  if (m.status === 'live') return true;
+  if (m.status === 'scheduled') return m.bot?.provider === 'recall' && (m.bot.phase === 'booking' || m.bot.phase === 'booked');
+  return m.status === 'processing' && !m.analysis;
+}
 
 /**
  * The call a board key opens. Any failure (no such call, a wrong key, a call that is over or withdrawn) is the same
@@ -48,8 +57,10 @@ export async function meetingForKey(meetingId: string, key: string | undefined):
   const stored = (await get<{ id: string; key: string }>('kv', KV(meetingId)))?.key;
   if (!stored || !same(stored, key)) throw gone;
   const m = await get<Meeting>('meetings', meetingId);
-  if (!m || m.withdrawn || !OPEN.includes(m.status)) throw gone;
-  return m;
+  if (m && open(m)) return m;
+  // A call that is over has no more use for its key.
+  if (m && (m.status === 'analysed' || m.status === 'error')) await forgetBoardKey(meetingId);
+  throw gone;
 }
 
 /**
@@ -72,6 +83,23 @@ export function boardMeeting(m: Meeting): Meeting {
     facilitatorPrompts: m.facilitatorPrompts.map((p) => ({ at: p.at, t: p.t, text: p.text, posted: p.posted })),
     ...(m.analysis ? { analysis: { summary: m.analysis.summary, decisions: m.analysis.decisions, useCases: [], terms: [], competencyQuestions: [], disagreements: [], openQuestions: [] } } : {}),
   };
+}
+
+/** Only what the board's term matching reads (apps/web/src/lib/callBoard.ts boardTerms): names and definitions. */
+export function boardView(view: OntologyView | undefined): OntologyView {
+  type T = { iri: string; label?: string; altLabels?: string[]; definition?: string; comment?: string; deprecated?: boolean };
+  const pick = (ts: T[] | undefined) => (ts ?? []).filter((t) => t.label && !t.deprecated).map((t) => ({ iri: t.iri, label: t.label, altLabels: t.altLabels, definition: t.definition ?? t.comment }));
+  return {
+    classes: pick(view?.classes),
+    objectProperties: pick(view?.objectProperties),
+    datatypeProperties: pick(view?.datatypeProperties),
+    eitherProperties: pick(view?.eitherProperties),
+    concepts: pick(view?.concepts),
+  } as unknown as OntologyView;
+}
+
+export async function forgetBoardKey(meetingId: string) {
+  await remove('kv', KV(meetingId));
 }
 
 /** Board keys whose meeting has gone (removed some other way). */

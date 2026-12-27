@@ -33,7 +33,14 @@ function footerText(m: Meeting) {
  * Keeps a board's copy of the call up to date: every couple of seconds while it is on, now and then before it starts
  * and while it is written up. Says when asks keep failing, and when the call can no longer be followed.
  */
-function useFollow(meetingId: string, meeting: Meeting | undefined, setMeeting: (fn: (p: Meeting | undefined) => Meeting) => void, reload: () => Promise<void>, updates: Updates) {
+function useFollow(
+  meetingId: string,
+  meeting: Meeting | undefined,
+  setMeeting: (fn: (p: Meeting | undefined) => Meeting) => void,
+  reload: () => Promise<void>,
+  updates: Updates,
+  opts: { /** How often to look for a booked call starting. */ scheduledMs?: number; /** Stop asking: the call can't be followed any more. */ halted?: boolean } = {},
+) {
   const status = meeting?.status;
   const live = status === 'live';
   const processing = status === 'processing';
@@ -41,6 +48,8 @@ function useFollow(meetingId: string, meeting: Meeting | undefined, setMeeting: 
   const [failures, setFailures] = useState(0);
   // Why the board can no longer follow the call, when an ask said so.
   const [lost, setLost] = useState<unknown>();
+  const stop = !!lost || !!opts.halted;
+  const scheduledMs = opts.scheduledMs ?? 15_000;
   const ask = useRef({ updates, setMeeting, reload });
   ask.current = { updates, setMeeting, reload };
 
@@ -49,7 +58,7 @@ function useFollow(meetingId: string, meeting: Meeting | undefined, setMeeting: 
   const transcriptLength = useRef(0);
   transcriptLength.current = meeting?.transcript.length ?? 0;
   useEffect(() => {
-    if (!live || lost) return;
+    if (!live || stop) return;
     let asking = false;
     let gone = false;
     const t = setInterval(async () => {
@@ -74,14 +83,14 @@ function useFollow(meetingId: string, meeting: Meeting | undefined, setMeeting: 
       gone = true;
       clearInterval(t);
     };
-  }, [live, lost, meetingId]);
+  }, [live, stop, meetingId]);
 
   // Before the call, check now and then for it starting; after it, for its summary.
   useEffect(() => {
-    if ((!processing && !scheduled) || lost) return;
-    const t = setInterval(() => void ask.current.reload(), scheduled ? 15_000 : 4000);
+    if ((!processing && !scheduled) || stop) return;
+    const t = setInterval(() => void ask.current.reload(), scheduled ? scheduledMs : 4000);
     return () => clearInterval(t);
-  }, [processing, scheduled, lost]);
+  }, [processing, scheduled, stop, scheduledMs]);
 
   return { failures, lost };
 }
@@ -180,10 +189,20 @@ export function SharedCallBoardPage() {
   const board = useAsync(() => (meetingId && key ? api.sharedBoard(meetingId, key) : Promise.reject(new ApiError(404, 'Not here'))), [meetingId, key]);
   const meeting = board.data?.meeting;
   const setMeeting = (fn: (p: Meeting | undefined) => Meeting) => board.setData((b) => ({ ...b!, meeting: fn(b?.meeting) }));
-  const { failures, lost } = useFollow(meetingId, meeting, setMeeting, board.reload, (from) => api.sharedBoardUpdates(meetingId, key, from));
+  const finished = isGone(board.error);
+  // The bot opens this as it joins, before the call goes live: it looks for the start every few seconds.
+  const { failures, lost } = useFollow(meetingId, meeting, setMeeting, board.reload, (from) => api.sharedBoardUpdates(meetingId, key, from), { scheduledMs: 3000, halted: finished });
   usePageTitle('item', meeting ? `Call board: ${meeting.title}` : undefined);
   const discussing = useDiscussing(meeting, board.data?.view);
-  const goneError = lost ?? (isGone(board.error) ? board.error : undefined);
+  const goneError = lost ?? (finished ? board.error : undefined);
+  // Nobody can press Retry on the bot's screen: a first load that failed (not one refused) is tried again by itself.
+  const failedFirst = !!board.error && !board.data && !finished;
+  useEffect(() => {
+    if (!failedFirst) return;
+    const t = setTimeout(() => void board.reload(), 5000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [failedFirst, board.error]);
 
   // Once the call is over the key opens nothing: the board says it has finished rather than "not here".
   if (goneError)
@@ -192,10 +211,10 @@ export function SharedCallBoardPage() {
         <p className="py-24 text-center text-2xl text-muted">This call board has finished.</p>
       </Alone>
     );
-  if (board.error && !board.data)
+  if (failedFirst)
     return (
       <Alone>
-        <ErrorCard error={board.error} onRetry={board.reload} />
+        <p className="py-24 text-center text-2xl text-muted">Connecting to the call…</p>
       </Alone>
     );
   if (!board.data || !meeting)

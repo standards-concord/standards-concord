@@ -445,8 +445,11 @@ describe('invite-by-email', () => {
     expect(shared.search).toBe('');
     expect((await sam.get(`/api/meetings/${m.id}/board-link`)).body.url).toBe(shared.href);
 
-    // Before the call, the key opens nothing.
-    expect((await request(app).get(`/api/call-board/${m.id}`).set("X-Board-Key", key)).status).toBe(404);
+    // Review r1: the bot opens the board as it joins, before Concord has heard anyone and marked the call live, and the
+    // key used to open nothing then, so the shared board said it had finished for the whole call. A booked call opens.
+    const early = await request(app).get(`/api/call-board/${m.id}`).set('X-Board-Key', key);
+    expect(early.status).toBe(200);
+    expect(early.body.meeting).toMatchObject({ status: 'scheduled', transcript: [] });
     await dispatchDue(at('2026-11-10T15:00:30Z'));
     const secret = (await list<{ id: string; secret: string }>('kv')).find((k) => k.id === `meeting-secret:${m.id}`)!.secret;
     const say = (text: string) => recallWebhook(m.id, secret, { event: 'transcript.data', data: { data: { participant: { name: 'Aisha Rahman' }, words: [{ text, start_timestamp: { relative: 5 } }] } } });
@@ -473,9 +476,15 @@ describe('invite-by-email', () => {
     expect((await request(app).get(`/api/call-board/${m.id}`)).status).toBe(404);
     expect((await request(app).get(`/api/call-board/mtg_other/updates`).set('X-Board-Key', key)).status).toBe(404);
     // Only the people who run the call get the address.
+    const outsider = request.agent(app);
+    await outsider.post('/api/auth/demo').send({ name: 'Board Outsider', role: 'contributor' });
+    expect((await outsider.get(`/api/meetings/${m.id}/board-link`)).status).toBe(404);
+    // Gareth reviews in the demo's working group: he can follow the call, but not run it.
+    const gareth = (await request(app).get('/api/personas')).body.find((p: { name: string }) => p.name === 'Gareth Lewis');
     const reader = request.agent(app);
-    await reader.post('/api/auth/demo').send({ name: 'Board Reader', role: 'contributor' });
-    expect((await reader.get(`/api/meetings/${m.id}/board-link`)).status).toBeGreaterThanOrEqual(403);
+    await reader.post('/api/auth/demo').send({ userId: gareth.id });
+    expect((await reader.get(`/api/meetings/${m.id}/board-link`)).status).toBe(403);
+    // Others see that sharing went wrong, never Recall.ai's words (which can echo the Meet link).
 
     // Switched off in the call: the bot stops sharing.
     expect((await sam.patch(`/api/meetings/${m.id}`).send({ shareBoard: false })).status).toBe(200);
@@ -489,21 +498,30 @@ describe('invite-by-email', () => {
     m = await getMeeting(m.id);
     expect(m.boardShared).toBe(false);
     expect(m.boardShareError).toMatch(/Couldn’t share the call board.*media unavailable/);
+    // Review r1: it used to be asked again with every line heard. Now it waits a while.
+    calls.length = 0;
+    await say('Shifts repeat every week.');
+    expect(calls.filter((c) => c.url.includes('/output_media/'))).toEqual([]);
+    const seen = await reader.get(`/api/meetings/${m.id}`);
+    expect(seen.body.boardShareError).toBe('Something went wrong with the bot; a facilitator can see the details.');
+    expect(seen.body.boardShareClaim).toBeUndefined();
     stubMode.failMedia = false;
+    vi.setSystemTime(Date.now() + 31_000);
     await say('So a shift is a kind of session.');
     m = await getMeeting(m.id);
     expect(m).toMatchObject({ boardShared: true });
     expect(m.boardShareError).toBeUndefined();
-    expect(calls.filter((c) => c.url === `/bot/${m.bot!.botId}/output_media/` && c.method === 'POST').map((c) => c.body)).toEqual([
-      { screenshare: { kind: 'webpage', config: { url: shared.href } } },
-      { screenshare: { kind: 'webpage', config: { url: shared.href } } },
-    ]);
+    expect(calls.filter((c) => c.url === `/bot/${m.bot!.botId}/output_media/` && c.method === 'POST').map((c) => c.body)).toEqual([{ screenshare: { kind: 'webpage', config: { url: shared.href } } }]);
 
     // Once the call is over and written up, the key opens nothing.
     await dispatchDue(at('2026-11-10T16:20:00Z'));
     await meetBotIdle();
     expect((await getMeeting(m.id)).status).toBe('analysed');
     expect((await request(app).get(`/api/call-board/${m.id}`).set('X-Board-Key', key)).status).toBe(404);
+    // Review r1: writing the call up again put it back to "processing", which the key used to open again. The key is
+    // forgotten once the call is over, and no new one is handed out for it.
+    expect((await list<{ id: string }>('kv')).some((k) => k.id === `board-key:${m.id}`)).toBe(false);
+    expect((await sam.get(`/api/meetings/${m.id}/board-link`)).status).toBe(409);
   });
 
   // Review r1 of step 4: the scheduled tick returns before its requests to Recall.ai finish (each call's lane runs
