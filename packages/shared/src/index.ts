@@ -25,6 +25,7 @@ import type {
 
 export * from './appReleases.js';
 export * from './minutes.js';
+export * from './w3id.js';
 
 export type {
   ChangeClassification,
@@ -369,6 +370,11 @@ export interface OntologyProject {
   ownerIds: string[];
   governance: GovernancePolicy;
   github?: { repo: string; branch: string; path: string };
+  /**
+   * An ontology whose IRI is a w3id.org name of its own (https://w3id.org/<name>): whether that address works yet.
+   * Set when it is created with such a name, or when an owner asks w3id.org for it. See ownW3idName.
+   */
+  w3id?: import('./w3id.js').W3idState;
   createdAt: string;
   updatedAt: string;
   /** Set aside by an owner: it can be read, but takes nothing new until an owner restores it. `stage` is then 'archived'. */

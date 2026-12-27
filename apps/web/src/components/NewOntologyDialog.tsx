@@ -1,7 +1,7 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { GovernanceTemplateId } from '@concord/shared';
-import { api } from '../api';
+import { w3idNameProblem, type GovernanceTemplateId } from '@concord/shared';
+import { api, type W3idNameCheck } from '../api';
 import { useAction, useAsync } from '../lib/hooks';
 import { useOntologies } from '../lib/ontologies';
 import { useSession } from '../lib/session';
@@ -30,6 +30,20 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
   const user = useSession().session?.user;
   const [form, setForm] = useState({ title: '', prefix: '', description: '', domain: '', governanceTemplate: DEFAULT_POLICY, creditCreator: false, profile: false, turtle: '', namespace: '', license: '', licence: 'address' as LicenceAnswer });
   const [fromFile, setFromFile] = useState(false);
+  // Where its terms will live: Concord's shared w3id.org directory, a w3id.org name of its own, or an address they control.
+  const [addressKind, setAddressKind] = useState<'concord' | 'w3id' | 'own'>('concord');
+  const [w3idName, setW3idName] = useState('');
+  const [w3idCheck, setW3idCheck] = useState<W3idNameCheck & { name: string }>();
+  const typedName = w3idName.trim().toLowerCase();
+  const nameProblem = typedName ? w3idNameProblem(typedName) : undefined;
+  useEffect(() => {
+    if (addressKind !== 'w3id' || !typedName || nameProblem) return;
+    let stale = false;
+    // Asked once typing pauses, so each keystroke doesn't ask GitHub.
+    const t = setTimeout(() => void api.checkW3idName(typedName).then((r) => !stale && setW3idCheck({ ...r, name: typedName }), () => !stale && setW3idCheck({ state: 'unknown', message: 'Concord couldn’t check the name just now.', name: typedName })), 400);
+    return () => { stale = true; clearTimeout(t); };
+  }, [addressKind, typedName, nameProblem]);
+  const checked = w3idCheck?.name === typedName ? w3idCheck : undefined;
   const [fileError, setFileError] = useState<string>();
   // What was read differently from how the file says it: shown before the new ontology opens.
   const [made, setMade] = useState<{ id: string; notes: string[] }>();
@@ -43,7 +57,8 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
       governanceTemplate: form.governanceTemplate,
       creditCreator: form.creditCreator,
       profile: form.profile,
-      namespace: form.namespace.trim() || undefined,
+      namespace: fromFile || addressKind === 'own' ? form.namespace.trim() || undefined : undefined,
+      ...(!fromFile && addressKind === 'w3id' && { w3idName: typedName }),
       ...(fromFile && { turtle: form.turtle, ...(form.licence === 'address' ? { license: form.license.trim() || undefined } : { licenseStatus: form.licence }) }),
     });
     if (o.importNotes?.length) setMade({ id: o.id, notes: o.importNotes });
@@ -66,7 +81,7 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
   const address = form.namespace.trim();
   const hintId = useId();
   // A description is needed from the start: without one in the ontology file, every change fails its checks.
-  const needed = [!form.title.trim() && 'a title', !form.prefix.trim() && 'a prefix', !form.description.trim() && 'a description', fromFile && !form.turtle.trim() && 'the ontology file'].filter((x): x is string => !!x);
+  const needed = [!form.title.trim() && 'a title', !form.prefix.trim() && 'a prefix', !form.description.trim() && 'a description', fromFile && !form.turtle.trim() && 'the ontology file', !fromFile && addressKind === 'w3id' && (!typedName || nameProblem || checked?.state === 'taken') && 'a w3id.org name that is free'].filter((x): x is string => !!x);
   const missing = needed.length ? `Add ${needed.length > 1 ? `${needed.slice(0, -1).join(', ')} and ${needed[needed.length - 1]}` : needed[0]} to continue.` : undefined;
   const chosen = templates.data?.find((t) => t.templateId === form.governanceTemplate);
   const autoPrefix = (title: string) =>
@@ -118,14 +133,41 @@ export function NewOntologyDialog({ open, onClose }: { open: boolean; onClose: (
           <p id={`${hintId}-file`} className="ml-6 text-xs text-muted">Its terms, addresses and metadata are kept. The details above fill in what the file leaves out.</p>
         </div>
         {!fromFile && (
-          <Field
-            label="Web address for its terms (optional)"
-            hint={/^https?:\/\/[^/]+./i.test(address)
-              ? `A term will be ${address}${/[#/]$/.test(address) ? '' : '#'}Shift. Choose an address you control: Concord publishes a page for it, but only you can send visitors there. It can’t be changed later.`
-              : 'Leave it empty and Concord makes one under w3id.org. It can’t be changed later.'}
-          >
-            <Input type="url" value={form.namespace} onChange={set('namespace')} placeholder="https://example.org/vol#" spellCheck={false} />
-          </Field>
+          <fieldset className="space-y-2 text-sm">
+            <legend className="mb-1 font-medium">Its web address</legend>
+            <label className="flex items-start gap-2">
+              <input type="radio" name={`${hintId}-address`} className="mt-1" checked={addressKind === 'concord'} onChange={() => setAddressKind('concord')} />
+              <span>A Concord address<span className="block text-xs text-muted">https://w3id.org/concord/ and its short name. It works straight away.</span></span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input type="radio" name={`${hintId}-address`} className="mt-1" checked={addressKind === 'w3id'} onChange={() => setAddressKind('w3id')} />
+              <span>A w3id.org name of its own<span className="block text-xs text-muted">Such as https://w3id.org/dpv. w3id.org’s volunteers have to accept it, which takes days and needs a GitHub account; until then the address doesn’t open. They may turn down a project that has nothing published yet.</span></span>
+            </label>
+            {addressKind === 'w3id' && (
+              <div className="ml-6 space-y-1">
+                <Field label="Name on w3id.org" hint="Use your project’s own name, not a general word.">
+                  <Input value={w3idName} onChange={(e) => setW3idName(e.target.value)} placeholder="plots" spellCheck={false} autoCapitalize="off" aria-describedby={`${hintId}-w3id-verdict`} aria-invalid={!!typedName && (!!nameProblem || checked?.state === 'taken')} />
+                </Field>
+                <p className="text-xs" aria-live="polite" id={`${hintId}-w3id-verdict`}>
+                  {!typedName ? null : nameProblem ? <span className="text-danger">{nameProblem}</span> : !checked ? <span className="text-muted">Checking…</span> : checked.state === 'free' ? <span className="text-ok">https://w3id.org/{typedName} is free.</span> : <span className={checked.state === 'taken' ? 'text-danger' : 'text-muted'}>{checked.message}</span>}
+                </p>
+              </div>
+            )}
+            <label className="flex items-start gap-2">
+              <input type="radio" name={`${hintId}-address`} className="mt-1" checked={addressKind === 'own'} onChange={() => setAddressKind('own')} />
+              <span>An address you control<span className="block text-xs text-muted">Concord publishes a page for it, but only you can send visitors there.</span></span>
+            </label>
+            {addressKind === 'own' && (
+              <Field
+                className="ml-6"
+                label="Web address for its terms"
+                hint={/^https?:\/\/[^/]+./i.test(address) ? `A term will be ${address}${/[#/]$/.test(address) ? '' : '#'}Shift.` : 'Such as https://example.org/vol#'}
+              >
+                <Input type="url" value={form.namespace} onChange={set('namespace')} placeholder="https://example.org/vol#" spellCheck={false} />
+              </Field>
+            )}
+            <p className="text-xs text-muted">The address can’t be changed later.</p>
+          </fieldset>
         )}
         {fromFile && (
           <div className="space-y-4 border-l-2 border-line pl-4">

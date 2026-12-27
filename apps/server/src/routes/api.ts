@@ -88,6 +88,7 @@ import { recordEntries } from '../services/record.js';
 import * as useCases from '../services/useCases.js';
 import * as waiting from '../services/waiting.js';
 import * as waitingFeed from '../services/waitingFeed.js';
+import { askW3id, checkW3idName, checkW3idNow } from '../services/w3id.js';
 import { zip } from '../zip.js';
 import { approveRequest, denyRequest, describeRequest, disconnect, listConnections } from '../oauth.js';
 import { createAgentToken, createUser, deleteAgentToken, destroySession, getUser, listActivity, logActivity, listAgentTokens, personas, publicReporter } from '../services/users.js';
@@ -323,8 +324,9 @@ export function apiRouter(): Router {
    */
   const summaryFor = async (req: Request, p: import('@concord/shared').OntologyProject) => await forCaller(req, await summary(p, { withGraph: !!req.user || !await isHeld(p, 'draft'), viewer: req.user }));
   /** Owners and activity counts are for signed-in users: owner ids lead to names, and counts reveal private work. */
-  const forCaller = async (req: Request, s: OntologySummary) => {
-    if (req.user) return s;
+  const forCaller = async (req: Request, full: OntologySummary) => {
+    if (req.user) return full;
+    const s = full.w3id?.githubUser ? { ...full, w3id: { ...full.w3id, githubUser: undefined } } : full;
     const { useCases: _u, activeUseCases: _a, openChangeRequests: _c, members: _m, ...stats } = s.stats;
     // Counted from the working draft: while that waits for approval, nothing about it is public (see readOntology).
     // (summaryFor doesn't read it then; this also covers a hold that began while the summary was being made.)
@@ -350,12 +352,32 @@ export function apiRouter(): Router {
     // A file that got lost on the way must not quietly make an empty ontology.
     if (b.turtle !== undefined && !optStr(b.turtle)) throw new HttpError(400, 'turtle must be the ontology file’s text');
     const p = await createProject(
-      { title: str(b.title, 'title', 200), description: str(b.description, 'description', Infinity), prefix: str(b.prefix, 'prefix', 20), namespace: optStr(b.namespace), domain: optStr(b.domain), governanceTemplate: b.governanceTemplate, creditCreator: b.creditCreator === true, profile: b.profile === true, turtle: optStr(b.turtle), license: optStr(b.license), licenseStatus: optStr(b.licenseStatus) as LicenseStatus | undefined },
+      { title: str(b.title, 'title', 200), description: str(b.description, 'description', Infinity), prefix: str(b.prefix, 'prefix', 20), namespace: optStr(b.namespace), w3idName: optStr(b.w3idName)?.trim().toLowerCase(), domain: optStr(b.domain), governanceTemplate: b.governanceTemplate, creditCreator: b.creditCreator === true, profile: b.profile === true, turtle: optStr(b.turtle), license: optStr(b.license), licenseStatus: optStr(b.licenseStatus) as LicenseStatus | undefined },
       user,
     );
     // Without its health: validating a new ontology (the OWL reasoner's first run) can take a while, and nothing
     // waits on it here; the ontology's own page asks for it.
     res.status(201).json(await summary(p, { withHealth: false, viewer: req.user }));
+  });
+
+  // Whether a w3id.org name of its own is free, for the New ontology form. Signed in only: each answer asks GitHub.
+  r.get('/w3id/check', async (req, res) => {
+    requireUser(req);
+    res.json(await checkW3idName(String(req.query.name ?? '').trim().toLowerCase().slice(0, 64)));
+  });
+
+  // An owner asks w3id.org for the ontology's name: the file, and a link that opens GitHub's new-file page with it.
+  r.post('/ontologies/:id/w3id/request', async (req, res) => {
+    const user = requireUser(req);
+    const p = await project(req);
+    res.json(await askW3id(p.id, user, { name: req.body?.name, github: req.body?.github, sent: req.body?.sent }));
+  });
+
+  // Try the ontology's own w3id.org address now, rather than at the next half-hourly check.
+  r.post('/ontologies/:id/w3id/check', async (req, res) => {
+    const user = requireUser(req);
+    const p = await checkW3idNow((await project(req)).id, user);
+    res.json({ w3id: p.w3id });
   });
 
   r.get('/ontologies/:id', async (req, res) => {

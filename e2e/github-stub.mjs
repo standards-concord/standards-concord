@@ -11,6 +11,8 @@
 //   dispatches unanswered until released, POST /__app/reset forgets everything;
 // - GitHub Actions' OIDC issuer: GET /.well-known/jwks, and GET /__oidc/token mints a run's token;
 // - a page of published minutes: GET /minutes/:file serves e2e/fixtures/minutes/:file, for adding minutes by link.
+// - w3id.org: /__w3id/raw/ids/<name>/.htaccess (perma-id/w3id.org's files; `dpv` is taken) and /__w3id/r/<name>
+//   (the resolver), with POST /__w3id/taken and /__w3id/merge to change them.
 //
 // Run as a script (`node e2e/github-stub.mjs`, PORT, GITHUB_APP_ID, GITHUB_APP_PUBLIC_KEY,
 // GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, CALLBACK_URL) or imported (createGithubStub).
@@ -30,6 +32,7 @@ export function createGithubStub(opts = {}) {
   const oidcJwk = { ...oidcKeys.publicKey.export({ format: 'jwk' }), kid: 'stub-key', alg: 'RS256', use: 'sig' };
   let base = '';
   let app;
+  const w3id = { taken: new Set(['dpv']), live: new Map() };
   const resetApp = () => {
     app = {
       nextRepoId: 9000,
@@ -122,6 +125,28 @@ export function createGithubStub(opts = {}) {
         } catch {
           return send(404, { message: 'Not Found' });
         }
+      }
+      /* ---------------- w3id.org: perma-id/w3id.org's files and the resolver ---------------- */
+      // POST /__w3id/taken { name } registers a name; POST /__w3id/merge { name, target } makes w3id.org/<name>
+      // redirect (303) to target, as a merged pull request would.
+      if (req.method === 'POST' && p === '/__w3id/taken') {
+        w3id.taken.add(json().name);
+        return send(200, {});
+      }
+      if (req.method === 'POST' && p === '/__w3id/merge') {
+        const { name, target } = json();
+        w3id.taken.add(name);
+        w3id.live.set(name, target);
+        return send(200, {});
+      }
+      if ((mm = m(/^\/__w3id\/raw\/ids\/([^/]+)\/\.htaccess$/))) return send(w3id.taken.has(mm[1]) ? 200 : 404);
+      if ((mm = m(/^\/__w3id\/r\/([^/]+)(\/.*)?$/))) {
+        const target = w3id.live.get(mm[1]);
+        if (!target) return send(404);
+        // Like w3id.org's web server: /<name> goes first to /<name>/, and only that goes on to the ontology.
+        if (!mm[2]) return res.writeHead(301, { location: `/__w3id/r/${mm[1]}/` }).end();
+        const rest = mm[2].slice(1);
+        return res.writeHead(303, { location: rest ? `${target}/${rest}` : target }).end();
       }
 
       /* ---------------- issues (feedback summaries) ---------------- */
