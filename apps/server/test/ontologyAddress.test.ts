@@ -22,6 +22,10 @@ it('an ontology started empty takes an address of its own, and only one its term
   // However it is written, it is still theirs: another ontology importing it here would have got this one instead.
   for (const theirs of ['https://schema.org', 'http://schema.org/', 'HTTPS://Schema.org/', 'http://purl.org/dc/terms', 'http://www.w3.org/2004/02/skos/core/'])
     expect((await create(theirs)).body.error, theirs).toContain('belongs to a published vocabulary');
+  // Addresses under Concord's own base come from the short name: typing one could take another ontology's, or alpha's.
+  for (const ours of ['https://w3id.org/concord/alpha#', 'http://W3ID.org/concord/someone-else/', 'https://w3id.org/concord#'])
+    expect((await create(ours)).body.error, ours).toContain('are made by Concord');
+  await create('https://w3id.org/concordia#').expect(201);
   for (const taken of ['https://example.org/one#', 'http://example.org/one/', 'https://EXAMPLE.org/one']) expect((await create(taken)).status, taken).toBe(409);
   await create('https://example.org/One').expect(201);
 });

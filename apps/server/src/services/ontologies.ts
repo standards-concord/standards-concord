@@ -169,6 +169,9 @@ function ownNamespace(typed: string): string {
   if (!/^(https?:\/\/|urn:)[^/#?]/i.test(namespace) || !isSafeNamespace(namespace)) throw new HttpError(400, 'The namespace must be a full address, such as https://example.org/vol#');
   if (/\?|#./.test(namespace)) throw new HttpError(400, 'The namespace can’t have a ? in it, or a # anywhere but the end.');
   if (PUBLISHED.has(bareAddress(namespace))) throw new HttpError(400, `${namespace} belongs to a published vocabulary. Choose an address of your own, and use its terms from there.`);
+  // Addresses under Concord's own base are made from an ontology's short name, so typing one would let it take another's.
+  if (`${bareAddress(namespace)}/`.startsWith(`${bareAddress(config.ontologyIriBase)}/`))
+    throw new HttpError(400, `Addresses under ${config.ontologyIriBase} are made by Concord. Leave the address empty to get one, or choose an address of your own.`);
   return namespace;
 }
 

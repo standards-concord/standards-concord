@@ -54,7 +54,8 @@ export interface AppRelease {
 export const APP_RELEASES: AppRelease[] = [
   {
     version: '0.78.1',
-    date: '2026-12-26',
+    date: '2026-12-27',
+    pr: 62,
     title: 'New ontologies get an address that works',
     changes: [
       {
