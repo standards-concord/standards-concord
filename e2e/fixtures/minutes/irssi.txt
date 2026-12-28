@@ -1,0 +1,7 @@
+2026-12-09T13:30:02Z <ada> Meeting: Harbour Data CG call
+2026-12-09T13:30:04Z <ada> scribenick: benok
+2026-12-09T13:30:05Z -!- chloe [chloe@public.cloak] has joined #hdcg
+2026-12-09T13:30:06Z <ada> Topic: Berth lengths
+2026-12-09T13:31:00Z <benok> Ada: should a berth record its maximum length in metres?
+2026-12-09T13:32:00Z <ada> RESOLVED: berth length is recorded in metres
+2026-12-09T13:32:30Z <ada> ACTION: Chloé to write the conversion guide

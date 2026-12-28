@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.85.0',
+    version: '0.86.0',
     date: '2026-12-27',
     pr: 69,
     title: 'Vote on a change request during a call',
@@ -66,6 +66,39 @@ export const APP_RELEASES: AppRelease[] = [
         roles: ['steward', 'contributor'],
         to: '{o}/meetings',
         ask: 'Did voting during the call work for your group? Was it clear where to vote?',
+      },
+    ],
+  },
+  {
+    version: '0.85.0',
+    date: '2026-12-27',
+    pr: 65,
+    title: 'Reads W3C minutes as the scribe marked them',
+    changes: [
+      {
+        id: 'w3c-minutes',
+        type: 'feat',
+        title: 'Minutes in the W3C style are read as written',
+        detail: 'Paste or upload minutes or an IRC log written the W3C way and Concord keeps what the scribe marked, exactly: topics, RESOLVED and ACTION lines, who chaired and who was there. It then lists separately the decisions and actions that were said but never marked, which is where things get lost.',
+        roles: ['steward', 'contributor'],
+        to: '{o}/meetings',
+        ask: 'Did Concord find a decision or action your minutes had missed? Was anything it found wrong?',
+      },
+      {
+        id: 'minutes-by-link',
+        type: 'feat',
+        title: 'Add minutes with a link',
+        detail: 'Give the address of minutes or an IRC log on w3.org, w3id.org or GitHub and Concord fetches it. Other sites aren’t fetched: paste the text instead.',
+        roles: ['steward'],
+        to: '{o}/meetings',
+      },
+      {
+        id: 'issue-comments-to-copy',
+        type: 'feat',
+        title: 'A comment to copy for each issue discussed',
+        detail: 'When minutes mention GitHub issues, the meeting page lists them with a short comment for each, linking to the minutes. Copy it into the issue, or copy one line for W3C’s gb bot to post from IRC.',
+        roles: ['steward'],
+        to: '{o}/meetings',
       },
     ],
   },
