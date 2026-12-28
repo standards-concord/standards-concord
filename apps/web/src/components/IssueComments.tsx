@@ -4,6 +4,7 @@ import type { IssueCommentDraft, Meeting } from '@concord/shared';
 import { issueKey, issuesDiscussed } from '@concord/shared';
 import { ExternalLink, GitPullRequest, Send } from 'lucide-react';
 import { api } from '../api';
+import { minutesApi } from '../lib/issueCommentsApi';
 import { useAction, useAsync } from '../lib/hooks';
 import { useSession } from '../lib/session';
 import { useOntology } from '../pages/ontology/Layout';
@@ -65,11 +66,11 @@ function ConnectedRepos({ ontologyId, meetingId, repos, reload }: { ontologyId: 
   const mayConnect = hasRole('owner', 'steward');
   const [name, setName] = useState('');
   const connect = useAction(async () => {
-    const { url } = await api.connectIssueRepo(ontologyId, name.trim(), meetingId);
+    const { url } = await minutesApi.connectIssueRepo(ontologyId, name.trim(), meetingId);
     window.location.assign(url);
   });
   const disconnect = useAction(async (repoId: string) => {
-    await api.disconnectIssueRepo(ontologyId, repoId);
+    await minutesApi.disconnectIssueRepo(ontologyId, repoId);
     await reload();
   });
   return (
@@ -131,9 +132,9 @@ async function andShowWhatHappened(m: Meeting, onSaved: (m: Meeting) => void, ca
 
 function Uncertain({ m, d, onSaved }: { m: Meeting; d: IssueCommentDraft; onSaved: (m: Meeting) => void }) {
   const [found, setFound] = useState<{ found: { id: string; url: string; at?: string; excerpt: string }[]; complete: boolean }>();
-  const look = useAction(async () => setFound(await api.issueCommentCandidates(m.id, d.repo, d.number)));
-  const pick = useAction(async (id: string) => onSaved(await api.foundIssueComment(m.id, d.repo, d.number, id, d.rev)));
-  const again = useAction(() => andShowWhatHappened(m, onSaved, () => api.postIssueComment(m.id, d.repo, d.number, d.rev, d.body, true)));
+  const look = useAction(async () => setFound(await minutesApi.issueCommentCandidates(m.id, d.repo, d.number)));
+  const pick = useAction(async (id: string) => onSaved(await minutesApi.foundIssueComment(m.id, d.repo, d.number, id, d.rev)));
+  const again = useAction(() => andShowWhatHappened(m, onSaved, () => minutesApi.postIssueComment(m.id, d.repo, d.number, d.rev, d.body, true)));
   return (
     <div className="mt-2 space-y-2 rounded-lg border border-line p-3">
       <p>{d.error ?? 'Concord didn’t hear back from GitHub, so this comment may already be there.'} Concord won’t post it again by itself.</p>
@@ -188,23 +189,23 @@ function CommentRow({ m, d, connected, onSaved }: { m: Meeting; d: IssueCommentD
     }
   }, [d.body, seen, text]);
   const dirty = text !== d.body;
-  const save = useAction(async () => onSaved(await api.saveIssueComment(m.id, d.repo, d.number, { body: text, rev: d.rev })));
-  const removeSummary = useAction(async () => onSaved(await api.saveIssueComment(m.id, d.repo, d.number, { rev: d.rev, removeSummary: true })));
+  const save = useAction(async () => onSaved(await minutesApi.saveIssueComment(m.id, d.repo, d.number, { body: text, rev: d.rev })));
+  const removeSummary = useAction(async () => onSaved(await minutesApi.saveIssueComment(m.id, d.repo, d.number, { rev: d.rev, removeSummary: true })));
   const post = useAction(async () => {
-    await andShowWhatHappened(m, onSaved, () => api.postIssueComment(m.id, d.repo, d.number, d.rev, d.body));
+    await andShowWhatHappened(m, onSaved, () => minutesApi.postIssueComment(m.id, d.repo, d.number, d.rev, d.body));
     setConfirm(false);
   });
   const update = useAction(async () => {
-    await andShowWhatHappened(m, onSaved, () => api.updateIssueComment(m.id, d.repo, d.number, d.rev, toPost(d)));
+    await andShowWhatHappened(m, onSaved, () => minutesApi.updateIssueComment(m.id, d.repo, d.number, d.rev, toPost(d)));
     setConfirmUpdate(false);
   });
   // A comment edited by hand and posted: take the minutes' new text instead (the edit is dropped), then update it.
   const useNew = useAction(async () => {
     await andShowWhatHappened(m, onSaved, async () => {
-      const x = await api.saveIssueComment(m.id, d.repo, d.number, { body: '', rev: d.rev });
+      const x = await minutesApi.saveIssueComment(m.id, d.repo, d.number, { body: '', rev: d.rev });
       const now = x.issueComments!.find((y) => issueKey(y.repo, y.number) === issueKey(d.repo, d.number))!;
       // What the dialog showed: if the minutes moved again since, the server refuses rather than post other text.
-      return await api.updateIssueComment(m.id, d.repo, d.number, now.rev, d.current ?? d.body);
+      return await minutesApi.updateIssueComment(m.id, d.repo, d.number, now.rev, d.current ?? d.body);
     });
     setConfirmNew(false);
   });
@@ -350,7 +351,7 @@ function PostAll({ m, ready, onSaved }: { m: Meeting; ready: IssueCommentDraft[]
       // As it is now: one posted already (a run that stopped part-way) is skipped, and the text must be what was shown.
       const cur = now.issueComments?.find((x) => issueKey(x.repo, x.number) === issueKey(d.repo, d.number));
       if (!cur || (cur.status !== 'draft' && cur.status !== 'failed')) continue;
-      now = await andShowWhatHappened(now, onSaved, () => api.postIssueComment(now.id, d.repo, d.number, cur.rev, d.body));
+      now = await andShowWhatHappened(now, onSaved, () => minutesApi.postIssueComment(now.id, d.repo, d.number, cur.rev, d.body));
       setDone((n) => n + 1);
     }
     setOpen(false);
@@ -415,15 +416,15 @@ function PostAll({ m, ready, onSaved }: { m: Meeting; ready: IssueCommentDraft[]
 
 /** The comments for the issues a meeting discussed, to check and post. Only for those who run calls, once it's over. */
 export function IssueCommentsCard({ m, onSaved }: { m: Meeting; onSaved: (m: Meeting) => void }) {
-  const status = useAsync(() => api.githubMinutes(), []);
+  const status = useAsync(() => minutesApi.githubMinutes(), []);
   const enabled = !!status.data?.enabled;
-  const repos = useAsync(() => (enabled ? api.issueRepos(m.ontologyId) : Promise.resolve([] as Repo[])), [enabled, m.ontologyId]);
+  const repos = useAsync(() => (enabled ? minutesApi.issueRepos(m.ontologyId) : Promise.resolve([] as Repo[])), [enabled, m.ontologyId]);
   const [params, setParams] = useSearchParams();
   const linked = params.get('github_minutes');
   const errorCode = params.get('github_minutes_error');
   const errorRepo = params.get('repo') ?? '';
   const linkError = errorCode ? (CONNECT_ERRORS[errorCode] ?? CONNECT_ERRORS.github)(REPO_NAME.test(errorRepo) ? errorRepo : 'that repository') : undefined;
-  const prepare = useAction(async () => onSaved(await api.prepareIssueComments(m.id)));
+  const prepare = useAction(async () => onSaved(await minutesApi.prepareIssueComments(m.id)));
   if (!enabled || !m.minutes) return null;
   const issues = issuesDiscussed(m.minutes);
   if (!issues.length) return null;
