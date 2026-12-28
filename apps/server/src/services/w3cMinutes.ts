@@ -963,6 +963,18 @@ export function parseMinutes(raw: string, hint: { url?: string } = {}): ParsedMi
   return parsed;
 }
 
+/**
+ * Lines heard live in an IRC channel (t in seconds from the start), read as an IRC log: the same rules as a log that
+ * is pasted or fetched, corrections included. Undefined when nothing was said.
+ */
+export function parseIrcEvents(events: IrcEvent[]): ParsedMinutes | undefined {
+  const kept = events.slice(0, MAX_LINES).map((e) => ({ ...e, nick: e.nick.slice(0, 64), text: e.text.slice(0, MAX_LINE) }));
+  const parsed = scribeLines(applyEdits(kept), 'irc-log');
+  if (!parsed.lines.length) return undefined;
+  if (events.length > MAX_LINES) parsed.header.cut = true;
+  return parsed;
+}
+
 /* ------------------------------------------------------------------------ */
 /* What the minutes marked                                                   */
 /* ------------------------------------------------------------------------ */

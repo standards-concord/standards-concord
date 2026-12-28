@@ -332,7 +332,9 @@ test.describe('Meet co-lead bot', () => {
     await expect(page.getByRole('button', { name: 'Start simulation' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Add meeting' }).click();
     const menu = page.getByRole('menu', { name: 'Add meeting' });
-    await expect(menu.getByRole('menuitem')).toHaveCount(3);
+    // Upload, invite the bot, listen to the IRC channel (switched on for the tests), simulate.
+    await expect(menu.getByRole('menuitem')).toHaveCount(4);
+    await expect(menu.getByRole('menuitem', { name: /Listen to the IRC channel/ })).toHaveCount(1);
     await menu.getByRole('menuitem', { name: /Upload a transcript/ }).click();
     const dialog = page.getByRole('dialog', { name: undefined }).filter({ has: page.getByRole('heading', { name: 'Upload a transcript or minutes' }) });
     // Choose a file or paste text first; only that input shows.
@@ -462,6 +464,7 @@ test.describe('Meet co-lead bot, as a reviewer', () => {
     const menu = page.getByRole('menu', { name: 'Add meeting' });
     await expect(menu.getByRole('menuitem')).toHaveCount(2);
     await expect(menu.getByRole('menuitem', { name: /Invite the co-lead bot/ })).toHaveCount(0);
+    await expect(menu.getByRole('menuitem', { name: /Listen to the IRC channel/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
 
     // Reviewers see upcoming calls but can't skip them.

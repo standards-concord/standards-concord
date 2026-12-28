@@ -23,6 +23,9 @@ const mode = process.env.E2E_MODE === 'preview' ? 'preview' : 'dev';
 const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 5183);
 /** Stand-in for GitHub's issues API, so tester feedback can be filed as issues offline. */
 export const GITHUB_STUB_PORT = Number(process.env.E2E_GITHUB_STUB_PORT ?? 8799);
+/** A small IRC server (e2e/irc-stub.mjs) for Concord to listen to, and its control port for the tests. */
+export const IRC_STUB_PORT = Number(process.env.E2E_IRC_STUB_PORT ?? 8803);
+export const IRC_CONTROL_PORT = Number(process.env.E2E_IRC_CONTROL_PORT ?? 8804);
 /** `vercel`: the API is the Vercel function the build packages, served by scripts/vercel-serve.mjs, on Postgres. */
 const vercelApi = process.env.E2E_API === 'vercel';
 if (vercelApi && !process.env.E2E_DATABASE_URL) throw new Error('E2E_API=vercel needs E2E_DATABASE_URL: an empty Postgres database for the run');
@@ -93,6 +96,10 @@ const apiEnv = {
   GITHUB_OIDC_ISSUER: `http://localhost:${GITHUB_STUB_PORT}`,
   // Minutes added by link may also come from the stand-in (never in production).
   MINUTES_IMPORT_TEST_ORIGIN: `http://localhost:${GITHUB_STUB_PORT}`,
+  // Listening to IRC channels: switched on, against the tests' own IRC server, inside the API server.
+  IRC_LISTEN: 'on',
+  IRC_SERVER: `irc://127.0.0.1:${IRC_STUB_PORT}`,
+  IRC_RELAY: 'in-process',
   // The welcome page's videos come from this folder, not a GitHub release.
   MEDIA_DIR: path.join(root, 'e2e', 'fixtures', 'media'),
 };
@@ -154,6 +161,14 @@ export default defineConfig({
             GITHUB_APP_CLIENT_SECRET: githubApp.clientSecret,
             CALLBACK_URL: `http://localhost:${WEB_PORT}/api/github-app/setup`,
           },
+          stdout: 'ignore',
+          stderr: 'pipe',
+        },
+        {
+          command: `node e2e/irc-stub.mjs ${IRC_STUB_PORT} ${IRC_CONTROL_PORT}`,
+          cwd: root,
+          url: `http://127.0.0.1:${IRC_CONTROL_PORT}/`,
+          reuseExistingServer: !process.env.CI,
           stdout: 'ignore',
           stderr: 'pipe',
         },

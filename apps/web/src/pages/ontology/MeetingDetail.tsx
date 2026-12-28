@@ -138,6 +138,7 @@ export function MeetingDetailPage() {
       void m.reload();
     }
   });
+  const stopIrc = useAction(async () => m.setData(await api.stopIrc(meetingId)));
   const dismiss = useAction(async () => {
     try {
       m.setData(await api.dismissBooking(meetingId));
@@ -340,6 +341,7 @@ export function MeetingDetailPage() {
               {scheduled && mt.calendar.approval === 'pending' && ' A facilitator needs to approve it again.'}
             </p>
           )}
+          {mt.irc && <IrcStatus m={mt} />}
           {mt.bot?.leaving && <p className="mt-1 text-sm text-warn">You ended the call, but the bot couldn’t be removed yet. Concord keeps trying and analyses the call once it has left.</p>}
           {mt.bot?.error && <p className="mt-1 text-sm text-danger">Bot error: {mt.bot.error}</p>}
           {mt.bot?.cancelError && (
@@ -385,7 +387,12 @@ export function MeetingDetailPage() {
               See what Concord shares<span className="sr-only"> (opens in a new tab)</span>
             </a>
           )}
-          {live && mayRun && (
+          {live && mayRun && mt.source === 'irc' && (
+            <Button icon={PhoneOff} loading={stopIrc.pending} disabled={mt.irc?.state === 'stopping'} onClick={() => void stopIrc.run()}>
+              {mt.irc?.state === 'stopping' ? 'Leaving the channel…' : 'Stop listening'}
+            </Button>
+          )}
+          {live && mayRun && mt.source !== 'irc' && (
             <Button icon={PhoneOff} loading={end.pending} onClick={() => void end.run()}>
               End call and analyse
             </Button>
@@ -412,7 +419,7 @@ export function MeetingDetailPage() {
           )}
         </div>
       </div>
-      <InlineError error={analyse.error || propose.error || update.error || end.error} />
+      <InlineError error={analyse.error || propose.error || update.error || end.error || stopIrc.error} />
       {dialog === 'edit' && <EditMeetingDialog m={mt} onClose={() => setDialog(undefined)} onSaved={(x) => m.setData(x)} />}
       {dialog === 'delete' && <DeleteMeetingDialog m={mt} onClose={() => setDialog(undefined)} onDeleted={() => nav(`/o/${id}/meetings`)} />}
       {proposed && !proposed.useCases.length && <Card className="mb-4 p-4 text-sm">Its use cases were made before, and their authors have since taken them back.</Card>}
@@ -634,5 +641,26 @@ function ExtractedView({ a }: { a: MeetingAnalysis }) {
         )}
       </div>
     </Card>
+  );
+}
+
+/** Where Concord is listening, or why it left. */
+function IrcStatus({ m }: { m: Meeting }) {
+  const irc = m.irc!;
+  const where = `${irc.channel} on ${irc.server}`;
+  const text =
+    irc.state === 'starting'
+      ? `Joining ${where}…`
+      : irc.state === 'listening'
+        ? `Listening in ${where}${irc.nick ? ` as ${irc.nick}` : ''}. Concord only listens; anyone in the channel can say “concord, bye” to make it leave.`
+        : irc.state === 'stopping'
+          ? `Leaving ${where}. ${irc.stopReason ?? ''}`
+          : irc.state === 'error' && !irc.joinedAt
+            ? `Concord couldn’t join ${where}. ${irc.error ?? irc.stopReason ?? ''}`
+            : `Concord listened in ${where} and has left. ${irc.stopReason ?? ''}`;
+  return (
+    <p role="status" data-testid="irc-status" className={`mt-1 text-sm ${irc.state === 'error' ? 'text-danger' : 'text-muted'}`}>
+      {text.trim()}
+    </p>
   );
 }

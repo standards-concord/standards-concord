@@ -410,6 +410,8 @@ export interface OntologyProject {
    * validation. Results for any other federation it belongs to are advisory. Set by its owners and stewards.
    */
   committedFederations?: string[];
+  /** The IRC channel the group minutes its calls in, such as #dpvcg: Concord can listen there during a call. Set by its owners and stewards. */
+  ircChannel?: string;
 }
 
 /** One ontology in a federation: at a release, following its working draft ('draft'), or one of its development forks ('fork:<slug>'). */
@@ -1000,7 +1002,7 @@ export interface Meeting {
   id: string;
   ontologyId: string;
   title: string;
-  source: 'upload' | 'google-meet-bot' | 'calendar-invite' | 'simulation' | 'google-drive';
+  source: 'upload' | 'google-meet-bot' | 'calendar-invite' | 'simulation' | 'google-drive' | 'irc';
   /** Google Meet URL when a bot was invited. */
   meetingUrl?: string;
   bot?: {
@@ -1104,6 +1106,8 @@ export interface Meeting {
   analysis?: MeetingAnalysis;
   /** What W3C-style minutes (an IRC log, scribe notes or scribe.perl's HTML) said for themselves. */
   minutes?: MeetingMinutes;
+  /** A call Concord follows in an IRC channel (docs/w3c-minutes.md, "Listening to the IRC channel"). */
+  irc?: MeetingIrc;
   /** 'scheduled': a calendar invite the bot will join when the call starts. */
   status: 'scheduled' | 'live' | 'processing' | 'analysed' | 'error';
   createdAt: string;
@@ -1114,6 +1118,24 @@ export interface Meeting {
   linesRemoved?: { count: number; at: string; by: string };
   /** Use cases that came from this call (computed by the server, filtered to what the viewer can see). */
   useCases?: (UseCaseRef & { sourceLines?: number[]; analysisTitle?: string })[];
+}
+
+/** Concord listening to a call's IRC channel: what the meeting page shows. */
+export interface MeetingIrc {
+  channel: string;
+  /** The IRC server, as host name. */
+  server: string;
+  /** starting: connecting; listening: in the channel; stopping: asked to leave; stopped: gone; error: couldn't stay. */
+  state: 'starting' | 'listening' | 'stopping' | 'stopped' | 'error';
+  /** The nick Concord has in the channel now. */
+  nick?: string;
+  error?: string;
+  startedBy: string;
+  startedAt: string;
+  joinedAt?: string;
+  stoppedAt?: string;
+  /** Why it left, in words: "Stopped by Priya", "Asked to leave in the channel by mei", "The channel went quiet". */
+  stopReason?: string;
 }
 
 /** When a meeting was held, or for an upload nobody has dated, when it was uploaded. */
@@ -1147,6 +1169,8 @@ export interface MeetBotInfo {
   lastSync?: { at: string; ok: boolean; events: number; error?: string };
   /** Bots Concord is still trying to cancel (Recall.ai hasn't confirmed yet). */
   cancelling?: number;
+  /** Whether facilitators can have Concord listen to an IRC channel during a call, and on which server. */
+  irc?: { enabled: boolean; server: string };
 }
 
 /* ------------------------------------------------------------------------ */

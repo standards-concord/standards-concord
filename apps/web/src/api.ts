@@ -386,7 +386,7 @@ export const api = {
   setReleaseDoi: (id: string, releaseId: string, doi: string | null) => put<Release>(`/api/ontologies/${e(id)}/releases/${e(releaseId)}/doi`, { doi }),
   disconnectGithub: (id: string) => del<unknown>(`/api/ontologies/${e(id)}/github`),
   checkW3idAddress: (id: string) => post<{ w3id?: W3idState }>(`/api/ontologies/${e(id)}/w3id/check`, {}),
-  updateOntology: (id: string, body: { title?: string; description?: string; domain?: string }) => patch<OntologySummary>(`/api/ontologies/${e(id)}`, body),
+  updateOntology: (id: string, body: { title?: string; description?: string; domain?: string; ircChannel?: string }) => patch<OntologySummary>(`/api/ontologies/${e(id)}`, body),
   archiveOntology: (id: string) => post<OntologySummary>(`/api/ontologies/${e(id)}/archive`, {}),
   restoreOntology: (id: string) => del<OntologySummary>(`/api/ontologies/${e(id)}/archive`),
   ontology: (id: string) => get<OntologyDetail>(`/api/ontologies/${e(id)}`),
@@ -473,6 +473,8 @@ export const api = {
   importMeeting: (id: string, url: string, title?: string, heldOn?: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/import`, { url, title, heldOn }),
   /** Where the published minutes of this meeting are, for links in issue comments. */
   setMinutesLink: (id: string, url: string) => put<Meeting>(`/api/meetings/${e(id)}/minutes-link`, { url }),
+  listenToIrc: (id: string, title?: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/irc`, { title }),
+  stopIrc: (id: string) => post<Meeting>(`/api/meetings/${e(id)}/irc/stop`, {}),
   inviteBot: (id: string, title: string, meetingUrl: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/bot`, { title, meetingUrl, postPromptsToChat }),
   scheduleFromInvite: (id: string, ics: string, postPromptsToChat = false) => post<{ meetings: Meeting[]; cancelled: number; cancelRetrying: number }>(`/api/ontologies/${e(id)}/meetings/calendar`, { ics, postPromptsToChat }),
   simulateMeeting: (id: string, title: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/simulate`, { title, postPromptsToChat }),

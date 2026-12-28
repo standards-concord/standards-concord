@@ -43,6 +43,31 @@ export function ontologyIriBase(value: string | undefined): string {
   return v;
 }
 
+/** IRC_RELAY: where the connection is held. Unset: a Vercel Sandbox on Vercel, inside this server elsewhere. */
+export function ircRunner(value: string | undefined, onVercel: boolean): 'in-process' | 'vercel-sandbox' {
+  const v = value?.trim();
+  if (!v) return onVercel ? 'vercel-sandbox' : 'in-process';
+  if (v !== 'in-process' && v !== 'vercel-sandbox') throw new Error(`IRC_RELAY must be in-process or vercel-sandbox, not ${v}`);
+  return v;
+}
+
+/** IRC_NICK: the nick Concord uses in the channel (default concord). */
+export function ircNick(value: string | undefined): string {
+  const v = value?.trim() || 'concord';
+  // The same rule as the relay's (irc/relay.mjs NICK), less one character for the handover's trailing _.
+  if (!/^[A-Za-z][A-Za-z0-9_\-\[\]\\`^{}|]{0,28}$/.test(v)) throw new Error(`IRC_NICK must be an IRC nick of up to 29 letters, digits or _-[]\\\`^{}|, not ${v}`);
+  return v;
+}
+
+/** IRC_SERVER: ircs://host:port or irc://host:port. Unset means W3C's server, over TLS. */
+export function ircServer(value: string | undefined): { host: string; port: number; secure: boolean } {
+  const v = value?.trim() || 'ircs://irc.w3.org:6697';
+  const m = /^(ircs?):\/\/([A-Za-z0-9.\-]+|\[[0-9a-fA-F:]+\])(?::(\d{1,5}))?\/?$/.exec(v);
+  if (!m) throw new Error(`IRC_SERVER must look like ircs://irc.example.org:6697, not ${v}`);
+  const secure = m[1] === 'ircs';
+  return { host: m[2].replace(/^\[|\]$/g, ''), port: Number(m[3] ?? (secure ? 6697 : 6667)), secure };
+}
+
 /** All configuration comes from the environment so the same build runs locally and deployed. */
 export const config = {
   port: Number(process.env.PORT ?? 8787),
@@ -225,6 +250,21 @@ export const config = {
      * bots that show a web page. Unset: Recall.ai's default.
      */
     recallVariant: process.env.RECALL_BOT_VARIANT?.trim() || undefined,
+  },
+
+  /** Concord listening to a group's IRC channel during a call (docs/w3c-minutes.md, "Listening to the IRC channel"). */
+  irc: {
+    /** Off unless IRC_LISTEN is on: an operator switches it on once the IRC server's operators have agreed. */
+    enabled: bool(process.env.IRC_LISTEN, false),
+    /** The one server Concord connects to: ircs://host:port (TLS) or irc://host:port. */
+    server: ircServer(process.env.IRC_SERVER),
+    /** Where the connection is held: inside this server (a long-running process), or a Vercel Sandbox per call. */
+    runner: ircRunner(process.env.IRC_RELAY, onVercel),
+    /** How long one sandbox may run (Vercel's limit on the plan: 45 minutes on Hobby). A call runs longer by handing over. */
+    sandboxMaxMs: Math.max(10, Number(process.env.IRC_SANDBOX_MAX_MINUTES) || 45) * 60_000,
+    /** Optional: hand an in-process connection over to a fresh one this often (minutes). Unset: never. */
+    relayMaxMs: Number(process.env.IRC_RELAY_MAX_MINUTES) > 0 ? Number(process.env.IRC_RELAY_MAX_MINUTES) * 60_000 : undefined,
+    nick: ircNick(process.env.IRC_NICK),
   },
 
   /** More https origins (comma-separated, e.g. https://minutes.example.org) that minutes may be added from by link, besides w3.org, w3id.org and GitHub. */

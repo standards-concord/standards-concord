@@ -53,6 +53,23 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.89.0',
+    date: '2026-12-28',
+    pr: 72,
+    title: 'Concord can listen to a group’s IRC channel',
+    changes: [
+      {
+        id: 'irc-listen',
+        type: 'feat',
+        title: 'Keep the minutes from the IRC channel as the call happens',
+        detail: 'Owners and stewards set the group’s IRC channel; whoever runs calls has Concord listen there during a call. It says once who it is, writes nothing else in the channel, and leaves when anyone says “concord, bye”. What is said shows on the call’s page as it is said, and the call is then written up from what the scribe marked. Off on a server until its operator switches it on.',
+        roles: ['steward'],
+        to: '{o}/meetings',
+        ask: 'Did listening in the channel save you writing up the minutes? Did Concord miss or garble anything the scribe wrote?',
+      },
+    ],
+  },
+  {
     version: '0.88.0',
     date: '2026-12-28',
     pr: 71,
