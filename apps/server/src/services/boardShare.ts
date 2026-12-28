@@ -23,13 +23,31 @@ export async function boardKey(meetingId: string) { return transaction(async () 
   return key;
 }); }
 
+/** The call's voice key: a second secret, which only the bot's own address carries (see boardUrl). */
+async function voiceKey(meetingId: string) { return transaction(async () => {
+  let key = (await get<{ id: string; key: string }>('kv', VOICE_KV(meetingId)))?.key;
+  if (!key) {
+    key = newToken();
+    await put('kv', { id: VOICE_KV(meetingId), key });
+  }
+  return key;
+}); }
+const VOICE_KV = (meetingId: string) => `voice-key:${meetingId}`;
+
 /**
- * The address the bot opens to share the board. Only the bot's own copy may speak in the call (`voice`): a
- * facilitator looking at what Concord shares mustn't start a second voice, with their own microphone.
+ * The address the bot opens to share the board. Only the bot's own copy may speak in the call: its address also
+ * carries the call's voice key (`voice`), which the voice's routes ask for. A facilitator looking at what Concord
+ * shares has only the board key, so can't start a second voice with their own microphone, or speak as Concord.
  */
 export async function boardUrl(meetingId: string, opts: { bot?: boolean } = {}) {
-  const hash = new URLSearchParams({ meeting: meetingId, key: await boardKey(meetingId), ...(opts.bot ? { voice: '1' } : {}) });
+  const hash = new URLSearchParams({ meeting: meetingId, key: await boardKey(meetingId), ...(opts.bot ? { voice: await voiceKey(meetingId) } : {}) });
   return `${config.webUrl}/call-board#${hash}`;
+}
+
+/** Refuses a voice request that doesn't carry the call's voice key (the same 404 as a wrong board key). */
+export async function requireVoiceKey(meetingId: string, key: string | undefined) {
+  const stored = (await get<{ id: string; key: string }>('kv', VOICE_KV(meetingId)))?.key;
+  if (!key || !stored || !same(stored, key)) throw new HttpError(404, 'Not found');
 }
 
 const same = (a: string, b: string) => {

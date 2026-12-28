@@ -13,6 +13,17 @@ describe('when Concord speaks in a call', () => {
     // Talk about Concord isn't talk to it.
     expect(addressed('The Concord draft looks good to me')).toBe(false);
     expect(addressed('Does Concord make these public?')).toBe(false);
+    // These used to count as said to it, because a sentence began or ended with its name (Fable review, PR 71).
+    expect(addressed("Let's put that in Concord.")).toBe(false);
+    expect(addressed('Concord is down again.')).toBe(false);
+    expect(addressed('So Concord shows the vote count')).toBe(false);
+    expect(addressed('Is that in Concord?')).toBe(false);
+    expect(addressed('Concord what is a session')).toBe(true);
+    expect(addressed('Over to you, Concord.')).toBe(true);
+    // Asked to be quiet, it doesn't answer (the server turns it down).
+    const f = new Floor(BOT);
+    expect(f.hear(line('Gareth', 'Concord, be quiet.'))).toBe('ignore');
+    expect(f.hear(line('Gareth', 'Concord, chat only please.'))).toBe('ignore');
   });
 
   it('takes a follow-up question from the person it just answered, without its name, for a short while', () => {

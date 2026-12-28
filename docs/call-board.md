@@ -25,4 +25,4 @@ Changes asked for in the call show on the board as **Draft change** while it is 
 
 A change request put to the call for a vote shows as **Vote**, in the draft's place: see [call-votes.md](call-votes.md). When Concord speaks in the call, a **Concord's voice** panel shows what it is doing and takes one point's room: see [call-voice.md](call-voice.md).
 
-Still to come: answering out loud and stopping when someone talks over it, with a chat-only mode for groups that don't want it to speak.
+Groups that don't want Concord to speak leave **Speak in the call** off: it then only shares its board and posts in the chat.

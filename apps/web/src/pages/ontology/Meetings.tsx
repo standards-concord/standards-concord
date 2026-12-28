@@ -193,13 +193,15 @@ export function ShareToggle({ m, onChange, disabled }: { m: Meeting; onChange: (
 /** Whether Concord speaks in the call (docs/call-voice.md), through the board it shares. */
 export function VoiceToggle({ m, available, onChange, disabled }: { m: Meeting; available: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   const on = !!m.voice;
-  const quieted = m.quieted;
+  // Said only while what it turned off is still off (sharing the board again, say, makes it old news).
+  const q = m.quieted;
+  const quieted = q && (q.what === 'voice' ? !on : q.what === 'board' ? !m.shareBoard : !m.postPromptsToChat) ? q : undefined;
   const state = !available
-    ? 'Concord can’t speak in calls here yet: its server needs an OpenAI key.'
+    ? 'Concord’s voice isn’t turned on for this server yet (it needs VOICE_ENABLED and an OpenAI key). It is a trial, not yet tried in a real call.'
     : on
       ? m.source === 'simulation'
         ? 'Concord answers when someone says its name, and stops when someone talks over it. This call is simulated, so the board shows what it would say instead of saying it.'
-        : 'Concord answers out loud when someone says its name, keeps it short, and stops as soon as someone talks over it. Anyone can say “Concord, be quiet”.'
+        : 'A trial: Concord answers out loud when someone says its name, keeps it short, and should stop as soon as someone talks over it. Anyone can say “Concord, be quiet”.'
       : m.shareBoard
         ? 'Concord doesn’t speak. Turn this on to let it answer out loud when someone says its name.'
         : 'Concord speaks through the board it shares, so share the board first.';
@@ -209,9 +211,9 @@ export function VoiceToggle({ m, available, onChange, disabled }: { m: Meeting; 
       <p className="mt-1 pl-11 text-xs text-muted" data-testid="voice-state">
         {state} Agree it with the people in the call.
       </p>
-      {quieted && !on && (
+      {quieted && (
         <p className="mt-1 pl-11 text-xs text-warn" data-testid="voice-quieted">
-          {quieted.by} asked Concord to be quiet, so it stopped {quieted.what === 'voice' ? 'speaking' : quieted.what === 'board' ? 'speaking and sharing the board' : 'posting in the chat'}.
+          {quieted.by} asked Concord to be quiet, so it stopped {quieted.what === 'voice' ? 'speaking' : quieted.what === 'board' ? 'sharing the board' : 'posting in the chat'}.
         </p>
       )}
     </div>

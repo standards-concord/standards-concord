@@ -179,11 +179,13 @@ export function CallBoardPage() {
 
 /**
  * The board's address as Concord shares it: /call-board#meeting=…&key=… (the key never reaches a server log). The
- * bot's own copy also says `voice=1`: only it speaks in the call, not a facilitator looking at what Concord shares.
+ * bot's own copy also carries the call's voice key (`voice=…`): only it speaks in the call, not a facilitator looking at
+ * what Concord shares, who has only the board key.
  */
 function sharedAddress() {
   const p = new URLSearchParams(window.location.hash.slice(1));
-  return { meetingId: p.get('meeting') ?? '', key: p.get('key') ?? '', speaks: p.get('voice') === '1' };
+  const voiceKey = p.get('voice') ?? '';
+  return { meetingId: p.get('meeting') ?? '', key: p.get('key') ?? '', voiceKey, speaks: !!voiceKey };
 }
 
 /**
@@ -191,7 +193,7 @@ function sharedAddress() {
  * carries a key that opens this one call's board while the call is on (apps/server/src/services/boardShare.ts).
  */
 export function SharedCallBoardPage() {
-  const [{ meetingId, key, speaks }] = useState(sharedAddress);
+  const [{ meetingId, key, voiceKey, speaks }] = useState(sharedAddress);
   const board = useAsync(() => (meetingId && key ? api.sharedBoard(meetingId, key) : Promise.reject(new ApiError(404, 'Not here'))), [meetingId, key]);
   const meeting = board.data?.meeting;
   const setMeeting = (fn: (p: Meeting | undefined) => Meeting) => board.setData((b) => ({ ...b!, meeting: fn(b?.meeting) }));
@@ -212,7 +214,7 @@ export function SharedCallBoardPage() {
     },
     { scheduledMs: 3000, halted: finished },
   );
-  const voice = useCallVoice({ meetingId, boardKey: key, kind: speaks && !finished ? voiceKind : null, botName: board.data?.botName, live: meeting?.status === 'live', transcript: meeting?.transcript ?? [] });
+  const voice = useCallVoice({ meetingId, boardKey: key, voiceKey, kind: speaks && !finished ? voiceKind : null, botName: board.data?.botName, live: meeting?.status === 'live', transcript: meeting?.transcript ?? [] });
   usePageTitle('item', meeting ? `Call board: ${meeting.title}` : undefined);
   const discussing = useDiscussing(meeting, board.data?.view);
   const goneError = lost ?? (finished ? board.error : undefined);

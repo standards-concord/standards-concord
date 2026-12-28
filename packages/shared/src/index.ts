@@ -1078,8 +1078,6 @@ export interface Meeting {
    * addresses it, and stops when someone talks over it. Needs `shareBoard`.
    */
   voice?: boolean;
-  /** How Concord can speak in this call, when it can (added when the call is read): a real voice, or the stand-in a simulated call uses. */
-  voiceKind?: 'openai' | 'stand-in';
   /** Someone in the call asked Concord to be quieter (“Concord, be quiet”), and what it turned off. */
   quieted?: { by: string; at: string; what: 'voice' | 'board' | 'chat' };
   /** When the last transcript line arrived (server time, ms): kept on the record so every server instance sees it. */

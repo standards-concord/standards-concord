@@ -187,6 +187,12 @@ const put = <T>(p: string, b?: Json) => request<T>('PUT', p, b ?? {});
 const patch = <T>(p: string, b?: Json) => request<T>('PATCH', p, b ?? {});
 const del = <T>(p: string) => request<T>('DELETE', p);
 const e = encodeURIComponent;
+/** The board's key and the call's voice key, for the voice's own routes (lib/callVoice.ts). */
+export interface VoiceKeys {
+  board: string;
+  voice: string;
+}
+const voiceHeaders = (k: VoiceKeys) => ({ 'X-Board-Key': k.board, 'X-Voice-Key': k.voice });
 
 function qs(params: Record<string, string | number | undefined | null>) {
   const s = new URLSearchParams();
@@ -475,10 +481,11 @@ export const api = {
   sharedBoardUpdates: (id: string, key: string, from: number) =>
     request<{ meeting: Meeting; from: number; lines: TranscriptLine[]; voice?: SharedBoard['voice'] }>('GET', `/api/call-board/${e(id)}/updates?from=${from}`, undefined, { headers: { 'X-Board-Key': key } }),
   /** Concord's voice in the call (docs/call-voice.md): the board's WebRTC offer, answered by OpenAI through Concord's server. */
-  voiceStart: (id: string, key: string, sdp: string) => request<{ sdp: string; session: string; maxSeconds: number }>('POST', `/api/call-board/${e(id)}/voice`, { sdp }, { headers: { 'X-Board-Key': key }, background: true }),
-  voiceEnd: (id: string, key: string, session: string) => request<{ ok: true }>('DELETE', `/api/call-board/${e(id)}/voice`, { session }, { headers: { 'X-Board-Key': key }, background: true }),
-  voiceTool: (id: string, key: string, name: string, args: unknown) => request<Record<string, unknown>>('POST', `/api/call-board/${e(id)}/voice/tool`, { name, args: args as Json }, { headers: { 'X-Board-Key': key }, background: true }),
-  voiceReply: (id: string, key: string, speaker: string, text: string) => request<{ text: string }>('POST', `/api/call-board/${e(id)}/voice/reply`, { speaker, text }, { headers: { 'X-Board-Key': key }, background: true }),
+  // These also need the call's voice key, which only the bot's own address carries.
+  voiceStart: (id: string, k: VoiceKeys, sdp: string) => request<{ sdp: string; session: string; maxSeconds: number }>('POST', `/api/call-board/${e(id)}/voice`, { sdp }, { headers: voiceHeaders(k), background: true }),
+  voiceEnd: (id: string, k: VoiceKeys, session: string) => request<{ ok: true }>('DELETE', `/api/call-board/${e(id)}/voice`, { session }, { headers: voiceHeaders(k), background: true }),
+  voiceTool: (id: string, k: VoiceKeys, name: string, args: unknown) => request<Record<string, unknown>>('POST', `/api/call-board/${e(id)}/voice/tool`, { name, args: args as Json }, { headers: voiceHeaders(k), background: true }),
+  voiceReply: (id: string, k: VoiceKeys, speaker: string, text: string) => request<{ text: string }>('POST', `/api/call-board/${e(id)}/voice/reply`, { speaker, text }, { headers: voiceHeaders(k), background: true }),
   /** The address Concord opens to share the board (for the people who run the call). */
   requestCallDraft: (id: string, request: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts`, { request }),
   reviseCallDraft: (id: string, draftId: string, instruction: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts/${e(draftId)}/revise`, { instruction }),

@@ -4,12 +4,13 @@ import { expect, demoOntology, returningVisitor, settle, signIn, test, uniq } fr
  * Concord speaking in a call (docs/call-voice.md). A facilitator turns on “Speak in the call”; the board Concord
  * shares then answers when someone says its name and stops the moment someone talks over it. A simulated call has
  * no sound, so its board uses the stand-in voice, which shows what Concord would say for as long as saying it would
- * take: the same rules decide when it starts and stops. Someone who doesn't run calls can't turn it on. The real
- * voice's sessions, its spending limits and “Concord, be quiet” are checked in apps/server/test/callVoice.test.ts.
+ * take: the same rules decide when it starts and stops. Anyone in the call can ask it to be quiet. Someone who doesn't
+ * run calls can't turn it on. The real voice's sessions and spending limits are checked in apps/server/test/callVoice.test.ts.
  */
 
 // Four lines of talk first, so the board is open and listening before anyone speaks to Concord; then a question to
-// it, someone talking over the answer, and a few more lines.
+// it, someone talking over the answer, someone asking it to be quiet, and enough lines after for the facilitator to
+// turn it back on and off again while the call goes on.
 const LINES = [
   { speaker: 'Priya Sharma', text: 'Let’s pick up where we left off with sessions.' },
   { speaker: 'Mei Lin', text: 'I have the notes from last week here.' },
@@ -20,7 +21,14 @@ const LINES = [
   // The call goes on (it ends with its last line).
   { speaker: 'Priya Sharma', text: 'So the end time matters for rotas.' },
   { speaker: 'Tom Okafor', text: 'Agreed, that makes sense to me.' },
+  { speaker: 'Gareth Hughes', text: 'Concord, be quiet.' },
   { speaker: 'Mei Lin', text: 'I will write that up after the call.' },
+  { speaker: 'Priya Sharma', text: 'Next, the volunteer roles.' },
+  { speaker: 'Tom Okafor', text: 'I can take the first pass at those.' },
+  { speaker: 'Mei Lin', text: 'And I will check the rota examples.' },
+  { speaker: 'Priya Sharma', text: 'Good, any other business?' },
+  { speaker: 'Tom Okafor', text: 'Nothing from me today.' },
+  { speaker: 'Mei Lin', text: 'Nor me, thanks.' },
   { speaker: 'Gareth Hughes', text: 'Thanks everyone, see you next week.' },
 ];
 /** Lines four seconds apart: the stand-in's answer lasts longer than that, so the next line talks over it. */
@@ -42,14 +50,17 @@ test.describe('Concord speaking in a call', () => {
     await expect(speak).toBeChecked();
     await expect(page.getByTestId('voice-state')).toContainText('the board shows what it would say');
 
-    // The board as the bot opens it: its own copy says it may speak (voice=1), which the facilitator's link doesn't.
-    const link = (await (await page.request.get(`/api/meetings/${m.id}/board-link`)).json()) as { url: string };
-    expect(link.url).not.toContain('voice=1');
+    // The board as the bot opens it: only its own copy carries the call's voice key, which the facilitator's link
+    // doesn't. (A simulated call has no bot, so its facilitators are given the bot's copy too.)
+    const link = (await (await page.request.get(`/api/meetings/${m.id}/board-link`)).json()) as { url: string; botUrl: string };
+    expect(link.url).not.toContain('voice=');
+    expect(link.botUrl).toContain('voice=');
     const bot = await browser.newContext({ baseURL, viewport: { width: 1280, height: 720 } });
     await returningVisitor(bot);
     const screen = await bot.newPage();
     const shared = new URL(link.url);
-    await screen.goto(`${shared.pathname}${shared.hash}&voice=1`);
+    const botCopy = new URL(link.botUrl);
+    await screen.goto(`${botCopy.pathname}${botCopy.hash}`);
     const state = screen.getByTestId('board-voice-state');
     await expect(state).toHaveAttribute('data-phase', 'listening', { timeout: 15_000 });
     await expect(state).toHaveText('Listening. Start with “Concord,” to ask me something.');
@@ -73,15 +84,26 @@ test.describe('Concord speaking in a call', () => {
     await expect(state).toHaveText('Stopped: Priya Sharma was speaking.');
     await expect(state).toHaveAttribute('data-phase', 'listening', { timeout: 10_000 });
 
-    // Turned off on the call's page, the board stops speaking.
-    await speak.click();
-    await expect(speak).not.toBeChecked();
-    await expect(screen.getByTestId('board-voice')).toHaveCount(0, { timeout: 10_000 });
-    // And the facilitator's own copy of the shared board never had a voice.
+    // The facilitator's own copy of the shared board, open while the voice is on, has no voice of its own.
     const preview = await bot.newPage();
     await preview.goto(`${shared.pathname}${shared.hash}`);
     await expect(preview.getByRole('heading', { name: 'Just said' })).toBeVisible();
+    await expect(preview.getByText('Say “Concord, be quiet” to stop it speaking.', { exact: false })).toBeVisible();
     await expect(preview.getByTestId('board-voice')).toHaveCount(0);
+    await preview.close();
+
+    // Gareth asks it to be quiet: it doesn't answer him, its voice goes off, and the call's page says who asked.
+    await expect(page.getByTestId('voice-quieted')).toHaveText('Gareth Hughes asked Concord to be quiet, so it stopped speaking.', { timeout: 30_000 });
+    await expect(speak).not.toBeChecked();
+    await expect(screen.getByTestId('board-voice')).toHaveCount(0, { timeout: 10_000 });
+    // A facilitator can turn it back on, and off again on the call's page.
+    await speak.click();
+    await expect(speak).toBeChecked();
+    await expect(page.getByTestId('voice-quieted')).toHaveCount(0);
+    await expect(state).toHaveAttribute('data-phase', 'listening', { timeout: 15_000 });
+    await speak.click();
+    await expect(speak).not.toBeChecked();
+    await expect(screen.getByTestId('board-voice')).toHaveCount(0, { timeout: 10_000 });
     await bot.close();
     await page.request.post(`/api/meetings/${m.id}/end`);
   });

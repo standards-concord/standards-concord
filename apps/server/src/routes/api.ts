@@ -776,6 +776,11 @@ export function apiRouter(): Router {
   });
   r.post('/ontologies/:id/meetings/simulate', async (req, res) => {
     const delay = Number(req.query.delayMs ?? req.body?.delayMs);
+    // Anyone signed in can watch the demo's own script. A script of their own (put in other people's mouths, and
+    // turned into drafts "asked by" them), or Concord's voice, is for the ontology's facilitators.
+    if (req.body?.lines !== undefined || req.body?.voice === true) {
+      await meetings.requireFacilitator({ ontologyId: (await project(req)).id }, requireUser(req), 'script a simulated call');
+    }
     res.status(201).json(
       await meetings.simulateCall(await project(req), requireUser(req), optStr(req.body?.title) ?? '', {
         ...(Number.isFinite(delay) ? { delayMs: delay } : {}),
@@ -935,7 +940,9 @@ export function apiRouter(): Router {
     await meetings.requireFacilitator(m, req.user, 'see the shared call board’s address for');
     // Only while the bot is there to share it: a key made otherwise would open nothing.
     if (!boardShare.opensBoard(m)) throw new HttpError(409, 'Concord’s bot isn’t in this call, so nothing is shared.');
-    res.json({ url: await boardShare.boardUrl(m.id) });
+    // A simulated call has no bot to open the board, so its facilitators may open the bot's own copy, which speaks
+    // with the stand-in voice: it costs nothing and reaches no one outside the call.
+    res.json({ url: await boardShare.boardUrl(m.id), ...(m.source === 'simulation' ? { botUrl: await boardShare.boardUrl(m.id, { bot: true }) } : {}) });
   });
   // The call board as the bot shares it: opened with the call's board key, not a sign-in (see services/boardShare).
   const keyed = async (req: Request) => {
@@ -958,23 +965,31 @@ export function apiRouter(): Router {
     const from = Number.isFinite(asked) && asked >= 0 && asked <= m.transcript.length ? asked : 0;
     const shown = await callVotes.withVote(boardShare.boardMeeting(m));
     res.set('Cache-Control', 'no-store');
+    // The board polls this every few seconds, so a voice session past its time is ended here even when nobody speaks.
+    if (m.voice) void keepAlive(callVoice.expireSession(m.id)).catch(() => undefined);
     res.json({ meeting: { ...shown, transcript: [] }, from, lines: shown.transcript.slice(from), voice: callVoice.boardVoice(m) });
   });
-  // Concord's voice in the call, for the board it shares (services/callVoice.ts).
+  // Concord's voice in the call, for the board it shares (services/callVoice.ts): only the bot's own copy, which
+  // also has the call's voice key.
+  const voiced = async (req: Request) => {
+    const m = await keyed(req);
+    await boardShare.requireVoiceKey(m.id, req.get('x-voice-key'));
+    return m;
+  };
   r.post('/call-board/:id/voice', async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json(await callVoice.startVoiceSession(await keyed(req), req.body?.sdp));
+    res.json(await callVoice.startVoiceSession(await voiced(req), req.body?.sdp));
   });
   r.delete('/call-board/:id/voice', async (req, res) => {
-    await keyed(req);
+    await voiced(req);
     await callVoice.endVoiceSession(String(req.params.id), str(req.body?.session, 'session', 200));
     res.json({ ok: true });
   });
   r.post('/call-board/:id/voice/tool', async (req, res) => {
-    res.json(await callVoice.voiceTool(await keyed(req), req.body?.name, req.body?.args));
+    res.json(await callVoice.voiceTool(await voiced(req), req.body?.name, req.body?.args));
   });
   r.post('/call-board/:id/voice/reply', async (req, res) => {
-    res.json(await callVoice.standInReply(await keyed(req), { speaker: req.body?.speaker, text: req.body?.text }));
+    res.json(await callVoice.standInReply(await voiced(req), { speaker: req.body?.speaker, text: req.body?.text }));
   });
   r.post('/webhooks/recall', async (req, res) => {
     await meetings.recallWebhook(String(req.query.meeting), String(req.query.secret), req.body);

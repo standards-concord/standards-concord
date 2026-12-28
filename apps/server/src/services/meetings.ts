@@ -840,7 +840,7 @@ export async function updateMeeting(meetingId: string, user: User, patch: { post
     }
     if (patch.voice !== undefined && patch.voice !== !!m.voice) {
       if (patch.voice) {
-        if (!voiceKind(m)) throw new HttpError(409, 'Concord can’t speak in calls here: its server has no OpenAI key (docs/call-voice.md).');
+        if (!voiceKind(m)) throw new HttpError(409, 'Concord’s voice isn’t turned on for this server (it needs VOICE_ENABLED and an OpenAI key: docs/call-voice.md).');
         if (!m.shareBoard) throw new HttpError(409, 'Share the call board in the call first: Concord speaks through it.');
         delete m.quieted;
       }

@@ -51,7 +51,7 @@ export async function meetBotInfo(): Promise<MeetBotInfo> {
     inviteEmail: config.meetBot.inviteEmail,
     calendarConnected: !!config.meetBot.calendarIcsUrl,
     postToChatDefault: config.meetBot.postToChatDefault,
-    voice: !!config.voice.openaiKey,
+    voice: config.voice.enabled && !!config.voice.openaiKey,
     lastSync: last ? { at: last.at, ok: last.ok, events: last.events, error: last.error } : undefined,
     cancelling: await releasingCount() || undefined,
   };

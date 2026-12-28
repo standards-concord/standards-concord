@@ -443,8 +443,10 @@ describe('invite-by-email', () => {
     const key = hash.get('key')!;
     // The key is in the #fragment, which a browser never sends to a server.
     expect(shared.search).toBe('');
-    // The bot's own copy is the one that may speak in the call (services/callVoice.ts); the one facilitators open isn't.
-    expect(hash.get('voice')).toBe('1');
+    // The bot's own copy is the one that may speak in the call (services/callVoice.ts): it alone carries the call's
+    // voice key, a second secret. The one facilitators open has only the board key.
+    expect(hash.get('voice')).toMatch(/^[\w-]{20,}$/);
+    expect(hash.get('voice')).not.toBe(key);
     const preview = new URL((await sam.get(`/api/meetings/${m.id}/board-link`)).body.url);
     expect(preview.pathname).toBe('/call-board');
     expect(Object.fromEntries(new URLSearchParams(preview.hash.slice(1)))).toEqual({ meeting: m.id, key });

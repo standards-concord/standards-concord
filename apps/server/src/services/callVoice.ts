@@ -25,19 +25,25 @@ import { ontologyStore } from './ontologyStore.js';
 /** How Concord can speak in this call: a real voice, a simulated call's stand-in, or not at all. */
 export function voiceKind(m: Pick<Meeting, 'source'>): 'openai' | 'stand-in' | undefined {
   if (m.source === 'simulation') return 'stand-in';
-  return config.voice.openaiKey ? 'openai' : undefined;
+  return realVoice() ? 'openai' : undefined;
 }
+
+/** Whether real calls can have a voice: it is turned on for this deployment, and there is a key for it. */
+export const realVoice = () => config.voice.enabled && !!config.voice.openaiKey;
 
 /* Quieter, from anyone -------------------------------------------------------------------------------------------- */
 
 // “Concord, be quiet” drops it one step (voice, then the shared board, then posting in the chat); “Concord, chat
 // only” turns off the voice and the board at once. Going quieter is always safe, so anyone in the call may ask; going
-// louder takes a facilitator in Concord.
-const QUIET = new RegExp(`${CONCORD_NAME}(?:(be quiet|quiet(?: please)?|hush|shush|stop talking|stop speaking|be silent|go quiet|mute(?: yourself)?|that[’']?s enough)|(chat only|(?:just|only) (?:use |type in |post in )?the chat))\\b`, 'i');
+// louder takes a facilitator in Concord. The ask must end there (“Concord, quiet please.”), so “Concord, quiet period
+// is next” isn't one. Built on first use: CONCORD_NAME comes from callDrafts, which imports this module's importers.
+let quiet: RegExp | undefined;
+const QUIET = () =>
+  (quiet ??= new RegExp(`${CONCORD_NAME}(?:(be quiet|quiet|hush|shush|stop talking|stop speaking|be silent|go quiet|mute(?: yourself)?|that[’']?s enough)|(chat only|(?:just|only) (?:use |type in |post in )?the chat))(?:[,\\s]+(?:please|now|for now|thanks|thank you))*\\s*(?:[.!?;]|$)`, 'i'));
 
 /** What a line asks to turn down, if it asks Concord to be quieter. */
 export function quietAsk(text: string): 'quiet' | 'chat' | undefined {
-  const m = QUIET.exec(text);
+  const m = QUIET().exec(text);
   if (!m) return undefined;
   return m[2] ? 'chat' : 'quiet';
 }
@@ -51,13 +57,25 @@ export function onVoiceLine(m: Meeting, line: { speaker: string; text: string })
   else if (m.voice) void background(expireSession(m.id).catch(() => undefined));
 }
 
-/** Turns Concord down a step (or to chat only). Returns what it turned off, if anything. */
-export async function quieter(meetingId: string, by: string, how: 'quiet' | 'chat'): Promise<'voice' | 'board' | 'chat' | undefined> {
+/** An ask to be quiet this soon after the voice went quiet is taken to be the same one, and does nothing more. */
+const SAME_ASK_MS = 20_000;
+
+/**
+ * Turns Concord down a step (or to chat only; or, for the model's own go_quiet, only its voice, so one “be quiet”
+ * heard by both the model and the transcript can't take two steps). Returns what it turned off, if anything.
+ */
+export async function quieter(meetingId: string, by: string, how: 'quiet' | 'chat' | 'voice'): Promise<'voice' | 'board' | 'chat' | undefined> {
   let what: 'voice' | 'board' | 'chat' | undefined;
+  let spoke = false;
   const m = await mutateMeeting(meetingId, (x) => {
     what = undefined;
+    spoke = !!x.voice;
     if (x.status !== 'live' && x.status !== 'scheduled') return;
-    if (how === 'chat') {
+    if (how === 'voice') {
+      if (!x.voice) return;
+      what = 'voice';
+      x.voice = false;
+    } else if (how === 'chat') {
       if (!x.voice && !x.shareBoard) return;
       what = x.shareBoard ? 'board' : 'voice';
       x.voice = false;
@@ -65,6 +83,9 @@ export async function quieter(meetingId: string, by: string, how: 'quiet' | 'cha
     } else if (x.voice) {
       what = 'voice';
       x.voice = false;
+    } else if (x.quieted?.what === 'voice' && clock.now().getTime() - Date.parse(x.quieted.at) < SAME_ASK_MS) {
+      // The voice has only just gone quiet: this is most likely the same ask, heard by the model (go_quiet) first.
+      return;
     } else if (x.shareBoard) {
       what = 'board';
       x.shareBoard = false;
@@ -85,17 +106,24 @@ export async function quieter(meetingId: string, by: string, how: 'quiet' | 'cha
   if (what === 'chat') await announceChatMode(meetingId).catch(() => undefined);
   else {
     if (what === 'board') await syncBoardShare(meetingId).catch(() => undefined);
-    await note(meetingId, what === 'voice' ? `${config.meetBot.botName}: I'll stop speaking now and keep to the chat. A facilitator can turn my voice back on in Concord.` : `${config.meetBot.botName}: I'll stop speaking and sharing my screen, and keep to the chat. A facilitator can turn them back on in Concord.`);
+    const rest = m.postPromptsToChat ? ', and keep to the chat' : '';
+    await note(meetingId, what === 'voice' ? `${config.meetBot.botName}: I'll stop speaking now${rest}. A facilitator can turn my voice back on in Concord.` : `${config.meetBot.botName}: I'll stop ${spoke ? 'speaking and ' : ''}sharing my screen${rest}. A facilitator can turn ${spoke ? 'them' : 'it'} back on in Concord.`);
   }
   return what;
 }
 
-/** A line from Concord for the call's chat (when posting there is on) and the call's page. */
-async function note(meetingId: string, text: string, extra: Partial<FacilitatorPrompt> = {}) {
+/**
+ * A line from Concord for the call's chat (when posting there is on) and the call's page. Given a cap, it is added
+ * only while the call has fewer of the voice's own posts than that (checked as it is added). Returns undefined if not.
+ */
+async function note(meetingId: string, text: string, extra: Partial<FacilitatorPrompt> = {}, cap?: number) {
   let index = -1;
   const m = await mutateMeeting(meetingId, (x) => {
+    index = -1;
+    if (cap !== undefined && x.facilitatorPrompts.filter((p) => p.voice).length >= cap) return;
     index = x.facilitatorPrompts.push({ at: clock.iso(), text: text.slice(0, 500), posted: false, ...extra }) - 1;
   });
+  if (index < 0) return undefined;
   emit(m, { type: 'prompt', prompt: m.facilitatorPrompts[index] });
   if (m.postPromptsToChat && (m.source === 'simulation' || m.chatModeAnnounced)) await postPrompt(meetingId, index, { quiet: true }).catch(() => undefined);
   return await getMeeting(meetingId);
@@ -154,7 +182,14 @@ export async function startVoiceSession(m: Meeting, sdp: unknown): Promise<{ sdp
   // Its address names the session (…/realtime/calls/{id}), which is how it is hung up.
   const callId = /\/realtime\/calls\/([A-Za-z0-9_-]+)/.exec(res.headers.get('location') ?? '')?.[1];
   const session: VoiceSession = { id: SESSION(m.id), token: newToken(), startedAt: Date.now(), ...(callId ? { callId } : {}), usd: r.usd, day: r.day, month: r.month };
-  await put('kv', session);
+  // Two starts at once (a reload while the last was starting): whichever is stored second ends the other, so each
+  // reservation is settled and each OpenAI session hung up.
+  const replaced = await transaction(async () => {
+    const old = await get<VoiceSession>('kv', SESSION(m.id));
+    await put('kv', session);
+    return old;
+  });
+  if (replaced) await closeSession(replaced);
   return { sdp: answer, session: session.token, maxSeconds: config.voice.sessionMinutes * 60 };
 }
 
@@ -170,14 +205,18 @@ export async function endVoiceSession(meetingId: string, token?: string) {
     await remove('kv', s.id);
     return s;
   });
-  if (!s) return;
+  if (s) await closeSession(s);
+}
+
+/** Settles a session that is no longer stored, and hangs it up (in the background: nobody waits on OpenAI for it). */
+async function closeSession(s: VoiceSession) {
   await settleLater(s, costOf(Date.now() - s.startedAt), VOICE_SPEND);
   if (s.callId && config.voice.openaiKey)
-    await fetch(`${config.voice.openaiApi}/realtime/calls/${s.callId}/hangup`, { method: 'POST', headers: { Authorization: `Bearer ${config.voice.openaiKey}` }, signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
+    void background(fetch(`${config.voice.openaiApi}/realtime/calls/${s.callId}/hangup`, { method: 'POST', headers: { Authorization: `Bearer ${config.voice.openaiKey}` }, signal: AbortSignal.timeout(10_000) }).then(() => undefined, () => undefined));
 }
 
 /** A session open past its time is ended (the board opens a new one, counted afresh). */
-async function expireSession(meetingId: string) {
+export async function expireSession(meetingId: string) {
   const s = await get<VoiceSession>('kv', SESSION(meetingId));
   if (s && Date.now() - s.startedAt > maxMs() + 60_000) await endVoiceSession(meetingId, s.token);
 }
@@ -306,13 +345,13 @@ export async function voiceTool(m: Meeting, name: unknown, args: unknown): Promi
   if (name === 'post_in_chat') {
     const text = str(a.text, 450);
     if (!text) throw new HttpError(400, 'Say what to post.');
-    if (m.facilitatorPrompts.filter((p) => p.voice).length >= MAX_VOICE_POSTS) return { posted: false, note: 'Concord has posted as much as it may in this call.' };
-    const after = await note(m.id, text, { voice: true });
+    const after = await note(m.id, text, { voice: true }, MAX_VOICE_POSTS);
+    if (!after) return { posted: false, note: 'Concord has posted as much as it may in this call.' };
     const p = [...after.facilitatorPrompts].reverse().find((q) => q.voice);
     return { posted: !!p?.posted, ...(p?.posted ? {} : { note: 'Chat posting is off in this call, so it shows on the call’s page in Concord instead.' }) };
   }
   if (name === 'go_quiet') {
-    await quieter(m.id, config.meetBot.botName, 'quiet');
+    await quieter(m.id, config.meetBot.botName, 'voice');
     return { ok: true };
   }
   throw new HttpError(400, 'No such tool.');
