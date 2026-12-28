@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Meeting, MeetBotInfo } from '@concord/shared';
 import { meetingDate } from '@concord/shared';
-import { Bot, CalendarClock, CalendarPlus, ClipboardPaste, FileUp, Mail, Play, Plus, Radio, Repeat, Users, Video } from 'lucide-react';
+import { Bot, CalendarClock, CalendarPlus, ClipboardPaste, FileUp, Link2, Mail, Play, Plus, Radio, Repeat, Users, Video } from 'lucide-react';
 import { Popover } from '../../components/Disclosure';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
@@ -57,9 +57,13 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const [heldOn, setHeldOn] = useState('');
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState<string>();
-  const [source, setSource] = useState<'file' | 'paste'>('file');
+  const [link, setLink] = useState('');
+  const [source, setSource] = useState<'file' | 'paste' | 'link'>('file');
   const upload = useAction(async () => {
-    const m = await api.uploadMeeting(id, title.trim() || fileName || 'Uploaded meeting', text, heldOn || undefined);
+    const m =
+      source === 'link'
+        ? await api.importMeeting(id, link.trim(), title.trim() || undefined, heldOn || undefined)
+        : await api.uploadMeeting(id, title.trim() || undefined, text, heldOn || undefined, source === 'file' ? fileName : undefined);
     onClose();
     nav(`/o/${id}/meetings/${m.id}`);
   });
@@ -74,8 +78,8 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" loading={upload.pending} disabled={!text.trim()} onClick={() => void upload.run()}>
-            Upload and analyse
+          <Button variant="primary" loading={upload.pending} disabled={source === 'link' ? !link.trim() : !text.trim()} onClick={() => void upload.run()}>
+            {source === 'link' ? 'Fetch and analyse' : 'Upload and analyse'}
           </Button>
         </>
       }
@@ -96,13 +100,18 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
           options={[
             { value: 'file', label: 'From a file', icon: FileUp },
             { value: 'paste', label: 'Paste text', icon: ClipboardPaste },
+            { value: 'link', label: 'From a link', icon: Link2 },
           ]}
         />
-        {source === 'file' ? (
-          <Field label="Transcript file" hint="Google Meet or Gemini notes, .vtt, .srt, minutes or plain text. Text that names no speaker is kept as notes.">
+        {source === 'link' ? (
+          <Field label="Link to the minutes or IRC log" hint="A page on w3.org, w3id.org or GitHub. For example https://www.w3.org/2026/12/16-dpvcg-minutes.html">
+            <Input type="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://www.w3.org/…" />
+          </Field>
+        ) : source === 'file' ? (
+          <Field label="Transcript file" hint="Google Meet or Gemini notes, .vtt, .srt, minutes, W3C minutes or an IRC log. Text that names no speaker is kept as notes.">
             <input
               type="file"
-              accept=".txt,.vtt,.srt,.md,text/plain,text/vtt"
+              accept=".txt,.vtt,.srt,.md,.html,.htm,.log,text/plain,text/vtt,text/html"
               aria-label="Transcript file"
               className="block w-full text-sm file:mr-3 file:rounded-lg file:border file:border-line-strong file:bg-surface file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-surface-2"
               onChange={async (e) => {
@@ -119,6 +128,7 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
           </Field>
         )}
         {source === 'file' && fileName && text && <p className="text-xs text-muted">{fileName}: {text.split('\n').filter((l) => l.trim()).length} lines read</p>}
+        <p className="text-xs text-muted">Concord reads the title and date from W3C minutes. Fill them in only to change them.</p>
         <p className="text-xs text-muted">Everyone in the working group will be able to read it. You can correct it, remove lines or delete it afterwards.</p>
         <InlineError error={upload.error} />
       </div>
@@ -482,7 +492,7 @@ export function MeetingsTab() {
             panelClassName="w-72 p-1.5"
           >
             <div role="menu" aria-label="Add meeting" className="flex flex-col">
-              <MenuItem icon={FileUp} title="Upload a transcript" body="Google Meet or Gemini notes, minutes, .vtt or .srt" onClick={() => setDialog('upload')} />
+              <MenuItem icon={FileUp} title="Upload a transcript" body="Google Meet or Gemini notes, .vtt or .srt, an IRC log, or a link to W3C minutes" onClick={() => setDialog('upload')} />
               {canFacilitate && <MenuItem icon={Video} title="Invite the co-lead bot" body={bot?.inviteEmail ? 'Through Google Calendar, now, or from an .ics' : 'Join a call now, or from an .ics'} onClick={() => setDialog('bot')} />}
               <MenuItem icon={Play} title="Run a simulated meeting" body="A scripted call, with the bot co-facilitating" onClick={() => void simulate.run()} />
             </div>

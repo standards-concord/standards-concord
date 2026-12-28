@@ -23,4 +23,6 @@ Recall.ai suggests a bigger bot for bots that show a web page. Set `RECALL_BOT_V
 
 Changes asked for in the call show on the board as **Draft change** while it is on: see [call-drafts.md](call-drafts.md).
 
-Still to come: voting from the call, and later answering out loud and stopping when someone talks over it, with a chat-only mode for groups that don't want it to speak.
+A change request put to the call for a vote shows as **Vote**, in the draft's place: see [call-votes.md](call-votes.md).
+
+Still to come: answering out loud and stopping when someone talks over it, with a chat-only mode for groups that don't want it to speak.

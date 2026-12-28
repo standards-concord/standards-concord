@@ -1,0 +1,7 @@
+[13:30] <ada> Meeting: Harbour Data CG call
+[13:30] <ada> scribenick: benok
+[13:30] <ada> Topic: Berth lengths
+[13:31] <benok> Ada: should a berth record its maximum length in metres?
+[13:31] * Zakim sees chloe on the speaker queue
+[13:32] <ada> RESOLVED: berth length is recorded in metres
+[13:32] <ada> ACTION: Chloé to write the conversion guide

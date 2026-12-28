@@ -80,7 +80,10 @@ export function boardMeeting(m: Meeting): Meeting {
     shareBoard: m.shareBoard,
     ...(m.bot ? { bot: { provider: m.bot.provider, status: m.bot.status } } : {}),
     transcript: m.transcript.map((l) => ({ speaker: l.speaker, text: l.text, ...(l.t !== undefined ? { t: l.t } : {}) })),
-    facilitatorPrompts: m.facilitatorPrompts.map((p) => ({ at: p.at, t: p.t, text: p.text, posted: p.posted, ...(p.callDraft ? { callDraft: p.callDraft } : {}) })),
+    // A vote's own note isn't shown (the board shows the vote itself, and only while it may be shown: callVotes.withVote).
+    facilitatorPrompts: m.facilitatorPrompts.filter((p) => !p.callVote).map((p) => ({ at: p.at, t: p.t, text: p.text, posted: p.posted, ...(p.callDraft ? { callDraft: p.callDraft } : {}) })),
+    // Which change request is put to the call; what the board shows of it is added when it is read (callVotes.withVote).
+    ...(m.callVote ? { callVote: { ...m.callVote, by: '' } } : {}),
     // Drafted changes as the board shows them: what was asked, the edits in words, and whether a facilitator opened it.
     ...(m.callDrafts?.length
       ? {

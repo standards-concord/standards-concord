@@ -7,6 +7,7 @@ import { useAsync } from '../../lib/hooks';
 import { usePageTitle } from '../../lib/pageTitle';
 import { useSession } from '../../lib/session';
 import { boardTerms, nowDiscussing, type BoardTerm } from '../../lib/callBoard';
+import { callVoteState } from '../../components/CallVote';
 import { ErrorCard, Loading } from '../../components/ui';
 import { MeetingStatus } from './Meetings';
 
@@ -249,9 +250,11 @@ function BoardScreen({
   const recent = mt.transcript.slice(-3);
   const ended = !live && !scheduled;
   // The newest change drafted in the call, while it is on (docs/call-drafts.md).
-  const draft = live ? mt.callDrafts?.at(-1) : undefined;
+  // A change request put to the call for a vote (docs/call-votes.md) takes the draft's place.
+  const vote = live ? mt.callVote : undefined;
+  const draft = live && !vote ? mt.callDrafts?.at(-1) : undefined;
   // A draft's own note in the chat would only repeat the panel; with the panel there is room for one point.
-  const points = [...mt.facilitatorPrompts].filter((p) => !p.callDraft).reverse().slice(0, draft ? 1 : 3);
+  const points = [...mt.facilitatorPrompts].filter((p) => !p.callDraft && !p.callVote).reverse().slice(0, draft || vote ? 1 : 3);
 
   return (
     // Sized to the window and never scrolling: a shared screen shows only what fits.
@@ -334,6 +337,23 @@ function BoardScreen({
         </div>
 
         <div className="flex min-h-0 flex-col gap-5">
+          {vote && (
+            <section aria-labelledby="board-vote" className="shrink-0 rounded-2xl border border-line bg-surface p-5" data-testid="board-vote">
+              <h2 id="board-vote" className="text-sm font-semibold tracking-wide text-muted uppercase">
+                Vote
+              </h2>
+              <p className="mt-3 line-clamp-2 text-xl leading-snug font-semibold">
+                Change request #{vote.number}: {vote.title}
+              </p>
+              <p className="mt-2 text-lg font-medium text-accent" data-testid="board-vote-state">
+                {callVoteState(vote)}
+              </p>
+              <p className="mt-2 text-sm text-muted">
+                Vote signed in, at <span className="break-all font-medium">{`${window.location.origin}/o/${mt.ontologyId}/changes/${vote.changeRequestId}`}</span>
+                {mt.postPromptsToChat ? ' (the link is in the chat too)' : ''}. Votes said in the call don’t count.
+              </p>
+            </section>
+          )}
           {draft && (
             <section aria-labelledby="board-draft" className="shrink-0 rounded-2xl border border-line bg-surface p-5" data-testid="board-draft">
               <h2 id="board-draft" className="text-sm font-semibold tracking-wide text-muted uppercase">

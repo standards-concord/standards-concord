@@ -456,7 +456,13 @@ export const api = {
 
   // Meetings
   meetings: (id: string) => get<Meeting[]>(`/api/ontologies/${e(id)}/meetings`),
-  uploadMeeting: (id: string, title: string, transcript: string, heldOn?: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/upload`, { title, transcript, heldOn }),
+  /** A blank title lets the server use the minutes' own title, then the file name. */
+  uploadMeeting: (id: string, title: string | undefined, transcript: string, heldOn?: string, fileName?: string) =>
+    post<Meeting>(`/api/ontologies/${e(id)}/meetings/upload`, { title, transcript, heldOn, fileName }),
+  /** Fetch published minutes or an IRC log from w3.org, w3id.org or GitHub and analyse them. */
+  importMeeting: (id: string, url: string, title?: string, heldOn?: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/import`, { url, title, heldOn }),
+  /** Where the published minutes of this meeting are, for links in issue comments. */
+  setMinutesLink: (id: string, url: string) => put<Meeting>(`/api/meetings/${e(id)}/minutes-link`, { url }),
   inviteBot: (id: string, title: string, meetingUrl: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/bot`, { title, meetingUrl, postPromptsToChat }),
   scheduleFromInvite: (id: string, ics: string, postPromptsToChat = false) => post<{ meetings: Meeting[]; cancelled: number; cancelRetrying: number }>(`/api/ontologies/${e(id)}/meetings/calendar`, { ics, postPromptsToChat }),
   simulateMeeting: (id: string, title: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/simulate`, { title, postPromptsToChat }),
@@ -472,6 +478,8 @@ export const api = {
   /** The address Concord opens to share the board (for the people who run the call). */
   requestCallDraft: (id: string, request: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts`, { request }),
   reviseCallDraft: (id: string, draftId: string, instruction: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts/${e(draftId)}/revise`, { instruction }),
+  putVoteToCall: (id: string, changeRequestId: string) => put<Meeting>(`/api/meetings/${e(id)}/call-vote`, { changeRequestId }),
+  takeVoteFromCall: (id: string) => del<Meeting>(`/api/meetings/${e(id)}/call-vote`),
   openCallDraft: (id: string, draftId: string) => post<{ meeting: Meeting; changeRequest: { id: string; number: number } }>(`/api/meetings/${e(id)}/call-drafts/${e(draftId)}/open`),
   sharedBoardLink: (id: string) => get<{ url: string }>(`/api/meetings/${e(id)}/board-link`),
   updateMeeting: (id: string, changes: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),

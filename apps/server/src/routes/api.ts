@@ -54,8 +54,10 @@ import { mediaFile, mediaIndex, mediaRedirect, MEDIA_TYPES } from '../services/m
 import * as meetBot from '../services/meetBot.js';
 import * as meetings from '../services/meetings.js';
 import * as callDrafts from '../services/callDrafts.js';
+import * as callVotes from '../services/callVotes.js';
 import * as boardShare from '../services/boardShare.js';
-import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange } from '../services/meetingEdits.js';
+import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange, setMinutesLink } from '../services/meetingEdits.js';
+import { fetchMinutes } from '../services/minutesImport.js';
 import {
   competencyTests,
   createProject,
@@ -715,22 +717,25 @@ export function apiRouter(): Router {
   /* ------------------------------ meetings --------------------------- */
   // Meetings are working group business: members, whoever recorded one, and facilitators see them; to anyone else
   // they don't exist. Pending invites, Meet links and organisers are for facilitators only (meetings.meetingView).
-  const meetingFor = async (req: Request) => {
+  const seenMeeting = async (req: Request) => {
     const m = await meetings.meetingView(await meetings.getMeeting(String(req.params.id)), req.user);
     if (!m) throw new HttpError(404, 'No such meeting');
     return m;
   };
+  /** The meeting as it is shown: with where a vote put to the call stands (services/callVotes.ts). */
+  const meetingFor = async (req: Request) => await callVotes.withVote(await seenMeeting(req));
+  const voted = async <T>(x: T): Promise<T> => (x && typeof x === 'object' && 'transcript' in x ? ((await callVotes.withVote(x as unknown as Meeting)) as T) : x);
   r.get('/ontologies/:id/meetings', async (req, res) => {
     // A loop, not flatMap(): flatMap would return each async check's promise instead of the meeting.
     const shown: Meeting[] = [];
     for (const m of await meetings.listMeetings((await project(req)).id)) {
       const v = await meetings.meetingView(m, req.user);
-      if (v) shown.push(v);
+      if (v) shown.push(await callVotes.withVote(v));
     }
     res.json(shown);
   });
   r.post('/ontologies/:id/meetings/upload', async (req, res) => {
-    res.status(201).json(await meetings.uploadTranscript(await project(req), requireUser(req), optStr(req.body?.title) ?? 'Uploaded call', str(req.body?.transcript, 'transcript', 2_000_000), parseHeldOn(req.body?.heldOn)));
+    res.status(201).json(await meetings.uploadTranscript(await project(req), requireUser(req), optStr(req.body?.title), str(req.body?.transcript, 'transcript', 2_000_000), parseHeldOn(req.body?.heldOn), { fileName: optStr(req.body?.fileName)?.slice(0, 200) }));
   });
   r.post('/ontologies/:id/meetings/bot', async (req, res) => {
     await requireRole((await project(req)).id, requireUser(req), meetings.FACILITATOR_ROLES, 'send the co-lead bot into a call');
@@ -745,7 +750,8 @@ export function apiRouter(): Router {
   });
   r.post('/ontologies/:id/meetings/calendar', async (req, res) => {
     await requireRole((await project(req)).id, requireUser(req), meetings.FACILITATOR_ROLES, 'schedule the co-lead bot');
-    res.status(201).json(await meetBot.scheduleFromInvite(await project(req), requireUser(req), str(req.body?.ics, 'ics', 2_000_000), { postPromptsToChat: req.body?.postPromptsToChat === true, ...(typeof req.body?.shareBoard === 'boolean' ? { shareBoard: req.body.shareBoard } : {}) }));
+    const out = await meetBot.scheduleFromInvite(await project(req), requireUser(req), str(req.body?.ics, 'ics', 2_000_000), { postPromptsToChat: req.body?.postPromptsToChat === true, ...(typeof req.body?.shareBoard === 'boolean' ? { shareBoard: req.body.shareBoard } : {}) });
+    res.status(201).json({ ...out, meetings: await Promise.all(out.meetings.map((x) => voted(x))) });
   });
   r.get('/meet-bot', async (_req, res) => res.json(await meetBot.meetBotInfo()));
   r.post('/meet-bot/sync', async (req, res) => {
@@ -784,65 +790,111 @@ export function apiRouter(): Router {
     // Its title, date and transcript, put right by whoever uploaded it or runs calls.
     if (['title', 'heldOn', 'lines'].some((k) => b[k] !== undefined)) {
       const user = requireUser(req);
-      await meetingFor(req);
-      return void res.json(await editMeeting(String(req.params.id), user, { title: b.title === undefined ? undefined : str(b.title, 'title', 300), heldOn: parseHeldOn(b.heldOn), lines: parseLineEdits(b.lines), keepUseCases: b.keepUseCases === true }));
+      await seenMeeting(req);
+      return void res.json(await voted(await editMeeting(String(req.params.id), user, { title: b.title === undefined ? undefined : str(b.title, 'title', 300), heldOn: parseHeldOn(b.heldOn), lines: parseLineEdits(b.lines), keepUseCases: b.keepUseCases === true })));
     }
-    res.json(await meetings.updateMeeting(String(req.params.id), requireUser(req), { postPromptsToChat: bool(b.postPromptsToChat), shareBoard: bool(b.shareBoard), skip: bool(b.skip), approve: bool(b.approve) }));
+    res.json(await voted(await meetings.updateMeeting(String(req.params.id), requireUser(req), { postPromptsToChat: bool(b.postPromptsToChat), shareBoard: bool(b.shareBoard), skip: bool(b.skip), approve: bool(b.approve) })));
   });
   r.post('/meetings/:id/change-preview', async (req, res) => {
     const user = requireUser(req);
-    await meetingFor(req);
+    await seenMeeting(req);
     res.json({ useCases: await previewMeetingChange(String(req.params.id), user, parseLineEdits(req.body?.lines) ?? 'all') });
   });
   r.delete('/meetings/:id', async (req, res) => {
     const user = requireUser(req);
-    await meetingFor(req);
+    await seenMeeting(req);
     await deleteMeeting(String(req.params.id), user, { keepUseCases: req.query.keepUseCases === 'true' });
     res.json({ ok: true });
   });
   r.post('/meetings/:id/bot/dismiss', async (req, res) => {
-    res.json(await meetings.dismissBooking(String(req.params.id), requireUser(req)));
+    res.json(await voted(await meetings.dismissBooking(String(req.params.id), requireUser(req))));
   });
   r.post('/meetings/:id/prompts/:index/post', async (req, res) => {
     const m = await meetings.getMeeting(String(req.params.id));
     await meetings.requireFacilitator(m, requireUser(req), 'post in the call’s chat');
-    res.json(await meetings.postPrompt(m.id, Number(req.params.index)));
+    // A vote's note whose change request can't be shown any more isn't sent either (services/callVotes.ts).
+    const note = m.facilitatorPrompts[Number(req.params.index)];
+    if (note?.callVote && !(await callVotes.showable(note.callVote, m.ontologyId))) throw new HttpError(409, 'That change request can’t be shown in the call any more, so its note isn’t posted.');
+    res.json(await voted(await meetings.postPrompt(m.id, Number(req.params.index))));
+  });
+  // A change request put to the call for a vote (services/callVotes.ts): facilitators put it and take it off.
+  r.put('/meetings/:id/call-vote', async (req, res) => {
+    const user = requireUser(req);
+    await seenMeeting(req);
+    await callVotes.putToCall(String(req.params.id), str(req.body?.changeRequestId, 'changeRequestId', 100), user);
+    res.json(await meetingFor(req));
+  });
+  r.delete('/meetings/:id/call-vote', async (req, res) => {
+    const user = requireUser(req);
+    await seenMeeting(req);
+    await callVotes.takeFromCall(String(req.params.id), user);
+    res.json(await meetingFor(req));
   });
   // Changes drafted from the call (services/callDrafts.ts): anyone who can see the call asks; facilitators open them.
   r.post('/meetings/:id/call-drafts', async (req, res) => {
     const user = requireUser(req);
-    await meetingFor(req);
+    await seenMeeting(req);
     await callDrafts.requestDraft(String(req.params.id), str(req.body?.request, 'request', 1000), user.name, { user });
     res.json(await meetingFor(req));
   });
   r.post('/meetings/:id/call-drafts/:draftId/revise', async (req, res) => {
     const user = requireUser(req);
-    await meetingFor(req);
+    await seenMeeting(req);
     await callDrafts.reviseDraft(String(req.params.id), String(req.params.draftId), str(req.body?.instruction, 'instruction', 1000), user.name, { user });
     res.json(await meetingFor(req));
   });
   r.post('/meetings/:id/call-drafts/:draftId/open', async (req, res) => {
     const user = requireUser(req);
-    await meetingFor(req);
+    await seenMeeting(req);
     const { changeRequest } = await callDrafts.openDraft(String(req.params.id), String(req.params.draftId), user);
     res.json({ meeting: await meetingFor(req), changeRequest });
   });
   r.post('/meetings/:id/analyse', async (req, res) => {
     const user = requireUser(req);
-    await meetingFor(req);
+    await seenMeeting(req);
     const m = await meetings.getMeeting(String(req.params.id));
     await meetings.requireAnalyst(m, user);
-    res.json(await meetings.meetingView(await meetings.analyseMeeting(m), user));
+    res.json(await voted(await meetings.meetingView(await meetings.analyseMeeting(m), user)));
   });
   r.post('/meetings/:id/end', async (req, res) => {
     const m = await meetings.getMeeting(String(req.params.id));
     await meetings.requireFacilitator(m, requireUser(req), 'end this call');
     await meetings.stopSimulation(m.id);
-    res.json(await meetings.endLiveMeeting(m.id));
+    res.json(await voted(await meetings.endLiveMeeting(m.id)));
+  });
+  // Minutes or an IRC log fetched from w3.org, w3id.org or GitHub (services/minutesImport.ts): whoever may upload.
+  const importLimiter = rateLimit({
+    windowMs: 60 * 60_000, limit: 20,
+    ...(config.sharedLimits ? { store: new DbRateStore('minutes-import') } : {}),
+    standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req) => (req as Request).user?.id ?? ipKeyGenerator(clientIp(req as Request)),
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    message: { error: 'You have added a lot of minutes by link this hour. Try again later, or paste the text instead.' },
+  });
+  // And per address, since a demo tester account is one request away.
+  const importIpLimiter = rateLimit({
+    windowMs: 60 * 60_000, limit: 60,
+    ...(config.sharedLimits ? { store: new DbRateStore('minutes-import-ip') } : {}),
+    standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(clientIp(req as Request)),
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    message: { error: 'A lot of minutes have been added by link from here this hour. Try again later, or paste the text instead.' },
+  });
+  r.post('/ontologies/:id/meetings/import', (req, _res, next) => (requireUser(req), next()), importIpLimiter, importLimiter, async (req, res) => {
+    const p = await project(req);
+    const user = requireUser(req);
+    const heldOn = parseHeldOn(req.body?.heldOn);
+    const { url, raw } = await fetchMinutes(str(req.body?.url, 'url', 2000));
+    res.status(201).json(await meetings.uploadTranscript(p, user, optStr(req.body?.title), raw, heldOn, { url }));
+  });
+  r.put('/meetings/:id/minutes-link', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json(await setMinutesLink(String(req.params.id), user, typeof req.body?.url === 'string' ? req.body.url : ''));
   });
   r.post('/meetings/:id/propose', async (req, res) => {
     const user = requireUser(req);
-    await meetingFor(req);
+    await seenMeeting(req);
     const m = await meetings.getMeeting(String(req.params.id));
     // Analysing first is only for those who may analyse it.
     if (!m.analysis) await meetings.requireAnalyst(m, user);
@@ -884,13 +936,13 @@ export function apiRouter(): Router {
     // Only the terms' names and definitions, which is all the board looks for. A working draft held for review
     // before it is published is kept back, as it is from anyone signed out: the board then shows no terms.
     const terms = (await isHeld(p, 'draft')) ? undefined : (await ontologyStore.at(p, 'working')).view();
-    res.json({ meeting: boardShare.boardMeeting(m), ontology: { id: p.id, slug: p.slug, title: p.title }, view: boardShare.boardView(terms) });
+    res.json({ meeting: await callVotes.withVote(boardShare.boardMeeting(m)), ontology: { id: p.id, slug: p.slug, title: p.title }, view: boardShare.boardView(terms) });
   });
   r.get('/call-board/:id/updates', async (req, res) => {
     const m = await keyed(req);
     const asked = Math.floor(Number(req.query.from));
     const from = Number.isFinite(asked) && asked >= 0 && asked <= m.transcript.length ? asked : 0;
-    const shown = boardShare.boardMeeting(m);
+    const shown = await callVotes.withVote(boardShare.boardMeeting(m));
     res.set('Cache-Control', 'no-store');
     res.json({ meeting: { ...shown, transcript: [] }, from, lines: shown.transcript.slice(from) });
   });

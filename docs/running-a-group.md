@@ -56,6 +56,8 @@ If the owner signs in with an account of their own, simulated members can't be g
 
 You can also upload a call's transcript, or your own minutes, under **Requirements**, **Meetings**, and turn it into use cases. They quote what people said: members who are quoted are told, and can withdraw their words. If something confidential was uploaded, whoever uploaded it, or an owner, steward or editor, can remove the line or delete the meeting. Copies already downloaded, and published versions, can't be recalled.
 
+If your group minutes its calls the W3C way, on IRC with Zakim and RRSAgent or in minutes made by scribe.perl, add those minutes as they are: paste them, upload the `-irc.txt` log or the minutes page, or give the link to the page on w3.org, w3id.org or GitHub. Concord keeps what the scribe marked (topics, RESOLVED and ACTION lines, who chaired and who came) exactly as written, and lists separately the decisions and actions it heard that nobody marked, each ready to copy as a minutes line. Each GitHub issue the minutes link to gets a short comment to paste into the issue, or a line for W3C's gb bot to post from IRC. See [W3C-style minutes](w3c-minutes.md).
+
 Every change is checked: that the edits apply, that the ontology is still consistent, that terms have definitions, and that the questions from the use cases still have answers.
 
 ## 4. Review and vote
