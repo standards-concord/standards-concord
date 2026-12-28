@@ -181,6 +181,7 @@ function IssueRow({ m, item }: { m: Meeting; item: ReturnType<typeof issuesDiscu
   const { ref, topic } = item;
   const comment = issueComment(m, ref);
   const name = `${ref.repo}#${ref.number}`;
+  const posted = m.issueComments?.find((d) => d.status === 'posted' && d.repo.toLowerCase() === ref.repo.toLowerCase() && d.number === ref.number)?.posted;
   return (
     <li className="px-5 py-3 text-sm" data-testid="issue-discussed">
       <div className="flex flex-wrap items-baseline gap-x-2">
@@ -188,6 +189,11 @@ function IssueRow({ m, item }: { m: Meeting; item: ReturnType<typeof issuesDiscu
           <span className="font-mono text-xs">{name}</span> {ref.title}
         </a>
         {topic && <span className="text-xs text-muted">under “{topic}”</span>}
+        {posted?.url && (
+          <a href={webLink(posted.url)} target="_blank" rel="noreferrer noopener" className="text-xs text-accent hover:underline">
+            Comment posted{posted.byName ? `, approved by ${posted.byName}` : ''}
+          </a>
+        )}
       </div>
       <div className="mt-1.5 flex flex-wrap gap-2">
         <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)}>

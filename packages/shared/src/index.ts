@@ -384,6 +384,8 @@ export interface OntologyProject {
     /** GitHub said the App can no longer reach it: removed from the repository, uninstalled, or the repository deleted. */
     lost?: 'uninstalled' | 'removed' | 'deleted';
   };
+  /** Repositories its meetings may post comments on (the "Concord minutes" GitHub App). */
+  issueRepos?: import('./minutes.js').IssueRepo[];
   /**
    * An ontology whose IRI is a w3id.org name of its own (https://w3id.org/<name>): whether that address works yet.
    * Set when it is created with such a name, or when an owner asks w3id.org for it. See ownW3idName.
@@ -1101,6 +1103,8 @@ export interface Meeting {
   facilitatorPrompts: FacilitatorPrompt[];
   /** Changes people asked Concord to draft during the call (“Concord, propose that…”), oldest first. */
   callDrafts?: CallDraft[];
+  /** Comments for the issues the minutes discussed, prepared and posted by the people who run calls (issueComments.ts). */
+  issueComments?: import('./minutes.js').IssueCommentDraft[];
   /** A change request a facilitator put to the call, so people vote on it (docs/call-votes.md). */
   callVote?: CallVote;
   analysis?: MeetingAnalysis;

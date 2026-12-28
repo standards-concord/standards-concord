@@ -55,6 +55,18 @@ export function createGithubStub(opts = {}) {
       held: [],
       revoked: [],
       tokenRequests: [],
+      /** Comments the minutes App posted: { id, repo, number, body, created_at, html_url, appId } */
+      comments: [],
+      nextComment: 7000,
+      /** What the next comment POST or PATCH does: { fail: status, create: also make it first } */
+      nextCommentFail: undefined,
+      /** The query strings of comment listings, to check how Concord looked. */
+      commentQueries: [],
+      /** While `holdComments`, new comments wait here (unanswered) until POST /__app/release-comments. */
+      holdComments: false,
+      heldComments: [],
+      /** "owner/name#n" -> { pull_request, locked } */
+      issueState: new Map(),
     };
   };
   resetApp();
@@ -173,11 +185,102 @@ export function createGithubStub(opts = {}) {
       }
       if (req.method === 'GET' && p === '/__datacite') return send(200, { queries: datacite.queries });
 
+      /* ---------------- the "Concord minutes" App: issues, as an installation ---------------- */
+      // Which installation covers a repository (the App's JWT), and what it was granted.
+      if (req.method === 'GET' && (mm = m(/^\/repos\/([^/]+)\/([^/]+)\/installation$/))) {
+        if (!appJwtOk(auth)) return send(401, { message: 'A JSON web token could not be decoded' });
+        const r = app.repos.get(`${decodeURIComponent(mm[1])}/${decodeURIComponent(mm[2])}`.toLowerCase());
+        const found = r && [...app.installations].reverse().find(([, i]) => i.repos.includes(r.id));
+        if (!found) return send(404, { message: 'Not Found' });
+        return send(200, { id: Number(found[0]), permissions: found[1].permissions ?? { issues: 'write', contents: 'write', pull_requests: 'write', metadata: 'read' } });
+      }
+      // The App's own sign-in, when it is installed already: back to Concord with a code for the newest installation.
+      if (req.method === 'GET' && p === '/login/oauth/authorize') {
+        if (url.searchParams.get('client_id') !== opts.clientId) return send(404, { message: 'Not Found' });
+        // A sign-in that isn't part of an install: the person, who can see every installation (as '*').
+        const code = `stub-code-${randomUUID()}`;
+        app.codes.set(code, '*');
+        const back = new URL((opts.callbackUrl ?? 'http://localhost/api/github-app/setup').replace('/api/github-app/setup', '/api/github-minutes/setup'));
+        back.searchParams.set('code', code);
+        if (url.searchParams.get('state')) back.searchParams.set('state', url.searchParams.get('state'));
+        return res.writeHead(302, { location: back.toString() }).end();
+      }
+      // A repository as the signed-in person sees it through the App, with what they may do there.
+      if (req.method === 'GET' && (mm = m(/^\/repos\/([^/]+)\/([^/]+)$/)) && app.userTokens.has(auth?.replace(/^Bearer /, '') ?? '')) {
+        const who = app.userTokens.get(auth.replace(/^Bearer /, ''));
+        const r = app.repos.get(`${decodeURIComponent(mm[1])}/${decodeURIComponent(mm[2])}`.toLowerCase());
+        const inst = r && [...app.installations].reverse().find(([id, i]) => (who === '*' || who === id) && i.repos.includes(r.id));
+        if (!inst) return send(404, { message: 'Not Found' });
+        const readOnly = inst[1].readOnly?.includes(r.id);
+        return send(200, { id: Number(r.id), full_name: r.full_name, permissions: readOnly ? { admin: false, maintain: false, push: false, triage: false, pull: true } : { admin: false, maintain: false, push: true, triage: true, pull: true } });
+      }
+      {
+        const token = app.tokens.get(auth?.replace(/^Bearer /, '') ?? '');
+        const im = m(/^\/repos\/([^/]+)\/([^/]+)\/issues(?:\/(\d+)(\/comments)?|\/comments\/(\d+))$/);
+        if (token && im) {
+          const repo = repoNamed(`${decodeURIComponent(im[1])}/${decodeURIComponent(im[2])}`);
+          if (!token.repoIds.includes(repo.id)) return send(404, { message: 'Not Found' });
+          const writes = token.permissions.issues === 'write';
+          const shape = (c) => ({ id: c.id, html_url: c.html_url, body: c.body, created_at: c.created_at, issue_url: `${base}/repos/${c.repo}/issues/${c.number}`, user: { login: 'concord-minutes[bot]', type: 'Bot' }, performed_via_github_app: { id: c.appId } });
+          const failNext = () => {
+            const f = app.nextCommentFail;
+            app.nextCommentFail = undefined;
+            return f;
+          };
+          // rateLimit: answered as GitHub's secondary rate limit does.
+          const failWith = (f) => (f.rateLimit ? res.writeHead(f.fail, { 'content-type': 'application/json', 'retry-after': '60' }).end(JSON.stringify({ message: 'You have exceeded a secondary rate limit.' })) : send(f.fail, { message: `Stub failure ${f.fail}` }));
+          if (im[3] && !im[4] && req.method === 'GET') {
+            const st = app.issueState.get(`${repo.full_name.toLowerCase()}#${im[3]}`) ?? {};
+            return send(200, { number: Number(im[3]), locked: !!st.locked, ...(st.pull_request ? { pull_request: { url: 'x' } } : {}) });
+          }
+          if (im[3] && im[4] && req.method === 'GET') {
+            const since = url.searchParams.get('since');
+            const per = Number(url.searchParams.get('per_page') ?? 30);
+            const page = Number(url.searchParams.get('page') ?? 1);
+            app.commentQueries.push(url.search);
+            const all = app.comments.filter((c) => c.repo.toLowerCase() === repo.full_name.toLowerCase() && c.number === Number(im[3]) && (!since || c.created_at >= since));
+            return send(200, all.slice((page - 1) * per, page * per).map(shape));
+          }
+          if (im[3] && im[4] && req.method === 'POST') {
+            if (!writes) return send(403, { message: 'Resource not accessible by integration' });
+            const f = failNext();
+            if (f && !f.create) return failWith(f);
+            const body = json().body;
+            const create = () => {
+            const id = ++app.nextComment;
+            const c = { id, repo: repo.full_name, number: Number(im[3]), body, created_at: new Date(Date.now() + (app.commentClockMs ?? 0)).toISOString(), html_url: `https://github.com/${repo.full_name}/issues/${im[3]}#issuecomment-${id}`, appId: Number(opts.appId) };
+            app.comments.push(c);
+            if (f) return failWith(f);
+            return send(201, shape(c));
+            };
+            if (app.holdComments) return void app.heldComments.push(create);
+            return create();
+          }
+          if (im[5]) {
+            const c = app.comments.find((x) => x.id === Number(im[5]) && x.repo.toLowerCase() === repo.full_name.toLowerCase());
+            if (!c) return send(404, { message: 'Not Found' });
+            if (req.method === 'GET') return send(200, shape(c));
+            if (req.method === 'PATCH') {
+              if (!writes) return send(403, { message: 'Resource not accessible by integration' });
+              const f = failNext();
+              if (f) return failWith(f);
+              c.body = json().body;
+              return send(200, shape(c));
+            }
+            if (req.method === 'DELETE') {
+              app.comments = app.comments.filter((x) => x !== c);
+              return send(204);
+            }
+          }
+        }
+      }
+
       /* ---------------- issues (feedback summaries) ---------------- */
       if (req.method === 'GET' && p === '/__issues') return send(200, issues);
       if (req.method === 'GET' && p === '/user') {
         // A person's own token (from an App installation) is them: the installation's account, for a personal one.
         const installed = app.userTokens.get(auth?.replace(/^Bearer /, ''));
+        if (installed === '*') return send(200, { login: 'stub-person' });
         if (installed) return send(200, { login: app.installations.get(installed).installer ?? app.installations.get(installed).account.login });
         return send(200, { login: 'concord-e2e-bot' });
       }
@@ -213,6 +316,8 @@ export function createGithubStub(opts = {}) {
           held: app.held.length,
           revoked: app.revoked,
           tokenRequests: app.tokenRequests,
+          comments: app.comments,
+          commentQueries: app.commentQueries,
           installations: [...app.installations].map(([id, i]) => ({ id, account: i.account, repos: i.repos.map((r) => repoById(r)?.full_name) })),
           repos: [...app.repos.values()].map((r) => ({ id: r.id, full_name: r.full_name, description: r.description, homepage: r.homepage, private: r.private, files: Object.fromEntries([...r.branches].map(([b, f]) => [b, Object.fromEntries(f)])), pulls: r.pulls })),
         });
@@ -222,7 +327,8 @@ export function createGithubStub(opts = {}) {
         // empty: repositories (among repos) that exist with no commits yet.
         for (const name of b.empty ?? []) if (!app.repos.has(name.toLowerCase())) app.repos.set(name.toLowerCase(), { id: String(++app.nextRepoId), full_name: name, default_branch: 'main', branches: new Map(), pulls: [] });
         // installer: who installs it (their login), when not the account itself.
-        app.nextInstall = { repos: b.repos ?? ['example/family-finder'], readOnly: b.readOnly ?? [], account: b.account, cannotCreate: !!b.cannotCreate, installer: b.installer };
+        // permissions: what the installation was granted, for GET /repos/{repo}/installation (issues: write by default).
+        app.nextInstall = { repos: b.repos ?? ['example/family-finder'], readOnly: b.readOnly ?? [], account: b.account, cannotCreate: !!b.cannotCreate, installer: b.installer, permissions: b.permissions };
         for (const name of app.nextInstall.repos) repoNamed(name);
         return send(200, { repos: app.nextInstall.repos.map((n) => ({ full_name: n, id: repoNamed(n).id })) });
       }
@@ -235,6 +341,48 @@ export function createGithubStub(opts = {}) {
         pr.state = 'closed';
         pr.merged = true;
         return send(200, pr);
+      }
+      // { fail: status, create: true } makes the next comment POST (or PATCH) answer that status (after posting it, with create).
+      if (req.method === 'POST' && p === '/__app/next-comment') {
+        app.nextCommentFail = json();
+        return send(200, {});
+      }
+      // { repo, number, pull_request, locked }: what GET /repos/{repo}/issues/{n} says.
+      if (req.method === 'POST' && p === '/__app/issue') {
+        const b = json();
+        app.issueState.set(`${b.repo.toLowerCase()}#${b.number}`, { pull_request: !!b.pull_request, locked: !!b.locked });
+        return send(200, {});
+      }
+      // { repo, count, before }: other people's comments on an issue, made `before` ms ago (to fill pages).
+      if (req.method === 'POST' && p === '/__app/others-comments') {
+        const b = json();
+        for (let i = 0; i < b.count; i++) {
+          const id = ++app.nextComment;
+          app.comments.push({ id, repo: b.repo, number: b.number, body: `Someone else ${i}`, created_at: new Date(Date.now() - (b.before ?? 0)).toISOString(), html_url: `https://github.com/${b.repo}/issues/${b.number}#issuecomment-${id}`, appId: 1 });
+        }
+        return send(200, {});
+      }
+      // { repo }: the App taken off a repository, as its owner would on GitHub.
+      if (req.method === 'POST' && p === '/__app/uninstall') {
+        const r = repoNamed(json().repo);
+        for (const i of app.installations.values()) i.repos = i.repos.filter((x) => x !== r.id);
+        return send(200, {});
+      }
+      if (req.method === 'POST' && p === '/__app/hold-comments') {
+        app.holdComments = !!json().hold;
+        return send(200, { held: app.heldComments.length });
+      }
+      if (req.method === 'GET' && p === '/__app/held-comments') return send(200, { held: app.heldComments.length });
+      if (req.method === 'POST' && p === '/__app/release-comments') {
+        const held = app.heldComments.splice(0);
+        for (const answer of held) answer();
+        return send(200, { released: held.length });
+      }
+      // Deletes a comment, as someone on GitHub would.
+      if (req.method === 'POST' && p === '/__app/delete-comment') {
+        const id = Number(json().id);
+        app.comments = app.comments.filter((c) => c.id !== id);
+        return send(200, {});
       }
       if (req.method === 'POST' && p === '/__app/hold') {
         app.holdDispatches = !!json().hold;
@@ -254,12 +402,18 @@ export function createGithubStub(opts = {}) {
       // The install page: install on what /__app/next-install set up, and send the browser back to Concord.
       if (req.method === 'GET' && (mm = m(/^\/apps\/([^/]+)\/installations\/new$/))) {
         const id = String(++app.nextInstallation);
-        app.installations.set(id, { repos: app.nextInstall.repos.map((n) => repoNamed(n).id), readOnly: app.nextInstall.readOnly.map((n) => repoNamed(n).id), account: app.nextInstall.account ?? { login: 'example', type: 'Organization' }, installer: app.nextInstall.installer });
+        app.installations.set(id, { repos: app.nextInstall.repos.map((n) => repoNamed(n).id), readOnly: app.nextInstall.readOnly.map((n) => repoNamed(n).id), account: app.nextInstall.account ?? { login: 'example', type: 'Organization' }, installer: app.nextInstall.installer, permissions: app.nextInstall.permissions });
         const code = `stub-code-${randomUUID()}`;
         app.codes.set(code, id);
         // The publishing App ("Concord publishing") comes back to its own callback.
         const appChecksBack = opts.callbackUrl ?? 'http://localhost/api/github-app/setup';
-        const back = new URL(mm[1] === (opts.publishSlug ?? 'concord-publishing') ? appChecksBack.replace('/api/github-app/setup', '/api/github-publish/setup') : appChecksBack);
+        const back = new URL(
+          mm[1] === (opts.publishSlug ?? 'concord-publishing')
+            ? appChecksBack.replace('/api/github-app/setup', '/api/github-publish/setup')
+            : mm[1] === (opts.minutesSlug ?? 'concord-minutes')
+              ? appChecksBack.replace('/api/github-app/setup', '/api/github-minutes/setup')
+              : appChecksBack,
+        );
         back.searchParams.set('code', code);
         back.searchParams.set('installation_id', id);
         back.searchParams.set('setup_action', 'install');
@@ -276,7 +430,7 @@ export function createGithubStub(opts = {}) {
       }
       if (req.method === 'GET' && (mm = m(/^\/user\/installations\/(\d+)\/repositories$/))) {
         const token = auth?.replace(/^Bearer /, '');
-        if (app.userTokens.get(token) !== mm[1]) return send(404, { message: 'Not Found' });
+        if (app.userTokens.get(token) !== mm[1] && !(app.userTokens.get(token) === '*' && app.installations.has(mm[1]))) return send(404, { message: 'Not Found' });
         const inst = app.installations.get(mm[1]);
         // As GitHub does, each repository says what the signed-in person may do with it.
         const permissions = (id) => (inst.readOnly?.includes(id) ? { admin: false, maintain: false, push: false, triage: false, pull: true } : { admin: false, maintain: false, push: true, triage: true, pull: true });
@@ -286,12 +440,13 @@ export function createGithubStub(opts = {}) {
       if (req.method === 'GET' && p === '/user/installations') {
         const id = app.userTokens.get(auth?.replace(/^Bearer /, ''));
         if (!id) return send(401, { message: 'Bad credentials' });
+        if (id === '*') return send(200, { total_count: app.installations.size, installations: [...app.installations].map(([i, x]) => ({ id: Number(i), account: x.account })) });
         return send(200, { total_count: 1, installations: [{ id: Number(id), account: app.installations.get(id).account }] });
       }
       // Creating a repository with the person's own token: GitHub gives the App access to repositories it creates.
       if (req.method === 'POST' && (mm = m(/^\/orgs\/([^/]+)\/repos$/) ?? m(/^\/user\/repos$/))) {
         const id = app.userTokens.get(auth?.replace(/^Bearer /, ''));
-        if (!id) return send(401, { message: 'Bad credentials' });
+        if (!id || id === '*') return send(401, { message: 'Bad credentials' });
         const installation = app.installations.get(id);
         const owner = mm[1] ? decodeURIComponent(mm[1]) : installation.account.login;
         if (app.nextInstall.cannotCreate) return send(403, { message: 'You need admin access to the organization to create repositories' });
@@ -316,6 +471,7 @@ export function createGithubStub(opts = {}) {
         const b = json();
         const repoIds = (b.repository_ids ?? []).map(String);
         if (repoIds.some((id) => !inst.repos.includes(id))) return send(422, { message: 'There is at least one repository that does not exist or is not accessible to the parent installation.' });
+        if (b.permissions?.issues && inst.permissions && inst.permissions.issues !== 'write' && inst.permissions.issues !== b.permissions.issues) return send(422, { message: 'The permissions requested are not granted to this installation.' });
         const token = `ghs_${randomUUID()}`;
         app.tokens.set(token, { installationId: mm[1], repoIds, permissions: b.permissions ?? {} });
         app.tokenRequests.push({ installationId: mm[1], repoIds, permissions: b.permissions ?? {} });

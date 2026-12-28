@@ -508,6 +508,8 @@ export async function summary(p: OntologyProject, { withHealth = true, withGraph
   const clockOffsetMs = ontologyOffset(p.id);
   return {
     ...p,
+    // Where meeting comments go is for those who run calls (GET /ontologies/:id/issue-repos).
+    issueRepos: undefined,
     stage: stageOf(p),
     ...(clockOffsetMs && { clockOffsetMs }),
     stats: {

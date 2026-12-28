@@ -188,6 +188,8 @@ const put = <T>(p: string, b?: Json) => request<T>('PUT', p, b ?? {});
 const patch = <T>(p: string, b?: Json) => request<T>('PATCH', p, b ?? {});
 const del = <T>(p: string) => request<T>('DELETE', p);
 const e = encodeURIComponent;
+/** For API helpers kept beside the pages that use them (so they load with those pages, not with the app). */
+export const http = { get, post, put, del };
 /** The board's key and the call's voice key, for the voice's own routes (lib/callVoice.ts). */
 export interface VoiceKeys {
   board: string;
@@ -473,6 +475,7 @@ export const api = {
   importMeeting: (id: string, url: string, title?: string, heldOn?: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/import`, { url, title, heldOn }),
   /** Where the published minutes of this meeting are, for links in issue comments. */
   setMinutesLink: (id: string, url: string) => put<Meeting>(`/api/meetings/${e(id)}/minutes-link`, { url }),
+  // Comments on the GitHub issues a meeting discussed, posted by the "Concord minutes" App once someone approves each.
   listenToIrc: (id: string, title?: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/irc`, { title }),
   stopIrc: (id: string) => post<Meeting>(`/api/meetings/${e(id)}/irc/stop`, {}),
   inviteBot: (id: string, title: string, meetingUrl: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/bot`, { title, meetingUrl, postPromptsToChat }),

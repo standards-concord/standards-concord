@@ -270,6 +270,11 @@ export const config = {
   /** More https origins (comma-separated, e.g. https://minutes.example.org) that minutes may be added from by link, besides w3.org, w3id.org and GitHub. */
   minutesImportOrigins: process.env.MINUTES_IMPORT_ORIGINS?.trim() || undefined,
 
+  /** MINUTES_COMMENTS=on: the people who run calls can post a meeting's issue comments (with the "Concord minutes" App set up). Read when used. */
+  get minutesComments() {
+    return bool(process.env.MINUTES_COMMENTS, false);
+  },
+
   /**
    * Concord speaking in calls (docs/call-voice.md), through OpenAI's realtime API. Without a key, only simulated
    * calls can use it, with a silent stand-in that shows on the board what Concord would say.
