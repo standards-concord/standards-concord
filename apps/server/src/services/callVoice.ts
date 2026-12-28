@@ -83,7 +83,7 @@ export async function quieter(meetingId: string, by: string, how: 'quiet' | 'cha
     } else if (x.voice) {
       what = 'voice';
       x.voice = false;
-    } else if (x.quieted?.what === 'voice' && clock.now().getTime() - Date.parse(x.quieted.at) < SAME_ASK_MS) {
+    } else if (x.quieted?.what === 'voice' && Date.now() - (x.quieted.atMs ?? 0) < SAME_ASK_MS) {
       // The voice has only just gone quiet: this is most likely the same ask, heard by the model (go_quiet) first.
       return;
     } else if (x.shareBoard) {
@@ -97,7 +97,8 @@ export async function quieter(meetingId: string, by: string, how: 'quiet' | 'cha
       if (x.boardShareClaim?.token === 'retry') delete x.boardShareClaim;
       if (x.source === 'simulation') x.boardShared = false;
     }
-    x.quieted = { by: by.slice(0, 120), at: clock.iso(), what };
+    // atMs is real time: a simulated call's ontology clock may have been moved on.
+    x.quieted = { by: by.slice(0, 120), at: clock.iso(), atMs: Date.now(), what };
   });
   if (!what) return undefined;
   emit(m, { type: 'meeting', meeting: m });
@@ -158,12 +159,12 @@ function needsVoice(m: Meeting) {
  */
 export async function startVoiceSession(m: Meeting, sdp: unknown): Promise<{ sdp: string; session: string; maxSeconds: number }> {
   needsVoice(m);
-  if (voiceKind(m) !== 'openai') throw new HttpError(409, m.source === 'simulation' ? 'A simulated call uses the stand-in voice.' : 'Concord can’t speak here: its server has no OpenAI key.');
+  if (voiceKind(m) !== 'openai') throw new HttpError(409, m.source === 'simulation' ? 'A simulated call uses the stand-in voice.' : 'Concord’s voice isn’t turned on for this server.');
   if (typeof sdp !== 'string' || !sdp.startsWith('v=') || sdp.length > 20_000) throw new HttpError(400, 'Send the WebRTC offer as sdp.');
+  const project = await getProject(m.ontologyId);
   await endVoiceSession(m.id);
   const r = await reserve(costOf(maxMs()), VOICE_SPEND);
   if (!r) throw new HttpError(429, 'Concord’s voice has reached its spending limit for now, so it keeps to the chat.');
-  const project = await getProject(m.ontologyId);
   const form = new FormData();
   form.set('sdp', sdp);
   form.set('session', JSON.stringify(sessionConfig(project)));

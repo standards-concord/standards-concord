@@ -15,8 +15,14 @@
 const ACKS = new Set(['mm', 'mmm', 'mhm', 'mmhm', 'mm-hm', 'hm', 'hmm', 'uh-huh', 'uhuh', 'uh', 'um', 'yeah', 'yes', 'yep', 'yup', 'right', 'ok', 'okay', 'sure', 'cool', 'great', 'nice', 'thanks', 'true', 'exactly', 'indeed', 'aha', 'ah', 'oh', 'got', 'it', 'i', 'see', 'good', 'fine']);
 const STOPS = /\b(stop|wait|hang on|hold on|excuse me|sorry|concorde?)\b/i;
 const LEAD = String.raw`(?:^|[.?!]\s+)\s*(?:(?:hey|hi|ok|okay|so|right|alright|and|um|uh|now)[,\s]+){0,2}concorde?`;
-/** The name, then a comma (or other mark), or straight into a question or a request. */
-const START = new RegExp(`${LEAD}${String.raw`(?:\s*[,:!?]|\s+(?:what|who|whom|whose|which|where|when|why|how|can|could|would|will|should|does|do|did|are you|please|tell|give|explain|define|describe|propose|look|show|remind|summari[sz]e|read|help|check|find|list)\b)`}`, 'i');
+/**
+ * The name, then a comma (or other mark), or straight into a question or a request: a question word, “can you”-style
+ * asks (a bare “Concord can't do that” or “Concord will send it” is about it), or a verb that isn't also a noun.
+ */
+const START = new RegExp(
+  LEAD + String.raw`(?:\s*[,:!?]|\s+(?:what|who|whom|whose|which|where|when|why|how|(?:can|could|would|will|should|do|did|are)\s+you|does\s+(?:it|the\s+\w+)\s+(?:have|mean|say|include|cover|exist|allow)|please|tell|give|explain|define|describe|propose|remind|summari[sz]e|show\s+(?:me|us)|look\s+up)\b)`,
+  'i',
+);
 const END = /,\s*concorde?\s*[?!.]*\s*$/i;
 /** How long after Concord answered someone they may ask a follow-up without its name. */
 export const FOLLOW_UP_MS = 15_000;
@@ -33,7 +39,9 @@ export const isAck = (text: string) => {
 export const addressed = (text: string) => START.test(text) || END.test(text.trim());
 
 /** Asked to be quiet (“Concord, be quiet”, “Concord, chat only”): never answered, and it stops if it is speaking. */
-const QUIET = /\bconcorde?\b[,:.!]?\s*(?:please[,\s]+)?(?:be quiet|quiet|hush|shush|stop talking|stop speaking|be silent|go quiet|mute|that[’']?s enough|chat only|(?:just|only) (?:use |type in |post in )?the chat)\b/i;
+// As the server reads them (services/callVoice.ts): the ask ends there, so “Concord, that's enough about sessions,
+// what is a rota?” is a question, not an ask to be quiet.
+const QUIET = /\bconcorde?\b[,:.!]?\s*(?:please[,\s]+)?(?:be quiet|quiet|hush|shush|stop talking|stop speaking|be silent|go quiet|mute(?: yourself)?|that[’']?s enough|chat only|(?:just|only) (?:use |type in |post in )?the chat)(?:[,\s]+(?:please|now|for now|thanks|thank you))*\s*(?:[.!?;]|$)/i;
 export const asksQuiet = (text: string) => QUIET.test(text);
 
 /** Whether these words, heard while Concord speaks, cut it off. */

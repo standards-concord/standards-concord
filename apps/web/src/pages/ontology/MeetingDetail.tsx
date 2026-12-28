@@ -127,7 +127,7 @@ export function MeetingDetailPage() {
   const update = useAction(async (changes: { postPromptsToChat?: boolean; shareBoard?: boolean; voice?: boolean; skip?: boolean; approve?: boolean }) => m.setData(await api.updateMeeting(meetingId, changes)));
   // What Concord shares in the call, for the people who run it to check: only while it is sharing.
   const sharing = live && !!m.data?.boardShared && !!m.data && canFacilitate(m.data);
-  // Whether Concord can speak in real calls here (it needs an OpenAI key on the server).
+  // Whether Concord can speak in real calls here (the server needs VOICE_ENABLED and an OpenAI key).
   const botInfo = useAsync(() => api.meetBot(), []);
   const sharedLink = useAsync(() => (sharing ? api.sharedBoardLink(meetingId) : Promise.resolve(undefined)), [sharing, meetingId]);
   const end = useAction(async () => {

@@ -21,6 +21,8 @@ const LINES = [
   // The call goes on (it ends with its last line).
   { speaker: 'Priya Sharma', text: 'So the end time matters for rotas.' },
   { speaker: 'Tom Okafor', text: 'Agreed, that makes sense to me.' },
+  { speaker: 'Mei Lin', text: 'It also matters for the reminders.' },
+  { speaker: 'Priya Sharma', text: 'True, the reminders go out the day before.' },
   { speaker: 'Gareth Hughes', text: 'Concord, be quiet.' },
   { speaker: 'Mei Lin', text: 'I will write that up after the call.' },
   { speaker: 'Priya Sharma', text: 'Next, the volunteer roles.' },

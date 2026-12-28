@@ -29,7 +29,7 @@ export type VoiceKind = 'openai' | 'stand-in';
 const STOPPED_FOR_MS = 4000;
 /** A voice that couldn't start is tried again after this, while the call wants it. */
 const RETRY_MS = 60_000;
-/** A voice whose connection dropped is reconnected after this. */
+/** A voice whose connection dropped is reconnected after this, doubling each time it drops again soon after, to RETRY_MS. */
 const RECONNECT_MS = 5000;
 /** Recall.ai's live captions, as the bot's own page reads them (only inside the bot's browser). */
 export const RECALL_CAPTIONS = 'wss://meeting-data.bot.recall.ai/api/v1/transcript';
@@ -251,8 +251,11 @@ export class CallVoice implements Owner {
   /** Whether lines come from the live captions (faster); until then, from the board's own copy of the transcript. */
   private captionsLive = false;
   private timers: ReturnType<typeof setTimeout>[] = [];
-  /** A new session is due, but Concord is mid-sentence: it is opened when it finishes or is stopped. */
+  /** A new session is due, but Concord is mid-sentence: it is opened when it has finished. */
   private renewDue = false;
+  /** How long until it reconnects after the next drop, and when the link last opened. */
+  private reconnectMs = RECONNECT_MS / 2;
+  private openedAt = 0;
 
   constructor(
     readonly meetingId: string,
@@ -285,6 +288,7 @@ export class CallVoice implements Owner {
       return;
     }
     if (this.closed || this.link !== link) return link.close();
+    this.openedAt = Date.now();
     this.set({ phase: 'listening' });
     if (this.kind === 'openai' && !this.captions) this.listen();
   }
@@ -326,6 +330,8 @@ export class CallVoice implements Owner {
       if (line.final) d = this.floor.hear(line);
     }
     if (d === 'respond') this.link.respond(line);
+    // A renewal put off while it spoke happens now, unless it is about to answer (then once it has).
+    else if (this.renewDue && !this.floor.speaking) this.renew();
   }
 
   private cut(by: string) {
@@ -338,7 +344,6 @@ export class CallVoice implements Owner {
         if (this.state.phase === 'stopped') this.set({ phase: 'listening' });
       }, STOPPED_FOR_MS),
     );
-    if (this.renewDue) this.renew();
   }
 
   started(caption?: string) {
@@ -384,7 +389,9 @@ export class CallVoice implements Owner {
     this.floor.finished();
     this.renewDue = false;
     this.set({ phase: 'failed', error });
-    this.timers.push(setTimeout(() => void (!this.closed && !this.link && this.start()), RECONNECT_MS));
+    // A link that keeps dropping straight after it opens is tried less and less often.
+    this.reconnectMs = Date.now() - this.openedAt < 60_000 ? Math.min(this.reconnectMs * 2, RETRY_MS) : RECONNECT_MS;
+    this.timers.push(setTimeout(() => void (!this.closed && !this.link && this.start()), this.reconnectMs));
   }
 
   close() {

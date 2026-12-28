@@ -1079,7 +1079,7 @@ export interface Meeting {
    */
   voice?: boolean;
   /** Someone in the call asked Concord to be quieter (“Concord, be quiet”), and what it turned off. */
-  quieted?: { by: string; at: string; what: 'voice' | 'board' | 'chat' };
+  quieted?: { by: string; at: string; /** When, in real time (ms). */ atMs?: number; what: 'voice' | 'board' | 'chat' };
   /** When the last transcript line arrived (server time, ms): kept on the record so every server instance sees it. */
   lastLineAt?: number;
   /** How many lines the transcript had when the co-lead bot last looked for a suggestion (paces its suggestions). */

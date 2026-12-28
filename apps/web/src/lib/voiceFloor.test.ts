@@ -20,10 +20,19 @@ describe('when Concord speaks in a call', () => {
     expect(addressed('Is that in Concord?')).toBe(false);
     expect(addressed('Concord what is a session')).toBe(true);
     expect(addressed('Over to you, Concord.')).toBe(true);
+    // Nor did a modal or a verb that is also a noun, straight after its name (Fable review round 2, PR 71).
+    expect(addressed("Concord can't do that yet.")).toBe(false);
+    expect(addressed('Concord will send the reminder.')).toBe(false);
+    expect(addressed('Concord does that automatically.')).toBe(false);
+    expect(addressed('Concord help pages are out of date.')).toBe(false);
+    expect(addressed('Concord list view is better.')).toBe(false);
+    expect(addressed('Concord can you look that up')).toBe(true);
+    expect(addressed('Concord does it have a definition?')).toBe(true);
     // Asked to be quiet, it doesn't answer (the server turns it down).
     const f = new Floor(BOT);
     expect(f.hear(line('Gareth', 'Concord, be quiet.'))).toBe('ignore');
     expect(f.hear(line('Gareth', 'Concord, chat only please.'))).toBe('ignore');
+    expect(f.hear(line('Gareth', 'Concord, that’s enough about sessions, what is a rota?'))).toBe('respond');
   });
 
   it('takes a follow-up question from the person it just answered, without its name, for a short while', () => {

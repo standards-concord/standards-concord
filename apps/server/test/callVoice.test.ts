@@ -151,13 +151,13 @@ describe('Concord speaking in a call', () => {
     await say(m, 'Gareth', 'Concord, be quiet.');
     await lanesIdle();
     expect((await get<Meeting>('meetings', m.id))!).toMatchObject({ shareBoard: true, quieted: { by: 'Ada Member', what: 'voice' } });
-    await mutateMeeting(m.id, (y) => void (y.quieted!.at = new Date(Date.parse(y.quieted!.at) - 60_000).toISOString()));
+    await mutateMeeting(m.id, (y) => void (y.quieted!.atMs = Date.now() - 60_000));
     // Later: the board goes; again: chat posting goes; then there's nothing left to turn down.
     await say(m, 'Ada Member', 'Concord, quiet.');
     await lanesIdle();
     x = (await get<Meeting>('meetings', m.id))!;
     expect(x).toMatchObject({ shareBoard: false, postPromptsToChat: true, quieted: { what: 'board' } });
-    await mutateMeeting(m.id, (y) => void (y.quieted!.at = new Date(Date.parse(y.quieted!.at) - 60_000).toISOString()));
+    await mutateMeeting(m.id, (y) => void (y.quieted!.atMs = Date.now() - 60_000));
     await say(m, 'Ada Member', 'Concord, stop talking.');
     await lanesIdle();
     expect((await get<Meeting>('meetings', m.id))!).toMatchObject({ postPromptsToChat: false, quieted: { what: 'chat' } });
@@ -267,7 +267,7 @@ describe('Concord speaking in a call', () => {
     expect(reply.body.text).toMatch(/^I heard you, Tom\./);
     // Asked to go quiet, it does: its voice only, however many times it calls it.
     expect((await tool('go_quiet')).body).toMatchObject({ ok: true });
-    await mutateMeeting(m.id, (y) => void (y.quieted!.at = new Date(Date.parse(y.quieted!.at) - 60_000).toISOString()));
+    await mutateMeeting(m.id, (y) => void (y.quieted!.atMs = Date.now() - 60_000));
     await tool('go_quiet');
     expect((await get<Meeting>('meetings', m.id))!).toMatchObject({ voice: false, shareBoard: true, quieted: { by: config.meetBot.botName, what: 'voice' } });
     expect((await tool('look_up_term', { term: 'x' })).status).toBe(409);
