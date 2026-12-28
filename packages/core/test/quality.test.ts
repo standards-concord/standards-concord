@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DataFactory } from 'n3';
 import { NS, OntologyGraph, XSD, applyChangeOps, fairCheck, lint, owlReasoner, runCompetencyQuestions, structuralReasoner, validate } from '../src/index.js';
 import { directInferred } from '../src/reasoner.js';
+import { queryForm } from '../src/cq.js';
 import { X, baseOntology, fixtureText, loadFixture } from './helpers.js';
 
 const { namedNode, literal } = DataFactory;
@@ -413,6 +414,84 @@ describe('competency questions', () => {
     expect(unsat.satisfied).toBe(false);
     expect(broken.ok).toBe(false);
     expect(broken.error).toBeTruthy();
+  });
+
+  it('runs on sparq: CONSTRUCT and DESCRIBE give triples, and a prologue with comments is read past', async () => {
+    const g = await loadFixture();
+    const data = fixtureText('volunteering-example-data.ttl');
+    const [construct, describe_, select] = await runCompetencyQuestions(g, [
+      { question: 'c', sparql: '# who offers what\nPREFIX ex: <https://example.org/#x>\nCONSTRUCT { ?o vol:offeredBy ?org } WHERE { ?o vol:offeredBy ?org }', exampleData: data },
+      { question: 'd', sparql: 'BASE <https://example.org/volunteering-data/>\ndescribe <parkCleanUp>', exampleData: data },
+      { question: 's', sparql: '# CONSTRUCT is only mentioned in this comment\nSELECT ?o WHERE { ?o vol:offeredBy ?org }', exampleData: data },
+    ]);
+    expect(construct.error).toBeUndefined();
+    expect(construct.rows).toContainEqual({ subject: 'https://example.org/volunteering-data/parkCleanUp', predicate: VOL + 'offeredBy', object: 'https://example.org/volunteering-data/greenSpacesTrust' });
+    expect(construct.satisfied).toBe(true);
+    expect(describe_.error).toBeUndefined();
+    expect(describe_.rows.some((r) => r.subject === 'https://example.org/volunteering-data/parkCleanUp')).toBe(true);
+    expect(select.rows).toContainEqual({ o: 'https://example.org/volunteering-data/parkCleanUp' });
+  });
+
+  it('keeps the ontology and the example data separate documents: same blank node labels are different nodes', async () => {
+    const g = await OntologyGraph.fromTurtle(`@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix ex: <https://example.org/ns#> .
+      <https://example.org/ns> a owl:Ontology . _:b0 ex:from "ontology" . _:ontology-b0 ex:from "ontology too" .`);
+    // Data whose labels match what the ontology's blank nodes could be called once loaded.
+    const labels = g.store.getQuads(null, null, null, null).filter((q) => q.subject.termType === 'BlankNode').map((q) => q.subject.value);
+    const data = ['b0', ...labels, ...labels.map((l) => `ontology-${l}`)].map((l, i) => `_:${l} <https://example.org/ns#from> "data ${i}" .`).join('\n');
+    const [r] = await runCompetencyQuestions(g, [{ question: 'q', sparql: 'SELECT ?s (COUNT(*) AS ?n) WHERE { ?s ex:from ?o } GROUP BY ?s', exampleData: data }]);
+    expect(r.error).toBeUndefined();
+    expect(r.rows.map((x) => x.n)).toEqual(r.rows.map(() => '1'));
+  });
+
+  it('resolves relative IRIs in example data against the ontology IRI, and reports data that does not parse', async () => {
+    const g = await loadFixture();
+    const [rel, bad] = await runCompetencyQuestions(g, [
+      { question: 'rel', sparql: 'ASK { ?s vol:title "Relative" }', exampleData: '<thing> <https://w3id.org/odi/volunteering#title> "Relative" .' },
+      { question: 'bad', sparql: 'ASK { ?s ?p ?o }', exampleData: '<a> <b> .' },
+    ]);
+    expect(rel.error).toBeUndefined();
+    expect(rel.satisfied).toBe(true);
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/Turtle/);
+  });
+
+  it('reads the query form past a comment inside a PREFIX declaration', async () => {
+    // Used to go wrong on sparq: the hand-written prologue reader stopped at the comment and sent the CONSTRUCT to query(), which only answers SELECT and ASK.
+    const [r] = await runCompetencyQuestions(await loadFixture(), [{ question: 'c', sparql: 'PREFIX q: # note\n <http://q/>\nCONSTRUCT { ?c a owl:Class } WHERE { ?c a owl:Class }' }]);
+    expect(r.error).toBeUndefined();
+    expect(r.rows.length).toBeGreaterThan(0);
+  });
+
+  it('answers a deeply nested query with the engine’s error at once', async () => {
+    // Used to go wrong: the query form was read with a full sparqljs parse first, which took minutes on this 40 KB query
+    // (on the server's main thread, from an endpoint anyone may call).
+    const started = Date.now();
+    const [r] = await runCompetencyQuestions(await loadFixture(), [{ question: 'n', sparql: `SELECT * WHERE ${'{'.repeat(20_000)}${'}'.repeat(20_000)}` }]);
+    expect(r.ok).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('reads the query form past comments anywhere in the prologue, even in a query only sparq reads', () => {
+    expect(queryForm('PREFIX q: # note\n <http://q/>\nBASE # b\n<http://b/>\n# c\nconstruct { ?s ?p ?o } WHERE { ?s undeclared:p ?o }')).toBe('graph');
+    expect(queryForm('PREFIX con: <http://x/>\nSELECT ?s WHERE { ?s con:struct ?o }')).toBe('solutions');
+    expect(queryForm('# CONSTRUCT\nASK {}')).toBe('solutions');
+  });
+
+  it('names a SPARQL function sparq does not have in the question’s error', async () => {
+    // sparq's npm build has no REGEX, REPLACE, NOW, RAND, UUID, MD5/SHA or xsd:date(); the question fails with a reason, the others still run.
+    const [regex, ok] = await runCompetencyQuestions(await loadFixture(), [
+      { question: 'regex', sparql: 'SELECT ?c WHERE { ?c a owl:Class ; rdfs:label ?l FILTER REGEX(?l, "volunt", "i") }' },
+      { question: 'contains', sparql: 'SELECT ?c WHERE { ?c a owl:Class ; rdfs:label ?l FILTER CONTAINS(LCASE(?l), "volunt") }' },
+    ]);
+    expect(regex.ok).toBe(false);
+    expect(regex.error).toMatch(/Regex/i);
+    expect(ok.satisfied).toBe(true);
+  });
+
+  it('refuses updates', async () => {
+    const [r] = await runCompetencyQuestions(await loadFixture(), [{ question: 'u', sparql: 'INSERT DATA { <urn:a> <urn:b> <urn:c> }' }]);
+    expect(r.ok).toBe(false);
+    expect(r.error).toBeTruthy();
   });
 });
 
