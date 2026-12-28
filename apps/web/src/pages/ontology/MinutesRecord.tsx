@@ -46,7 +46,8 @@ export function MinutesCard({ m, mayEdit, onSaved }: { m: Meeting; mayEdit: bool
   const people: ReactNode[] = [];
   if (minutes.chairs.length) people.push(<span key="c">Chair: {minutes.chairs.join(', ')}</span>);
   if (minutes.scribes.length) people.push(<span key="s">Scribe: {minutes.scribes.join(', ')}</span>);
-  if (minutes.present.length) people.push(<Names key="p" label={`${minutes.present.length} present`} names={minutes.present} />);
+  // Nobody typed present+: these are who spoke on the call or typed in the channel, and the label says so.
+  if (minutes.present.length) people.push(<Names key="p" label={minutes.presentFrom === 'took-part' ? `${minutes.present.length} took part` : `${minutes.present.length} present`} names={minutes.present} />);
   if (minutes.regrets.length) people.push(<Names key="r" label={`${minutes.regrets.length} sent regrets`} names={minutes.regrets} />);
   const links: [string, string | undefined][] = [
     ['Published minutes', webLink(minutes.minutesUrl)],

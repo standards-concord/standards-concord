@@ -333,7 +333,7 @@ export async function analyseMeeting(m: Meeting, opts: { again?: boolean } = {})
     const graph = await ontologyStore.working(project);
     const minutes = m.minutes;
     const said = minutes
-      ? `${[minutes.chairs.length && `Chair: ${minutes.chairs.join(', ')}.`, minutes.scribes.length && `Scribe: ${minutes.scribes.join(', ')}.`, minutes.present.length && `Present: ${minutes.present.join(', ')}.`].filter(Boolean).join(' ')}\n\n${linesForAnalysis(m.transcript)}`
+      ? `${[minutes.chairs.length && `Chair: ${minutes.chairs.join(', ')}.`, minutes.scribes.length && `Scribe: ${minutes.scribes.join(', ')}.`, minutes.present.length && `${minutes.presentFrom === 'took-part' ? 'Took part' : 'Present'}: ${minutes.present.join(', ')}.`].filter(Boolean).join(' ')}\n\n${linesForAnalysis(m.transcript)}`
       : m.transcript.map((l) => `${l.speaker}: ${l.text}`).join('\n');
     ({ value } = await llm.json<MeetingAnalysis>({
       task: 'meeting-analysis',

@@ -152,6 +152,8 @@ describe('reading the channel beside a call', () => {
     expect(done.minutes?.decisions.map((d) => d.text)).toEqual([expect.stringMatching(/berth codes follow the port authority list/)]);
     expect(done.minutes?.decisions[0].line).toBe(decision);
     expect(done.minutes?.actions[0]).toMatchObject({ line: action });
+    // Nobody typed present+, so the minutes say who took part: the call's speakers, with "ana" read as Ana Ruiz.
+    expect(done.minutes).toMatchObject({ present: ['Ana Ruiz', 'Tom Okafor'], presentFrom: 'took-part' });
     expect(done.irc).toMatchObject({ state: 'stopped', merged: 3 });
     // Only its one line was ever said in the channel.
     expect(irc.state().said.filter((s) => s.nick === 'concord' && s.channel === channel)).toHaveLength(1);
@@ -206,6 +208,26 @@ describe('reading the channel beside a call', () => {
     });
     expect(done.transcript.filter((l) => l.from === 'irc').map((l) => l.text)).toEqual(['concord, bye', expect.stringMatching(/keep it simple/)]);
     expect(done.minutes?.decisions.map((d) => d.text)).toEqual([expect.stringMatching(/keep it simple/)]);
+  }, 60_000);
+
+  it('a channel that only kept attendance has minutes with that list, even when emptied again, and not who took part', async () => {
+    // Only present+ typed used to give no minutes at all; a list emptied by present- was then replaced by who spoke.
+    const channel = `#harbour-${randomUUID().slice(0, 6)}`;
+    const p = await group(channel);
+    const m = await call(p, 300);
+    expect((await as(owner, 'put', `/meetings/${m.id}/irc`, {})).status).toBe(200);
+    await until('listening', async () => (await meeting(m.id)).irc?.state === 'listening');
+    irc.say(channel, 'ana', 'present+ Kim');
+    irc.say(channel, 'ana', 'present- Kim');
+    await until('heard', async () => ((await get<{ log: unknown[] }>('kv', `irc:${m.id}`))?.log.length ?? 0) >= 2);
+    expect((await as(owner, 'post', `/meetings/${m.id}/end`)).status).toBe(200);
+    const done = await until('merged', async () => {
+      const x = await meeting(m.id);
+      return x.irc?.merged !== undefined && x;
+    });
+    expect(done.minutes).toBeDefined();
+    expect(done.minutes?.present).toEqual([]);
+    expect(done.minutes?.presentFrom).toBeUndefined();
   }, 60_000);
 
   it('a relay that goes silent leaves the call going', async () => {

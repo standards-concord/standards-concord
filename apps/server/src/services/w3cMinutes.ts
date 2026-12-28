@@ -411,6 +411,39 @@ const CONTINUED = /^(?:\.\.\.|…)\s?/;
 const nickKey = (nick: string) => nick.toLowerCase().replace(/_+$/, '').replace(/^@/, '');
 
 /**
+ * Who took part, for minutes where nobody typed present+: the names heard on the call, then each other nick that typed
+ * in the channel (not a bot, not Concord). A nick that is a speaker's first name, last name or whole name run together
+ * ("rosa", "lind", "rosalind", "rosa_lind") is that speaker, not someone else; a middle name isn't. `not` names the
+ * call's own bot and Concord's nick exactly (a custom bot name, a nick other than concord), so nobody else is left out
+ * for sounding like them.
+ */
+export function tookPart(speakers: string[], nicks: string[], not: { speakers?: string[]; nicks?: string[] } = {}): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const forms = new Set<string>();
+  const flat = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  const notSpeakers = new Set(['notes', 'unknown', ...(not.speakers ?? []).map((n) => n.trim().toLowerCase())]);
+  const notNicks = new Set((not.nicks ?? []).map(nickKey));
+  for (const raw of speakers) {
+    const name = raw.trim().replace(/\s+/g, ' ');
+    if (!name || notSpeakers.has(name.toLowerCase()) || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push(name);
+    forms.add(flat(name));
+    const parts = name.split(' ');
+    for (const part of parts.length > 1 ? [parts[0], parts[parts.length - 1]] : []) if (flat(part).length >= 2) forms.add(flat(part));
+  }
+  for (const nick of nicks) {
+    const key = nickKey(nick);
+    // Concord by its configured nick only: someone else may be called concord when Concord isn't.
+    if (!key || (BOTS.has(key) && key !== 'concord') || notNicks.has(key) || forms.has(flat(key))) continue;
+    forms.add(flat(key));
+    out.push(key);
+  }
+  return out;
+}
+
+/**
  * Whether a line typed in a channel says someone else is scribing now: "scribe: harsh", "scribenick: harsh",
  * "scribe+ harsh", or a bare "scribe+" from them. The nick of the new scribe, or undefined. Concord itself
  * (`self`, and "concord") is never the answer: those are Concord's own commands, or someone giving it the job.
@@ -991,10 +1024,11 @@ export function parseMinutes(raw: string, hint: { url?: string } = {}): ParsedMi
  * Lines heard live in an IRC channel (t in seconds from the start), read as an IRC log: the same rules as a log that
  * is pasted or fetched, corrections included. Undefined when nothing was said.
  */
-export function parseIrcEvents(events: IrcEvent[]): ParsedMinutes | undefined {
+export function parseIrcEvents(events: IrcEvent[], { keepEmpty = false }: { keepEmpty?: boolean } = {}): ParsedMinutes | undefined {
   const kept = events.slice(0, MAX_LINES).map((e) => ({ ...e, nick: e.nick.slice(0, 64), text: e.text.slice(0, MAX_LINE) }));
   const parsed = scribeLines(applyEdits(kept), 'irc-log');
-  if (!parsed.lines.length) return undefined;
+  // A channel where only present+ and the like were typed still says who came, when its caller wants that.
+  if (!parsed.lines.length && !keepEmpty) return undefined;
   if (events.length > MAX_LINES) parsed.header.cut = true;
   return parsed;
 }
@@ -1006,14 +1040,15 @@ export function parseIrcEvents(events: IrcEvent[]): ParsedMinutes | undefined {
 const MARK_PREFIX: Record<LineMark, string> = { topic: 'TOPIC', subtopic: 'TOPIC', decision: 'DECISION', action: 'ACTION', issue: 'ISSUE', proposal: 'PROPOSAL', ref: 'REF' };
 
 /** Topics, decisions, actions, issues and proposals, from the lines' marks. Run again whenever the lines change. */
-export function minutedItems(lines: TranscriptLine[], header: Pick<MinutesHeader, 'repos' | 'present' | 'chairs' | 'scribes'>): Pick<MeetingMinutes, 'topics' | 'decisions' | 'actions' | 'issues' | 'proposals'> {
+export function minutedItems(lines: TranscriptLine[], header: Pick<MinutesHeader, 'repos' | 'present' | 'chairs' | 'scribes'> & Pick<MeetingMinutes, 'presentFrom'>): Pick<MeetingMinutes, 'topics' | 'decisions' | 'actions' | 'issues' | 'proposals'> {
   const topics: MinutesTopic[] = [];
   const decisions: MinutedItem[] = [];
   const actions: MinutedAction[] = [];
   const issues: MinutedItem[] = [];
   const proposals: MinutedItem[] = [];
-  // Owners are checked against who was there only when the minutes say who was.
-  const people = header.present.length ? [...header.present, ...header.chairs, ...header.scribes] : [];
+  // Owners are checked against who was there only when the minutes say who was. Who took part isn't that: someone
+  // who never spoke or typed can still be given an action.
+  const people = header.present.length && header.presentFrom !== 'took-part' ? [...header.present, ...header.chairs, ...header.scribes] : [];
   let topic: MinutesTopic | undefined;
   const refsOf = (text: string) => issueRefs(text, header.repos);
   lines.forEach((l, line) => {

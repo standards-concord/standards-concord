@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { issueComment, issuesDiscussed, asMinutesLine } from '@concord/shared';
 import { heuristicAnalysis, parseTranscript } from '../src/services/meetings.js';
-import { detectMinutes, htmlToText, issueRefs, linesForAnalysis, looksHtml, meetingMinutes, mergeMarked, minutedItems, minutesDay, parseAction, parseMinutes, readIrcLog } from '../src/services/w3cMinutes.js';
+import { detectMinutes, htmlToText, issueRefs, linesForAnalysis, looksHtml, meetingMinutes, mergeMarked, minutedItems, minutesDay, parseAction, parseMinutes, readIrcLog, tookPart } from '../src/services/w3cMinutes.js';
 
 /**
  * Minutes written the W3C way (scribe.perl's conventions), read as the scribe wrote them. What used to go wrong:
@@ -588,5 +588,38 @@ describe('what the fourth review found', () => {
   it('does not take unstamped markup for a log', () => {
     // "<p>Alice said <em>this</em>" lines were read as a log from someone called p.
     expect(detectMinutes('<p>Alice said <em>this</em>\n<li><a href="#x">Agenda</a>\n<p>Bob: fine')).toBeUndefined();
+  });
+});
+
+describe('who took part, when nobody typed present+', () => {
+  it('lists the call’s speakers, then each other nick, once, leaving out bots, Concord and nicks that are a speaker', () => {
+    expect(
+      tookPart(
+        ['Rosa Lind', 'Ken Ito', 'Notes', 'Unknown', 'Concord co-facilitator', 'Rosa Lind', 'Zoë Brandt'],
+        ['rosa', 'lind_', 'kenito', 'zoe', 'Zakim', 'RRSAgent', 'concord', 'concord_', 'harsh', 'harsh_', '@mei'],
+        { speakers: ['Concord co-facilitator'], nicks: ['concord'] },
+      ),
+    ).toEqual(['Rosa Lind', 'Ken Ito', 'Zoë Brandt', 'harsh', 'mei']);
+    expect(tookPart([], [])).toEqual([]);
+  });
+
+  it('leaves out the call’s bot and Concord by their actual names only, and a middle name is someone else', () => {
+    // A renamed call bot used to be listed, a person nicked "concordance" left out, and "lee" taken as Alice Lee Smith.
+    expect(tookPart(['Minutes helper', 'Alice Lee Smith', 'Concord Ito'], ['lee', 'alice', 'smith', 'concordance', 'scribebot', 'scribebot_'], { speakers: ['Minutes helper'], nicks: ['scribebot'] })).toEqual([
+      'Alice Lee Smith',
+      'Concord Ito',
+      'lee',
+      'concordance',
+    ]);
+    // Someone nicked concord, when Concord's own nick is another.
+    expect(tookPart(['Ana Ruiz'], ['concord', 'scribebot'], { nicks: ['scribebot'] })).toEqual(['Ana Ruiz', 'concord']);
+  });
+
+  it('doesn’t take who took part as everyone there: an action can still go to someone who never spoke', () => {
+    // Owners used to be checked against the took-part list, so "Pat to draft" lost its owner when Pat was silent.
+    const lines = [{ speaker: 'ana', text: 'Pat to draft the berth list', mark: 'action' as const }];
+    const header = { repos: [], chairs: [], scribes: [], present: ['Ana Ruiz'] };
+    expect(minutedItems(lines, { ...header, presentFrom: 'took-part' }).actions[0]).toMatchObject({ owner: 'Pat' });
+    expect(minutedItems(lines, header).actions[0].owner).toBeUndefined();
   });
 });

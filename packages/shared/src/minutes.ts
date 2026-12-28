@@ -48,6 +48,9 @@ export interface MeetingMinutes {
   chairs: string[];
   scribes: string[];
   present: string[];
+  /** Nobody typed present+, so `present` is who took part instead: the people heard on the call and anyone else who
+   * typed in the channel. */
+  presentFrom?: 'took-part';
   regrets: string[];
   agendaUrl?: string;
   previousUrl?: string;
