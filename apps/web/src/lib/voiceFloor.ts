@@ -36,6 +36,9 @@ export const isAck = (text: string) => {
 };
 
 /** Said to Concord: its name starting a sentence, or ending a question. */
+/** A board line that was said in the call: one typed in the group's IRC channel is never heard as speech. */
+export const saidInCall = (l: { speaker?: string; text?: string; from?: string }) => l.from !== 'irc';
+
 export const addressed = (text: string) => START.test(text) || END.test(text.trim());
 
 /** Asked to be quiet (“Concord, be quiet”, “Concord, chat only”): never answered, and it stops if it is speaking. */

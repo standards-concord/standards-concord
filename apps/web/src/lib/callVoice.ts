@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TranscriptLine } from '@concord/shared';
 import { api, ApiError, type VoiceKeys } from '../api';
-import { Floor, type Heard } from './voiceFloor';
+import { Floor, saidInCall, type Heard } from './voiceFloor';
 
 /**
  * Concord's voice in a call (docs/call-voice.md), run by the call board the bot shares. The bot's browser gives the
@@ -443,7 +443,8 @@ export function useCallVoice(opts: { meetingId: string; boardKey: string; voiceK
     if (!v) return;
     // Lines taken out of the transcript (an edit) leave fewer: carry on from the end.
     if (seen.current > all.length) seen.current = all.length;
-    for (let i = seen.current; i < all.length; i++) v.heard({ speaker: all[i].speaker, text: all[i].text, final: true }, 'board');
+    // Lines typed in the group's IRC channel weren't said in the call: never answered aloud, never a cut-in.
+    for (let i = seen.current; i < all.length; i++) if (saidInCall(all[i])) v.heard({ speaker: all[i].speaker, text: all[i].text, final: true }, 'board');
     seen.current = all.length;
   }, [transcript.length]);
 

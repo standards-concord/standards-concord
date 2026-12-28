@@ -265,6 +265,11 @@ export const config = {
     /** Optional: hand an in-process connection over to a fresh one this often (minutes). Unset: never. */
     relayMaxMs: Number(process.env.IRC_RELAY_MAX_MINUTES) > 0 ? Number(process.env.IRC_RELAY_MAX_MINUTES) * 60_000 : undefined,
     nick: ircNick(process.env.IRC_NICK),
+    /**
+     * Who must allow a group's channel before Concord joins it: a platform administrator (admin, the default), or
+     * nobody (none: for a private IRC server, and for the browser tests, which have no administrator).
+     */
+    approval: (process.env.IRC_CHANNEL_APPROVAL?.trim().toLowerCase() === 'none' ? 'none' : 'admin') as 'admin' | 'none',
   },
 
   /** More https origins (comma-separated, e.g. https://minutes.example.org) that minutes may be added from by link, besides w3.org, w3id.org and GitHub. */

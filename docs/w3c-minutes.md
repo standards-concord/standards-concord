@@ -63,6 +63,16 @@ Where the connection runs:
 
 It is **off** unless the operator switches it on (`IRC_LISTEN`), and on the hosted site it stays off until W3C's systems team has agreed to a bot connecting to `irc.w3.org`.
 
+**Each group's channel must also be allowed by a Concord administrator** (someone in `ADMIN_WEBIDS`), so that the channel's operators can be asked first. An administrator chooses **Allow Concord in #channel** on the group's Meetings page (or ticks it in the Listen dialog); until then Concord refuses to join, and changing the group's channel needs allowing again. **No longer allow** makes a Concord that is there for the group leave. `IRC_CHANNEL_APPROVAL=none` drops this, for a private IRC server. Concord is in a channel for one call at a time across the whole server, whichever group asks.
+
+### Reading the channel during a call Concord's bot is in
+
+When Concord's bot is in the group's call (or in a simulated call), whoever runs the call can also choose **Read #channel** on the call's page. Concord joins the channel in the same way and says the same one line (each time it joins), and only listens.
+
+- **During the call.** What is typed in the channel shows with what is said, marked **in #channel**. It is not taken for speech: it doesn't keep a calendar call going once nobody speaks, doesn't bring the co-lead's prompts forward, and Concord's voice never answers it. The channel going quiet is no reason to leave, since the call goes on.
+- **Leaving** (**Stop reading #channel**, `concord, bye`, being removed, or the connection lost) doesn't end the call. It can read the channel again; what it heard before is kept.
+- **When the call ends,** before it is analysed, Concord leaves the channel and merges the two: the channel's whole log is read as one IRC log, with corrections applied, and each line read goes into the transcript after the spoken lines that came before it was typed. The minutes are what the channel marked (Topic, RESOLVED, ACTION, issues), pointing at their own lines, so the analysis looks only for what nobody marked.
+
 ## Posting the comments
 
 Concord can post each issue's comment itself, through a GitHub App of its own, **Concord minutes**, which may touch issues and nothing else (Issues: read and write; Metadata: read). Nothing is posted until a person presses **Post** for that text.
@@ -93,6 +103,7 @@ Known limits, accepted: an answer from GitHub that arrives after Concord stopped
 - `IRC_RELAY`: `in-process` (the default for a long-running server) or `vercel-sandbox` (the default on Vercel). Anything else stops the server at start-up.
 - `IRC_SANDBOX_MAX_MINUTES`: how long one sandbox may run, Vercel's limit for the plan. Default 45. A longer call hands over before it.
 - `IRC_RELAY_MAX_MINUTES`: optional; hand an in-process connection over to a fresh one this often. Unset: never.
+- `IRC_CHANNEL_APPROVAL`: `admin` (the default): Concord joins a group's channel only once a Concord administrator has allowed it for the group. `none`: no approval, for a private IRC server.
 - `IRC_NICK`: the nick Concord uses. Default `concord`. Up to 29 characters, since a handover adds `_`. People can always say `concord, bye`, whatever it is.
 - `MINUTES_COMMENTS`: `on` lets owners, stewards and editors post meeting comments on GitHub issues, once the Concord minutes App is set up (`GITHUB_MINUTES_APP_*`). Off by default.
 - `MINUTES_IMPORT_TEST_ORIGIN`: one `http://localhost:<port>` (or `127.0.0.1`) origin, allowed over plain HTTP, for tests only. It is ignored when `NODE_ENV` is `production`.

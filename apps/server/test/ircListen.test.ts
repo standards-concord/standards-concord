@@ -13,6 +13,7 @@ import { config } from '../src/config.js';
 import { get, openDb, put, remove } from '../src/db.js';
 import { cleanText, parseIrcLine } from '../src/irc/relay.mjs';
 import { running } from '../src/services/ircListen.js';
+import { llm } from '../src/llm/provider.js';
 import { meetingLock } from '../src/services/meetings.js';
 import { createProject, setRoles } from '../src/services/ontologies.js';
 import { createSession, createUser } from '../src/services/users.js';
@@ -123,7 +124,7 @@ beforeAll(async () => {
   irc = (await startIrcStub()) as Stub;
 }, 120_000);
 beforeEach(() => {
-  Object.assign(config.irc, { enabled: true, server: { host: '127.0.0.1', port: irc.port, secure: false }, runner: 'in-process', relayMaxMs: undefined, nick: 'concord' });
+  Object.assign(config.irc, { enabled: true, server: { host: '127.0.0.1', port: irc.port, secure: false }, runner: 'in-process', relayMaxMs: undefined, nick: 'concord', approval: 'none' });
   irc.reset();
 });
 afterAll(async () => {
@@ -200,6 +201,48 @@ describe('listening', () => {
     expect((await record(id))?.log).toEqual([]);
     expect((await as(owner, 'delete', `/meetings/${id}`)).status).toBeLessThan(300);
     expect(await record(id)).toBeUndefined();
+  });
+
+  // Reading the channel beside a bot call (0.91.0) made these checks look at whether Concord was in the channel, so a
+  // call whose write-up failed once (left live, Concord already gone) could never be finished again.
+  it('a call whose write-up failed once is written up when someone next looks at it', async () => {
+    const p = await group('#harbour-w');
+    const id = (await as(editor, 'post', `/ontologies/${p.id}/meetings/irc`, {})).body.id as string;
+    await until('Concord in the channel', () => inChannel('#harbour-w', 'concord'));
+    irc.say('#harbour-w', 'ana', 'RESOLVED: berth codes follow the port authority list');
+    await until('the line', async () => (await meeting(id)).transcript.length >= 1);
+    const spy = vi.spyOn(llm, 'json').mockRejectedValueOnce(new Error('the model is down'));
+    try {
+      await as(owner, 'post', `/meetings/${id}/irc/stop`);
+      await until('the write-up failed', async () => {
+        const x = await meeting(id);
+        return x.status === 'live' && x.irc?.state === 'stopped' && !spy.mock.results.some((r) => r.type === 'incomplete') && spy.mock.calls.length > 0;
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    await until('settled', async () => (await meeting(id)).status !== 'processing');
+    expect((await as(owner, 'get', `/meetings/${id}`)).status).toBe(200);
+    await until('the call written up', async () => (await meeting(id)).status === 'analysed', 30_000);
+  });
+
+  // Taking the channel from a call whose relay had gone silent ended that call inside the new call's transaction, and its
+  // write-up, started in the background, was refused once the transaction ended: it stayed live until someone looked.
+  it('another group taking the channel from a call whose connection was lost writes that call up', async () => {
+    const a = await group('#harbour-x');
+    const first = (await as(editor, 'post', `/ontologies/${a.id}/meetings/irc`, {})).body.id as string;
+    await until('Concord in the channel', () => inChannel('#harbour-x', 'concord'));
+    irc.say('#harbour-x', 'ana', 'RESOLVED: berth codes follow the port authority list');
+    await until('the line', async () => (await meeting(first)).transcript.length >= 1);
+    // Its reports stop reaching Concord (a key Concord no longer knows), and it hasn't reported for a while.
+    await changeRecord(first, (r) => r.relays.forEach((x) => Object.assign(x, { keyHash: 'gone', lastReportAt: Date.now() - 100_000, startedAt: Date.now() - 100_000 })));
+    const b = await group('#harbour-x');
+    const second = await as(editor, 'post', `/ontologies/${b.id}/meetings/irc`, {});
+    expect(second.status).toBe(201);
+    // Written up without anyone opening it.
+    await until('the first call written up', async () => (await meeting(first)).status === 'analysed', 30_000);
+    await as(owner, 'post', `/meetings/${second.body.id}/irc/stop`);
+    await until('the second call written up', async () => (await meeting(second.body.id)).status !== 'live', 30_000);
   });
 
   // Dropping lines both relays heard during a handover used to drop the same person saying the same thing twice.

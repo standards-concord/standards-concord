@@ -478,6 +478,8 @@ export const api = {
   // Comments on the GitHub issues a meeting discussed, posted by the "Concord minutes" App once someone approves each.
   listenToIrc: (id: string, title?: string) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/irc`, { title }),
   stopIrc: (id: string) => post<Meeting>(`/api/meetings/${e(id)}/irc/stop`, {}),
+  readIrc: (id: string) => put<Meeting>(`/api/meetings/${e(id)}/irc`, { mode: 'listen' }),
+  allowIrcChannel: (id: string, channel: string | null) => put<OntologySummary>(`/api/ontologies/${e(id)}/irc-allowed`, { channel }),
   inviteBot: (id: string, title: string, meetingUrl: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/bot`, { title, meetingUrl, postPromptsToChat }),
   scheduleFromInvite: (id: string, ics: string, postPromptsToChat = false) => post<{ meetings: Meeting[]; cancelled: number; cancelRetrying: number }>(`/api/ontologies/${e(id)}/meetings/calendar`, { ics, postPromptsToChat }),
   simulateMeeting: (id: string, title: string, postPromptsToChat = false) => post<Meeting>(`/api/ontologies/${e(id)}/meetings/simulate`, { title, postPromptsToChat }),
@@ -485,7 +487,7 @@ export const api = {
   syncMeetBot: () => post<MeetBotInfo>('/api/meet-bot/sync'),
   meeting: (id: string) => get<Meeting>(`/api/meetings/${e(id)}`),
   /** A live call's news since the page's `from` transcript lines: the meeting without its transcript, and the lines from `from` on. */
-  meetingUpdates: (id: string, from: number) => get<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>(`/api/meetings/${e(id)}/updates?from=${from}`),
+  meetingUpdates: (id: string, from: number, merged?: boolean) => get<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>(`/api/meetings/${e(id)}/updates?from=${from}${merged ? '&merged=1' : ''}`),
   /** The call board as Concord shares it in the call, opened with the call's board key rather than a sign-in. */
   sharedBoard: (id: string, key: string) => request<SharedBoard>('GET', `/api/call-board/${e(id)}`, undefined, { headers: { 'X-Board-Key': key } }),
   sharedBoardUpdates: (id: string, key: string, from: number) =>

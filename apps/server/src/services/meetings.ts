@@ -625,8 +625,10 @@ export async function onLiveLine(
     opts.before?.(x);
     x.transcript.push(line);
     x.lastLineAt = Date.now();
-    if (x.transcript.length - (x.promptedAtLine ?? 0) >= gap) {
-      x.promptedAtLine = x.transcript.length;
+    // Paced on what is said: lines typed in the group's IRC channel (ircListen.ts) don't bring a prompt forward.
+    const said = x.transcript.filter((l) => l.from !== 'irc').length;
+    if (said - (x.promptedAtLine ?? 0) >= gap) {
+      x.promptedAtLine = said;
       prompting = true;
     }
     return save(x);
@@ -898,7 +900,8 @@ export async function updateMeeting(meetingId: string, user: User, patch: { post
 
 async function facilitate(m: Meeting): Promise<string | undefined> {
   const project = await getProject(m.ontologyId);
-  const recent = m.transcript.slice(-14);
+  // What was said: the channel's lines (q+, present+, bots) aren't the conversation the co-lead follows.
+  const recent = m.transcript.filter((l) => l.from !== 'irc').slice(-14);
   const { value } = await llm.json({
     task: 'facilitate',
     system: FACILITATOR,
@@ -918,7 +921,7 @@ async function facilitate(m: Meeting): Promise<string | undefined> {
 
 /** Offline facilitator: asks for examples, definitions of new terms, and competency questions. */
 function heuristicFacilitation(m: Meeting): { speak: boolean; prompt?: string } {
-  const recent = m.transcript.slice(-6);
+  const recent = m.transcript.filter((l) => l.from !== 'irc').slice(-6);
   const already = new Set(m.facilitatorPrompts.map((p) => p.text));
   const candidates: string[] = [];
   for (const l of recent) {
@@ -1061,6 +1064,15 @@ function strayKickDue(meetingId: string) {
   return true;
 }
 
+/** Concord leaves the group's channel and merges what was typed there, if it was reading it. Never stops the call ending. */
+async function mergeChannel(meetingId: string) {
+  const m = await get<Meeting>('meetings', meetingId);
+  if (!m?.irc?.attached) return;
+  // Imported when needed: ircListen.ts imports this module.
+  const { mergeIntoCall } = await import('./ircListen.js');
+  await mergeIntoCall(meetingId).catch((err) => console.warn(`[irc] merging ${meetingId}: ${(err as Error).message}`));
+}
+
 /** After the bot has gone: what it heard is analysed (once, however many ask). */
 const finishing = new Map<string, Promise<Meeting>>();
 export function finishCall(meetingId: string): Promise<Meeting> {
@@ -1072,6 +1084,8 @@ export function finishCall(meetingId: string): Promise<Meeting> {
     await endVoiceSession(meetingId).catch(() => undefined);
     // A change request put to the call is put to it only while the call is on (services/callVotes.ts).
     if ((await getMeeting(meetingId)).callVote) await mutateMeeting(meetingId, (x) => void delete x.callVote);
+    // What was typed in the group's IRC channel meanwhile goes in with what was said (services/ircListen.ts).
+    await mergeChannel(meetingId);
     const m = await getMeeting(meetingId);
     emit(m, { type: 'status', status: m.status, bot: m.bot });
     return m.transcript.length && m.status !== 'analysed' && !analysing(m) ? analyseMeeting(m) : m;
@@ -1166,7 +1180,7 @@ export const SIMULATED_CALL: TranscriptLine[] = [
  * adds the lines whose time has come (advanceSimulation): this one carries it on while it runs, and on Vercel,
  * where an instance may stop once it has answered, reading the call carries it on.
  */
-export async function simulateCall(project: OntologyProject, user: User, title: string, opts: { delayMs?: number; postPromptsToChat?: boolean; shareBoard?: boolean; voice?: boolean; lines?: TranscriptLine[] } = {}) {
+export async function simulateCall(project: OntologyProject, user: User, title: string, opts: { delayMs?: number; postPromptsToChat?: boolean; shareBoard?: boolean; voice?: boolean; lines?: TranscriptLine[]; keepOpen?: boolean } = {}) {
   const delay = Math.max(0, opts.delayMs ?? 1800);
   const m = await newMeeting(project, user, title || 'Volunteering standard: use case call (simulated)', 'simulation', {
     meetingUrl: 'https://meet.google.com/sim-ulat-ion',
@@ -1175,7 +1189,7 @@ export async function simulateCall(project: OntologyProject, user: User, title: 
     shareBoard: !!opts.shareBoard || !!opts.voice,
     boardShared: !!opts.shareBoard || !!opts.voice,
     ...(opts.voice ? { voice: true } : {}),
-    simulation: { startedAt: Date.now(), delayMs: delay, next: 0, ...(opts.lines?.length ? { lines: opts.lines } : {}) },
+    simulation: { startedAt: Date.now(), delayMs: delay, next: 0, ...(opts.lines?.length ? { lines: opts.lines } : {}), ...(opts.keepOpen ? { keepOpen: true } : {}) },
   });
   if (delay) void keepAlive(carryOn(m.id, delay)).catch((err) => console.warn(`[meeting-sim] ${(err as Error).message}`));
   else await advanceSimulation(m.id);
@@ -1184,7 +1198,12 @@ export async function simulateCall(project: OntologyProject, user: User, title: 
 }
 
 async function carryOn(id: string, delay: number) {
-  for (let more = true; more; more = await advanceSimulation(id)) await new Promise((r) => setTimeout(r, delay).unref?.());
+  for (let more = true; more; more = await advanceSimulation(id)) {
+    // A call kept open after its script only waits for End call: checked every few seconds, not at the script's pace.
+    const sim = (await get<Meeting>('meetings', id))?.simulation;
+    const over = !!sim && sim.next >= (sim.lines?.length ? sim.lines.length : SIMULATED_CALL.length);
+    await new Promise((r) => setTimeout(r, over ? Math.max(delay, 5000) : delay).unref?.());
+  }
 }
 
 /** Whether a simulated call still has lines to come. */
@@ -1205,7 +1224,9 @@ async function advanceNow(id: string): Promise<boolean> {
     const sim = m?.simulation;
     if (!m || !sim || sim.stopped || sim.finished) return false;
     const script = sim.lines?.length ? sim.lines : SIMULATED_CALL;
-    if (sim.next >= script.length) return finishSimulation(id);
+    // One kept open waits for End call after its last line (so something else, such as the channel, can carry on).
+    // At most two hours after its last line was due.
+    if (sim.next >= script.length) return sim.keepOpen && Date.now() - sim.startedAt - script.length * sim.delayMs < 2 * 3600_000 ? true : finishSimulation(id);
     const due = sim.delayMs ? Math.floor((Date.now() - sim.startedAt) / sim.delayMs) : script.length;
     if (sim.next >= due) return true;
     const i = sim.next;
@@ -1235,7 +1256,8 @@ async function finishSimulation(id: string): Promise<false> {
   await forgetBoardKey(id);
   await endVoiceSession(id).catch(() => undefined);
   emit(done, { type: 'status', status: done.status, bot: done.bot });
-  await analyseMeeting(done);
+  await mergeChannel(id);
+  await analyseMeeting(await getMeeting(id));
   return false;
 }
 
