@@ -38,13 +38,16 @@ export async function startIrcStub({ port = 0, host = '127.0.0.1' } = {}) {
         if (raw) onLine(c, raw);
       }
     });
-    sock.on('close', () => {
-      clients.delete(c);
-      for (const ch of c.channels) for (const o of inChannel(ch)) send(o, `:${c.nick}!u@stub QUIT :gone`);
-    });
+    sock.on('close', () => leaveAll(c, 'gone'));
     sock.on('error', () => undefined);
   });
 
+  function leaveAll(c, why) {
+    if (!clients.has(c)) return;
+    clients.delete(c);
+    for (const ch of c.channels) for (const o of inChannel(ch)) send(o, `:${c.nick}!u@stub QUIT :${why}`);
+    c.channels.clear();
+  }
   function onLine(c, raw) {
     log.push(raw);
     const [head, ...trail] = raw.split(' :');
@@ -83,6 +86,9 @@ export async function startIrcStub({ port = 0, host = '127.0.0.1' } = {}) {
         return send(c, `:stub PONG stub :${text || parts[1] || ''}`);
       case 'QUIT':
         quits.push(c.nick);
+        // Gone from its channels at once, as on a real server: not only once its side of the connection closes too
+        // (Concord's relay reports its last before closing, so a test could see the call end with it still listed).
+        leaveAll(c, text || 'Quit');
         send(c, 'ERROR :Closing link');
         c.sock.end();
         return;
