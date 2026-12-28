@@ -453,7 +453,7 @@ async function send(m: Tracked): Promise<{ id: string } | { refused: boolean; er
       meetingUrl: b.bookedUrl ?? m.meetingUrl!,
       joinAt: b.joinAt,
       postPromptsToChat: !!b.chat,
-      ...(b.share ? { boardUrl: await boardUrl(m.id) } : {}),
+      ...(b.share ? { boardUrl: await boardUrl(m.id, { bot: true }) } : {}),
       webhookUrl: `${config.publicUrl}/api/webhooks/recall?meeting=${m.id}&secret=${await webhookSecret(m.id)}`,
     });
     return { id: bot.id };

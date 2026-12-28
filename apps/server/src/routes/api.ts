@@ -56,6 +56,7 @@ import * as meetings from '../services/meetings.js';
 import * as callDrafts from '../services/callDrafts.js';
 import * as callVotes from '../services/callVotes.js';
 import * as boardShare from '../services/boardShare.js';
+import * as callVoice from '../services/callVoice.js';
 import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange, setMinutesLink } from '../services/meetingEdits.js';
 import { fetchMinutes } from '../services/minutesImport.js';
 import {
@@ -202,6 +203,17 @@ const PUBLIC_READS = [
 const APP_TOKEN_READS = [/^\/change-requests\/[^/]+\/proposed$/];
 /** The app token, or a run token a run of an app connected through GitHub got for GitHub's proof. */
 const hasAppToken = (req: Request) => /^Bearer\s+cn[ar]_\S+$/i.test(req.get('authorization') ?? '');
+
+/** Lines for a simulated call (in place of its usual script): who says what, a few dozen at most. */
+function scriptLines(v: unknown): import('@concord/shared').TranscriptLine[] {
+  if (!Array.isArray(v) || v.length > 40) throw new HttpError(400, 'Give at most 40 lines.');
+  return v.map((l) => {
+    const speaker = typeof l?.speaker === 'string' ? l.speaker.trim().slice(0, 80) : '';
+    const text = typeof l?.text === 'string' ? l.text.trim().slice(0, 600) : '';
+    if (!speaker || !text) throw new HttpError(400, 'Each line needs a speaker and what they said.');
+    return { speaker, text };
+  });
+}
 
 export function apiRouter(): Router {
   const r = Router();
@@ -764,11 +776,18 @@ export function apiRouter(): Router {
   });
   r.post('/ontologies/:id/meetings/simulate', async (req, res) => {
     const delay = Number(req.query.delayMs ?? req.body?.delayMs);
+    // Anyone signed in can watch the demo's own script. A script of their own (put in other people's mouths, and
+    // turned into drafts "asked by" them), or Concord's voice, is for the ontology's facilitators.
+    if (req.body?.lines !== undefined || req.body?.voice === true) {
+      await meetings.requireFacilitator({ ontologyId: (await project(req)).id }, requireUser(req), 'script a simulated call');
+    }
     res.status(201).json(
       await meetings.simulateCall(await project(req), requireUser(req), optStr(req.body?.title) ?? '', {
         ...(Number.isFinite(delay) ? { delayMs: delay } : {}),
         postPromptsToChat: req.body?.postPromptsToChat === true,
         shareBoard: req.body?.shareBoard === true,
+        voice: req.body?.voice === true,
+        ...(req.body?.lines !== undefined ? { lines: scriptLines(req.body.lines) } : {}),
       }),
     );
   });
@@ -793,7 +812,7 @@ export function apiRouter(): Router {
       await seenMeeting(req);
       return void res.json(await voted(await editMeeting(String(req.params.id), user, { title: b.title === undefined ? undefined : str(b.title, 'title', 300), heldOn: parseHeldOn(b.heldOn), lines: parseLineEdits(b.lines), keepUseCases: b.keepUseCases === true })));
     }
-    res.json(await voted(await meetings.updateMeeting(String(req.params.id), requireUser(req), { postPromptsToChat: bool(b.postPromptsToChat), shareBoard: bool(b.shareBoard), skip: bool(b.skip), approve: bool(b.approve) })));
+    res.json(await voted(await meetings.updateMeeting(String(req.params.id), requireUser(req), { postPromptsToChat: bool(b.postPromptsToChat), shareBoard: bool(b.shareBoard), voice: bool(b.voice), skip: bool(b.skip), approve: bool(b.approve) })));
   });
   r.post('/meetings/:id/change-preview', async (req, res) => {
     const user = requireUser(req);
@@ -921,7 +940,9 @@ export function apiRouter(): Router {
     await meetings.requireFacilitator(m, req.user, 'see the shared call board’s address for');
     // Only while the bot is there to share it: a key made otherwise would open nothing.
     if (!boardShare.opensBoard(m)) throw new HttpError(409, 'Concord’s bot isn’t in this call, so nothing is shared.');
-    res.json({ url: await boardShare.boardUrl(m.id) });
+    // A simulated call has no bot to open the board, so its facilitators may open the bot's own copy, which speaks
+    // with the stand-in voice: it costs nothing and reaches no one outside the call.
+    res.json({ url: await boardShare.boardUrl(m.id), ...(m.source === 'simulation' ? { botUrl: await boardShare.boardUrl(m.id, { bot: true }) } : {}) });
   });
   // The call board as the bot shares it: opened with the call's board key, not a sign-in (see services/boardShare).
   const keyed = async (req: Request) => {
@@ -936,7 +957,7 @@ export function apiRouter(): Router {
     // Only the terms' names and definitions, which is all the board looks for. A working draft held for review
     // before it is published is kept back, as it is from anyone signed out: the board then shows no terms.
     const terms = (await isHeld(p, 'draft')) ? undefined : (await ontologyStore.at(p, 'working')).view();
-    res.json({ meeting: await callVotes.withVote(boardShare.boardMeeting(m)), ontology: { id: p.id, slug: p.slug, title: p.title }, view: boardShare.boardView(terms) });
+    res.json({ meeting: await callVotes.withVote(boardShare.boardMeeting(m)), ontology: { id: p.id, slug: p.slug, title: p.title }, view: boardShare.boardView(terms), voice: callVoice.boardVoice(m), botName: config.meetBot.botName });
   });
   r.get('/call-board/:id/updates', async (req, res) => {
     const m = await keyed(req);
@@ -944,7 +965,31 @@ export function apiRouter(): Router {
     const from = Number.isFinite(asked) && asked >= 0 && asked <= m.transcript.length ? asked : 0;
     const shown = await callVotes.withVote(boardShare.boardMeeting(m));
     res.set('Cache-Control', 'no-store');
-    res.json({ meeting: { ...shown, transcript: [] }, from, lines: shown.transcript.slice(from) });
+    // The board polls this every few seconds, so a voice session past its time is ended here even when nobody speaks.
+    if (m.voice) void keepAlive(callVoice.expireSession(m.id)).catch(() => undefined);
+    res.json({ meeting: { ...shown, transcript: [] }, from, lines: shown.transcript.slice(from), voice: callVoice.boardVoice(m) });
+  });
+  // Concord's voice in the call, for the board it shares (services/callVoice.ts): only the bot's own copy, which
+  // also has the call's voice key.
+  const voiced = async (req: Request) => {
+    const m = await keyed(req);
+    await boardShare.requireVoiceKey(m.id, req.get('x-voice-key'));
+    return m;
+  };
+  r.post('/call-board/:id/voice', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await callVoice.startVoiceSession(await voiced(req), req.body?.sdp));
+  });
+  r.delete('/call-board/:id/voice', async (req, res) => {
+    await voiced(req);
+    await callVoice.endVoiceSession(String(req.params.id), str(req.body?.session, 'session', 200));
+    res.json({ ok: true });
+  });
+  r.post('/call-board/:id/voice/tool', async (req, res) => {
+    res.json(await callVoice.voiceTool(await voiced(req), req.body?.name, req.body?.args));
+  });
+  r.post('/call-board/:id/voice/reply', async (req, res) => {
+    res.json(await callVoice.standInReply(await voiced(req), { speaker: req.body?.speaker, text: req.body?.text }));
   });
   r.post('/webhooks/recall', async (req, res) => {
     await meetings.recallWebhook(String(req.query.meeting), String(req.query.secret), req.body);

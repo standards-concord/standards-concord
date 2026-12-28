@@ -14,7 +14,7 @@ import { useOntology } from './Layout';
 import { useSession } from '../../lib/session';
 import { usePageTitle } from '../../lib/pageTitle';
 import { DeleteMeetingDialog, EditMeetingDialog, TranscriptEditor } from '../../components/MeetingEdit';
-import { ChatToggle, MeetingStatus, ShareToggle, useCanFacilitate, whenHeld } from './Meetings';
+import { ChatToggle, MeetingStatus, ShareToggle, useCanFacilitate, VoiceToggle, whenHeld } from './Meetings';
 import { IssuesCard, LineMarkBadge, MarkedItems, MinutesCard, lineText } from './MinutesRecord';
 import { CallDraftsCard } from '../../components/CallDrafts';
 import { CallVoteCard } from '../../components/CallVote';
@@ -124,9 +124,11 @@ export function MeetingDetailPage() {
 
   const analyse = useAction(async () => m.setData(await api.analyseMeeting(meetingId)));
   const canFacilitate = useCanFacilitate();
-  const update = useAction(async (changes: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) => m.setData(await api.updateMeeting(meetingId, changes)));
+  const update = useAction(async (changes: { postPromptsToChat?: boolean; shareBoard?: boolean; voice?: boolean; skip?: boolean; approve?: boolean }) => m.setData(await api.updateMeeting(meetingId, changes)));
   // What Concord shares in the call, for the people who run it to check: only while it is sharing.
   const sharing = live && !!m.data?.boardShared && !!m.data && canFacilitate(m.data);
+  // Whether Concord can speak in real calls here (the server needs VOICE_ENABLED and an OpenAI key).
+  const botInfo = useAsync(() => api.meetBot(), []);
   const sharedLink = useAsync(() => (sharing ? api.sharedBoardLink(meetingId) : Promise.resolve(undefined)), [sharing, meetingId]);
   const end = useAction(async () => {
     try {
@@ -260,6 +262,9 @@ export function MeetingDetailPage() {
           )}
           <div className="mt-3">
             <ShareToggle m={mt} onChange={(v) => void update.run({ shareBoard: v })} disabled={update.pending} />
+          </div>
+          <div className="mt-3">
+            <VoiceToggle m={mt} available={mt.source === 'simulation' || !!botInfo.data?.voice} onChange={(v) => void update.run({ voice: v })} disabled={update.pending} />
           </div>
         </div>
       )}

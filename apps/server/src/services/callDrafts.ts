@@ -36,9 +36,9 @@ const held = (c?: { until: number }) => !!c && c.until > Date.now();
 // An ask starts a sentence with Concord's name, after at most a word like “hey” or “OK”, so talk about Concord (“the
 // Concord draft looks good”, “does Concord make these public?”) isn't heard as one. Captions often spell the name
 // “Concorde”, and may lose the comma after it.
-const NAME = String.raw`(?:^|[.?!]\s+)\s*(?:(?:hey|hi|ok|okay|so|right|alright|and|um|uh|now)[,\s]+){0,2}concorde?\b[,:.!]?\s*(?:(?:please|can you|could you|would you)[,\s]+){0,2}`;
-const PROPOSE = new RegExp(`${NAME}(?:(?:propose|draft|suggest)\\s+(?:(?:(?:a change\\s+)?(?:that|to)\\s+(?:we\\s+)?|we\\s+)(?:please\\s+)?(.{6,})|((?:a|an|adding|creating|renaming|removing|deprecating|splitting|merging)\\b.{6,}))|((?:add|create|introduce|define) (?:a|an|the|new)\\b.{6,}))`, 'i');
-const REVISE = new RegExp(`${NAME}((?:(?:make|change) (?:it|the|that|this)|revise|rename|shorten|reword|(?:drop|remove) (?:it|the|that|this)|also (?:add|make|change|remove|drop|rename|include|say))\\b.{3,})`, 'i');
+export const CONCORD_NAME = String.raw`(?:^|[.?!]\s+)\s*(?:(?:hey|hi|ok|okay|so|right|alright|and|um|uh|now)[,\s]+){0,2}concorde?\b[,:.!]?\s*(?:(?:please|can you|could you|would you)[,\s]+){0,2}`;
+const PROPOSE = new RegExp(`${CONCORD_NAME}(?:(?:propose|draft|suggest)\\s+(?:(?:(?:a change\\s+)?(?:that|to)\\s+(?:we\\s+)?|we\\s+)(?:please\\s+)?(.{6,})|((?:a|an|adding|creating|renaming|removing|deprecating|splitting|merging)\\b.{6,}))|((?:add|create|introduce|define) (?:a|an|the|new)\\b.{6,}))`, 'i');
+const REVISE = new RegExp(`${CONCORD_NAME}((?:(?:make|change) (?:it|the|that|this)|revise|rename|shorten|reword|(?:drop|remove) (?:it|the|that|this)|also (?:add|make|change|remove|drop|rename|include|say))\\b.{3,})`, 'i');
 
 /** What a line of the call asks of Concord's drafting, if anything. */
 export function callAsk(text: string): { kind: 'propose' | 'revise'; text: string } | undefined {

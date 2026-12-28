@@ -41,9 +41,19 @@ const UNKNOWN: Price = { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 }
 
 export const priceOf = (model: string): Price => PRICES[model] ?? UNKNOWN;
 
-const PREFIX = 'llm-spend:';
-const dayKey = (now: Date) => `${PREFIX}day:${now.toISOString().slice(0, 10)}`;
-const monthKey = (now: Date) => `${PREFIX}month:${now.toISOString().slice(0, 7)}`;
+/** What a limit counts: Claude calls, or Concord's voice in calls (services/callVoice.ts), each with its own totals and limits. */
+export interface SpendScope {
+  prefix: string;
+  daily: () => number;
+  monthly: () => number;
+  /** For the log. */
+  name: string;
+}
+export const LLM_SPEND: SpendScope = { prefix: 'llm-spend:', daily: () => config.llm.dailyBudgetUsd, monthly: () => config.llm.monthlyBudgetUsd, name: 'llm' };
+export const VOICE_SPEND: SpendScope = { prefix: 'voice-spend:', daily: () => config.voice.dailyBudgetUsd, monthly: () => config.voice.monthlyBudgetUsd, name: 'voice' };
+
+const dayKey = (now: Date, scope = LLM_SPEND) => `${scope.prefix}day:${now.toISOString().slice(0, 10)}`;
+const monthKey = (now: Date, scope = LLM_SPEND) => `${scope.prefix}month:${now.toISOString().slice(0, 7)}`;
 
 /** Cost in dollars of a response's token usage. */
 export function costOf(
@@ -83,6 +93,9 @@ async function add(key: string, usd: number, calls: number) {
 export interface Reservation {
   /** The amount reserved, in dollars. */
   usd: number;
+  /** The totals it was counted in, so it can be settled later from another request (settleLater). */
+  day: string;
+  month: string;
   /** Swap the reservation for what the call actually cost (0 if it was never billed). */
   settle(actualUsd: number): Promise<void>;
 }
@@ -91,52 +104,59 @@ export interface Reservation {
  * Reserve `usd` against today's and this month's limits, or return undefined if either would be passed (or the
  * totals can't be read, in which case the caller uses its fallback rather than spend without a check).
  */
-export async function reserve(usd: number): Promise<Reservation | undefined> {
+export async function reserve(usd: number, scope = LLM_SPEND): Promise<Reservation | undefined> {
   const now = new Date();
-  const day = dayKey(now);
-  const month = monthKey(now);
+  const day = dayKey(now, scope);
+  const month = monthKey(now, scope);
   try {
     const ok = await transaction(async () => {
       const [d, m] = await Promise.all([get<Spend>('kv', day), get<Spend>('kv', month)]);
-      if ((d?.usd ?? 0) + usd > config.llm.dailyBudgetUsd || (m?.usd ?? 0) + usd > config.llm.monthlyBudgetUsd) return false;
+      if ((d?.usd ?? 0) + usd > scope.daily() || (m?.usd ?? 0) + usd > scope.monthly()) return false;
       await add(day, usd, 1);
       await add(month, usd, 1);
       return true;
     });
     if (!ok) return undefined;
   } catch (err) {
-    console.warn(`[llm] could not check the spending limit, so not calling the model: ${(err as Error).message}`);
+    console.warn(`[${scope.name}] could not check the spending limit, so not calling the model: ${(err as Error).message}`);
     return undefined;
   }
   let settled = false;
   return {
     usd,
+    day,
+    month,
     async settle(actualUsd: number) {
       if (settled) return;
       settled = true;
-      // The reservation is an upper bound, so the real cost should never be more. If it somehow is, record the real
-      // cost anyway (later calls are then refused sooner) and say so.
-      if (actualUsd > usd) console.warn(`[llm] a call cost ${actualUsd.toFixed(4)} USD, more than the ${usd.toFixed(4)} reserved for it`);
-      const delta = actualUsd - usd;
-      try {
-        await transaction(async () => {
-          await add(day, delta, 0);
-          await add(month, delta, 0);
-        });
-      } catch (err) {
-        // The reservation stays counted, which errs on the side of spending less.
-        console.warn(`[llm] could not record a call's cost: ${(err as Error).message}`);
-      }
+      await settleLater({ usd, day, month }, actualUsd, scope);
     },
   };
 }
 
+/** Swaps a reservation, made earlier and perhaps by another request, for what it actually cost. */
+export async function settleLater(r: Pick<Reservation, 'usd' | 'day' | 'month'>, actualUsd: number, scope = LLM_SPEND) {
+  // The reservation is an upper bound, so the real cost should never be more. If it somehow is, record the real
+  // cost anyway (later calls are then refused sooner) and say so.
+  if (actualUsd > r.usd) console.warn(`[${scope.name}] a call cost ${actualUsd.toFixed(4)} USD, more than the ${r.usd.toFixed(4)} reserved for it`);
+  const delta = actualUsd - r.usd;
+  try {
+    await transaction(async () => {
+      await add(r.day, delta, 0);
+      await add(r.month, delta, 0);
+    });
+  } catch (err) {
+    // The reservation stays counted, which errs on the side of spending less.
+    console.warn(`[${scope.name}] could not record a call's cost: ${(err as Error).message}`);
+  }
+}
+
 /** Today's and this month's spending so far, in dollars, with the limits. */
-export async function spending() {
+export async function spending(scope = LLM_SPEND) {
   const now = new Date();
-  const [d, m] = await Promise.all([get<Spend>('kv', dayKey(now)), get<Spend>('kv', monthKey(now))]);
+  const [d, m] = await Promise.all([get<Spend>('kv', dayKey(now, scope)), get<Spend>('kv', monthKey(now, scope))]);
   return {
-    today: { usd: d?.usd ?? 0, calls: d?.calls ?? 0, limitUsd: config.llm.dailyBudgetUsd },
-    month: { usd: m?.usd ?? 0, calls: m?.calls ?? 0, limitUsd: config.llm.monthlyBudgetUsd },
+    today: { usd: d?.usd ?? 0, calls: d?.calls ?? 0, limitUsd: scope.daily() },
+    month: { usd: m?.usd ?? 0, calls: m?.calls ?? 0, limitUsd: scope.monthly() },
   };
 }

@@ -311,7 +311,9 @@ describe('opting in', () => {
     expect(published).toContain('> The diff view needs colours');
     expect(published).not.toContain(res.body.id);
     expect(published).toMatch(/concord-feedback-publication: pub_/);
-    expect(published).not.toMatch(/Morgan|Northmere|example\.org|member|general|Private answer|2026/);
+    // The publication id is random hex, so it can contain "2026" by chance (it did once in CI, pub_f2026…): leave it
+    // out before looking for the year.
+    expect(published.replace(/pub_[\w-]+/g, 'pub_ID')).not.toMatch(/Morgan|Northmere|example\.org|member|general|Private answer|2026/);
   });
 
   it('files each submission as its own issue with its own exact text', async () => {
