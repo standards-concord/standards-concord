@@ -95,3 +95,32 @@ Zenodo archives every GitHub release of a repository its owner switched on at <h
 - A version's own DOI can't be inside its own files (it is minted afterwards), so the repository's README and CITATION.cff carry the all-versions DOI from the next release on. The served `CITATION.cff`, the public page's citation and BibTeX, and its JSON-LD (`sameAs`) carry the version's own.
 - Owners and stewards can add, change or remove a version's DOI by hand on its page, for versions Zenodo didn't archive; each change is in the activity feed.
 - Stopping publishing to GitHub, or moving to another repository, turns DOIs off: Zenodo was switched on for that repository. Versions keep the DOIs they have.
+
+# Concord minutes (comments on issues)
+
+A third App posts a meeting's comments on the GitHub issues it discussed ([docs/w3c-minutes.md](w3c-minutes.md#posting-the-comments)). It is separate so that it asks for issues only: a working group's repository can install it without giving Concord its code.
+
+Code: `apps/server/src/services/issueComments.ts`, `apps/server/src/routes/githubMinutes.ts`, the App's settings in `githubApp.ts` (`minutesAppSettings`), the page in `apps/web/src/components/IssueComments.tsx`. Tests: `apps/server/test/issueComments.test.ts` and `e2e/issue-comments.spec.ts`, against the same stand-in GitHub.
+
+## Registering it
+
+| Setting | Value |
+| --- | --- |
+| Name | Concord minutes (slug `concord-minutes`, or set `GITHUB_MINUTES_APP_SLUG`) |
+| Homepage URL | `https://standards-concord.vercel.app` |
+| Callback URL | `https://standards-concord.vercel.app/api/github-minutes/setup` |
+| Request user authorization (OAuth) during installation | **On** (Concord checks, with the person's one-time token, that they can triage the repository) |
+| Expire user authorization tokens | On |
+| Setup URL | Blank |
+| Webhook | **Off** (Concord asks GitHub when it needs to; nothing is sent to it) |
+| Repository permissions | Issues: read and write. Metadata: read (mandatory). Nothing else. |
+| Organisation and account permissions | None |
+| Where can it be installed | Any account |
+
+Then five variables (Production; Sensitive for the key and secret): `GITHUB_MINUTES_APP_ID`, `GITHUB_MINUTES_APP_SLUG`, `GITHUB_MINUTES_APP_PRIVATE_KEY`, `GITHUB_MINUTES_APP_CLIENT_ID`, `GITHUB_MINUTES_APP_CLIENT_SECRET`, and `MINUTES_COMMENTS=on`. Without all of them every route answers 404 and the meeting page doesn't offer it.
+
+## How it works
+
+1. **Connecting.** `GET /repos/{repo}/installation` with the App's JWT says whether it is installed there and with what permissions. Not installed: the install page; installed: the App's sign-in (`/login/oauth/authorize`). Both come back to the callback with a signed state (ontology, person, repository, meeting; 15 minutes). Concord trades the code for the person's token, lists the installation's repositories as they see them, requires `triage` or `push` on the named one, revokes the token, and keeps `{repo, repoId, installationId}` on the ontology.
+2. **Posting.** For each post Concord mints an installation token narrowed to that one repository and `issues: write`, never stored. It reads the issue first (pull requests and locked issues are refused), then posts. A claim is saved under the meeting's lock before GitHub is asked, so two presses can't post twice; an answer that never came leaves the comment "may be posted" until a person says.
+3. **Lost access.** If GitHub won't give a token for the repository (the App removed, or its permissions taken away), the repository is marked lost and an owner or steward connects it again.

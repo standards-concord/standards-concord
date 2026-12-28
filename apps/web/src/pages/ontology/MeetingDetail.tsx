@@ -17,6 +17,7 @@ import { DeleteMeetingDialog, EditMeetingDialog, TranscriptEditor } from '../../
 import { ChatToggle, MeetingStatus, ShareToggle, useCanFacilitate, VoiceToggle, whenHeld } from './Meetings';
 import { IssuesCard, LineMarkBadge, MarkedItems, MinutesCard, lineText } from './MinutesRecord';
 import { CallDraftsCard } from '../../components/CallDrafts';
+import { IssueCommentsCard } from '../../components/IssueComments';
 import { CallVoteCard } from '../../components/CallVote';
 
 const SPEAKER_COLORS = ['#2563eb', '#c2410c', '#15803d', '#9333ea', '#be185d', '#0e7490', '#a16207', '#4f46e5'];
@@ -469,6 +470,7 @@ export function MeetingDetailPage() {
               <MinutesCard m={mt} mayEdit={mayEdit} onSaved={(x) => m.setData(x)} />
               <SummaryView a={a} onOpen={setView} />
               <IssuesCard m={mt} />
+              {mayRun && <IssueCommentsCard m={mt} onSaved={(x) => m.setData(x)} />}
             </>
           )}
           {view === 'transcript' && transcriptCard}

@@ -42,7 +42,8 @@ At most 20,000 lines of 4,000 characters, 500 names in a list and 500 correction
 
 - **From the minutes**: chair, scribe, who came and who sent regrets, links to the published minutes, agenda and previous meeting, and the topics with their issues. Whoever added the minutes, and the ontology's owners, stewards and editors, can change the link to the published minutes.
 - **Decisions** and **Actions**: those in the minutes first, marked **In the minutes**, then "Concord also found these", each with **Copy as minutes line** (`RESOLVED: …` or `ACTION: Name to …`).
-- **Issues discussed**: each GitHub issue the minutes linked, with a comment to copy into it (Markdown, linking to the minutes, with what was resolved and actioned under that topic) and a `Note owner/repo#N: …` line for W3C's gb bot to post from IRC. Nothing is posted by Concord.
+- **Issues discussed**: each GitHub issue the minutes linked, with a comment to copy into it (Markdown, linking to the minutes, with what was resolved and actioned under that topic) and a `Note owner/repo#N: …` line for W3C's gb bot to post from IRC. A comment that was posted shows its link, for everyone in the group.
+- **Post comments on GitHub**: for owners, stewards and editors, where the server has it switched on (see below).
 - **Transcript**: marked lines carry a badge (Topic, Decision, Action, Issue, Proposal, Issue link).
 
 ## Listening to the IRC channel
@@ -62,10 +63,27 @@ Where the connection runs:
 
 It is **off** unless the operator switches it on (`IRC_LISTEN`), and on the hosted site it stays off until W3C's systems team has agreed to a bot connecting to `irc.w3.org`.
 
+## Posting the comments
+
+Concord can post each issue's comment itself, through a GitHub App of its own, **Concord minutes**, which may touch issues and nothing else (Issues: read and write; Metadata: read). Nothing is posted until a person presses **Post** for that text.
+
+- **Connecting a repository.** An owner or steward types the repository (`owner/name`) under **Post comments on GitHub** on a meeting page and presses **Connect on GitHub**. If the App isn't installed there, GitHub's install page opens (an organisation's owner may have to approve it); if it is, GitHub only asks who they are. Concord then checks that the installation may write to issues and that **their own GitHub account can triage or push** to that repository, and keeps the repository's and installation's ids (never a token). Up to 10 repositories per ontology. **Disconnect** (owners and stewards) removes it from Concord and leaves the App installed. When connecting doesn't work, the page says why (not installed, no issues permission, can't see or can't triage the repository, an organisation's approval needed, signed in as someone else).
+- **Preparing.** Once the call is over, **Prepare comments** drafts one per issue: what the minutes marked under that issue's topic (as in the comment to copy), and a short **summary of the discussion** written by AI from the unmarked lines under that topic (up to 200), headed "(drafted by AI)". The summary can be edited, or taken out with **Take out the AI summary** (once it has been edited, it is taken out by hand). If the model gives no answer, the comment has only what the minutes marked, and says so. Ten prepares per meeting per hour.
+- **Checking and posting.** Each comment can be edited (4000 characters at most) and saved; an empty text goes back to the minutes. **Post on GitHub** shows the exact text and what Concord adds to it, and posts it once confirmed; **Post all (N)** does the same for every comment that is ready, after one confirmation, and stops at the first that doesn't go. The server posts only the text the person was shown: if the minutes changed in between, it refuses and the page shows the new text. The posted comment ends with who approved it, a link back to the meeting in Concord, and a hidden mark (`<!-- concord-minutes MEETING -->`). Wherever an AI summary went into it, it says so: the heading becomes "drafted by AI, checked by NAME", or, if the heading was edited away, a line says part of it was drafted by AI. A comment that hasn't been edited follows the minutes until it is posted. Pull requests and locked issues are refused before anything is sent.
+- **Limits.** At most 30 comments (and updates) an hour per repository, one a second. If GitHub asks Concord to slow down, the comment is not posted (and says so), and nothing more goes to that repository until GitHub said to come back.
+- **When GitHub doesn't answer.** Concord records that it is posting before it asks GitHub. If GitHub refuses (for example the issue is gone), the comment says why and can be posted again. If there is no answer, GitHub fails, or the server stops mid-post, the comment is **May be posted**: Concord never posts it again by itself. **Look for it on GitHub** lists the App's comments on that issue with this meeting's mark, from just before the post (up to 1,000 comments; it says if there were more), and **This is it** records one; **It isn't there: post it again** posts it.
+- **Afterwards.** If the minutes change after a comment was posted (say the link to the published minutes moved), the comment offers **Update the comment**, which edits it on GitHub; one edited by hand offers **Use the new text and update it**, which drops the edit. A comment someone deleted on GitHub becomes a draft again. If lines are taken out of the transcript, comments not yet posted and not edited are dropped (Prepare writes them again from what is left), and edited ones are flagged to check.
+- **Who sees what.** Drafts are for those who run calls. Everyone else in the group sees only which comments were posted, where, and who approved them; the server refuses them everything else, and the ontology doesn't say which repositories are connected. A simulated persona, the demo ontology and a live call can't post.
+
+It is **off** unless the operator switches it on (`MINUTES_COMMENTS`) and registers the App ([docs/github-app.md](github-app.md#concord-minutes-comments-on-issues)).
+
+Known limits, accepted: an answer from GitHub that arrives after Concord stopped waiting (two minutes) is not used, so a comment that did go is shown as "may be posted" until someone finds it. A connected repository is found by its name; if it is renamed on GitHub, connect it again (the token is always narrowed to the repository's id, so nothing can be posted on another).
+
 ## Not yet
 
 - Scribing: writing the minutes into the channel.
-- Posting the comments to GitHub, finding the minutes after a call, or carrying actions to the next agenda.
+- Finding the minutes after a call, or carrying actions to the next agenda.
+- Comments on pull requests.
 
 ## Settings
 
@@ -76,6 +94,7 @@ It is **off** unless the operator switches it on (`IRC_LISTEN`), and on the host
 - `IRC_SANDBOX_MAX_MINUTES`: how long one sandbox may run, Vercel's limit for the plan. Default 45. A longer call hands over before it.
 - `IRC_RELAY_MAX_MINUTES`: optional; hand an in-process connection over to a fresh one this often. Unset: never.
 - `IRC_NICK`: the nick Concord uses. Default `concord`. Up to 29 characters, since a handover adds `_`. People can always say `concord, bye`, whatever it is.
+- `MINUTES_COMMENTS`: `on` lets owners, stewards and editors post meeting comments on GitHub issues, once the Concord minutes App is set up (`GITHUB_MINUTES_APP_*`). Off by default.
 - `MINUTES_IMPORT_TEST_ORIGIN`: one `http://localhost:<port>` (or `127.0.0.1`) origin, allowed over plain HTTP, for tests only. It is ignored when `NODE_ENV` is `production`.
 
-The reader is `apps/server/src/services/w3cMinutes.ts`, the fetching `apps/server/src/services/minutesImport.ts`, the listening `apps/server/src/services/ircListen.ts` and `apps/server/src/irc/relay.mjs`.
+The reader is `apps/server/src/services/w3cMinutes.ts`, the fetching `apps/server/src/services/minutesImport.ts`, the listening `apps/server/src/services/ircListen.ts` and `apps/server/src/irc/relay.mjs`, the posting `apps/server/src/services/issueComments.ts` (and `issueCommentView.ts`, what each viewer sees).

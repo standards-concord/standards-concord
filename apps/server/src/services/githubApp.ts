@@ -55,10 +55,19 @@ export function publishAppSettings(): GithubAppSettings | undefined {
   return appSettings('GITHUB_PUBLISH_APP');
 }
 
-function appSettings(prefix: 'GITHUB_APP' | 'GITHUB_PUBLISH_APP'): GithubAppSettings | undefined {
+/**
+ * The third App, "Concord minutes", which posts the comments a meeting's minutes give for the issues it discussed:
+ * GITHUB_MINUTES_APP_ID, _SLUG, _PRIVATE_KEY, _CLIENT_ID and _CLIENT_SECRET (no webhook). It asks for Issues and
+ * nothing else, so a standards body can install it on a repository without giving Concord its code.
+ */
+export function minutesAppSettings(): GithubAppSettings | undefined {
+  return appSettings('GITHUB_MINUTES_APP', false);
+}
+
+function appSettings(prefix: 'GITHUB_APP' | 'GITHUB_PUBLISH_APP' | 'GITHUB_MINUTES_APP', webhook = true): GithubAppSettings | undefined {
   const e = process.env;
   const v = (name: string) => e[`${prefix}_${name}`];
-  const need = ['ID', 'SLUG', 'PRIVATE_KEY', 'WEBHOOK_SECRET', 'CLIENT_ID', 'CLIENT_SECRET'].map(v);
+  const need = ['ID', 'SLUG', 'PRIVATE_KEY', ...(webhook ? ['WEBHOOK_SECRET'] : []), 'CLIENT_ID', 'CLIENT_SECRET'].map(v);
   if (need.some((x) => !x?.trim())) return undefined;
   let privateKey: KeyObject;
   try {
@@ -71,7 +80,7 @@ function appSettings(prefix: 'GITHUB_APP' | 'GITHUB_PUBLISH_APP'): GithubAppSett
     appId: v('ID')!.trim(),
     slug: v('SLUG')!.trim(),
     privateKey,
-    webhookSecret: v('WEBHOOK_SECRET')!,
+    webhookSecret: v('WEBHOOK_SECRET') ?? '',
     clientId: v('CLIENT_ID')!.trim(),
     clientSecret: v('CLIENT_SECRET')!,
     apiUrl: (e.GITHUB_APP_API_URL || 'https://api.github.com').replace(/\/$/, ''),
@@ -98,6 +107,8 @@ export class GithubError extends HttpError {
   constructor(
     public readonly githubStatus: number,
     message: string,
+    /** GitHub asked to slow down (429, or 403 with its rate-limit headers or wording), and for how long, in seconds. */
+    public readonly rateLimited?: { retryAfter: number },
   ) {
     super(502, message);
   }
@@ -128,12 +139,15 @@ export async function gh<T = unknown>(s: GithubAppSettings, path: string, opts: 
     try {
       message = (JSON.parse(text) as { message?: string }).message ?? message;
     } catch {}
-    throw new GithubError(res.status, `GitHub said ${res.status}: ${message}`);
+    const limited = res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || !!res.headers.get('retry-after') || /rate limit/i.test(message)));
+    const reset = Number(res.headers.get('x-ratelimit-reset'));
+    const retryAfter = Number(res.headers.get('retry-after')) || (reset ? Math.max(1, Math.ceil(reset - Date.now() / 1000)) : 60);
+    throw new GithubError(res.status, `GitHub said ${res.status}: ${message}`, limited ? { retryAfter: Math.min(retryAfter, 3600) } : undefined);
   }
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-export type RepoPermissions = Partial<Record<'actions' | 'contents' | 'pull_requests' | 'workflows' | 'checks' | 'metadata' | 'administration', 'read' | 'write'>>;
+export type RepoPermissions = Partial<Record<'actions' | 'contents' | 'pull_requests' | 'workflows' | 'checks' | 'metadata' | 'administration' | 'issues', 'read' | 'write'>>;
 
 /**
  * A token for one installation, narrowed to one repository and the permissions one step needs.
@@ -286,7 +300,7 @@ export async function installerRepos(s: GithubAppSettings, userToken: string, in
 
 /** Does this delivery carry the App's signature (X-Hub-Signature-256) over exactly these bytes? */
 export function signedByGithub(s: GithubAppSettings, body: Buffer, signature: string | undefined): boolean {
-  if (!signature?.startsWith('sha256=')) return false;
+  if (!signature?.startsWith('sha256=') || !s.webhookSecret) return false;
   const want = Buffer.from(`sha256=${createHmac('sha256', s.webhookSecret).update(body).digest('hex')}`);
   const got = Buffer.from(signature);
   return want.length === got.length && timingSafeEqual(want, got);

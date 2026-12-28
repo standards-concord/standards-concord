@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type ActivityItem, type Meeting, type TranscriptEdit, type UseCase, type UseCaseRef, type User } from '@concord/shared';
+import { onTranscriptLinesRemoved } from './issueComments.js';
 import { clock } from '../clock.js';
 import { get, HttpError, list, put, transaction } from '../db.js';
 import { keepAlive } from '../keepAlive.js';
@@ -152,6 +153,8 @@ export async function editMeeting(id: string, user: User, change: MeetingChange)
         if (m.minutes) m.minutes = { ...m.minutes, ...minutedItems(m.transcript, m.minutes) };
         m.facilitatorPrompts = [];
         dropAsks(m, gone);
+        // A drafted issue comment's summary may quote what went.
+        onTranscriptLinesRemoved(m);
         // The old analysis quotes what went, and one still running was given it: neither is kept.
         delete m.analysis;
         delete m.analysisClaim;

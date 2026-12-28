@@ -22,6 +22,7 @@ import { llm } from '../llm/provider.js';
 import { mountAppChecks } from './appChecks.js';
 import { mountGithubApp } from './githubApp.js';
 import { mountGithubPublish } from './githubRepo.js';
+import { mountGithubMinutes } from './githubMinutes.js';
 import { getAgentReport, listAgentReports, reportGap, sparql } from '../services/agents.js';
 import { reconcile as reconcileAutopilot, turtleDiff } from '../services/appChecks.js';
 import * as crs from '../services/changeRequests.js';
@@ -1420,6 +1421,7 @@ export function apiRouter(): Router {
   mountAppChecks(r);
   mountGithubApp(r);
   mountGithubPublish(r);
+  mountGithubMinutes(r);
 
   /* ------------------------------ simulation ------------------------- */
   // The ontology to simulate, the demo unless another is named: refused for one other people really use.

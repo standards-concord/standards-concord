@@ -90,6 +90,13 @@ const apiEnv = {
   GITHUB_PUBLISH_APP_WEBHOOK_SECRET: GITHUB_PUBLISH_WEBHOOK_SECRET,
   GITHUB_PUBLISH_APP_CLIENT_ID: githubApp.clientId,
   GITHUB_PUBLISH_APP_CLIENT_SECRET: githubApp.clientSecret,
+  // "Concord minutes", which posts meeting comments on issues (no webhook): the same test key, switched on.
+  MINUTES_COMMENTS: 'on',
+  GITHUB_MINUTES_APP_ID: githubApp.id,
+  GITHUB_MINUTES_APP_SLUG: 'concord-minutes',
+  GITHUB_MINUTES_APP_PRIVATE_KEY: githubAppKeys.privateKey,
+  GITHUB_MINUTES_APP_CLIENT_ID: githubApp.clientId,
+  GITHUB_MINUTES_APP_CLIENT_SECRET: githubApp.clientSecret,
   DATACITE_API_URL: `http://localhost:${GITHUB_STUB_PORT}/__datacite`,
   W3ID_RAW_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/raw`,
   W3ID_RESOLVER_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/r`,

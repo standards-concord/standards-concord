@@ -53,6 +53,23 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.90.0',
+    date: '2026-12-28',
+    pr: 73,
+    title: 'Post a meeting’s comments on the GitHub issues it discussed',
+    changes: [
+      {
+        id: 'issue-comments-post',
+        type: 'feat',
+        title: 'Check each issue’s comment, then post it from the meeting page',
+        detail: 'Owners and stewards connect the group’s repository through a GitHub App that may only touch issues. After a call, whoever runs calls prepares a comment for each issue the minutes linked: what was resolved and actioned, and a short summary of the discussion drafted by AI, which they can edit or take out. Nothing goes to GitHub until they press Post, and Concord never posts the same comment twice. Off on a server until its operator switches it on.',
+        roles: ['steward'],
+        to: '{o}/meetings',
+        ask: 'Would you post these comments as they were drafted, or did you have to rewrite them? Was the summary of the discussion right?',
+      },
+    ],
+  },
+  {
     version: '0.89.0',
     date: '2026-12-28',
     pr: 72,

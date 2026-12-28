@@ -23,6 +23,7 @@ import { onCallLine } from './callDrafts.js';
 import { endVoiceSession, onVoiceLine, voiceKind } from './callVoice.js';
 import { allUseCases, canSee, createUseCase, getUseCase, inMeetingAudience, refOf, setMeetingRule } from './useCases.js';
 import { logActivity } from './users.js';
+import { shownIssueComments } from './issueCommentView.js';
 import { htmlToText, linesForAnalysis, looksHtml, meetingMinutes, mergeMarked, parseMinutes } from './w3cMinutes.js';
 
 export const getMeeting = async (id: string) => await mustGet<Meeting>('meetings', id);
@@ -93,7 +94,7 @@ export async function visibleMeeting(m: Meeting, user: User | undefined): Promis
   if (m.withdrawn && tracked(m) && settled(m.bot)) return undefined;
   // A claim's token is only for the run that made it, whoever is looking.
   const drafts = m.callDrafts ? { callDrafts: m.callDrafts.map(({ openClaim: _claim, runId: _run, ...d }) => d) } : {};
-  if (await canFacilitate(m, user)) return { ...m, ...drafts };
+  if (await canFacilitate(m, user)) return { ...m, ...drafts, issueComments: shownIssueComments(m, true) };
   if (m.calendar?.approval === 'pending' || m.withdrawn) return undefined;
   const { meetingUrl: _url, ...rest } = m;
   // Recall.ai's diagnostics can echo the Meet link: others just learn that something went wrong.
@@ -106,6 +107,8 @@ export async function visibleMeeting(m: Meeting, user: User | undefined): Promis
     boardShareClaim: undefined,
     facilitatorPrompts: m.facilitatorPrompts.map((q) => ({ ...q, postError: problem(q.postError) })),
     ...drafts,
+    // Only the comments posted, and where: drafts are for those who run calls.
+    issueComments: shownIssueComments(m, false),
     // Only what the page shows: whether a bot is booked and how it's doing.
     bot: b && {
       provider: b.provider,
