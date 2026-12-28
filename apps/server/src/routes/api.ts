@@ -931,7 +931,33 @@ export function apiRouter(): Router {
   r.put('/meetings/:id/irc', async (req, res) => {
     const user = requireUser(req);
     await meetingFor(req);
-    res.json(await ircListen.attachChannel(String(req.params.id), user, req.body?.mode));
+    res.json(await ircListen.attachChannel(String(req.params.id), user, req.body?.mode, req.body?.acknowledgePublic));
+  });
+  // Concord writing the minutes in the channel (services/ircScribe.ts): the people who run the call steer it.
+  r.post('/meetings/:id/irc/pause', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json(await ircListen.pauseScribe(String(req.params.id), user));
+  });
+  r.post('/meetings/:id/irc/resume', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json(await ircListen.resumeScribe(String(req.params.id), user));
+  });
+  r.put('/meetings/:id/irc/agenda', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json(await ircListen.setAgenda(String(req.params.id), user, req.body?.items));
+  });
+  r.post('/meetings/:id/irc/lines', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json(await ircListen.scribeLine(String(req.params.id), user, req.body ?? {}));
+  });
+  r.delete('/meetings/:id/irc/suggestions/:sid', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json(await ircListen.dismissSuggestion(String(req.params.id), user, String(req.params.sid)));
   });
   // A platform administrator allows Concord in a group's channel (IRC_CHANNEL_APPROVAL=admin).
   r.put('/ontologies/:id/irc-allowed', async (req, res) => {
@@ -995,7 +1021,8 @@ export function apiRouter(): Router {
     // A page's cursor from before the merge is the one to reset: the page sends `merged` once it has the new order.
     const fresh = m.irc?.merged === undefined || req.query.merged === '1';
     const from = Number.isFinite(asked) && asked >= 0 && asked <= m.transcript.length && fresh ? asked : 0;
-    res.json({ meeting: { ...m, transcript: [] }, from, lines: m.transcript.slice(from) });
+    const irc = await ircListen.scribeUpdates(m, req.user);
+    res.json({ meeting: { ...m, transcript: [] }, from, lines: m.transcript.slice(from), ...(irc && { irc }) });
   });
   // The address the bot opens to share the board: for the people who run the call, to see what the call sees.
   r.get('/meetings/:id/board-link', async (req, res) => {

@@ -59,6 +59,14 @@ export function ircNick(value: string | undefined): string {
   return v;
 }
 
+/** IRC_SCRIBE (off, listen or write); unset, IRC_LISTEN=on means listen. */
+export function ircScribeSetting(scribe: string | undefined, listen: string | undefined): 'off' | 'listen' | 'write' {
+  const v = scribe?.trim().toLowerCase();
+  if (v === 'write' || v === 'listen' || v === 'off') return v;
+  if (v) throw new Error(`IRC_SCRIBE must be off, listen or write, not ${scribe}`);
+  return bool(listen, false) ? 'listen' : 'off';
+}
+
 /** IRC_SERVER: ircs://host:port or irc://host:port. Unset means W3C's server, over TLS. */
 export function ircServer(value: string | undefined): { host: string; port: number; secure: boolean } {
   const v = value?.trim() || 'ircs://irc.w3.org:6697';
@@ -254,8 +262,19 @@ export const config = {
 
   /** Concord listening to a group's IRC channel during a call (docs/w3c-minutes.md, "Listening to the IRC channel"). */
   irc: {
-    /** Off unless IRC_LISTEN is on: an operator switches it on once the IRC server's operators have agreed. */
-    enabled: bool(process.env.IRC_LISTEN, false),
+    /**
+     * Off unless IRC_SCRIBE is listen or write (or IRC_LISTEN is on, the older way to say listen): an operator switches
+     * it on once the IRC server's operators have agreed.
+     */
+    enabled: ircScribeSetting(process.env.IRC_SCRIBE, process.env.IRC_LISTEN) !== 'off',
+    /** IRC_SCRIBE=write: Concord may also write the minutes in the channel, when a facilitator switches it on for a call. */
+    write: ircScribeSetting(process.env.IRC_SCRIBE, process.env.IRC_LISTEN) === 'write',
+    /** IRC_SCRIBE_TEST=on (never in production): a simulated call may be scribed, with stand-in summaries. For the tests. */
+    get scribeTest() {
+      return process.env.NODE_ENV !== 'production' && bool(process.env.IRC_SCRIBE_TEST, false);
+    },
+    /** The least time between two lines Concord says in a channel (IRC_SAY_GAP_MS, at least 500). */
+    sayGapMs: Math.max(500, Number(process.env.IRC_SAY_GAP_MS) || 2000),
     /** The one server Concord connects to: ircs://host:port (TLS) or irc://host:port. */
     server: ircServer(process.env.IRC_SERVER),
     /** Where the connection is held: inside this server (a long-running process), or a Vercel Sandbox per call. */

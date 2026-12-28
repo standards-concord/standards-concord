@@ -75,7 +75,7 @@ const app = createApp();
 const person = (name: string) => createUser({ name, email: `${name.toLowerCase().replace(/\W+/g, '.')}.${randomUUID().slice(0, 4)}@mail.example`, provider: 'github', subject: randomUUID() });
 let owner: User, editor: User, member: User;
 let irc: Stub;
-const saved = { ...config.irc };
+const { scribeTest: _scribeTest, ...saved } = { ...config.irc };
 
 async function as(u: User | undefined, method: 'get' | 'post' | 'patch' | 'delete', p: string, body?: object) {
   const r = request(app)[method](`/api${p}`).set('Cookie', u ? `concord_session=${await createSession(u.id, 'github')}` : '');

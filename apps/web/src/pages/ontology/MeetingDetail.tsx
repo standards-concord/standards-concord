@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import type { Meeting, MeetingAnalysis, UseCase } from '@concord/shared';
+import type { Meeting, MeetingAnalysis, ScribeLine, ScribeSuggestion, UseCase } from '@concord/shared';
 import { callDraftRunning, useCaseLabel } from '@concord/shared';
 import { ArrowLeft, Bot, Hash, CircleHelp, ClipboardList, Gavel, Lightbulb, ListChecks, MessageSquare, MessageSquareWarning, Pencil, PhoneOff, Presentation, Repeat, Send, ScanSearch, Trash2 } from 'lucide-react';
 import { api } from '../../api';
@@ -20,6 +20,7 @@ import { IssuesCard, LineMarkBadge, MarkedItems, MinutesCard, lineText } from '.
 import { CallDraftsCard } from '../../components/CallDrafts';
 import { IssueCommentsCard } from '../../components/IssueComments';
 import { CallVoteCard } from '../../components/CallVote';
+import { IrcScribeCard, ScribeDialog, ScribeWrote } from '../../components/IrcScribe';
 
 const SPEAKER_COLORS = ['#2563eb', '#c2410c', '#15803d', '#9333ea', '#be185d', '#0e7490', '#a16207', '#4f46e5'];
 
@@ -45,7 +46,9 @@ export function MeetingDetailPage() {
   const { meetingId = '' } = useParams();
   const { id, userById, ontology } = useOntology();
   const nav = useNavigate();
-  const [dialog, setDialog] = useState<'edit' | 'delete'>();
+  const [dialog, setDialog] = useState<'edit' | 'delete' | 'scribe'>();
+  // What Concord wrote in the channel, and what sounds like a decision: from the live updates.
+  const [scribed, setScribed] = useState<{ written: ScribeLine[]; suggestions?: ScribeSuggestion[] }>();
   const [editing, setEditing] = useState(false);
   const m = useAsync(() => api.meeting(meetingId), [meetingId], { keep: `meeting|${meetingId}` });
   usePageTitle('item', m.data?.title);
@@ -77,6 +80,7 @@ export function MeetingDetailPage() {
         const u = await api.meetingUpdates(meetingId, transcriptLength.current, hasMerged.current);
         if (gone || u.meeting.id !== meetingId) return;
         m.setData((p) => ({ ...u.meeting, transcript: [...(p?.transcript ?? []).slice(0, u.from), ...u.lines] }));
+        setScribed(u.irc);
         if (u.meeting.status !== 'live') void m.reload();
       } catch {
         // Tried again on the next tick.
@@ -192,6 +196,9 @@ export function MeetingDetailPage() {
   const reading = !!mt.irc && ['starting', 'listening', 'stopping'].includes(mt.irc.state);
   const canRead = !!botInfo.data?.irc?.enabled && (mt.source === 'simulation' ? !!mt.simulation && !mt.simulation.stopped && !mt.simulation.finished : botInCall);
   const readAllowed = channelAllowed(botInfo.data?.irc?.approval, ontology.ircAllowed, ontology.ircChannel ?? '');
+  // Writing the minutes there too (services/ircScribe.ts): switched on for this server, and not already.
+  const scribing = reading && mt.irc?.mode === 'scribe';
+  const canScribe = !!botInfo.data?.irc?.write && !scribing && (reading ? mt.irc?.state === 'listening' : canRead) && !!ontology.ircChannel;
   const hasChat = mt.source === 'simulation' || mt.source === 'google-meet-bot' || mt.source === 'calendar-invite';
   const canPostNow = live && (mt.source === 'simulation' || (mt.bot?.provider === 'recall' && ['joining', 'in-call'].includes(mt.bot.status)));
 
@@ -313,6 +320,8 @@ export function MeetingDetailPage() {
   const draftsCard = !scheduled && <CallDraftsCard m={mt} ontologyId={id} mayOpen={mayRun} onChange={(x) => m.setData(x)} />;
   // While the call is on: facilitators put a change request to it; everyone sees the one put.
   const voteCard = live && (mayRun || !!mt.callVote) && <CallVoteCard m={mt} ontologyId={id} mayPut={mayRun} onChange={(x) => m.setData(x)} />;
+  // Concord writing the minutes in the channel: its controls for the people who run the call, what it wrote for all.
+  const scribeCard = live && scribing && <IrcScribeCard m={mt} written={scribed?.written ?? []} suggestions={scribed?.suggestions} mayRun={mayRun} onChange={(x) => m.setData(x)} />;
 
   return (
     <div>
@@ -417,6 +426,11 @@ export function MeetingDetailPage() {
               Read {ontology.ircChannel}
             </Button>
           )}
+          {live && mayRun && mt.source !== 'irc' && canScribe && (
+            <Button icon={Hash} disabled={!readAllowed} title={readAllowed ? undefined : 'A Concord administrator has to allow the channel first, on the Meetings page.'} onClick={() => setDialog('scribe')}>
+              Write the minutes in {mt.irc?.channel ?? ontology.ircChannel}
+            </Button>
+          )}
           {live && mayRun && mt.source !== 'irc' && (
             <Button icon={PhoneOff} loading={end.pending} onClick={() => void end.run()}>
               End call and analyse
@@ -447,6 +461,9 @@ export function MeetingDetailPage() {
       <InlineError error={analyse.error || propose.error || update.error || end.error || stopIrc.error || readIrc.error} />
       {dialog === 'edit' && <EditMeetingDialog m={mt} onClose={() => setDialog(undefined)} onSaved={(x) => m.setData(x)} />}
       {dialog === 'delete' && <DeleteMeetingDialog m={mt} onClose={() => setDialog(undefined)} onDeleted={() => nav(`/o/${id}/meetings`)} />}
+      {dialog === 'scribe' && (
+        <ScribeDialog meetingId={mt.id} channel={mt.irc?.channel ?? ontology.ircChannel ?? ''} server={botInfo.data?.irc?.server ?? ''} onClose={() => setDialog(undefined)} onStarted={(x) => m.setData(x)} />
+      )}
       {proposed && !proposed.useCases.length && <Card className="mb-4 p-4 text-sm">Its use cases were made before, and their authors have since taken them back.</Card>}
       {!!proposed?.useCases.length && (
         <Card className="mb-4 p-4 text-sm">
@@ -492,6 +509,7 @@ export function MeetingDetailPage() {
           {view === 'summary' && (
             <>
               <MinutesCard m={mt} mayEdit={mayEdit} onSaved={(x) => m.setData(x)} />
+              <ScribeWrote m={mt} />
               <SummaryView a={a} onOpen={setView} />
               <IssuesCard m={mt} />
               {mayRun && <IssueCommentsCard m={mt} onSaved={(x) => m.setData(x)} />}
@@ -505,6 +523,7 @@ export function MeetingDetailPage() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
           {transcriptCard}
           <div className="space-y-4">
+            {scribeCard}
             {voteCard}
             {(live || !!mt.callDrafts?.length) && draftsCard}
             {promptsCard}
@@ -674,7 +693,16 @@ function ExtractedView({ a }: { a: MeetingAnalysis }) {
 function IrcStatus({ m }: { m: Meeting }) {
   const irc = m.irc!;
   const where = `${irc.channel} on ${irc.server}`;
-  const text = irc.attached
+  const sc = irc.mode === 'scribe' ? irc.scribe : undefined;
+  const text = sc && (irc.state === 'starting' || irc.state === 'listening')
+    ? irc.state === 'starting'
+      ? `Joining ${where} to write the minutes…`
+      : sc.state === 'paused'
+        ? `Paused: ${sc.why ?? 'Concord isn’t writing for now'}. Concord is still in ${where}.`
+        : sc.state === 'stood-down'
+          ? `${sc.why ?? 'Someone else is scribing'}, so Concord is only listening in ${where}.`
+          : `Writing the minutes in ${where}${irc.nick ? ` as ${irc.nick}` : ''}: short AI summaries of what each person says. Anyone in the channel can say “concord, stop”; in the call, “off the record”.${sc.chatNoticeError ? ` Concord couldn’t tell the call’s chat: ${sc.chatNoticeError}` : ''}`
+    : irc.attached
     ? irc.state === 'starting'
       ? `Joining ${where}…`
       : irc.state === 'listening'

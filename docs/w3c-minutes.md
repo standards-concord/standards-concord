@@ -73,6 +73,25 @@ When Concord's bot is in the group's call (or in a simulated call), whoever runs
 - **Leaving** (**Stop reading #channel**, `concord, bye`, being removed, or the connection lost) doesn't end the call. It can read the channel again; what it heard before is kept.
 - **When the call ends,** before it is analysed, Concord leaves the channel and merges the two: the channel's whole log is read as one IRC log, with corrections applied, and each line read goes into the transcript after the spoken lines that came before it was typed. The minutes are what the channel marked (Topic, RESOLVED, ACTION, issues), pointing at their own lines, so the analysis looks only for what nobody marked.
 
+### Concord as scribe
+
+Where the operator allows it (`IRC_SCRIBE=write`), whoever runs a call Concord's bot is in can choose **Write the minutes in #channel**. A dialog says that W3C channels are public and logged, that Concord writes an AI summary of what each person says with the name they use in the call, and that what it writes can't be taken back; nothing starts until they tick the box. Concord then:
+
+- **introduces itself** ("Concord is taking notes for NAME: short AI summaries of what each person says, not their words…", with how to stop it and a link to [concord-in-irc.md](concord-in-irc.md)), says `scribe+`, and tells the call's own chat once that it is writing in the channel;
+- **writes one summary per turn** (one speaker's lines in a row; a turn closes when someone else speaks, after 6 seconds' quiet, or after 45 seconds or 150 words), as W3C scribes do: `HarshPandit: suggests modelling a shift as a kind of session`, or `... more` when the same person carries on. "Yes", "ok", "thanks" and the like write nothing.
+- **holds every summary to rules the code checks, whatever the model says**: at most 400 characters, in one IRC line of 350 bytes or two; the name is the call's display name without spaces, or `Participant` when it looks like a phone number, an email address, a bot or a scribe command; a summary can never start a `RESOLVED:`, `ACTION:`, `Topic:` or bot command; one that repeats eight words of the speaker's own in a row is asked for again once, then left out. With a real model configured, a summary that came from the offline stand-in (the call failed, or the spending limit was reached) is never written: three failures in a row pause it.
+- **keeps the order, and each name with its words**: a summary's name (or `... `) is chosen as it goes out, from the line said before it, so a skipped line never leaves someone's words under another name; the second line of a two-line summary goes with its first or not at all; during a handover the new connection writes nothing until the old one has said what it held. A line whose answer was lost is given again, and the connection says each line once.
+- **goes at a steady pace**: in order, one line every `IRC_SAY_GAP_MS`, at most 15 a minute and 1,500 a call. When more than eight summaries wait, the oldest are skipped with one notice ("Concord skipped part of the discussion here."); a summary not drafted in 20 seconds is skipped. Each line is marked said only when the relay says it went out; one whose connection went without saying is shown as "may not have reached the channel" and never sent again.
+- **writes decisions and actions only on a click.** When the call seems to agree something or someone takes a task, the page shows it under **Sounds like a decision or an action**, with its text editable, **Put in the minutes** and **Dismiss**. **Write a line** writes a `PROPOSED:`, `RESOLVED:` or `ACTION:` of the facilitator's own. An **agenda** (one item a line) gives each item **Take up**, which writes `Topic: …`; a **Topic** field writes any other. A double click writes one line.
+- **stands down for a person.** `scribe: X`, `scribenick: X`, `scribe+ X` or a bare `scribe+` from someone else, or three lines shaped `Name: text` from one nick within two minutes: Concord drops what it hadn't said, says `scribe- concord` and "Concord will only listen from here: X is scribing.", and writes nothing more until a facilitator presses **Write again**.
+- **stops when asked.** `concord, stop` (or pause, off the record) in the channel stops the notes and Concord stays to listen; `concord, bye` makes it leave. "Off the record" said anywhere in the call pauses it at once, and drops the open turn and what wasn't said yet: nothing said until a facilitator presses **Resume** is ever written. (A line or two already handed to the connection may still go out: they summarise what was said before.) **Pause** does the same from the page.
+
+Once Concord leaves the channel (asked to, stopped, removed, or the connection lost), nothing more said in the call is summarised. When the call ends, a line a facilitator put in that isn't known to have reached the channel (the call ended, or the connection was lost) is still in Concord's minutes, where it was put in, and marked "not confirmed in the channel" in what Concord wrote. (Switching back to listening only drops what was waiting to be written.) Concord's lines are merged with the rest of the channel's log: as scribe (after its `scribe+`) its lines are the scribe's, so Concord is in the minutes' scribes and its `RESOLVED:` and `ACTION:` lines are in the minutes, marked as from the channel. Its summaries stay out of the transcript (what they summarise is in it already) and are kept with the call under **What Concord wrote**. A log RRSAgent kept of a call Concord scribed reads the same way when added by link.
+
+Everyone in the group sees the status and what Concord wrote; only those who run calls see the suggestions and controls. A simulated call, the demo ontology and a simulated persona can't be scribed outside the tests (`IRC_SCRIBE_TEST`), and a real call needs a real model. Summaries already in the channel can't be withdrawn; anyone can correct one there with `s/old/new/`.
+
+Not in this release: gb's `Note owner/repo#N:` lines from the issue cards (Copy for IRC remains), `present+` and Zakim commands, matching call names to IRC nicks, and calls on Zoom (Concord's bot joins Google Meet so far).
+
 ## Posting the comments
 
 Concord can post each issue's comment itself, through a GitHub App of its own, **Concord minutes**, which may touch issues and nothing else (Issues: read and write; Metadata: read). Nothing is posted until a person presses **Post** for that text.
@@ -91,14 +110,17 @@ Known limits, accepted: an answer from GitHub that arrives after Concord stopped
 
 ## Not yet
 
-- Scribing: writing the minutes into the channel.
+- gb notes from Concord, and a visit to the channel after the call.
 - Finding the minutes after a call, or carrying actions to the next agenda.
 - Comments on pull requests.
 
 ## Settings
 
 - `MINUTES_IMPORT_ORIGINS`: more addresses to fetch minutes from, comma-separated https origins, with a port if needed (for example a group's own site).
-- `IRC_LISTEN`: `on` lets owners, stewards and editors have Concord listen to the group's IRC channel. Off by default.
+- `IRC_SCRIBE`: `off` (the default), `listen` (owners, stewards and editors can have Concord listen to the group's IRC channel) or `write` (and write the minutes there). Anything else stops the server at start-up.
+- `IRC_LISTEN`: `on` is the older way to say `IRC_SCRIBE=listen`, used when `IRC_SCRIBE` is unset.
+- `IRC_SAY_GAP_MS`: the least time between two lines Concord writes in a channel. Default 2000, at least 500; set from what the IRC server's operators say about flooding.
+- `IRC_SCRIBE_TEST`: `on` lets a simulated call be scribed, with stand-in summaries, for the tests. Ignored when `NODE_ENV` is `production`.
 - `IRC_SERVER`: the one IRC server Concord connects to, `ircs://host:port` (TLS) or `irc://host:port`. Default `ircs://irc.w3.org:6697`.
 - `IRC_RELAY`: `in-process` (the default for a long-running server) or `vercel-sandbox` (the default on Vercel). Anything else stops the server at start-up.
 - `IRC_SANDBOX_MAX_MINUTES`: how long one sandbox may run, Vercel's limit for the plan. Default 45. A longer call hands over before it.
@@ -108,4 +130,4 @@ Known limits, accepted: an answer from GitHub that arrives after Concord stopped
 - `MINUTES_COMMENTS`: `on` lets owners, stewards and editors post meeting comments on GitHub issues, once the Concord minutes App is set up (`GITHUB_MINUTES_APP_*`). Off by default.
 - `MINUTES_IMPORT_TEST_ORIGIN`: one `http://localhost:<port>` (or `127.0.0.1`) origin, allowed over plain HTTP, for tests only. It is ignored when `NODE_ENV` is `production`.
 
-The reader is `apps/server/src/services/w3cMinutes.ts`, the fetching `apps/server/src/services/minutesImport.ts`, the listening `apps/server/src/services/ircListen.ts` and `apps/server/src/irc/relay.mjs`, the posting `apps/server/src/services/issueComments.ts` (and `issueCommentView.ts`, what each viewer sees).
+The reader is `apps/server/src/services/w3cMinutes.ts`, the fetching `apps/server/src/services/minutesImport.ts`, the listening `apps/server/src/services/ircListen.ts` and `apps/server/src/irc/relay.mjs`, the scribe `apps/server/src/services/ircScribe.ts`, the posting `apps/server/src/services/issueComments.ts` (and `issueCommentView.ts`, what each viewer sees).

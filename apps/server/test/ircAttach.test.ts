@@ -36,7 +36,7 @@ const ADMIN_EMAIL = `admin.${randomUUID().slice(0, 6)}@mail.example`;
 const person = (name: string, email?: string) => createUser({ name, email: email ?? `${name.toLowerCase().replace(/\W+/g, '.')}.${randomUUID().slice(0, 4)}@mail.example`, provider: 'github', subject: randomUUID() });
 let owner: User, editor: User, member: User, admin: User;
 let irc: Stub;
-const saved = { ...config.irc };
+const { scribeTest: _scribeTest, ...saved } = { ...config.irc };
 const savedAdmins = [...config.adminEmails];
 
 async function as(u: User, method: 'get' | 'post' | 'patch' | 'put' | 'delete', p: string, body?: object) {
@@ -183,7 +183,7 @@ describe('reading the channel beside a call', () => {
     expect((await as(member, 'put', `/meetings/${m.id}/irc`, {})).status).toBe(403);
     expect((await as(editor, 'put', `/meetings/${m.id}/irc`, {})).status).toBe(200);
     await until('listening', async () => (await meeting(m.id)).irc?.state === 'listening');
-    // Writing in the channel isn't in this version.
+    // Writing in the channel isn't switched on here (IRC_SCRIBE=write).
     expect((await as(editor, 'put', `/meetings/${m.id}/irc`, { mode: 'scribe' })).status).toBe(409);
     irc.say(channel, 'gareth', 'concord, bye');
     await until('left', async () => (await meeting(m.id)).irc?.state === 'stopped');
