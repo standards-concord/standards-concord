@@ -28,10 +28,14 @@ describe('when Concord speaks in a call', () => {
     expect(addressed('Concord list view is better.')).toBe(false);
     expect(addressed('Concord can you look that up')).toBe(true);
     expect(addressed('Concord does it have a definition?')).toBe(true);
+    expect(addressed('Concord should we split this?')).toBe(true);
+    expect(addressed('Concord is there a term for rotas?')).toBe(true);
+    expect(addressed('Concord does a session have an end time?')).toBe(true);
     // Asked to be quiet, it doesn't answer (the server turns it down).
     const f = new Floor(BOT);
     expect(f.hear(line('Gareth', 'Concord, be quiet.'))).toBe('ignore');
     expect(f.hear(line('Gareth', 'Concord, chat only please.'))).toBe('ignore');
+    expect(f.hear(line('Gareth', 'Concord, can you be quiet please?'))).toBe('ignore');
     expect(f.hear(line('Gareth', 'Concord, that’s enough about sessions, what is a rota?'))).toBe('respond');
   });
 

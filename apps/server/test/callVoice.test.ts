@@ -10,7 +10,8 @@ import { get, openDb, put } from '../src/db.js';
 import { spending, VOICE_SPEND } from '../src/llm/budget.js';
 import { lanesIdle } from '../src/services/botLifecycle.js';
 import { boardUrl } from '../src/services/boardShare.js';
-import { findTerm, quietAsk, termIn } from '../src/services/callVoice.js';
+import { findTerm, quieter, quietAsk, termIn } from '../src/services/callVoice.js';
+import { advanceOntologyClock, onOntologyClock } from '../src/clock.js';
 import { mutateMeeting, onLiveLine, stopSimulation } from '../src/services/meetings.js';
 import { createProject, setRoles } from '../src/services/ontologies.js';
 import { createSession, createUser } from '../src/services/users.js';
@@ -309,6 +310,21 @@ describe('Concord speaking in a call', () => {
     expect(opened).toBe(2);
     expect(seen.filter((s) => s.path.endsWith('/hangup')).length).toBe(2);
     expect(await voiceSpent()).toBeLessThan(before + config.voice.sessionMinutes * config.voice.usdPerMinute / 10);
+  });
+
+  it('measures the “same ask” window in real time, whatever the ontology’s clock says', async () => {
+    // It used to compare the ontology's clock with real time, so in a fast-forwarded ontology a second “be quiet”
+    // was ignored for days, or took two steps at once (Fable review round 2, PR 71).
+    const p = await createProject({ title: `Clocked ${randomUUID().slice(0, 6)}`, description: 'Moved on.', prefix: 'clk' }, owner);
+    await advanceOntologyClock(p.id, 3 * 86_400_000);
+    const r = await as(owner, 'post', `/ontologies/${p.id}/meetings/simulate`, { title: 'Clocked call', delayMs: 3_600_000, voice: true });
+    expect(r.status).toBe(201);
+    const id = r.body.id as string;
+    expect(await onOntologyClock(p.id, () => quieter(id, 'Ada', 'quiet'))).toBe('voice');
+    expect(await quieter(id, 'Gareth', 'quiet')).toBeUndefined();
+    expect(await onOntologyClock(p.id, () => quieter(id, 'Gareth', 'quiet'))).toBeUndefined();
+    await mutateMeeting(id, (y) => void (y.quieted!.atMs = Date.now() - 21_000));
+    expect(await onOntologyClock(p.id, () => quieter(id, 'Gareth', 'quiet'))).toBe('board');
   });
 
   it('lets only facilitators script a simulated call, or give it a voice', async () => {

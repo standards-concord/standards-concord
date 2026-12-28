@@ -20,7 +20,7 @@ const LEAD = String.raw`(?:^|[.?!]\s+)\s*(?:(?:hey|hi|ok|okay|so|right|alright|a
  * asks (a bare “Concord can't do that” or “Concord will send it” is about it), or a verb that isn't also a noun.
  */
 const START = new RegExp(
-  LEAD + String.raw`(?:\s*[,:!?]|\s+(?:what|who|whom|whose|which|where|when|why|how|(?:can|could|would|will|should|do|did|are)\s+you|does\s+(?:it|the\s+\w+)\s+(?:have|mean|say|include|cover|exist|allow)|please|tell|give|explain|define|describe|propose|remind|summari[sz]e|show\s+(?:me|us)|look\s+up)\b)`,
+  LEAD + String.raw`(?:\s*[,:!?]|\s+(?:what|who|whom|whose|which|where|when|why|how|(?:can|could|would|will|should|do|did|are)\s+you|(?:can|could|should|shall|do)\s+we|is\s+there|does\s+(?:it|(?:the|a|an)\s+\w+)\s+(?:have|mean|say|include|cover|exist|allow)|please|tell|give|explain|define|describe|propose|remind|summari[sz]e|show\s+(?:me|us)|look\s+up)\b)`,
   'i',
 );
 const END = /,\s*concorde?\s*[?!.]*\s*$/i;
@@ -41,7 +41,7 @@ export const addressed = (text: string) => START.test(text) || END.test(text.tri
 /** Asked to be quiet (“Concord, be quiet”, “Concord, chat only”): never answered, and it stops if it is speaking. */
 // As the server reads them (services/callVoice.ts): the ask ends there, so “Concord, that's enough about sessions,
 // what is a rota?” is a question, not an ask to be quiet.
-const QUIET = /\bconcorde?\b[,:.!]?\s*(?:please[,\s]+)?(?:be quiet|quiet|hush|shush|stop talking|stop speaking|be silent|go quiet|mute(?: yourself)?|that[’']?s enough|chat only|(?:just|only) (?:use |type in |post in )?the chat)(?:[,\s]+(?:please|now|for now|thanks|thank you))*\s*(?:[.!?;]|$)/i;
+const QUIET = /\bconcorde?\b[,:.!]?\s*(?:(?:please|can you|could you|would you)[,\s]+){0,2}(?:be quiet|quiet|hush|shush|stop talking|stop speaking|be silent|go quiet|mute(?: yourself)?|that[’']?s enough|chat only|(?:just|only) (?:use |type in |post in )?the chat)(?:[,\s]+(?:please|now|for now|thanks|thank you))*\s*(?:[.!?;]|$)/i;
 export const asksQuiet = (text: string) => QUIET.test(text);
 
 /** Whether these words, heard while Concord speaks, cut it off. */
