@@ -5,6 +5,8 @@
  */
 import type { CompetencyQuestionResult } from '@concord/core/types';
 import type {
+  ScribeLine,
+  ScribeSuggestion,
   CqExpected,
   W3idState,
   GithubAppStatus,
@@ -487,7 +489,7 @@ export const api = {
   syncMeetBot: () => post<MeetBotInfo>('/api/meet-bot/sync'),
   meeting: (id: string) => get<Meeting>(`/api/meetings/${e(id)}`),
   /** A live call's news since the page's `from` transcript lines: the meeting without its transcript, and the lines from `from` on. */
-  meetingUpdates: (id: string, from: number, merged?: boolean) => get<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>(`/api/meetings/${e(id)}/updates?from=${from}${merged ? '&merged=1' : ''}`),
+  meetingUpdates: (id: string, from: number, merged?: boolean) => get<{ meeting: Meeting; from: number; lines: TranscriptLine[]; irc?: { written: ScribeLine[]; suggestions?: ScribeSuggestion[] } }>(`/api/meetings/${e(id)}/updates?from=${from}${merged ? '&merged=1' : ''}`),
   /** The call board as Concord shares it in the call, opened with the call's board key rather than a sign-in. */
   sharedBoard: (id: string, key: string) => request<SharedBoard>('GET', `/api/call-board/${e(id)}`, undefined, { headers: { 'X-Board-Key': key } }),
   sharedBoardUpdates: (id: string, key: string, from: number) =>

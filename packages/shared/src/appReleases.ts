@@ -53,6 +53,23 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.92.0',
+    date: '2026-12-28',
+    pr: 75,
+    title: 'Concord can write the minutes in the group’s IRC channel',
+    changes: [
+      {
+        id: 'irc-scribe',
+        type: 'feat',
+        title: 'Short summaries of each turn in the channel, and decisions when you put them in',
+        detail: 'When Concord’s bot is in a call, whoever runs it can have Concord write the minutes in the group’s IRC channel, after saying they know it is public. Concord writes a short AI summary of what each person says, as a W3C scribe would. Decisions, actions and topics go in only when you click. It stops writing when someone else starts scribing, when anyone says “concord, stop” in the channel, or “off the record” in the call. Off on a server until its operator switches it on, and not on the hosted site until W3C has agreed.',
+        roles: ['steward'],
+        to: '{o}/meetings',
+        ask: 'Did the summaries read like a scribe’s, and did the minutes keep what you put in?',
+      },
+    ],
+  },
+  {
     version: '0.91.0',
     date: '2026-12-28',
     pr: 74,

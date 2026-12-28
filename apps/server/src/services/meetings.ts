@@ -639,6 +639,8 @@ export async function onLiveLine(
   onCallLine(m, line);
   // “Concord, be quiet”, from anyone (callVoice.ts).
   onVoiceLine(m, line);
+  // Concord writing the minutes in the group's IRC channel (ircScribe.ts): the turn grows or closes.
+  if (m.irc?.mode === 'scribe' && line.from !== 'irc') void keepAlive(import('./ircListen.js').then((i) => i.onSpokenLine(meetingId))).catch((err) => console.warn(`[irc scribe] ${(err as Error).message}`));
   // A notice about chat posting that failed earlier is retried as the call goes on.
   if (m.chatNoticeError || (m.bot?.status === 'in-call' && m.source !== 'simulation' && !!m.postPromptsToChat !== !!m.chatModeAnnounced)) await announceChatMode(meetingId).catch(() => undefined);
   // So is a shared board that couldn't be started or stopped.
@@ -668,6 +670,11 @@ async function sendToChat(m: Meeting, text: string): Promise<{ ok: true } | { ok
   }
   if (m.source === 'simulation') return { ok: true };
   return { ok: false, error: 'No meeting bot is connected to this call, so there is no chat to post in.' };
+}
+
+/** A message to the call's own chat through the bot, once (the IRC scribe's notice): nothing is retried. */
+export async function tellCall(meetingId: string, text: string) {
+  return sendToChat(await getMeeting(meetingId), text);
 }
 
 /**

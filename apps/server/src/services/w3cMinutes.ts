@@ -410,6 +410,23 @@ const CONTINUED = /^(?:\.\.\.|…)\s?/;
 /** The nick as scribe.perl compares it: underscores a client added at the end don't count. */
 const nickKey = (nick: string) => nick.toLowerCase().replace(/_+$/, '').replace(/^@/, '');
 
+/**
+ * Whether a line typed in a channel says someone else is scribing now: "scribe: harsh", "scribenick: harsh",
+ * "scribe+ harsh", or a bare "scribe+" from them. The nick of the new scribe, or undefined. Concord itself
+ * (`self`, and "concord") is never the answer: those are Concord's own commands, or someone giving it the job.
+ */
+export function scribeCommand(text: string, nick: string, self: string[] = []): string | undefined {
+  const t = text.trim();
+  const named = /^scribe\s*(?:nick)?\s*:\s*([^\s,]+)/i.exec(t) ?? /^scribe\s*\+\s*([^\s,]+)/i.exec(t);
+  const who = named ? named[1] : /^scribe\s*\+\s*$/i.test(t) ? nick : undefined;
+  if (!who || who === '*') return undefined;
+  const ours = new Set(['concord', ...self].map(nickKey));
+  if (ours.has(nickKey(who))) return undefined;
+  // Only a nick: anything else ("scribe: RESOLVED:") is taken as the person who typed it scribing.
+  const nickLike = (n: string) => /^[A-Za-z\[\]\\`_^{|}][A-Za-z0-9\[\]\\`_^{|}-]{0,39}$/.test(n);
+  return nickLike(who) ? who : nickLike(nick) ? nick : 'someone';
+}
+
 function speakerLabel(label: string) {
   const l = label.trim();
   if (NOT_SPEAKERS.has(l.toLowerCase())) return undefined;
@@ -833,7 +850,14 @@ function readLine(s: State, nick: string, raw: string, t: number | undefined, is
     s.verbatim.add(key);
     return;
   }
-  if (BOTS.has(key)) {
+  // Concord is a bot whose lines are dropped, except when it scribes: its scribe+ and scribe- are read, and while it
+  // is a scribe its lines are the scribe's (a log of a call Concord scribed then reads like any other).
+  if (key === 'concord' && /^scribe\s*[+-]/i.test(text)) {
+    s.names.set('concord', 'Concord');
+    headerCommand(s, nick, text);
+    return;
+  }
+  if (BOTS.has(key) && !(key === 'concord' && s.scribes.has('concord'))) {
     // Zakim writes "Meeting: …" and "Date: …" when a meeting starts, and agendabot "agenda: URL".
     if ((key === 'zakim' || key === 'agendabot') && /^(?:meeting|date|chairs?|agenda)\s*:/i.test(text)) {
       headerCommand(s, nick, text);

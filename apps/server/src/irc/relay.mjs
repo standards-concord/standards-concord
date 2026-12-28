@@ -17,9 +17,12 @@ const FLUSH_MS = 2000;
 const MAX_HELD = 5000;
 /** If Concord can't be reached for this long, the relay leaves rather than listen for nobody. */
 const GIVE_UP_MS = 5 * 60_000;
-/** Lines Concord asks the relay to say go out no faster than this (ms), so it never floods the channel. */
+/** Lines Concord asks the relay to say go out no faster than this (ms) by default, so it never floods the channel. */
 const SAY_GAP_MS = 2000;
+/** The most a line Concord says may take, in UTF-8 bytes: an IRC line is 512 bytes with its command and prefix. */
 const MAX_LINE = 400;
+/** What each report says the relay can do: 2 answers say with { id, text } and acknowledges what it said. */
+export const RELAY_VERSION = 2;
 /** At most this many lines go in one report; the rest wait for the next. */
 const MAX_PER_REPORT = 500;
 
@@ -57,18 +60,34 @@ export function parseIrcLine(raw) {
   return { prefix, nick, command, params };
 }
 
+/** Cuts text to at most this many UTF-8 bytes, never inside a character. */
+export function cutBytes(s, max) {
+  if (Buffer.byteLength(s, 'utf8') <= max) return s;
+  let out = '';
+  let n = 0;
+  for (const ch of s) {
+    const b = Buffer.byteLength(ch, 'utf8');
+    if (n + b > max) break;
+    out += ch;
+    n += b;
+  }
+  return out;
+}
+
 /** Text safe to send as one IRC line: no line breaks or control characters (which could start another command). */
-export const cleanText = (s) => String(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, MAX_LINE);
+export const cleanText = (s) => cutBytes(String(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim(), MAX_LINE).trim();
 
 /**
  * Runs the relay until Concord tells it to leave, the server drops it, or maxMs passes. Resolves with why it stopped.
  *
- * report(r) is called every FLUSH_MS with { lines, events, nick, joined, ageMs } and answers
- * { stop?: string, nick?: string, say?: string[] }. lines are { t, nick, text } for what was said in the channel
+ * report(r) is called every FLUSH_MS with { v, lines, events, said, nick, joined, ageMs, final } and answers
+ * { stop?: string, nick?: string, say?: (string | { id, text })[] }. said lists the lines with an id that went out
+ * since the last report Concord answered, as { id, t }: kept and sent again if a report fails, as lines are. lines are { t, nick, text } for what was said in the channel
  * (t in ms); events are { type: 'joined' | 'error' | 'kicked', ... }.
  */
 export async function runRelay(opts) {
   const { host, port, secure = true, channel, realname = 'Concord', maxMs = 4 * 3600_000, report, log = () => {} } = opts;
+  const sayGapMs = Number.isFinite(opts.sayGapMs) && opts.sayGapMs >= 200 ? opts.sayGapMs : SAY_GAP_MS;
   if (!CHANNEL.test(channel)) throw new Error(`Not a channel Concord can join: ${channel}`);
   if (!NICK.test(opts.nick)) throw new Error(`Not a nick Concord can use: ${opts.nick}`);
   const started = Date.now();
@@ -79,8 +98,13 @@ export async function runRelay(opts) {
   let events = [];
   let stopping = '';
   let lastSaid = 0;
+  /** Lines to say, in order: { id?, text }. */
   const toSay = [];
+  /** Lines Concord gave an id that have gone out, not yet acknowledged by a report Concord answered. */
+  let said = [];
   let buf = '';
+  /** Ids of lines already said, so a repeat of one is never said twice. */
+  const sentIds = new Set();
 
   const sock = secure
     ? tls.connect({ host, port, servername: host, rejectUnauthorized: opts.rejectUnauthorized ?? true })
@@ -178,14 +202,14 @@ export async function runRelay(opts) {
         case 'PRIVMSG': {
           const [target, text = ''] = m.params;
           if ((target ?? '').toLowerCase() !== channel.toLowerCase()) return; // never private messages
-          let said = text;
-          if (said.startsWith('\u0001')) {
+          let heard = text;
+          if (heard.startsWith('\u0001')) {
             // CTCP: only /me (ACTION) is a line people meant the channel to read.
-            const action = /^\u0001ACTION (.*?)\u0001?$/.exec(said);
+            const action = /^\u0001ACTION (.*?)\u0001?$/.exec(heard);
             if (!action) return;
-            said = `* ${action[1]}`;
+            heard = `* ${action[1]}`;
           }
-          lines.push({ t: Date.now(), nick: m.nick, text: said.slice(0, 4000) });
+          lines.push({ t: Date.now(), nick: m.nick, text: heard.slice(0, 4000) });
           if (lines.length > MAX_HELD) lines = lines.slice(-MAX_HELD);
           return;
         }
@@ -193,26 +217,37 @@ export async function runRelay(opts) {
       }
     }
 
-    let flushing = false;
+    let flushing;
     let failingSince = 0;
     let lastFlush = 0;
     async function flush(final = false) {
       if (flushing && !final) return;
-      flushing = true;
+      // The last report waits for one still under way, so that what it held (lines, acknowledgements) is in one or
+      // the other.
+      if (flushing) await flushing.catch(() => undefined);
+      let done;
+      flushing = new Promise((r) => (done = r));
       lastFlush = Date.now();
       // The last report takes everything held: there is no next one.
       const take = final ? MAX_HELD : MAX_PER_REPORT;
       const batch = lines.slice(0, take);
       const evs = events;
+      const acks = said;
       lines = lines.slice(take);
       events = [];
+      said = [];
       try {
-        const answer = (await report({ lines: batch, events: evs, nick, joined, ageMs: Date.now() - started, final })) ?? {};
+        const answer = (await report({ v: RELAY_VERSION, lines: batch, events: evs, said: acks, nick, joined, ageMs: Date.now() - started, final })) ?? {};
         failingSince = 0;
         if (final) return;
         if (answer.stop) return leave(String(answer.stop));
         if (answer.nick && answer.nick !== nick && NICK.test(answer.nick)) send(`NICK ${answer.nick}`);
-        for (const s of answer.say ?? []) if (typeof s === 'string' && cleanText(s)) toSay.push(cleanText(s));
+        for (const s of answer.say ?? []) {
+          const item = typeof s === 'string' ? { text: s } : s && typeof s.text === 'string' ? { id: typeof s.id === 'string' ? s.id.slice(0, 64) : undefined, text: s.text } : undefined;
+          // A line Concord already handed over (its report answered, then this one repeated it) is said once.
+          if (item?.id && (toSay.some((x) => x.id === item.id) || sentIds.has(item.id))) continue;
+          if (item && cleanText(item.text)) toSay.push({ id: item.id, text: cleanText(item.text) });
+        }
       } catch (err) {
         // Concord no longer knows this relay (the call was deleted, or it was never Concord's): leave now.
         const status = Number(err?.status);
@@ -224,23 +259,30 @@ export async function runRelay(opts) {
         // Concord didn't answer: keep the lines for the next try, and give up if it stays away.
         lines = batch.concat(lines).slice(-MAX_HELD);
         events = evs.concat(events);
+        said = acks.concat(said);
         failingSince ||= Date.now();
         log(`report failed: ${err?.message ?? err}`);
         if (!final && Date.now() - failingSince > GIVE_UP_MS) leave('Concord could not be reached');
       } finally {
-        flushing = false;
+        flushing = undefined;
+        done();
       }
     }
 
     timer = setInterval(() => {
       if (stopping) return;
       if (Date.now() - started > maxMs) return leave('time limit');
-      if (joined && toSay.length && Date.now() - lastSaid >= SAY_GAP_MS) {
+      if (joined && toSay.length && Date.now() - lastSaid >= sayGapMs) {
         lastSaid = Date.now();
-        send(`PRIVMSG ${channel} :${toSay.shift()}`);
+        const next = toSay.shift();
+        send(`PRIVMSG ${channel} :${next.text}`);
+        if (next.id) {
+          said.push({ id: next.id, t: lastSaid });
+          sentIds.add(next.id);
+        }
       }
       if (Date.now() - lastFlush >= FLUSH_MS || lines.length >= MAX_PER_REPORT) void flush();
-    }, Math.min(FLUSH_MS, SAY_GAP_MS) / 2);
+    }, Math.min(FLUSH_MS, sayGapMs) / 2);
   });
 }
 

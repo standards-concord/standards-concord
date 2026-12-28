@@ -227,3 +227,16 @@ export const RequirementsDraftSchema = z.object({
   requirements: z.array(z.object({ text: str, useCaseRefs: z.array(str), terms: z.array(str).describe('Labels or CURIEs of ontology terms that meet it; empty if none yet.') })),
 });
 export type RequirementsDraft = z.infer<typeof RequirementsDraftSchema>;
+
+/** Concord as scribe in an IRC channel (services/ircScribe.ts): one summary per turn, and perhaps one thing agreed. */
+export const ScribeSchema = z.object({
+  turns: z.array(z.object({ id: str, text: str.describe('One or two sentences of reported speech, present tense; empty when the turn adds nothing.') })),
+  suggestion: opt(
+    z.object({
+      kind: z.enum(['decision', 'action', 'proposal']),
+      text: str.describe('What was agreed, or the task, in a few words.'),
+      owner: opt(str.describe('For an action: who took it, as named in the call.')),
+    }),
+  ),
+});
+export type ScribeAnswer = z.infer<typeof ScribeSchema>;

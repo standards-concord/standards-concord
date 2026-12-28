@@ -1154,6 +1154,53 @@ export interface MeetingIrc {
   attached?: boolean;
   /** For an attached call, once merged: how many lines from the channel went into the transcript. */
   merged?: number;
+  /** listen: Concord says once who it is and nothing more. scribe: it writes the minutes. Absent means listen. */
+  mode?: 'listen' | 'scribe';
+  /** While Concord writes the minutes in the channel (docs/w3c-minutes.md, "Concord as scribe"). */
+  scribe?: MeetingScribe;
+  /**
+   * After the call: every line Concord wrote in the channel, as it wrote it (a correction made there with s/old/new/
+   * is in the minutes, not here), who clicked for it, and any a facilitator put in that isn't known to have reached the channel (unsaid).
+   */
+  wrote?: { text: string; kind: WrittenKind; by?: string; unsaid?: boolean }[];
+}
+
+/** What a line Concord writes in a channel is. */
+export type WrittenKind = 'intro' | 'summary' | 'topic' | 'proposal' | 'decision' | 'action' | 'notice';
+
+export interface MeetingScribe {
+  /** starting: waiting to join; writing; paused (a facilitator, “off the record”, or “concord, stop”); stood-down: a person is scribing. */
+  state: 'starting' | 'writing' | 'paused' | 'stood-down';
+  /** Why, in words: “Paused by Priya”, “Tom said “off the record” in the call”, “harsh is scribing”. */
+  why?: string;
+  switchedOnBy: string;
+  switchedOnAt: string;
+  /** The topic the channel is on, as Concord or Zakim last set it. */
+  topic?: string;
+  /** Agenda items a facilitator listed for this call (at most 30). */
+  agenda?: string[];
+  /** Lines written, and summaries skipped (too slow, or too many waiting). */
+  written: number;
+  skipped: number;
+  /** Telling the call's own chat that Concord is writing in the channel failed. */
+  chatNoticeError?: string;
+}
+
+/** A line Concord has written, or will write, in the channel: for the live page (GET /meetings/:id/updates). */
+export interface ScribeLine {
+  id: string;
+  kind: WrittenKind;
+  text: string;
+  /** waiting: not said yet; said: the relay said it; unconfirmed: its connection went before saying whether it did. */
+  status: 'waiting' | 'said' | 'unconfirmed';
+}
+
+/** “Sounds like a decision”: something the call seemed to agree, or a task someone took, for a facilitator to put in the minutes. */
+export interface ScribeSuggestion {
+  id: string;
+  kind: 'decision' | 'action' | 'proposal';
+  text: string;
+  owner?: string;
 }
 
 /** When a meeting was held, or for an upload nobody has dated, when it was uploaded. */
@@ -1188,7 +1235,7 @@ export interface MeetBotInfo {
   /** Bots Concord is still trying to cancel (Recall.ai hasn't confirmed yet). */
   cancelling?: number;
   /** Whether facilitators can have Concord listen to an IRC channel during a call, and on which server. */
-  irc?: { enabled: boolean; server: string; approval: 'admin' | 'none' };
+  irc?: { enabled: boolean; write: boolean; server: string; approval: 'admin' | 'none' };
 }
 
 /* ------------------------------------------------------------------------ */

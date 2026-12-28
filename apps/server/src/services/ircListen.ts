@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { isIP } from 'node:net';
-import type { Meeting, OntologyProject, TranscriptLine, User } from '@concord/shared';
+import type { Meeting, OntologyProject, TranscriptLine, User, WrittenKind } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { detached, get, HttpError, put, remove, transaction } from '../db.js';
@@ -9,10 +9,13 @@ import { newToken } from '../ids.js';
 import { keepAlive } from '../keepAlive.js';
 import type { RelayAnswer, RelayOptions, RelayReport } from '../irc/relay.mjs';
 import { CHANNEL, NICK } from '../irc/relay.mjs';
-import { analyseMeeting, emit, getMeeting, listMeetings, meetingLock, newMeeting, requireFacilitator, saveMeeting, simulationRunning } from './meetings.js';
+import { analyseMeeting, canFacilitate, emit, getMeeting, listMeetings, meetingLock, newMeeting, requireFacilitator, saveMeeting, simulationRunning, tellCall } from './meetings.js';
 import { logActivity } from './users.js';
 import { getProject } from './ontologies.js';
-import { meetingMinutes, minutedItems, parseIrcEvents } from './w3cMinutes.js';
+import { meetingMinutes, minutedItems, parseIrcEvents, scribeCommand } from './w3cMinutes.js';
+import * as scribe from './ircScribe.js';
+import { llm } from '../llm/provider.js';
+import { ontologyStore } from './ontologyStore.js';
 
 /**
  * Concord listening to a group's IRC channel during a call (docs/w3c-minutes.md, "Listening to the IRC channel").
@@ -23,7 +26,9 @@ import { meetingMinutes, minutedItems, parseIrcEvents } from './w3cMinutes.js';
  * lives at most IRC_SANDBOX_MAX_MINUTES, so a longer call is handed over: a second relay joins as concord_, the first
  * leaves, and the second takes the nick back. Lines both heard are kept once.
  *
- * Listening never writes minutes into the channel: it says once who it is, and leaves when anyone asks.
+ * Listening never writes minutes into the channel: it says once who it is, and leaves when anyone asks. Writing them
+ * (mode 'scribe', for a call Concord's bot is in) is ircScribe.ts: this module hands its lines to the relay and keeps
+ * what the relay says it said.
  *
  * Two kinds of call follow a channel. One that only follows it (source 'irc', started from the Meetings page) ends
  * when Concord leaves. One Concord's bot is in (a Meet call, or a simulated one) can read the channel as well
@@ -73,13 +78,17 @@ type Relay = {
   /** How often, and when last, it was asked to take the plain nick back. */
   nickAsks?: number;
   nickAskedAt?: number;
+  /** What its reports say it can do (irc/relay.mjs RELAY_VERSION): 2 can write lines it acknowledges. */
+  v?: number;
+  /** When it was told to leave for a handover: it is let go once it has said what it was given, or after a while. */
+  leavingAt?: number;
 };
 /**
  * A line heard, by which relay, and which other relays have also reported it (so each copy is dropped once). In an
  * attached call, `at` is how many spoken lines came before it: clocks can't interleave the two (a simulated call's
  * times are made up, and Recall's can be missing).
  */
-type Heard = { t: number; nick: string; text: string; by?: string; alsoBy?: string[]; at?: number };
+type Heard = { t: number; nick: string; text: string; by?: string; alsoBy?: string[]; at?: number; /** A line Concord wrote, and what kind. */ ours?: scribe.SlotKind; /** Who clicked for it. */ for?: string; /** Put in, but not known to have reached the channel. */ unsaid?: boolean };
 type IrcRecord = {
   id: string;
   meetingId: string;
@@ -96,6 +105,8 @@ type IrcRecord = {
   /** Handovers tried (a successor started), and when last: a successor that can't join isn't retried every report. */
   handovers?: number;
   handoverAt?: number;
+  /** While Concord writes the minutes (ircScribe.ts). */
+  scribe?: scribe.ScribeRecord;
 };
 
 const KV = (meetingId: string) => `irc:${meetingId}`;
@@ -126,13 +137,19 @@ const DOCS = 'https://github.com/standards-concord/standards-concord/blob/main/d
 const intro = (title: string) =>
   `Concord is listening here to keep the minutes of this call in the “${title.slice(0, 80)}” space in Concord. It only listens, and won’t write anything else here. To make it leave, say: ${config.irc.nick}, bye. More: ${DOCS}`;
 
-/** "concord, bye" (or leave, stop, go away, quit), said to Concord by anyone in the channel. "concord" always works. */
-function asksToLeave(text: string, nicks: string[]) {
+/**
+ * "concord, bye" (or leave, go away, quit, part) asks Concord to leave; "concord, stop" (or pause, off the record) to
+ * stop writing, and in a call where it only listens, to leave. Said to Concord by anyone in the channel; "concord"
+ * always works.
+ */
+export function channelAsk(text: string, nicks: string[]): 'stop' | 'leave' | undefined {
   const t = text.trim().toLowerCase();
-  return [...nicks, 'concord'].some((n) => {
-    const nick = n.toLowerCase().replace(/_+$/, '');
-    return new RegExp(`^${nick.replace(/[\\[\]{}^|`-]/g, '\\$&')}_*\\s*[:,]?\\s+(bye|leave|stop|go away|quit|part)\\b`).test(t);
-  });
+  for (const n of [...nicks, 'concord']) {
+    const nick = n.toLowerCase().replace(/_+$/, '').replace(/[\\[\]{}^|`-]/g, '\\$&');
+    const m = new RegExp(`^${nick}_*\\s*[:,]?\\s+(bye|leave|go away|quit|part|stop|pause|off the record)\\b`).exec(t);
+    if (m) return ['stop', 'pause', 'off the record'].includes(m[1]) ? 'stop' : 'leave';
+  }
+  return undefined;
 }
 
 /* ------------------------------------------------------------------------------------------------ starting */
@@ -215,15 +232,20 @@ async function claimChannel(channel: string, m: Meeting) {
  * A facilitator has Concord read the group's channel during a live call its bot is in (or a simulated call): what is
  * typed there shows with the call, and when the call ends it is merged with what was said. Concord only listens.
  */
-export async function attachChannel(meetingId: string, user: User, mode: unknown): Promise<Meeting> {
+export async function attachChannel(meetingId: string, user: User, mode: unknown, acknowledged?: unknown): Promise<Meeting> {
   const m0 = await getMeeting(meetingId);
   await requireFacilitator(m0, user, 'have Concord read the IRC channel during');
   if (!config.irc.enabled) throw new HttpError(409, 'Listening to IRC channels isn’t switched on on this Concord server yet.');
-  if (mode !== undefined && mode !== 'listen') throw new HttpError(409, 'Concord can only listen in the channel so far: writing the minutes there isn’t in this version.');
-  if (standalone(m0)) throw new HttpError(409, 'This call already follows the channel.');
+  if (mode !== undefined && mode !== 'listen' && mode !== 'scribe') throw new HttpError(400, 'Concord can listen in the channel, or write the minutes there.');
+  const writing = mode === 'scribe';
+  if (standalone(m0)) throw new HttpError(409, writing ? 'This call only follows the channel: there is no speech for Concord to summarise.' : 'This call already follows the channel.');
   if (m0.status !== 'live') throw new HttpError(409, 'Concord can read the channel only while the call is on.');
   if (!hasSpeech(m0)) throw new HttpError(409, 'Concord’s bot isn’t in this call, so there is nothing to put the channel beside. Start listening from the Meetings page instead.');
-  if (inChannel(m0)) return m0;
+  if (writing) await refuseScribe(m0, user, acknowledged);
+  if (inChannel(m0)) {
+    if (!writing || scribe.scribing(m0)) return m0;
+    return await switchToScribe(meetingId, user);
+  }
   const project = await getProject(m0.ontologyId);
   if (!project) throw new HttpError(404, 'Ontology not found');
   const channel = channelFor(project);
@@ -236,20 +258,29 @@ export async function attachChannel(meetingId: string, user: User, mode: unknown
     if (!hasSpeech(x)) throw new HttpError(409, 'The call is ending, so Concord won’t join the channel for it.');
     if (inChannel(x)) return undefined;
     const old = await readRecord(meetingId);
+    let sc: scribe.ScribeRecord | undefined;
+    if (writing) {
+      sc = scribe.newScribe(spoken(x).length);
+      scribe.introduce(sc, user.name);
+    }
     // Read again after leaving: what was heard before is kept, and the new relay's lines follow it.
-    await put('kv', { id: KV(meetingId), meetingId, ontologyTitle: project.title, relays: [...(old?.relays ?? []).map((r) => ({ ...r, gone: true })), relay], log: old?.log ?? [], startedAt: old?.startedAt ?? Date.now(), readingSince: Date.now() } satisfies IrcRecord);
-    x.irc = { channel, server: config.irc.server.host, state: 'starting', startedBy: user.id, startedAt: clock.iso(), attached: true };
+    await put('kv', { id: KV(meetingId), meetingId, ontologyTitle: project.title, relays: [...(old?.relays ?? []).map((r) => ({ ...r, gone: true })), relay], log: old?.log ?? [], startedAt: old?.startedAt ?? Date.now(), readingSince: Date.now(), ...(sc && { scribe: sc }) } satisfies IrcRecord);
+    x.irc = {
+      channel, server: config.irc.server.host, state: 'starting', startedBy: user.id, startedAt: clock.iso(), attached: true,
+      ...(writing ? { mode: 'scribe' as const, scribe: { state: 'starting' as const, switchedOnBy: user.id, switchedOnAt: clock.iso(), written: 0, skipped: 0 } } : { mode: 'listen' as const }),
+    };
     return saveMeeting(x);
   });
   if (!m) return await getMeeting(meetingId);
   await claimChannel(channel, m);
   emit(m, { type: 'meeting', meeting: m });
-  await logActivity({ ontologyId: m.ontologyId, actorId: user.id, type: 'meeting.irc', message: `had Concord read ${channel} during “${m.title}”`, link: `/o/${m.ontologyId}/meetings/${m.id}` });
+  await logActivity({ ontologyId: m.ontologyId, actorId: user.id, type: 'meeting.irc', message: writing ? `had Concord write the minutes of “${m.title}” in ${channel}` : `had Concord read ${channel} during “${m.title}”`, link: `/o/${m.ontologyId}/meetings/${m.id}` });
   try {
     await launch(meetingId, relay, key, channel);
   } catch (err) {
     return await failed(meetingId, `Concord couldn’t connect to ${config.irc.server.host}: ${(err as Error).message}`);
   }
+  if (writing) await tellCallOnce(meetingId, await getMeeting(meetingId));
   return await getMeeting(meetingId);
 }
 
@@ -313,8 +344,9 @@ async function launch(meetingId: string, relay: Relay, key: string, channel: str
     secure,
     channel,
     nick: relay.nick,
-    realname: `Concord, listening for ${(rec?.ontologyTitle ?? 'a group').slice(0, 60)}`,
+    realname: `Concord, ${rec?.scribe ? 'taking notes' : 'listening'} for ${(rec?.ontologyTitle ?? 'a group').slice(0, 60)}`,
     quitMessage: 'Concord has stopped listening',
+    sayGapMs: config.irc.sayGapMs,
     maxMs: limit ? limit - Math.min(30_000, limit / 8) : MAX_CALL_MS + 60_000,
   };
   if (config.irc.runner === 'in-process') {
@@ -381,6 +413,7 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
   if (!known?.relays.some((r) => sameHash(r.keyHash, kh))) throw new HttpError(401, 'Not a relay of this call');
   let successor: { relay: Relay; key: string; channel: string } | undefined;
   let endedSandbox: Relay | undefined;
+  let runs: scribe.Run[] = [];
   let ended = false;
   let changed = false;
   const answer: RelayAnswer = {};
@@ -409,7 +442,18 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     // and nothing it heard or did is taken.
     const wasGone = !!relay.gone;
     if (typeof body?.nick === 'string' && NICK.test(body.nick)) relay.nick = body.nick;
+    if (Number.isInteger(body?.v)) relay.v = body.v;
     if (x.status !== 'live' || !x.irc) rec.stop ??= 'The call has ended.';
+    const sc = rec.scribe;
+    // What the relay says it said, whatever else (even from a relay counted as gone: what it said is true), until the
+    // call's log is merged: kept in the log in its place, for the minutes.
+    if (sc && x.irc?.merged === undefined) {
+      const before = spoken(x).length;
+      for (const s of scribe.acknowledge(sc, x, body?.said, now)) {
+        rec.log.push({ t: s.saidAt ?? now, nick: relay.nick, text: s.line ?? s.text ?? '', by: relay.id, at: before, ours: s.kind, ...(s.by && { for: s.by }) });
+        changed = true;
+      }
+    }
 
     for (const e of !wasGone && Array.isArray(body?.events) ? body.events.slice(0, 20) : []) {
       if (e?.type === 'joined' && !relay.joined) {
@@ -422,6 +466,10 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
         }
         if (x.irc && x.irc.state === 'starting') {
           x.irc = { ...x.irc, state: 'listening', joinedAt: clock.iso(), nick: relay.nick };
+          changed = true;
+        }
+        if (scribe.scribing(x) && x.irc.scribe.state === 'starting' && (relay.v ?? 1) >= 2) {
+          x.irc = { ...x.irc, scribe: { ...x.irc.scribe, state: 'writing' } };
           changed = true;
         }
       } else if (e?.type === 'error' && typeof e.error === 'string') {
@@ -471,7 +519,20 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
       // channel, which carries on after calls, doesn't keep it going.
       if (standalone(x)) x.lastLineAt = now;
       changed = true;
-      if (asksToLeave(heard.text, ourNicks)) rec.stop ??= `Asked to leave in the channel by ${heard.nick}.`;
+      const ask = channelAsk(heard.text, ourNicks);
+      if (ask === 'stop' && sc && scribe.scribing(x)) {
+        // Writing stops; Concord stays to listen.
+        if (x.irc.scribe.state === 'writing' || x.irc.scribe.state === 'starting')
+          scribe.pause(sc, x, `Asked to stop by ${heard.nick} in the channel`, { notice: `Concord has stopped taking notes (asked by ${heard.nick}). It is still listening; say ${config.irc.nick}, bye to make it leave.` });
+      } else if (ask) rec.stop ??= `Asked to leave in the channel by ${heard.nick}.`;
+      else if (sc) scribe.heardInChannel(sc, x, heard, now, (t, n) => scribeCommand(t, n, ourNicks));
+    }
+    // Only while Concord is in the channel and staying: once it leaves, nothing said is summarised.
+    if (sc && !wasGone && x.status === 'live' && inChannel(x) && !rec.stop) {
+      // What was said in the call since, then the clock: quiet turns close, slow summaries are skipped.
+      catchUp(sc, x, now);
+      scribe.tick(sc, x, now, (id) => !rec.relays.some((r) => r.id === id && live(r)));
+      runs = scribe.planRuns(sc, now);
     }
     // The minutes are worked out once, when the call ends (finish): corrections (s/old/new/) can change any line.
 
@@ -497,6 +558,10 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     }
 
     if (body?.final) {
+      // What it was given and didn't say goes to the next relay (a handover), or nowhere (the call is ending).
+      // A report made up for a relay that crashed carries no acknowledgements: its lines may have gone out, so they
+      // are left for the clock to mark as maybe said.
+      if (sc && !wasGone && Array.isArray(body?.said)) scribe.relayLeft(sc, relay.id);
       relay.gone = true;
       if (relay.sandbox) endedSandbox = { ...relay };
     }
@@ -507,7 +572,11 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
       if (body?.final !== true) answer.stop = rec.stop ?? 'Concord has stopped listening.';
     } else if (!relay.gone) {
       const why = rec.stop ?? relay.leaving;
-      if (why) answer.stop = why === 'handover' ? 'Handing over to a fresh connection' : why;
+      if (why === 'handover') relay.leavingAt ??= now;
+      // A relay handing over first says what it was given (for 20 seconds at most), so no line is said twice or lost.
+      if (why === 'handover' && !rec.stop && scribe.owes(sc, relay.id) && now - (relay.leavingAt ?? now) < HANDOVER_SAY_MS) {
+        /* not yet */
+      } else if (why) answer.stop = why === 'handover' ? 'Handing over to a fresh connection' : why;
       else {
         // The one relay left takes the plain nick back once the one it took over from has gone.
         // Asked a few times at most, a minute apart: someone else may hold it, and then it stays as it is.
@@ -519,9 +588,15 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
           relay.nickAsks = (relay.nickAsks ?? 0) + 1;
           relay.nickAskedAt = now;
         }
-        if (!rec.introduced && relay.joined && !relay.successor) {
+        if (!rec.introduced && relay.joined && !relay.successor && !scribe.scribing(x)) {
           rec.introduced = true;
           answer.say = [intro(rec.ontologyTitle)];
+        }
+        // Lines for the minutes go only to the writer: the oldest relay that is in the channel, not leaving, and new
+        // enough to say which lines it said.
+        if (sc && scribe.scribing(x) && writer(rec) === relay) {
+          const lines = scribe.handOut(sc, relay.id, (id) => rec.relays.some((r) => r.id === id && live(r)));
+          if (lines.length) answer.say = [...(answer.say ?? []), ...lines];
         }
       }
     }
@@ -568,7 +643,204 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     }).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
   }
   if (ended) void keepAlive(finish(meetingId)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
+  startRuns(meetingId, runs);
   return answer;
+}
+
+/** How long a relay handing over may stay to say what it was given. */
+const HANDOVER_SAY_MS = 20_000;
+
+/** The relay that writes: the oldest one in the channel, not leaving, that acknowledges what it says. */
+const writer = (rec: IrcRecord) => rec.relays.find((r) => live(r) && r.joined && !r.leaving && (r.v ?? 1) >= 2);
+
+/** Lines said in the call that the scribe hasn't seen yet, in order. */
+function catchUp(sc: scribe.ScribeRecord, x: Meeting, now: number) {
+  const said = spoken(x);
+  // Lines removed from the transcript since: start again from where it is now.
+  if (said.length < sc.seen) sc.seen = said.length;
+  for (; sc.seen < said.length; sc.seen++) scribe.addSpoken(sc, x, said[sc.seen], now);
+}
+
+/* ------------------------------------------------------------------------------------------------- scribing */
+
+/** Every line said in a call Concord scribes (meetings.onLiveLine): the turn grows or closes, without waiting for the next report. */
+export async function onSpokenLine(meetingId: string): Promise<void> {
+  let runs: scribe.Run[] = [];
+  let changed = false;
+  const m = await meetingLock(meetingId, async () => {
+    const x = await getMeeting(meetingId);
+    const rec = await readRecord(meetingId);
+    if (!rec?.scribe || !scribe.scribing(x) || x.status !== 'live' || !inChannel(x) || rec.stop) return undefined;
+    const beforeIrc = JSON.stringify(x.irc);
+    const beforeScribe = JSON.stringify(rec.scribe);
+    const now = Date.now();
+    catchUp(rec.scribe, x, now);
+    scribe.tick(rec.scribe, x, now, (id) => !rec.relays.some((r) => r.id === id && live(r)));
+    runs = scribe.planRuns(rec.scribe, now);
+    changed = JSON.stringify(x.irc) !== beforeIrc;
+    if (JSON.stringify(rec.scribe) !== beforeScribe) await put('kv', rec);
+    return changed ? saveMeeting(x) : x;
+  });
+  if (m && changed) emit(m, { type: 'meeting', meeting: m });
+  startRuns(meetingId, runs);
+}
+
+/** Summarising calls, in the background: each comes back under the lock, and may start the next. */
+function startRuns(meetingId: string, runs: scribe.Run[]) {
+  for (const run of runs) void keepAlive(summariseRun(meetingId, run)).catch((err) => console.warn(`[irc scribe] ${(err as Error).message}`));
+}
+
+async function summariseRun(meetingId: string, run: scribe.Run) {
+  const m0 = await getMeeting(meetingId);
+  const rec0 = await readRecord(meetingId);
+  const project = await getProject(m0.ontologyId);
+  let terms: string[] = [];
+  try {
+    if (project) {
+      const v = (await ontologyStore.at(project, 'working')).view();
+      terms = [...v.classes, ...v.objectProperties, ...v.datatypeProperties, ...(v.concepts ?? [])].map((t) => t.label).filter((l): l is string => !!l).slice(0, 60);
+    }
+  } catch {
+    /* only for spelling */
+  }
+  const recent = (rec0?.scribe?.slots ?? []).filter((s) => s.status === 'said' && s.kind === 'summary').slice(-6).map((s) => s.text ?? '');
+  let result: scribe.RunResult;
+  try {
+    result = await scribe.summarise(run, { title: rec0?.ontologyTitle ?? m0.title, topic: m0.irc?.scribe?.topic, agenda: m0.irc?.scribe?.agenda, terms, recent });
+  } catch {
+    result = { turns: new Map(), failed: true };
+  }
+  let next: scribe.Run[] = [];
+  let changed = false;
+  const m = await meetingLock(meetingId, async () => {
+    const x = await getMeeting(meetingId);
+    const rec = await readRecord(meetingId);
+    if (!rec?.scribe) return undefined;
+    const before = JSON.stringify(x.irc);
+    const now = Date.now();
+    scribe.applyRun(rec.scribe, x, run.token, result, now);
+    if (x.status === 'live' && scribe.scribing(x) && inChannel(x) && !rec.stop) next = scribe.planRuns(rec.scribe, now);
+    await put('kv', rec);
+    changed = JSON.stringify(x.irc) !== before;
+    return changed ? saveMeeting(x) : x;
+  });
+  if (m && changed) emit(m, { type: 'meeting', meeting: m });
+  startRuns(meetingId, next);
+}
+
+/** Why Concord may not write the minutes in this call, if it may not. */
+async function refuseScribe(x: Meeting, user: User, acknowledged: unknown) {
+  if (!config.irc.write) throw new HttpError(409, 'Writing the minutes in IRC channels isn’t switched on on this Concord server.');
+  if (acknowledged !== true) throw new HttpError(400, 'Tick the box to say you know the channel is public and what Concord writes there can’t be taken back.');
+  const project = await getProject(x.ontologyId);
+  if (x.source === 'simulation') {
+    // A simulated call is never scribed into a real channel: only for the tests, with stand-in summaries.
+    if (!config.irc.scribeTest) throw new HttpError(409, 'Concord writes the minutes only for real calls, not simulated ones or the demo.');
+    return;
+  }
+  if (project?.demo || user.simulated) throw new HttpError(409, 'Concord writes the minutes only for real calls, not simulated ones or the demo.');
+  if (llm.provider !== 'anthropic') throw new HttpError(409, 'Concord needs its AI to write summaries, and none is set up on this server.');
+}
+
+/** A facilitator has Concord write the minutes in the channel of a call it already reads: from the next report. */
+async function switchToScribe(meetingId: string, user: User): Promise<Meeting> {
+  let tell = false;
+  const m = await meetingLock(meetingId, async () => {
+    const x = await getMeeting(meetingId);
+    const rec = await readRecord(meetingId);
+    if (!rec || !inChannel(x) || !x.irc) throw new HttpError(409, 'Concord isn’t in the channel for this call any more.');
+    if (x.irc.state === 'stopping') throw new HttpError(409, 'Concord is leaving the channel.');
+    if (scribe.scribing(x)) return x;
+    const w = rec.relays.find((r) => live(r) && r.joined && !r.leaving);
+    if (w && (w.v ?? 1) < 2) throw new HttpError(409, 'The connection Concord has in the channel is an older one that can’t write the minutes. Stop and start reading again.');
+    rec.scribe = scribe.newScribe(spoken(x).length);
+    scribe.introduce(rec.scribe, user.name);
+    x.irc = { ...x.irc, mode: 'scribe', scribe: { state: w ? 'writing' : 'starting', switchedOnBy: user.id, switchedOnAt: clock.iso(), written: 0, skipped: 0 } };
+    await put('kv', rec);
+    tell = true;
+    return saveMeeting(x);
+  });
+  emit(m, { type: 'meeting', meeting: m });
+  if (tell) await tellCallOnce(meetingId, m);
+  return await getMeeting(meetingId);
+}
+
+/** Concord tells the call's own chat, once, that it is writing in the channel. A failure shows on the page. */
+async function tellCallOnce(meetingId: string, m: Meeting) {
+  if (!m.irc) return;
+  const said = await tellCall(meetingId, `Concord is writing short AI summaries of this call in ${m.irc.channel} on ${m.irc.server}, which is public. Say “off the record” to pause it.`).catch((err: Error) => ({ ok: false as const, error: err.message }));
+  if (said.ok) return;
+  const x = await meetingLock(meetingId, async () => {
+    const y = await getMeeting(meetingId);
+    if (!scribe.scribing(y)) return undefined;
+    y.irc = { ...y.irc, scribe: { ...y.irc.scribe, chatNoticeError: said.error.slice(0, 300) } };
+    return saveMeeting(y);
+  });
+  if (x) emit(x, { type: 'meeting', meeting: x });
+}
+
+/** A facilitator's change to the scribe, under the lock, on the latest copy. */
+async function scribeAction(meetingId: string, user: User, action: string, fn: (sc: scribe.ScribeRecord, x: Meeting & { irc: NonNullable<Meeting['irc']> & { scribe: NonNullable<NonNullable<Meeting['irc']>['scribe']> } }, now: number) => void): Promise<Meeting> {
+  const m0 = await getMeeting(meetingId);
+  await requireFacilitator(m0, user, action);
+  const m = await meetingLock(meetingId, async () => {
+    const x = await getMeeting(meetingId);
+    const rec = await readRecord(meetingId);
+    if (!rec?.scribe || !scribe.scribing(x) || !inChannel(x)) throw new HttpError(409, 'Concord isn’t writing the minutes in the channel for this call.');
+    fn(rec.scribe, x, Date.now());
+    await put('kv', rec);
+    return saveMeeting(x);
+  });
+  emit(m, { type: 'meeting', meeting: m });
+  return m;
+}
+
+export const pauseScribe = (meetingId: string, user: User) =>
+  scribeAction(meetingId, user, 'pause Concord’s notes in', (sc, x) => scribe.pause(sc, x, `Paused by ${user.name}`));
+
+export const resumeScribe = (meetingId: string, user: User) =>
+  scribeAction(meetingId, user, 'have Concord write again in', (sc, x) => scribe.resume(sc, x, spoken(x).length));
+
+export async function setAgenda(meetingId: string, user: User, items: unknown): Promise<Meeting> {
+  if (!Array.isArray(items) || items.length > 30 || !items.every((i) => typeof i === 'string')) throw new HttpError(400, 'The agenda is a list of at most 30 items.');
+  const agenda = items.map((i: string) => i.replace(/\s+/g, ' ').trim().slice(0, 200)).filter(Boolean);
+  return scribeAction(meetingId, user, 'set the agenda of', (_sc, x) => {
+    x.irc.scribe = { ...x.irc.scribe, agenda };
+  });
+}
+
+/** A facilitator's line for the minutes: a topic, a proposal, a decision or an action (perhaps from a suggestion). */
+export async function scribeLine(meetingId: string, user: User, body: { kind?: unknown; text?: unknown; owner?: unknown; suggestion?: unknown; clientId?: unknown }): Promise<Meeting> {
+  const kind = body.kind;
+  if (kind !== 'topic' && kind !== 'proposal' && kind !== 'decision' && kind !== 'action') throw new HttpError(400, 'A line is a topic, a proposal, a decision or an action.');
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text || text.length > 300) throw new HttpError(400, 'Write the line, in at most 300 characters.');
+  const owner = typeof body.owner === 'string' && body.owner.trim() ? body.owner.trim().slice(0, 60) : undefined;
+  const clientId = typeof body.clientId === 'string' && body.clientId ? body.clientId.slice(0, 64) : undefined;
+  return scribeAction(meetingId, user, 'write in the minutes of', (sc, x, now) => {
+    // A double click (the same click sent twice) writes one line.
+    if (clientId && !scribe.rememberClick(sc, clientId)) return;
+    if (x.irc.scribe.state !== 'writing' && x.irc.scribe.state !== 'starting')
+      throw new HttpError(409, x.irc.scribe.state === 'paused' ? 'Concord’s notes are paused: resume them first.' : 'Someone else is scribing, so Concord only listens. Press Write again first.');
+    const g = typeof body.suggestion === 'string' ? sc.suggestions.find((s) => s.id === body.suggestion) : undefined;
+    if (body.suggestion !== undefined && (!g || g.status !== 'open')) throw new HttpError(409, 'That suggestion has already been put in the minutes or dismissed.');
+    if (kind === 'topic' && x.irc.scribe.topic?.toLowerCase() === text.toLowerCase()) throw new HttpError(409, `The channel is already on “${x.irc.scribe.topic}”.`);
+    scribe.writeLine(sc, x, kind, text, owner, user.id, now);
+    if (g) g.status = 'written';
+  });
+}
+
+export const dismissSuggestion = (meetingId: string, user: User, id: string) =>
+  scribeAction(meetingId, user, 'dismiss suggestions in', (sc) => {
+    const g = sc.suggestions.find((s) => s.id === id);
+    if (g?.status === 'open') g.status = 'dismissed';
+  });
+
+/** What Concord wrote and will write, for the live page; suggestions only for the people who run the call. */
+export async function scribeUpdates(m: Meeting, user: User | undefined) {
+  if (!scribe.scribing(m) && !m.irc?.wrote) return undefined;
+  const rec = await readRecord(m.id);
+  return scribe.scribeView(rec?.scribe, await canFacilitate(m, user));
 }
 
 /** A call Concord is still following is written up when it leaves, not before (by analysing or proposing from it). */
@@ -712,10 +984,22 @@ export async function mergeIntoCall(meetingId: string): Promise<void> {
     const rec = await readRecord(meetingId);
     if (!x.irc?.attached || x.irc.merged !== undefined) return undefined;
     const said = spoken(x);
-    const log = rec?.log ?? [];
-    // Each event's time is its place in the log, so every line read can be traced back to when it was typed.
-    const parsed = log.length ? parseIrcEvents(log.map((h, i) => ({ nick: h.nick, text: h.text, t: i }))) : undefined;
+    // A line a facilitator put in that isn't known to have reached the channel (the call ended, or its connection was
+    // lost) is still in Concord's minutes, marked.
+    const unsaid: Heard[] = (rec?.scribe?.slots ?? [])
+      .filter((s) => s.by && s.text && (s.status === 'ready' || s.status === 'handed' || s.status === 'unconfirmed'))
+      .map((s) => ({ t: Date.now(), nick: config.irc.nick, text: s.line ?? s.text!, at: said.length, ours: s.kind, for: s.by, unsaid: true }));
+    // Concord was set to scribe even if its scribe+ never went out, so its lines put in are read as the scribe's.
+    if (unsaid.length && !(rec?.log ?? []).some((h) => h.ours === 'scribe+')) unsaid.unshift({ ...unsaid[0], text: 'scribe+', ours: 'scribe+', for: undefined });
+    const log = [...(rec?.log ?? []), ...unsaid];
+    // Each event's time is its place in the log, so every line read can be traced back to when it was typed. Concord's
+    // own lines are read as concord's, whatever nick it had: as scribe (after its scribe+) they are the scribe's.
+    const parsed = log.length ? parseIrcEvents(log.map((h, i) => ({ nick: h.ours ? 'concord' : h.nick, text: h.text, t: i }))) : undefined;
     const typed = (parsed?.lines ?? [])
+      // Concord's summaries stay out of the transcript (what they summarise is in it already), and so do its notices.
+      // A line the channel may never have got stays in, where it was put in, so a decision put in is still in the
+      // minutes (which are read from the transcript's marks); what Concord wrote marks it as not confirmed.
+      .filter((l) => !['summary', 'intro', 'notice', 'scribe+', 'scribe-'].includes(log[l.t ?? 0]?.ours ?? ''))
       .map((l) => ({ l, at: Math.min(log[l.t ?? 0]?.at ?? said.length, said.length) }))
       // In log order already, but during a handover two relays' lines can arrive a little out of turn.
       .sort((a, b) => a.at - b.at);
@@ -734,7 +1018,14 @@ export async function mergeIntoCall(meetingId: string): Promise<void> {
       // Re-read over the merged transcript, so each item points at its own line.
       x.minutes = { ...minutes, ...minutedItems(merged, minutes) };
     }
-    x.irc = { ...x.irc, merged: typed.length, ...(['starting', 'listening', 'stopping'].includes(x.irc.state) ? { state: 'stopped' as const, stoppedAt: clock.iso(), stopReason: x.irc.stopReason ?? 'The call has ended.' } : {}) };
+    // Every line Concord wrote, kept with the call (its summaries are only here).
+    const wrote = log.filter((h) => h.ours && h.ours !== 'scribe+' && h.ours !== 'scribe-').slice(0, 3000).map((h) => ({ text: h.text, kind: h.ours as WrittenKind, ...(h.for && { by: h.for }), ...(h.unsaid && { unsaid: true }) }));
+    x.irc = {
+      ...x.irc,
+      merged: typed.length,
+      ...(wrote.length && { wrote }),
+      ...(['starting', 'listening', 'stopping'].includes(x.irc.state) ? { state: 'stopped' as const, stoppedAt: clock.iso(), stopReason: x.irc.stopReason ?? 'The call has ended.' } : {}),
+    };
     const saved = await saveMeeting(x);
     if (rec) {
       // Whatever is still listed as here has had its chance: anything it reports from now on is refused. The log

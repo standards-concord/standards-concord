@@ -54,7 +54,7 @@ export async function meetBotInfo(): Promise<MeetBotInfo> {
     voice: config.voice.enabled && !!config.voice.openaiKey,
     lastSync: last ? { at: last.at, ok: last.ok, events: last.events, error: last.error } : undefined,
     cancelling: await releasingCount() || undefined,
-    irc: { enabled: config.irc.enabled, server: config.irc.server.host, approval: config.irc.approval },
+    irc: { enabled: config.irc.enabled, write: config.irc.write, server: config.irc.server.host, approval: config.irc.approval },
   };
 }
 

@@ -109,6 +109,11 @@ const apiEnv = {
   IRC_RELAY: 'in-process',
   // The shared server has no administrator to allow a channel (tested in apps/server/test/ircAttach.test.ts).
   IRC_CHANNEL_APPROVAL: 'none',
+  // Concord may write the minutes there too, and a simulated call may be scribed, with stand-in summaries (never in
+  // production). Lines go out faster than on a real server, so the tests don't wait.
+  IRC_SCRIBE: 'write',
+  IRC_SCRIBE_TEST: 'on',
+  IRC_SAY_GAP_MS: '500',
   // The welcome page's videos come from this folder, not a GitHub release.
   MEDIA_DIR: path.join(root, 'e2e', 'fixtures', 'media'),
 };
