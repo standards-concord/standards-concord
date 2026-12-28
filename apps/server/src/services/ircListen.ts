@@ -90,6 +90,8 @@ type Relay = {
   v?: number;
   /** When it was told to leave for a handover: it is let go once it has said what it was given, or after a while. */
   leavingAt?: number;
+  /** A reconnect waiting out its delay, not started yet: a stop meanwhile drops it, and it starts only if nothing has. */
+  pending?: boolean;
 };
 /**
  * A line heard, by which relay, and which other relays have also reported it (so each copy is dropped once). In an
@@ -628,9 +630,11 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
       body?.final === true && !relay.leaving && (rec.reconnects ?? 0) < RECONNECTS && now - relay.startedAt < relayMaxMs() - 5_000
     ) {
       const k = newToken();
-      const next: Relay = { id: newToken().slice(4, 16), keyHash: hash(k), nick: config.irc.nick, startedAt: now, successor: true };
+      const after = reconnectDelay(rec.reconnects ?? 0);
+      // Started when it will be, so it doesn't count as lost while it waits.
+      const next: Relay = { id: newToken().slice(4, 16), keyHash: hash(k), nick: config.irc.nick, startedAt: now + after, successor: true, pending: true };
       rec.relays.push(next);
-      reconnect = { relay: next, key: k, channel: x.irc.channel, after: reconnectDelay(rec.reconnects ?? 0) };
+      reconnect = { relay: next, key: k, channel: x.irc.channel, after };
       rec.reconnects = (rec.reconnects ?? 0) + 1;
       changed = true;
     }
@@ -672,7 +676,27 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     console.warn(`[irc] ${meetingId}: the connection to ${s.channel} was lost; reconnecting in ${s.after / 1000} s`);
     void keepAlive(
       new Promise((r) => setTimeout(r, s.after))
-        .then(() => launch(meetingId, s.relay, s.key, s.channel))
+        .then(async () => {
+          // Only if nothing has stopped it meanwhile (a stop, the call ending, the channel no longer allowed): checked
+          // and claimed in one step, so a stop either drops it here or tells it to leave once it reports.
+          const go = await meetingLock(meetingId, async () => {
+            const x = await getMeeting(meetingId).catch(() => undefined);
+            const rec = await readRecord(meetingId);
+            const r = rec?.relays.find((z) => z.id === s.relay.id);
+            if (!rec || !r || !live(r) || !r.pending) return false;
+            const ok = !rec.stop && x?.status === 'live' && !!x.irc && inChannel(x);
+            if (ok) {
+              r.pending = undefined;
+              r.startedAt = Date.now();
+            } else r.gone = true;
+            await put('kv', rec);
+            return ok;
+          });
+          if (go) return launch(meetingId, s.relay, s.key, s.channel);
+          // Nothing left listening: the call stops following the channel, as it would have.
+          const x = await getMeeting(meetingId).catch(() => undefined);
+          if (x) await checkLost(x);
+        })
         .catch(async (err) => {
           console.warn(`[irc] reconnecting failed: ${(err as Error).message}`);
           // As a relay that ended without a word: it is marked gone, and the call stops following the channel.
@@ -916,7 +940,8 @@ export async function stopListening(meetingId: string, user: User): Promise<Meet
     if (rec) {
       rec.stop ??= why;
       const now = Date.now();
-      for (const r of rec.relays) if (live(r) && now - (r.lastReportAt ?? r.startedAt) > LOST_MS) r.gone = true;
+      // A reconnect still waiting to start never does.
+      for (const r of rec.relays) if (live(r) && (r.pending || now - (r.lastReportAt ?? r.startedAt) > LOST_MS)) r.gone = true;
       ended = !rec.relays.some(live);
       await put('kv', rec);
     } else ended = true;

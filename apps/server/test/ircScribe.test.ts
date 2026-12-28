@@ -256,10 +256,15 @@ describe('Concord as scribe', () => {
     const [first] = await until('in the channel', () => inIt().length === 1 && inIt());
     irc.drop(first);
     await until('gone', () => inIt().length === 0);
+    // A decision put in while it is away goes out once it is back, once.
+    expect((await as(owner, 'post', `/meetings/${m.id}/irc/lines`, { kind: 'decision', text: 'Berths keep their codes', clientId: randomUUID() })).status).toBe(200);
     // Back within a few seconds, writing again, with what was said meanwhile.
     await until('back', () => inIt().length === 1, 30_000);
     const before = wrote(channel).length;
     await until('writing again', () => wrote(channel).length > before + 1, 30_000);
+    await until('the decision', () => wrote(channel).includes('RESOLVED: Berths keep their codes'), 30_000);
+    await new Promise((r) => setTimeout(r, 3000));
+    expect(wrote(channel).filter((t) => t === 'RESOLVED: Berths keep their codes')).toHaveLength(1);
     const x = await meeting(m.id);
     expect(x.irc?.state).toBe('listening');
     expect(x.irc?.scribe?.state).toBe('writing');
@@ -268,6 +273,27 @@ describe('Concord as scribe', () => {
     await until('stopped', async () => (await meeting(m.id)).irc?.state === 'stopped', 30_000);
     await new Promise((r) => setTimeout(r, 7000));
     expect(inIt()).toEqual([]);
+    await as(owner, 'post', `/meetings/${m.id}/end`);
+  }, 120_000);
+
+  it('stopped while it waits to reconnect, it doesn’t come back', async () => {
+    // A reconnect waiting out its delay used to start anyway after a stop, and join the channel for a moment.
+    const channel = `#harbour-${randomUUID().slice(0, 6)}`;
+    const p = await group(channel);
+    const m = await call(p, Array.from({ length: 30 }, (_, i) => ({ speaker: i % 2 ? 'Ana Ruiz' : 'Tom Okafor', text: `Point number ${i} about berths and their codes.` })), 1500);
+    await writing(m);
+    await until('introduced', () => wrote(channel).includes('scribe+'));
+    const inIt = () => irc.state().clients.filter((c) => c.nick?.startsWith('concord') && c.channels.includes(channel)).map((c) => c.nick!);
+    const [first] = await until('in the channel', () => inIt().length === 1 && inIt());
+    irc.drop(first);
+    await until('gone', () => inIt().length === 0);
+    await until('waiting to reconnect', async () => (await get<{ relays: { pending?: boolean }[] }>('kv', `irc:${m.id}`))?.relays.some((r) => r.pending) ?? false);
+    expect((await as(owner, 'post', `/meetings/${m.id}/irc/stop`)).status).toBe(200);
+    await until('stopped', async () => (await meeting(m.id)).irc?.state === 'stopped', 15_000);
+    // Past the first reconnect's delay (5 s): nobody joined.
+    await new Promise((r) => setTimeout(r, 8000));
+    expect(irc.state().clients.filter((c) => c.nick?.startsWith('concord') && c.channels.includes(channel))).toEqual([]);
+    expect((await meeting(m.id)).irc?.state).toBe('stopped');
     await as(owner, 'post', `/meetings/${m.id}/end`);
   }, 120_000);
 
@@ -677,6 +703,14 @@ describe('what the code holds the model to', () => {
     scribe.writeLine(sc, x, 'proposal', 'two', undefined, 'u', Date.now());
     scribe.writingAs(sc, 'concord');
     expect(scribe.handOut(sc, 'r3').map((l) => l.text)).toEqual(['PROPOSED: two']);
+    // Writing again after standing down queues a scribe+; under a new nick that is the one scribe+, not two.
+    scribe.acknowledge(sc, x, sc.slots.map((s) => ({ id: s.id, t: 1 })), Date.now());
+    scribe.standDown(sc, x, 'mei');
+    scribe.handOut(sc, 'r3');
+    scribe.acknowledge(sc, x, sc.slots.map((s) => ({ id: s.id, t: 1 })), Date.now());
+    scribe.resume(sc, x, 0);
+    scribe.writingAs(sc, 'concord___');
+    expect(scribe.handOut(sc, 'r4').map((l) => l.text)).toEqual(['scribe+ concord___']);
   });
 
   it('takes only a nick as the person scribing, so nobody in the channel chooses how a Concord line starts', () => {

@@ -548,6 +548,8 @@ export function writingAs(sc: ScribeRecord, nick: string, now = Date.now()) {
     return;
   }
   sc.as = [...sc.as.slice(-4), nick];
+  // A plain scribe+ not yet given out (Concord writing again after standing down) would be said too: this one says it.
+  sc.slots = sc.slots.filter((s) => !(s.kind === 'scribe+' && s.status === 'ready' && s.text === 'scribe+'));
   const at = sc.slots.findIndex((s) => s.status === 'ready' || s.status === 'drafting');
   const slot: Slot = { id: slotId(), kind: 'scribe+', status: 'ready', text: `scribe+ ${nick}`, at: now };
   if (at < 0) sc.slots.push(slot);
