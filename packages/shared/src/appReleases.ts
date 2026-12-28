@@ -55,6 +55,7 @@ export const APP_RELEASES: AppRelease[] = [
   {
     version: '0.88.0',
     date: '2026-12-28',
+    pr: 72,
     title: 'Concord can listen to a group’s IRC channel',
     changes: [
       {
