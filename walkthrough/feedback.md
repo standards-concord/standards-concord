@@ -38,7 +38,7 @@ When you're ready, press Start the guided walkthrough.
 The walkthrough saves your place in this browser, so you can stop and come back whenever you like.
 
 [do: alpha-expand-role]
-First, choose a role. You could be the steward who looks after a standard, a domain expert, a voting member, someone from the ODI, or a developer building on it. Here, I'll be a voting member.
+First, choose a role. You could be the steward who looks after a standard, a domain expert, a voting member, someone who oversees quality and process, or a developer building on it. Here, I'll be a voting member.
 
 [do: alpha-pick-person]
 Each role has a few people to choose from. You play that person, and everyone else around you is simulated.
