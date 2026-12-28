@@ -270,6 +270,38 @@ export const config = {
   /** More https origins (comma-separated, e.g. https://minutes.example.org) that minutes may be added from by link, besides w3.org, w3id.org and GitHub. */
   minutesImportOrigins: process.env.MINUTES_IMPORT_ORIGINS?.trim() || undefined,
 
+  /**
+   * Concord speaking in calls (docs/call-voice.md), through OpenAI's realtime API. Without a key, only simulated
+   * calls can use it, with a silent stand-in that shows on the board what Concord would say.
+   */
+  voice: {
+    /**
+     * Real calls get a voice only when this is set (VOICE_ENABLED=true) as well as the key: OPENAI_API_KEY is also
+     * the speech-to-text key, and a deployment that has it for that shouldn't start speaking in calls.
+     */
+    enabled: /^(1|true|yes)$/i.test(process.env.VOICE_ENABLED?.trim() ?? ''),
+    openaiKey: process.env.OPENAI_API_KEY?.trim() || undefined,
+    /** OpenAI's API root (tests point it elsewhere). */
+    openaiApi: (process.env.OPENAI_API_BASE || 'https://api.openai.com/v1').replace(/\/$/, ''),
+    /** The realtime model, such as gpt-realtime or gpt-live-1.2. */
+    model: process.env.VOICE_MODEL?.trim() || 'gpt-realtime',
+    /** OpenAI's name for the voice it speaks with. */
+    voiceName: process.env.VOICE_NAME?.trim() || 'marin',
+    /** How long one voice session may last; the board starts a new one after it (each is reserved against the limits). */
+    sessionMinutes: Math.max(1, Number(process.env.VOICE_SESSION_MINUTES ?? 10) || 10),
+    /**
+     * What a minute of a voice session is taken to cost, in US dollars. OpenAI charges by the token; estimates for
+     * gpt-realtime run from about $0.06 to $0.11 a minute, so this errs high and the limits err low.
+     */
+    usdPerMinute: usd(process.env.VOICE_USD_PER_MINUTE, 0.15),
+    /**
+     * Most this deployment may spend on Concord's voice per UTC day and per UTC month, in US dollars. 0 turns it off.
+     * The defaults allow about an hour of voice a day ($9 at the rate above) and four and a half hours a month.
+     */
+    dailyBudgetUsd: usd(process.env.VOICE_DAILY_BUDGET_USD, 10),
+    monthlyBudgetUsd: usd(process.env.VOICE_MONTHLY_BUDGET_USD, 40),
+  },
+
   stt: {
     /** Optional server-side speech-to-text for browsers without Web Speech API. */
     provider: process.env.STT_PROVIDER as 'openai' | undefined,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
-import { ArrowLeft, Lightbulb, MessageSquare } from 'lucide-react';
+import { ArrowLeft, Lightbulb, MessageSquare, Volume2 } from 'lucide-react';
 import { callDraftRunning, type Meeting, type OntologyView, type TranscriptLine } from '@concord/shared';
 import { api, ApiError } from '../../api';
 import { useAsync } from '../../lib/hooks';
@@ -8,6 +8,7 @@ import { usePageTitle } from '../../lib/pageTitle';
 import { useSession } from '../../lib/session';
 import { boardTerms, nowDiscussing, type BoardTerm } from '../../lib/callBoard';
 import { callVoteState } from '../../components/CallVote';
+import { useCallVoice, type VoiceState } from '../../lib/callVoice';
 import { ErrorCard, Loading } from '../../components/ui';
 import { MeetingStatus } from './Meetings';
 
@@ -27,6 +28,7 @@ function footerText(m: Meeting) {
   if (m.status !== 'live') return 'Concord has left the call.';
   if (m.bot?.status === 'joining') return 'Concord is joining the call.';
   if (m.bot?.status === 'error') return 'Concord couldn’t join the call. Points still show here.';
+  if (m.voice) return 'Concord answers when you say its name. Say “Concord, be quiet” to stop it speaking.';
   return m.postPromptsToChat ? 'Concord shows its points here and posts them in the call’s chat.' : 'Concord shows its points here only, not in the call’s chat.';
 }
 
@@ -175,10 +177,15 @@ export function CallBoardPage() {
   );
 }
 
-/** The board's address as Concord shares it: /call-board#meeting=…&key=… (the key never reaches a server log). */
+/**
+ * The board's address as Concord shares it: /call-board#meeting=…&key=… (the key never reaches a server log). The
+ * bot's own copy also carries the call's voice key (`voice=…`): only it speaks in the call, not a facilitator looking at
+ * what Concord shares, who has only the board key.
+ */
 function sharedAddress() {
   const p = new URLSearchParams(window.location.hash.slice(1));
-  return { meetingId: p.get('meeting') ?? '', key: p.get('key') ?? '' };
+  const voiceKey = p.get('voice') ?? '';
+  return { meetingId: p.get('meeting') ?? '', key: p.get('key') ?? '', voiceKey, speaks: !!voiceKey };
 }
 
 /**
@@ -186,13 +193,28 @@ function sharedAddress() {
  * carries a key that opens this one call's board while the call is on (apps/server/src/services/boardShare.ts).
  */
 export function SharedCallBoardPage() {
-  const [{ meetingId, key }] = useState(sharedAddress);
+  const [{ meetingId, key, voiceKey, speaks }] = useState(sharedAddress);
   const board = useAsync(() => (meetingId && key ? api.sharedBoard(meetingId, key) : Promise.reject(new ApiError(404, 'Not here'))), [meetingId, key]);
   const meeting = board.data?.meeting;
   const setMeeting = (fn: (p: Meeting | undefined) => Meeting) => board.setData((b) => ({ ...b!, meeting: fn(b?.meeting) }));
   const finished = isGone(board.error);
+  // Whether, and how, Concord speaks: as the board last heard (each ask for updates says).
+  const [voiceKind, setVoiceKind] = useState(board.data?.voice);
+  useEffect(() => setVoiceKind(board.data?.voice), [board.data?.voice]);
   // The bot opens this as it joins, before the call goes live: it looks for the start every few seconds.
-  const { failures, lost } = useFollow(meetingId, meeting, setMeeting, board.reload, (from) => api.sharedBoardUpdates(meetingId, key, from), { scheduledMs: 3000, halted: finished });
+  const { failures, lost } = useFollow(
+    meetingId,
+    meeting,
+    setMeeting,
+    board.reload,
+    async (from) => {
+      const u = await api.sharedBoardUpdates(meetingId, key, from);
+      setVoiceKind(u.voice ?? null);
+      return u;
+    },
+    { scheduledMs: 3000, halted: finished },
+  );
+  const voice = useCallVoice({ meetingId, boardKey: key, voiceKey, kind: speaks && !finished ? voiceKind : null, botName: board.data?.botName, live: meeting?.status === 'live', transcript: meeting?.transcript ?? [] });
   usePageTitle('item', meeting ? `Call board: ${meeting.title}` : undefined);
   const discussing = useDiscussing(meeting, board.data?.view);
   const goneError = lost ?? (finished ? board.error : undefined);
@@ -224,7 +246,7 @@ export function SharedCallBoardPage() {
         <Loading className="py-24" />
       </Alone>
     );
-  return <BoardScreen mt={meeting} ontologyTitle={board.data.ontology.title} discussing={discussing} reconnecting={failures >= RECONNECT_AFTER} note="Shared by Concord, the call’s co-lead." />;
+  return <BoardScreen mt={meeting} ontologyTitle={board.data.ontology.title} discussing={discussing} reconnecting={failures >= RECONNECT_AFTER} voice={voice} note="Shared by Concord, the call’s co-lead." />;
 }
 
 function BoardScreen({
@@ -235,6 +257,7 @@ function BoardScreen({
   reconnecting,
   back,
   note,
+  voice,
 }: {
   mt: Meeting;
   ontologyTitle?: string;
@@ -243,6 +266,8 @@ function BoardScreen({
   reconnecting: boolean;
   back?: { to: string; label: string };
   note: string;
+  /** Concord's voice, on the board the bot shares while it speaks in the call (docs/call-voice.md). */
+  voice?: VoiceState;
 }) {
   const live = mt.status === 'live';
   const scheduled = mt.status === 'scheduled';
@@ -254,7 +279,9 @@ function BoardScreen({
   const vote = live ? mt.callVote : undefined;
   const draft = live && !vote ? mt.callDrafts?.at(-1) : undefined;
   // A draft's own note in the chat would only repeat the panel; with the panel there is room for one point.
-  const points = [...mt.facilitatorPrompts].filter((p) => !p.callDraft && !p.callVote).reverse().slice(0, draft || vote ? 1 : 3);
+  // The voice's panel takes another point's room.
+  const room = (draft || vote ? 1 : 3) - (voice ? 1 : 0);
+  const points = [...mt.facilitatorPrompts].filter((p) => !p.callDraft && !p.callVote).reverse().slice(0, Math.max(room, 0));
 
   return (
     // Sized to the window and never scrolling: a shared screen shows only what fits.
@@ -337,6 +364,7 @@ function BoardScreen({
         </div>
 
         <div className="flex min-h-0 flex-col gap-5">
+          {voice && <VoicePanel voice={voice} />}
           {vote && (
             <section aria-labelledby="board-vote" className="shrink-0 rounded-2xl border border-line bg-surface p-5" data-testid="board-vote">
               <h2 id="board-vote" className="text-sm font-semibold tracking-wide text-muted uppercase">
@@ -383,26 +411,28 @@ function BoardScreen({
               </p>
             </section>
           )}
-          <section aria-labelledby="board-points" className="min-h-0 overflow-hidden rounded-2xl border border-line bg-surface p-5">
-            <h2 id="board-points" className="text-sm font-semibold tracking-wide text-muted uppercase">
-              Points raised
-            </h2>
-            {points.length ? (
-              <ul className="mt-3 space-y-4" aria-label="Points the co-lead bot raised">
-                {points.map((p, i) => (
-                  <li key={mt.facilitatorPrompts.length - i} className="flex gap-3 text-lg leading-snug">
-                    {p.posted ? <MessageSquare className="mt-1 size-5 shrink-0 text-accent" aria-hidden /> : <Lightbulb className="mt-1 size-5 shrink-0 text-warn" aria-hidden />}
-                    <span className="line-clamp-4">
-                      <span className="sr-only">{p.posted ? 'Posted in the chat: ' : 'Not posted in the chat: '}</span>
-                      {p.text}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-3 text-lg text-muted">{live ? 'Listening for gaps…' : 'No points were raised.'}</p>
-            )}
-          </section>
+          {room > 0 && (
+            <section aria-labelledby="board-points" className="min-h-0 overflow-hidden rounded-2xl border border-line bg-surface p-5">
+              <h2 id="board-points" className="text-sm font-semibold tracking-wide text-muted uppercase">
+                Points raised
+              </h2>
+              {points.length ? (
+                <ul className="mt-3 space-y-4" aria-label="Points the co-lead bot raised">
+                  {points.map((p, i) => (
+                    <li key={mt.facilitatorPrompts.length - i} className="flex gap-3 text-lg leading-snug">
+                      {p.posted ? <MessageSquare className="mt-1 size-5 shrink-0 text-accent" aria-hidden /> : <Lightbulb className="mt-1 size-5 shrink-0 text-warn" aria-hidden />}
+                      <span className="line-clamp-4">
+                        <span className="sr-only">{p.posted ? 'Posted in the chat: ' : 'Not posted in the chat: '}</span>
+                        {p.text}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-3 text-lg text-muted">{live ? 'Listening for gaps…' : 'No points were raised.'}</p>
+              )}
+            </section>
+          )}
         </div>
       </main>
 
@@ -417,5 +447,29 @@ function BoardScreen({
         )}
       </footer>
     </div>
+  );
+}
+
+/** What Concord's voice is doing, on the board the bot shares: shown in the call, so everyone sees it is listening. */
+function VoicePanel({ voice }: { voice: VoiceState }) {
+  const text =
+    voice.phase === 'connecting'
+      ? 'Starting Concord’s voice…'
+      : voice.phase === 'failed'
+        ? `Concord’s voice couldn’t start: ${voice.error ?? 'no reason given'}. It keeps to the chat for now.`
+        : voice.phase === 'stopped'
+          ? `Stopped: ${voice.cutBy} was speaking.`
+          : voice.phase === 'speaking'
+            ? voice.caption || 'Speaking…'
+            : 'Listening. Start with “Concord,” to ask me something.';
+  return (
+    <section aria-labelledby="board-voice" className="shrink-0 rounded-2xl border border-line bg-surface p-5" data-testid="board-voice">
+      <h2 id="board-voice" className="flex items-center gap-2 text-sm font-semibold tracking-wide text-muted uppercase">
+        <Volume2 className="size-4" aria-hidden /> {voice.phase === 'speaking' ? 'Concord is speaking' : 'Concord’s voice'}
+      </h2>
+      <p className={`mt-2 line-clamp-3 text-lg leading-snug ${voice.phase === 'speaking' ? 'font-medium' : 'text-muted'}`} data-testid="board-voice-state" data-phase={voice.phase}>
+        {text}
+      </p>
+    </section>
   );
 }

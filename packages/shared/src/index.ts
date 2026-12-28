@@ -895,6 +895,8 @@ export interface FacilitatorPrompt {
   callDraft?: string;
   /** The change request this asks the call to vote on (docs/call-votes.md): the board shows the vote itself instead. */
   callVote?: string;
+  /** Concord posted this itself while speaking in the call (docs/call-voice.md), for the person it named. */
+  voice?: boolean;
   /** A post was interrupted before Concord heard whether it went through, so it may already be in the chat. */
   postUncertain?: boolean;
 }
@@ -1079,12 +1081,19 @@ export interface Meeting {
   boardShareError?: string;
   /** A server run starting or stopping the shared board right now, until when (ms). */
   boardShareClaim?: { token: string; until: number };
+  /**
+   * When true, Concord speaks in the call through the board it shares (docs/call-voice.md): it answers when someone
+   * addresses it, and stops when someone talks over it. Needs `shareBoard`.
+   */
+  voice?: boolean;
+  /** Someone in the call asked Concord to be quieter (“Concord, be quiet”), and what it turned off. */
+  quieted?: { by: string; at: string; /** When, in real time (ms). */ atMs?: number; what: 'voice' | 'board' | 'chat' };
   /** When the last transcript line arrived (server time, ms): kept on the record so every server instance sees it. */
   lastLineAt?: number;
   /** How many lines the transcript had when the co-lead bot last looked for a suggestion (paces its suggestions). */
   promptedAtLine?: number;
   /** A simulated call's progress, kept on the record so whichever server instance is asked can carry it on. */
-  simulation?: { startedAt: number; delayMs: number; next: number; stopped?: boolean; finished?: boolean };
+  simulation?: { startedAt: number; delayMs: number; next: number; stopped?: boolean; finished?: boolean; /** Lines given for this simulated call, in place of the usual script. */ lines?: TranscriptLine[] };
   /** While 'processing': which server run is analysing the call, until when (ms). A run that dies lets it lapse. */
   analysisClaim?: { token: string; until: number };
   transcript: TranscriptLine[];
@@ -1154,6 +1163,8 @@ export interface MeetBotInfo {
   calendarConnected: boolean;
   /** Default for "post prompts into the Meet chat" on calls that arrive by invite. */
   postToChatDefault: boolean;
+  /** True when Concord can speak in real calls (docs/call-voice.md): its server has an OpenAI key. */
+  voice?: boolean;
   /** The latest read of the bot's calendar. The error never contains the feed's secret address. */
   lastSync?: { at: string; ok: boolean; events: number; error?: string };
   /** Bots Concord is still trying to cancel (Recall.ai hasn't confirmed yet). */
@@ -2424,7 +2435,7 @@ export interface SessionInfo {
  *  POST /api/ontologies/:id/meetings/calendar {ics, postPromptsToChat?} -> {meetings: Meeting[]; cancelled: number; cancelRetrying: number}   (imports a calendar invite or its cancellation)
  *  GET  /api/meet-bot                                -> MeetBotInfo
  *  POST /api/meet-bot/sync                           -> MeetBotInfo   (re-read the bot's calendar now)
- *  PATCH /api/meetings/:id {postPromptsToChat?, skip?, approve?} -> Meeting   (owners, stewards and editors)
+ *  PATCH /api/meetings/:id {postPromptsToChat?, shareBoard?, voice?, skip?, approve?} -> Meeting   (owners, stewards and editors)
  *  POST /api/meetings/:id/prompts/:index/post        -> Meeting   (post one prompt into the meeting chat)
  *  POST /api/ontologies/:id/meetings/simulate {title} -> Meeting           (replays a scripted call live)
  *  GET  /api/meetings/:id                            -> Meeting   (signed in; Meet link and organiser only for facilitators)

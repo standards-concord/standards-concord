@@ -178,12 +178,22 @@ export interface SharedBoard {
   meeting: Meeting;
   ontology: { id: string; slug: string; title: string };
   view: OntologyView;
+  /** How Concord speaks in the call, while it does (docs/call-voice.md). */
+  voice?: 'openai' | 'stand-in' | null;
+  /** The bot's name in the call, so the board never hears Concord's own words as someone else's. */
+  botName?: string;
 }
 const post = <T>(p: string, b?: Json) => request<T>('POST', p, b ?? {});
 const put = <T>(p: string, b?: Json) => request<T>('PUT', p, b ?? {});
 const patch = <T>(p: string, b?: Json) => request<T>('PATCH', p, b ?? {});
 const del = <T>(p: string) => request<T>('DELETE', p);
 const e = encodeURIComponent;
+/** The board's key and the call's voice key, for the voice's own routes (lib/callVoice.ts). */
+export interface VoiceKeys {
+  board: string;
+  voice: string;
+}
+const voiceHeaders = (k: VoiceKeys) => ({ 'X-Board-Key': k.board, 'X-Voice-Key': k.voice });
 
 function qs(params: Record<string, string | number | undefined | null>) {
   const s = new URLSearchParams();
@@ -476,7 +486,13 @@ export const api = {
   /** The call board as Concord shares it in the call, opened with the call's board key rather than a sign-in. */
   sharedBoard: (id: string, key: string) => request<SharedBoard>('GET', `/api/call-board/${e(id)}`, undefined, { headers: { 'X-Board-Key': key } }),
   sharedBoardUpdates: (id: string, key: string, from: number) =>
-    request<{ meeting: Meeting; from: number; lines: TranscriptLine[] }>('GET', `/api/call-board/${e(id)}/updates?from=${from}`, undefined, { headers: { 'X-Board-Key': key } }),
+    request<{ meeting: Meeting; from: number; lines: TranscriptLine[]; voice?: SharedBoard['voice'] }>('GET', `/api/call-board/${e(id)}/updates?from=${from}`, undefined, { headers: { 'X-Board-Key': key } }),
+  /** Concord's voice in the call (docs/call-voice.md): the board's WebRTC offer, answered by OpenAI through Concord's server. */
+  // These also need the call's voice key, which only the bot's own address carries.
+  voiceStart: (id: string, k: VoiceKeys, sdp: string) => request<{ sdp: string; session: string; maxSeconds: number }>('POST', `/api/call-board/${e(id)}/voice`, { sdp }, { headers: voiceHeaders(k), background: true }),
+  voiceEnd: (id: string, k: VoiceKeys, session: string) => request<{ ok: true }>('DELETE', `/api/call-board/${e(id)}/voice`, { session }, { headers: voiceHeaders(k), background: true }),
+  voiceTool: (id: string, k: VoiceKeys, name: string, args: unknown) => request<Record<string, unknown>>('POST', `/api/call-board/${e(id)}/voice/tool`, { name, args: args as Json }, { headers: voiceHeaders(k), background: true }),
+  voiceReply: (id: string, k: VoiceKeys, speaker: string, text: string) => request<{ text: string }>('POST', `/api/call-board/${e(id)}/voice/reply`, { speaker, text }, { headers: voiceHeaders(k), background: true }),
   /** The address Concord opens to share the board (for the people who run the call). */
   requestCallDraft: (id: string, request: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts`, { request }),
   reviseCallDraft: (id: string, draftId: string, instruction: string) => post<Meeting>(`/api/meetings/${e(id)}/call-drafts/${e(draftId)}/revise`, { instruction }),
@@ -484,7 +500,7 @@ export const api = {
   takeVoteFromCall: (id: string) => del<Meeting>(`/api/meetings/${e(id)}/call-vote`),
   openCallDraft: (id: string, draftId: string) => post<{ meeting: Meeting; changeRequest: { id: string; number: number } }>(`/api/meetings/${e(id)}/call-drafts/${e(draftId)}/open`),
   sharedBoardLink: (id: string) => get<{ url: string }>(`/api/meetings/${e(id)}/board-link`),
-  updateMeeting: (id: string, changes: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
+  updateMeeting: (id: string, changes: { postPromptsToChat?: boolean; shareBoard?: boolean; voice?: boolean; skip?: boolean; approve?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
   /** Put a finished meeting right. `keepUseCases` leaves the use cases made from the changed lines shared. */
   editMeeting: (id: string, changes: { title?: string; heldOn?: string; lines?: TranscriptEdit[]; keepUseCases?: boolean }) => patch<Meeting>(`/api/meetings/${e(id)}`, changes),
   /** The shared use cases that a change to these lines (or without any, deleting it) sends back to their authors. */
