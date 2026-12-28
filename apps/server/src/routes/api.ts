@@ -55,7 +55,8 @@ import * as meetBot from '../services/meetBot.js';
 import * as meetings from '../services/meetings.js';
 import * as callDrafts from '../services/callDrafts.js';
 import * as boardShare from '../services/boardShare.js';
-import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange } from '../services/meetingEdits.js';
+import { deleteMeeting, editMeeting, parseHeldOn, parseLineEdits, previewMeetingChange, setMinutesLink } from '../services/meetingEdits.js';
+import { fetchMinutes } from '../services/minutesImport.js';
 import {
   competencyTests,
   createProject,
@@ -730,7 +731,7 @@ export function apiRouter(): Router {
     res.json(shown);
   });
   r.post('/ontologies/:id/meetings/upload', async (req, res) => {
-    res.status(201).json(await meetings.uploadTranscript(await project(req), requireUser(req), optStr(req.body?.title) ?? 'Uploaded call', str(req.body?.transcript, 'transcript', 2_000_000), parseHeldOn(req.body?.heldOn)));
+    res.status(201).json(await meetings.uploadTranscript(await project(req), requireUser(req), optStr(req.body?.title), str(req.body?.transcript, 'transcript', 2_000_000), parseHeldOn(req.body?.heldOn), { fileName: optStr(req.body?.fileName)?.slice(0, 200) }));
   });
   r.post('/ontologies/:id/meetings/bot', async (req, res) => {
     await requireRole((await project(req)).id, requireUser(req), meetings.FACILITATOR_ROLES, 'send the co-lead bot into a call');
@@ -839,6 +840,36 @@ export function apiRouter(): Router {
     await meetings.requireFacilitator(m, requireUser(req), 'end this call');
     await meetings.stopSimulation(m.id);
     res.json(await meetings.endLiveMeeting(m.id));
+  });
+  // Minutes or an IRC log fetched from w3.org, w3id.org or GitHub (services/minutesImport.ts): whoever may upload.
+  const importLimiter = rateLimit({
+    windowMs: 60 * 60_000, limit: 20,
+    ...(config.sharedLimits ? { store: new DbRateStore('minutes-import') } : {}),
+    standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req) => (req as Request).user?.id ?? ipKeyGenerator(clientIp(req as Request)),
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    message: { error: 'You have added a lot of minutes by link this hour. Try again later, or paste the text instead.' },
+  });
+  // And per address, since a demo tester account is one request away.
+  const importIpLimiter = rateLimit({
+    windowMs: 60 * 60_000, limit: 60,
+    ...(config.sharedLimits ? { store: new DbRateStore('minutes-import-ip') } : {}),
+    standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(clientIp(req as Request)),
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    message: { error: 'A lot of minutes have been added by link from here this hour. Try again later, or paste the text instead.' },
+  });
+  r.post('/ontologies/:id/meetings/import', (req, _res, next) => (requireUser(req), next()), importIpLimiter, importLimiter, async (req, res) => {
+    const p = await project(req);
+    const user = requireUser(req);
+    const heldOn = parseHeldOn(req.body?.heldOn);
+    const { url, raw } = await fetchMinutes(str(req.body?.url, 'url', 2000));
+    res.status(201).json(await meetings.uploadTranscript(p, user, optStr(req.body?.title), raw, heldOn, { url }));
+  });
+  r.put('/meetings/:id/minutes-link', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json(await setMinutesLink(String(req.params.id), user, typeof req.body?.url === 'string' ? req.body.url : ''));
   });
   r.post('/meetings/:id/propose', async (req, res) => {
     const user = requireUser(req);

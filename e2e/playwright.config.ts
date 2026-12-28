@@ -90,6 +90,8 @@ const apiEnv = {
   W3ID_RAW_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/raw`,
   W3ID_RESOLVER_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/r`,
   GITHUB_OIDC_ISSUER: `http://localhost:${GITHUB_STUB_PORT}`,
+  // Minutes added by link may also come from the stand-in (never in production).
+  MINUTES_IMPORT_TEST_ORIGIN: `http://localhost:${GITHUB_STUB_PORT}`,
   // The welcome page's videos come from this folder, not a GitHub release.
   MEDIA_DIR: path.join(root, 'e2e', 'fixtures', 'media'),
 };

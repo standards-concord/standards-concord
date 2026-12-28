@@ -1,0 +1,19 @@
+Meeting: Harbour Data CG call
+Date: 9 December 2026
+Chair: Ada Quill
+Present: Ada Quill, Ben Okoro, Chloé Marin
+Regrets: Dev Patel
+Repo: example/harbour-vocab
+
+Topic: Berth lengths (#12)
+Ada: should a berth record its maximum length in metres?
+Chloé: yes, and harbour masters already measure it that way
+... but older records use feet
+agreed to record lengths in metres and convert the old ones
+RESOLVED: berth length is recorded in metres
+ACTION: Chloé to write the conversion guide for old records
+
+Topic: Fuel dock opening hours (#15)
+Ben: we could reuse the opening hours property from schema.org
+Ada: Ben will draft the mapping by Friday
+ACTION: check the licence of the old opening hours data - Ben

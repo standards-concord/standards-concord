@@ -10,14 +10,16 @@
 //   POST /__app/merge merges a pull request, POST /__app/hold and /__app/release keep workflow
 //   dispatches unanswered until released, POST /__app/reset forgets everything;
 // - GitHub Actions' OIDC issuer: GET /.well-known/jwks, and GET /__oidc/token mints a run's token;
+// - a page of published minutes: GET /minutes/:file serves e2e/fixtures/minutes/:file, for adding minutes by link.
 // - w3id.org: /__w3id/raw/ids/<name>/.htaccess (perma-id/w3id.org's files; `dpv` is taken) and /__w3id/r/<name>
 //   (the resolver), with POST /__w3id/taken and /__w3id/merge to change them.
 //
 // Run as a script (`node e2e/github-stub.mjs`, PORT, GITHUB_APP_ID, GITHUB_APP_PUBLIC_KEY,
 // GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, CALLBACK_URL) or imported (createGithubStub).
 import { createPublicKey, createSign, generateKeyPairSync, randomUUID, verify } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const b64url = (v) => Buffer.from(v).toString('base64url');
 
@@ -114,6 +116,16 @@ export function createGithubStub(opts = {}) {
 
       if (req.method === 'GET' && p === '/healthz') return send(200, { ok: true });
 
+      /* ---------------- published minutes (W3C style) ---------------- */
+      const minutesFile = m(/^\/minutes\/([\w.-]+\.(?:html|txt))$/);
+      if (req.method === 'GET' && minutesFile) {
+        try {
+          const body = readFileSync(fileURLToPath(new URL(`./fixtures/minutes/${minutesFile[1]}`, import.meta.url)));
+          return res.writeHead(200, { 'content-type': minutesFile[1].endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8' }).end(body);
+        } catch {
+          return send(404, { message: 'Not Found' });
+        }
+      }
       /* ---------------- w3id.org: perma-id/w3id.org's files and the resolver ---------------- */
       // POST /__w3id/taken { name } registers a name; POST /__w3id/merge { name, target } makes w3id.org/<name>
       // redirect (303) to target, as a merged pull request would.

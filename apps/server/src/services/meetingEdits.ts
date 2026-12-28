@@ -8,6 +8,7 @@ import { analyseMeeting, botActive, botOutstanding, canFacilitate, dropMeeting, 
 import { quotedIn } from './quotes.js';
 import { canSee, getUseCase, refOf, returnToCheck, withConsentLock } from './useCases.js';
 import { logActivity } from './users.js';
+import { minutedItems } from './w3cMinutes.js';
 
 /**
  * Putting a meeting right after it is over: its title, the day it was held, what its transcript says, or deleting it.
@@ -146,6 +147,8 @@ export async function editMeeting(id: string, user: User, change: MeetingChange)
       if (gone.length) {
         const drew = drewOn(gone, transcript);
         m.transcript = transcript;
+        // What W3C-style minutes marked comes from the lines' marks: a line that went takes its mark with it.
+        if (m.minutes) m.minutes = { ...m.minutes, ...minutedItems(m.transcript, m.minutes) };
         m.facilitatorPrompts = [];
         dropAsks(m, gone);
         // The old analysis quotes what went, and one still running was given it: neither is kept.
@@ -170,6 +173,38 @@ export async function editMeeting(id: string, user: User, change: MeetingChange)
   emit(m, { type: 'meeting', meeting: m });
   // The page asks again while it shows "processing"; if this run dies, reading the meeting starts another (recoverAnalysis).
   if (readAgain) void keepAlive(analyseMeeting(m, { again: true })).catch((err) => console.warn(`[meetings] analysis of ${m.id} after an edit failed: ${(err as Error).message}`));
+  return meetingView(await getMeeting(id), user);
+}
+
+/**
+ * The address of the published minutes, which issue comments link to: set or cleared by whoever uploaded the meeting
+ * and the people who run calls. Only shown as a link and put in comment text, never fetched.
+ */
+export async function setMinutesLink(id: string, user: User, url: string): Promise<Meeting | undefined> {
+  const link = url.trim();
+  if (link) {
+    let u: URL | undefined;
+    try {
+      u = new URL(link);
+    } catch {
+      u = undefined;
+    }
+    if (!u || u.protocol !== 'https:' || u.username || u.password || link.length > 2000) throw new HttpError(400, 'Give the full https address of the published minutes, such as https://www.w3.org/2026/12/16-dpvcg-minutes.html');
+  }
+  const m = await transaction(async () => {
+    const m = await getMeeting(id);
+    await requireKeeper(m, user, 'change');
+    if (!m.minutes) throw new HttpError(409, 'Only minutes written in the W3C style have a link to the published minutes');
+    if (link) m.minutes = { ...m.minutes, minutesUrl: link };
+    else {
+      const { minutesUrl: _gone, ...rest } = m.minutes;
+      m.minutes = rest;
+    }
+    await saveMeeting(m);
+    await logActivity({ ontologyId: m.ontologyId, actorId: user.id, type: 'meeting.updated', message: link ? `set the link to the published minutes of “${m.title}”` : `cleared the link to the published minutes of “${m.title}”`, link: `/o/${m.ontologyId}/meetings/${m.id}` });
+    return m;
+  });
+  emit(m, { type: 'meeting', meeting: m });
   return meetingView(await getMeeting(id), user);
 }
 

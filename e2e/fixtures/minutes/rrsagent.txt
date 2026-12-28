@@ -1,0 +1,43 @@
+13:28:51 <RRSAgent> RRSAgent has joined #hdcg
+13:28:51 <RRSAgent> logging to https://www.w3.org/2026/12/09-hdcg-irc
+13:28:52 <ada> ada has joined #hdcg
+13:28:53 <Zakim> Zakim has joined #hdcg
+13:28:54 <Zakim> Meeting: HDCG
+13:28:54 <Zakim> Date: 09 December 2026
+13:28:54 <agendabot> agenda: https://www.w3.org/events/meetings/0000-hdcg/20261209T133000/
+13:28:55 <ada> rrsagent, make logs public
+13:29:02 <ada> Meeting: Harbour Data CG call
+13:29:10 <ada> Chair: Ada Quill
+13:29:14 <ada> scribe: benok = Ben Okoro
+13:29:20 <ada> present+ Ada Quill
+13:29:21 <chloe> chloe has joined #hdcg
+13:29:22 <chloe> present+ Chloé Marin
+13:29:25 <benok> present+ Ben Okoro
+13:29:30 <ada> regrets+ Dev Patel
+13:29:40 <ada> repo: example/harbour-vocab
+13:30:02 <ada> Topic: Berth lengths
+13:30:05 <gb> https://github.com/example/harbour-vocab/issues/12 -> Issue 12 Maximum berth length (by adaq)
+13:30:30 <benok> Ada: should a berth record its maximum length in metres?
+13:30:45 <benok> Chloé: yes, and harbour masters already measure it that way
+13:30:55 <benok> ... but older records use feet
+13:31:10 <chloe> q+
+13:31:11 * Zakim sees chloe on the speaker queue
+13:31:20 <ada> ack chloe
+13:31:40 <benok> agreed to record lengths in metres and convert the old ones
+13:32:00 <ada> RESOLVED: berth length is recorded in metres
+13:32:30 <ada> ACTION: Chloé to write the conversion note for old records
+13:32:40 <benok> s/conversion note/conversion guide/
+13:32:50 <benok> benok has left #hdcg
+13:32:52 <benok> benok has joined #hdcg
+13:33:00 <Zakim> agendum 2 -- -> Fuel dock opening hours https://example.org/agenda#2 -- taken up [from ada]
+13:33:05 <gb> https://github.com/example/harbour-vocab/issues/15 -> Issue 15 Opening hours of the fuel dock (by chloem)
+13:33:30 <benok> Ben: we could reuse the opening hours property from schema.org
+13:33:50 <benok> Ada: Ben will draft the mapping by Friday
+13:34:10 <chloe> +1
+13:34:20 <ada> PROPOSED: reuse schema.org openingHours for the fuel dock
+13:34:40 <ada> action benok: check the licence of the old opening hours data - due 16 December
+13:35:00 <chloe> <chloe> sorry, my connection is bad
+13:35:10 <ada> zakim, end meeting
+13:35:12 <Zakim> As of this point the attendees have been Ada Quill, Chloé Marin, Ben Okoro
+13:35:15 <Zakim> RRSAgent, please draft minutes
+13:35:16 <RRSAgent> I have made the request to generate https://www.w3.org/2026/12/09-hdcg-minutes.html Zakim

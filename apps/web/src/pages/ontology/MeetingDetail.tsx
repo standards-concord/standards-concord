@@ -15,6 +15,7 @@ import { useSession } from '../../lib/session';
 import { usePageTitle } from '../../lib/pageTitle';
 import { DeleteMeetingDialog, EditMeetingDialog, TranscriptEditor } from '../../components/MeetingEdit';
 import { ChatToggle, MeetingStatus, ShareToggle, useCanFacilitate, whenHeld } from './Meetings';
+import { IssuesCard, LineMarkBadge, MarkedItems, MinutesCard, lineText } from './MinutesRecord';
 import { CallDraftsCard } from '../../components/CallDrafts';
 
 const SPEAKER_COLORS = ['#2563eb', '#c2410c', '#15803d', '#9333ea', '#be185d', '#0e7490', '#a16207', '#4f46e5'];
@@ -231,7 +232,8 @@ export function MeetingDetailPage() {
               <span className="text-xs font-semibold" style={{ color: colorFor(l.speaker) }}>
                 {l.speaker}
               </span>
-              <p className="text-sm leading-relaxed">{l.text}</p>
+              <LineMarkBadge l={l} />
+              <p className={`text-sm leading-relaxed ${l.mark === 'topic' || l.mark === 'subtopic' ? 'font-semibold' : ''}`}>{lineText(l, mt.minutes)}</p>
               {lineUseCases.get(i)?.map((u) => (
                 <Link key={u.id} to={`/o/${id}/use-cases/${u.id}`} className="mt-1 mr-1 inline-block rounded-full bg-accent-soft px-1.5 py-0.5 font-mono text-[0.65rem] text-accent hover:underline" title="This line fed into a use case">
                   {useCaseLabel(u)}
@@ -447,7 +449,13 @@ export function MeetingDetailPage() {
               ),
             }))}
           />
-          {view === 'summary' && <SummaryView a={a} onOpen={setView} />}
+          {view === 'summary' && (
+            <>
+              <MinutesCard m={mt} mayEdit={mayEdit} onSaved={(x) => m.setData(x)} />
+              <SummaryView a={a} onOpen={setView} />
+              <IssuesCard m={mt} />
+            </>
+          )}
           {view === 'transcript' && transcriptCard}
           {view === 'prompts' && promptsCard}
           {view === 'extracted' && <ExtractedView a={a} />}
@@ -458,6 +466,7 @@ export function MeetingDetailPage() {
           <div className="space-y-4">
             {(live || !!mt.callDrafts?.length) && draftsCard}
             {promptsCard}
+            <MinutesCard m={mt} mayEdit={mayEdit} onSaved={(x) => m.setData(x)} />
             {a ? (
               <SummaryView a={a} />
             ) : (
@@ -517,23 +526,12 @@ function SummaryView({ a, onOpen }: { a: MeetingAnalysis; onOpen?: (v: View) => 
         </ul>
         {a.decisions.length > 0 && (
           <Section title="Decisions" icon={Gavel}>
-            <ul className="list-disc space-y-1 pl-5">
-              {a.decisions.map((q, i) => (
-                <li key={i}>{q}</li>
-              ))}
-            </ul>
+            <MarkedItems kind="decision" a={a} />
           </Section>
         )}
         {!!a.actions?.length && (
           <Section title="Actions" icon={ListChecks}>
-            <ul className="list-disc space-y-1 pl-5">
-              {a.actions.map((x, i) => (
-                <li key={i}>
-                  {x.action}
-                  {(x.owner || x.due) && <span className="text-muted"> ({[x.owner, x.due].filter(Boolean).join(', ')})</span>}
-                </li>
-              ))}
-            </ul>
+            <MarkedItems kind="action" a={a} />
           </Section>
         )}
         {a.disagreements.length > 0 && (
