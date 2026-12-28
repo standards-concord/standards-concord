@@ -389,6 +389,12 @@ export interface OntologyProject {
    * Set when it is created with such a name, or when an owner asks w3id.org for it. See ownW3idName.
    */
   w3id?: import('./w3id.js').W3idState;
+  /**
+   * DOIs through Zenodo, which archives each GitHub release of a repository someone switched on there. Concord can't
+   * switch it on (it is the person's own Zenodo account): an owner says they did, and Concord then finds each new
+   * version's DOI.
+   */
+  zenodo?: { on: boolean; since: string; by: string; conceptDoi?: string; checkedAt?: string };
   createdAt: string;
   updatedAt: string;
   /** Set aside by an owner: it can be read, but takes nothing new until an owner restores it. `stage` is then 'archived'. */
@@ -1783,6 +1789,9 @@ export interface Release {
   versionIRI: string;
   commit?: string;
   githubUrl?: string;
+  /** This version's DOI: found on Zenodo once it archived the GitHub release, or added by hand. */
+  doi?: string;
+  doiAddedBy?: 'zenodo' | 'hand';
   createdBy: string;
   createdAt: string;
   publishedAt?: string;

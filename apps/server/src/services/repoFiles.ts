@@ -14,12 +14,14 @@ import { PUBLIC_BASE } from '../public/w3id.js';
 export function repoFiles(project: OntologyProject, graph: OntologyGraph, release: { version: string; date: string }): Record<string, string | null> {
   const meta = graph.metadata();
   const repository = project.github ? `https://github.com/${project.github.repo}` : undefined;
-  const citation = citationOf(meta, { title: project.title, ontologyIRI: project.ontologyIRI, version: release.version, date: release.date, repository });
+  // A version's own DOI is minted after its files are written, so the repository names the all-versions one.
+  const doi = project.zenodo?.conceptDoi;
+  const citation = citationOf(meta, { title: project.title, ontologyIRI: project.ontologyIRI, version: release.version, date: release.date, repository, doi });
   const page = `${config.publicUrl}${PUBLIC_BASE}/${encodeURIComponent(project.slug)}`;
   const group = `${config.webUrl}/o/${project.id}`;
   const licence = knownLicence(meta.license);
   const files: Record<string, string | null> = {
-    'README.md': readme(project, meta, { version: release.version, page, group, licenceName: licence?.name }),
+    'README.md': readme(project, meta, { version: release.version, page, group, licenceName: licence?.name, doi }),
     [CITATION_FILE]: citationCff(citation),
     'CONTRIBUTING.md': contributing(project.title, group),
     '.github/ISSUE_TEMPLATE/config.yml': issueConfig(project.title, group),
@@ -32,12 +34,36 @@ export function repoFiles(project: OntologyProject, graph: OntologyGraph, releas
   else if (meta.license) files.LICENSE = `This ontology is published under the licence at ${meta.license}\n`;
   // A licence taken away is taken away from the repository too.
   else files.LICENSE = null;
+  // What Zenodo archives each GitHub release as, once its owner switches the repository on there. Only with a licence
+  // Zenodo knows by name: otherwise Zenodo reads the repository (and its LICENSE) itself, as it does with no file.
+  files['.zenodo.json'] = licence ? zenodoJson(project, meta, citation.authors, licence.spdx) : null;
   return files;
 }
 
 const one = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-function readme(project: OntologyProject, meta: ReturnType<OntologyGraph['metadata']>, o: { version: string; page: string; group: string; licenceName?: string }) {
+/**
+ * Zenodo's description of each archived version. Only the fields Concord's own .zenodo.json already uses (which
+ * Zenodo accepted for its release v0.52.3), as an ontology is a dataset: a field Zenodo doesn't know fails the archive.
+ */
+function zenodoJson(project: OntologyProject, meta: ReturnType<OntologyGraph['metadata']>, authors: string[], spdx: string) {
+  const html = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const description = (meta.description ?? project.description).trim();
+  const keywords = ['ontology', ...(project.domain ? [project.domain] : [])];
+  const body = {
+    upload_type: 'dataset',
+    title: one(meta.title ?? project.title),
+    description: `<p>${html(description || one(meta.title ?? project.title))}</p><p>Its terms are at <a href="${html(project.ontologyIRI)}">${html(project.ontologyIRI)}</a>.</p>`,
+    creators: authors.map((name) => ({ name })),
+    license: spdx.toLowerCase(),
+    access_right: 'open',
+    keywords,
+  };
+  return `${JSON.stringify(body, null, 2)}
+`;
+}
+
+function readme(project: OntologyProject, meta: ReturnType<OntologyGraph['metadata']>, o: { version: string; page: string; group: string; licenceName?: string; doi?: string }) {
   const title = one(meta.title ?? project.title);
   const licence = meta.license ? `${o.licenceName ?? meta.license} (${meta.license}). See [LICENSE](LICENSE).` : meta.licenseStatus ? LICENSE_STATUS_TEXT[meta.licenseStatus] : 'No licence is stated, so ask its makers before reusing it.';
   return `# ${title}
@@ -47,7 +73,8 @@ ${(meta.description ?? project.description).trim()}
 - **Latest version:** ${o.version} ([what changed](CHANGELOG.md))
 - **Address of its terms:** <${project.ontologyIRI}>
 - **Documentation:** <${o.page}>
-- **Licence:** ${licence}
+- **Licence:** ${licence}${o.doi ? `
+- **DOI (all versions):** [${o.doi}](https://doi.org/${o.doi})` : ''}
 
 ## Use it
 

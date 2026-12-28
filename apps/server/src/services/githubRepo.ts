@@ -145,7 +145,8 @@ export async function finishConnect(query: Record<string, unknown>, actor: User 
       if ((await list<OntologyProject>('ontologies')).some(held)) throw new HttpError(409, `${info.full_name} is already the home of another ontology on Concord.`);
       const same = p.github?.repoId === repo.id;
       const github: NonNullable<OntologyProject['github']> = { repo: info.full_name, branch, path: '', repoId: repo.id, installationId, seed: seed ?? (same ? p.github?.seed : undefined), connectedBy: actor.id, connectedAt: clock.iso() };
-      return await put('ontologies', { ...p, github, updatedAt: clock.iso() });
+      // Zenodo is switched on for a repository, so another repository starts without it.
+      return await put('ontologies', { ...p, github, zenodo: same ? p.zenodo : undefined, updatedAt: clock.iso() });
     });
     await logActivity({ ontologyId: linked.id, actorId: actor.id, type: 'ontology.github', message: `gave ${linked.title} a home on GitHub: ${linked.github!.repo}`, link: `/o/${linked.id}` });
     await publishLatest(linked);
@@ -213,7 +214,8 @@ export async function disconnectGithub(ontologyId: string, actor: User | undefin
   await requireRole(ontologyId, actor, ['owner'], 'stop publishing this ontology to GitHub');
   const saved = await transaction(async () => {
     const p = (await get<OntologyProject>('ontologies', ontologyId))!;
-    return await put('ontologies', { ...p, github: undefined, updatedAt: clock.iso() });
+    // DOIs come from that repository's GitHub releases, so they stop with it (versions keep the DOIs they have).
+    return await put('ontologies', { ...p, github: undefined, zenodo: undefined, updatedAt: clock.iso() });
   });
   await logActivity({ ontologyId, actorId: actor!.id, type: 'ontology.github', message: `stopped publishing ${saved.title} to GitHub`, link: `/o/${ontologyId}` });
   return saved;
@@ -229,6 +231,7 @@ export async function githubHome(ontologyId: string) {
     ...githubPublishStatus(),
     repo: project.github ? { name: project.github.repo, url: `https://github.com/${project.github.repo}`, lost: project.github.lost, throughApp: !!project.github.installationId } : undefined,
     job: current ? { status: current.status, reason: current.reason } : undefined,
+    zenodo: project.zenodo ? { on: project.zenodo.on, since: project.zenodo.since, conceptDoi: project.zenodo.conceptDoi } : undefined,
   };
 }
 

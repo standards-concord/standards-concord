@@ -234,7 +234,7 @@ export async function pageInput(
     kind: isDraft ? 'draft' : 'release',
     version,
     release: release && !isDraft ? {
-      level: release.level, notes: notes ?? '', publishedAt: release.publishedAt, githubUrl: release.githubUrl, aiUse: release.aiUse,
+      level: release.level, notes: notes ?? '', publishedAt: release.publishedAt, githubUrl: release.githubUrl, aiUse: release.aiUse, doi: release.doi,
       ...(migration && { migrationHref: opts.relativeDownloads ? MIGRATION_FILE : `${root}/${version}/${MIGRATION_FILE}` }),
       ...(release.level === 'major' && { removedUnsaid: await removedUnsaid(project, release, graph, notes ?? '') }),
     } : undefined,
@@ -778,6 +778,7 @@ export function publicRouter(): Router {
         version: version === 'draft' ? undefined : version,
         date: release?.publishedAt,
         repository: project.github ? `https://github.com/${project.github.repo}` : undefined,
+        doi: release?.doi,
       });
       res.set('Cache-Control', requested === 'latest' || version === 'draft' ? 'no-cache' : 'public, max-age=300');
       res.set('Content-Disposition', `attachment; filename="${CITATION_FILE}"`);

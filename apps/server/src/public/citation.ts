@@ -24,11 +24,13 @@ export interface Citation {
   licence?: string;
   /** The repository that holds it, as https://github.com/<owner>/<repo>. */
   repository?: string;
+  /** Its DOI: the version's own, or (at the top of the repository) the one for all its versions. */
+  doi?: string;
 }
 
 const isIri = (v: string) => /^[a-z][a-z0-9+.-]*:[^\s]+$/i.test(v);
 
-export function citationOf(meta: OntologyMetadata, opts: { title: string; ontologyIRI: string; version?: string; date?: string; repository?: string }): Citation {
+export function citationOf(meta: OntologyMetadata, opts: { title: string; ontologyIRI: string; version?: string; date?: string; repository?: string; doi?: string }): Citation {
   const title = meta.title ?? opts.title;
   const named = meta.creators.filter((c) => !isIri(c));
   const authors = named.length ? named : meta.publisher && !isIri(meta.publisher) ? [meta.publisher] : [`${title} contributors`];
@@ -42,6 +44,7 @@ export function citationOf(meta: OntologyMetadata, opts: { title: string; ontolo
     description: meta.description?.replace(/\s+/g, ' ').trim() || undefined,
     licence: meta.license,
     repository: opts.repository,
+    doi: opts.doi,
   };
 }
 
@@ -60,6 +63,7 @@ export function citationCff(c: Citation): string {
     'authors:',
     ...c.authors.map((a) => `  - name: ${q(a)}`),
     ...(c.version ? [`version: ${q(c.version)}`] : []),
+    ...(c.doi ? [`doi: ${q(c.doi)}`] : []),
     ...(c.date && /^\d{4}-\d{2}-\d{2}$/.test(c.date) ? [`date-released: ${c.date}`] : []),
     // The format allows only web addresses here (a urn: IRI would make the file invalid).
     ...(/^https?:\/\//.test(c.url) ? [`url: ${q(c.url)}`] : []),
@@ -82,6 +86,8 @@ export function bibtex(c: Citation): string {
     ['title', `{${bib(c.title)}}`],
     ['year', year],
     ['version', c.version && bib(c.version)],
+    // DOIs are kept to characters BibTeX reads as written (zenodo.ts), and escaping would change them.
+    ['doi', c.doi],
     ['url', c.url],
     ['note', c.version ? `Version ${bib(c.version)}` : 'Working draft'],
   ];
