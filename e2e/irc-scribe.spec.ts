@@ -129,7 +129,10 @@ test('Concord stands down when a person scribes, and “concord, stop” in the 
 });
 
 test('“off the record” said in the call pauses the notes, and what follows it never reaches the channel', async ({ page, browser }) => {
+  // The call starts before Concord is asked to write: with "off the record" only the second line, a slow join
+  // (a few seconds) found it already said, so it paused before it was ever seen writing. Three lines come first.
   const { id, mid, channel, member } = await group(page, browser, [
+    ...lots(3),
     { speaker: 'Aisha Rahman', text: 'We should model a berth as a kind of place.' },
     { speaker: 'Tom Okafor', text: 'This is off the record, but the budget is cut.' },
     { speaker: 'Aisha Rahman', text: 'The secret plan is to merge with the other port.' },

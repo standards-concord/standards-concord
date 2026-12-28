@@ -94,6 +94,8 @@ export type ScribeRecord = {
   likeScribe: { nick: string; at: number }[];
   /** Said the introduction (and scribe+). */
   introduced?: boolean;
+  /** The nicks Concord has said scribe+ as: a line from another (a fresh connection that couldn't take the nick) says scribe+ first. */
+  as?: string[];
 };
 
 export type Run = { token: string; items: { id: string; speaker: string; speech: string }[] };
@@ -108,7 +110,7 @@ const slotId = () => newToken().slice(4, 16);
 
 /* --------------------------------------------------------------------------------------------- what is said */
 
-const BACKCHANNEL = new Set(['yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'thanks', 'thank', 'you', 'cheers', 'right', 'sure', 'mm', 'mhm', 'mmhm', 'hmm', 'uh-huh', 'uh', 'um', 'great', 'good', 'cool', 'fine', 'exactly', 'indeed', 'agreed', 'no', 'nope', 'so', 'and', 'well', 'oh', 'ah', 'right-o', 'alright', 'all', 'sounds']);
+const BACKCHANNEL = new Set(['yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'thanks', 'thank', 'you', 'cheers', 'right', 'sure', 'mm', 'mhm', 'mmhm', 'hmm', 'uh-huh', 'uh', 'um', 'great', 'good', 'cool', 'fine', 'exactly', 'indeed', 'agreed', 'no', 'nope', 'so', 'and', 'well', 'oh', 'ah', 'right-o', 'alright', 'all', 'sounds', 'mm-hm', 'sorry', 'go', 'on', 'ahead', 'please', 'can', 'hear', 'me', 'now']);
 /** A turn that is only "yes", "ok", "thanks" and the like. */
 export function backchannel(text: string) {
   const words = text.toLowerCase().replace(/[^\p{L}\s'-]+/gu, ' ').split(/\s+/).filter(Boolean);
@@ -238,7 +240,9 @@ export function standIn(items: Run['items']): ScribeAnswer {
     const rest = speech.trim().replace(/^(?:(?:sure|yes|yeah|well|so|ok|okay|right)[.,!]?\s+)+/i, '');
     let first = (/^.*?[.!?](?=\s|$)/.exec(rest)?.[0] ?? rest).trim().replace(/[.!?]+$/, '');
     if (first.length > 140) first = `${first.slice(0, 140).replace(/\s+\S*$/, '')}`;
-    return { id, text: first ? `says ${first.charAt(0).toLowerCase()}${first.slice(1)}` : '' };
+    // "CC BY…" and "I…" keep their capitals.
+    const lower = !/^(?:[A-Z]{2,}|I)\b/.test(first);
+    return { id, text: first ? `says ${lower ? first.charAt(0).toLowerCase() : first.charAt(0)}${first.slice(1)}` : '' };
   });
   let suggestion: ScribeAnswer['suggestion'];
   for (const { speaker, speech } of items) {
@@ -526,6 +530,30 @@ export function introduce(sc: ScribeRecord, who: string, now = Date.now()) {
     { id: slotId(), kind: 'intro', status: 'ready', text: `Concord is taking notes for ${cutBytes(who, 60)}: short AI summaries of what each person says, not their words. To stop it, say: ${config.irc.nick}, stop. To make it leave: ${config.irc.nick}, bye. More: ${DOCS}`, at: now },
     { id: slotId(), kind: 'scribe+', status: 'ready', text: 'scribe+', at: now },
   );
+}
+
+/**
+ * The writer's nick, before it is given lines: the first is the one its scribe+ goes out as; a new one (a fresh
+ * connection that couldn't take Concord's nick, because a lost connection still holds it) says scribe+ for itself
+ * first, so the channel's own minutes take its lines as the scribe's.
+ */
+export function writingAs(sc: ScribeRecord, nick: string, now = Date.now()) {
+  if (!sc.as) {
+    sc.as = [nick];
+    return;
+  }
+  // Back under a nick it has scribed as: a scribe+ for another, not yet given out, is no longer needed.
+  if (sc.as.includes(nick)) {
+    sc.slots = sc.slots.filter((s) => !(s.kind === 'scribe+' && s.status === 'ready' && s.text !== `scribe+ ${nick}` && s.text?.startsWith('scribe+ ')));
+    return;
+  }
+  sc.as = [...sc.as.slice(-4), nick];
+  // A plain scribe+ not yet given out (Concord writing again after standing down) would be said too: this one says it.
+  sc.slots = sc.slots.filter((s) => !(s.kind === 'scribe+' && s.status === 'ready' && s.text === 'scribe+'));
+  const at = sc.slots.findIndex((s) => s.status === 'ready' || s.status === 'drafting');
+  const slot: Slot = { id: slotId(), kind: 'scribe+', status: 'ready', text: `scribe+ ${nick}`, at: now };
+  if (at < 0) sc.slots.push(slot);
+  else sc.slots.splice(at, 0, slot);
 }
 
 /** A facilitator's own line for the minutes (a topic, proposal, decision or action): after the summaries before it, never skipped. */

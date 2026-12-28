@@ -27,6 +27,8 @@ import { startIrcStub } from '../../../e2e/irc-stub.mjs';
 type Stub = {
   port: number;
   say(channel: string, nick: string, text: string): void;
+  drop(nick: string): void;
+  kick(channel: string, nick: string, by?: string): void;
   state(): { clients: { nick: string; channels: string[] }[]; said: { nick: string; channel: string; text: string }[] };
   reset(): void;
   close(): Promise<void>;
@@ -242,6 +244,63 @@ describe('Concord as scribe', () => {
     expect(wrote(channel)).toContain('(Concord has paused its notes.)');
     expect((await as(owner, 'post', `/meetings/${m.id}/end`)).status).toBe(200);
   }, 90_000);
+
+  it('comes back after a lost connection and carries on writing, but not after being removed from the channel', async () => {
+    // A dropped connection used to end Concord's notes for the rest of the call.
+    const channel = `#harbour-${randomUUID().slice(0, 6)}`;
+    const p = await group(channel);
+    const m = await call(p, Array.from({ length: 30 }, (_, i) => ({ speaker: i % 2 ? 'Ana Ruiz' : 'Tom Okafor', text: `Point number ${i} about berths and their codes.` })), 1500);
+    await writing(m);
+    await until('introduced', () => wrote(channel).includes('scribe+'));
+    const inIt = () => irc.state().clients.filter((c) => c.nick?.startsWith('concord') && c.channels.includes(channel)).map((c) => c.nick!);
+    const [first] = await until('in the channel', () => inIt().length === 1 && inIt());
+    irc.drop(first);
+    await until('gone', () => inIt().length === 0);
+    // A decision put in while it is away goes out once it is back, once.
+    expect((await as(owner, 'post', `/meetings/${m.id}/irc/lines`, { kind: 'decision', text: 'Berths keep their codes', clientId: randomUUID() })).status).toBe(200);
+    // Back within a few seconds, writing again, with what was said meanwhile.
+    await until('back', () => inIt().length === 1, 30_000);
+    const before = wrote(channel).length;
+    await until('writing again', () => wrote(channel).length > before + 1, 30_000);
+    await until('the decision', () => wrote(channel).includes('RESOLVED: Berths keep their codes'), 30_000);
+    await new Promise((r) => setTimeout(r, 3000));
+    expect(wrote(channel).filter((t) => t === 'RESOLVED: Berths keep their codes')).toHaveLength(1);
+    const x = await meeting(m.id);
+    expect(x.irc?.state).toBe('listening');
+    expect(x.irc?.scribe?.state).toBe('writing');
+    // Removed by a person: that is an answer, and it stays out.
+    irc.kick(channel, inIt()[0], 'mei');
+    await until('stopped', async () => (await meeting(m.id)).irc?.state === 'stopped', 30_000);
+    await new Promise((r) => setTimeout(r, 7000));
+    expect(inIt()).toEqual([]);
+    await as(owner, 'post', `/meetings/${m.id}/end`);
+  }, 120_000);
+
+  it('stopped while it waits to reconnect, it doesn’t come back', async () => {
+    // A reconnect waiting out its delay used to start anyway after a stop, and join the channel for a moment.
+    const channel = `#harbour-${randomUUID().slice(0, 6)}`;
+    const p = await group(channel);
+    const m = await call(p, Array.from({ length: 30 }, (_, i) => ({ speaker: i % 2 ? 'Ana Ruiz' : 'Tom Okafor', text: `Point number ${i} about berths and their codes.` })), 1500);
+    await writing(m);
+    await until('introduced', () => wrote(channel).includes('scribe+'));
+    const inIt = () => irc.state().clients.filter((c) => c.nick?.startsWith('concord') && c.channels.includes(channel)).map((c) => c.nick!);
+    const [first] = await until('in the channel', () => inIt().length === 1 && inIt());
+    irc.drop(first);
+    await until('gone', () => inIt().length === 0);
+    // The reconnect is listed (it waits 5 s before it starts).
+    await until('waiting to reconnect', async () => ((await get<{ relays: unknown[] }>('kv', `irc:${m.id}`))?.relays.length ?? 0) >= 2);
+    expect((await as(owner, 'post', `/meetings/${m.id}/irc/stop`)).status).toBe(200);
+    // From the stop to past the first reconnect's delay (5 s), watched all the way: nobody joined, not even for a moment.
+    const seen: string[][] = [];
+    for (const until = Date.now() + 9000; Date.now() < until; await new Promise((r) => setTimeout(r, 50))) {
+      const nicks = irc.state().clients.filter((c) => c.nick?.startsWith('concord') && c.channels.includes(channel)).map((c) => c.nick!);
+      if (nicks.length) seen.push(nicks);
+    }
+    expect(seen).toEqual([]);
+    await until('stopped', async () => (await meeting(m.id)).irc?.state === 'stopped', 15_000);
+    expect((await meeting(m.id)).irc?.state).toBe('stopped');
+    await as(owner, 'post', `/meetings/${m.id}/end`);
+  }, 120_000);
 
   it('won’t write the minutes of a real call in the demo or for a simulated member, even on a test server, or without a real model', async () => {
     // Refusing these used to depend on IRC_SCRIBE_TEST, which also lets the tests' simulated calls through.
@@ -620,6 +679,43 @@ describe('what the code holds the model to', () => {
     scribe.tick(sc, x, now, () => false);
     expect(sc.slots.filter((s) => s.status === 'skipped')).toEqual([]);
     expect(x.irc?.scribe?.skipped).toBe(0);
+  });
+
+  it('treats "sorry, go on" and "can you hear me now?" as backchannel, and keeps an acronym’s capitals', () => {
+    // A long trial call wrote "says sorry, go on" and "says cC BY is simpler".
+    for (const t of ['Sorry, go on.', 'Can you hear me now? Good.', 'Mm-hm.', 'Go ahead, please.']) expect(scribe.backchannel(t), t).toBe(true);
+    expect(scribe.backchannel('Sorry, I disagree with the berth codes.')).toBe(false);
+    const [a, b, c] = scribe.standIn([{ id: 'a', speaker: 'Ana', speech: 'CC BY is simpler for reuse.' }, { id: 'b', speaker: 'Tom', speech: 'Pilots use both.' }, { id: 'c', speaker: 'Mei', speech: 'A window depends on the day.' }] as never).turns;
+    expect([a.text, b.text, c.text]).toEqual(['says CC BY is simpler for reuse', 'says pilots use both', 'says a window depends on the day']);
+  });
+
+  it('says scribe+ for a new nick before writing under it, once', () => {
+    // A connection that came back as concord_ (the lost one still held concord) wrote lines the channel's own
+    // minutes didn't take as the scribe's.
+    const x = writingCall();
+    const sc = scribe.newScribe(0);
+    scribe.introduce(sc, 'Olive');
+    scribe.writingAs(sc, 'concord');
+    expect(scribe.handOut(sc, 'r1').map((l) => l.text)).toEqual([expect.stringMatching(/^Concord is taking notes/), 'scribe+']);
+    scribe.acknowledge(sc, x, sc.slots.map((s) => ({ id: s.id, t: 1 })), Date.now());
+    scribe.writeLine(sc, x, 'proposal', 'one', undefined, 'u', Date.now());
+    scribe.writingAs(sc, 'concord_');
+    scribe.writingAs(sc, 'concord_');
+    expect(scribe.handOut(sc, 'r2').map((l) => l.text)).toEqual(['scribe+ concord_', 'PROPOSED: one']);
+    // A scribe+ for a nick it no longer has, not yet given out, is dropped once it has its nick back.
+    scribe.acknowledge(sc, x, sc.slots.map((s) => ({ id: s.id, t: 1 })), Date.now());
+    scribe.writingAs(sc, 'concord__');
+    scribe.writeLine(sc, x, 'proposal', 'two', undefined, 'u', Date.now());
+    scribe.writingAs(sc, 'concord');
+    expect(scribe.handOut(sc, 'r3').map((l) => l.text)).toEqual(['PROPOSED: two']);
+    // Writing again after standing down queues a scribe+; under a new nick that is the one scribe+, not two.
+    scribe.acknowledge(sc, x, sc.slots.map((s) => ({ id: s.id, t: 1 })), Date.now());
+    scribe.standDown(sc, x, 'mei');
+    scribe.handOut(sc, 'r3');
+    scribe.acknowledge(sc, x, sc.slots.map((s) => ({ id: s.id, t: 1 })), Date.now());
+    scribe.resume(sc, x, 0);
+    scribe.writingAs(sc, 'concord___');
+    expect(scribe.handOut(sc, 'r4').map((l) => l.text)).toEqual(['scribe+ concord___']);
   });
 
   it('takes only a nick as the person scribing, so nobody in the channel chooses how a Concord line starts', () => {
