@@ -53,6 +53,23 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.93.0',
+    date: '2026-12-28',
+    pr: 77,
+    title: 'IRC minutes say who took part',
+    changes: [
+      {
+        id: 'irc-took-part',
+        type: 'feat',
+        title: 'Minutes from a call with an IRC channel say who took part',
+        detail: 'When nobody typed present+ in the channel, the minutes list who took part instead: the people heard on the call, then anyone else who typed in the channel. A nick like "rosa" is taken as Rosa Lind when she spoke on the call, so nobody is listed twice.',
+        roles: ['steward', 'contributor', 'member'],
+        to: '{o}/meetings',
+        ask: 'After a call that followed your IRC channel, is everyone who took part listed, and nobody twice?',
+      },
+    ],
+  },
+  {
     version: '0.92.1',
     date: '2026-12-28',
     pr: 76,

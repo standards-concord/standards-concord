@@ -72,7 +72,7 @@ When Concord's bot is in the group's call (or in a simulated call), whoever runs
 - **During the call.** What is typed in the channel shows with what is said, marked **in #channel**. It is not taken for speech: it doesn't keep a calendar call going once nobody speaks, doesn't bring the co-lead's prompts forward, and Concord's voice never answers it. The channel going quiet is no reason to leave, since the call goes on.
 - **A lost connection** (the network drops, the IRC server restarts) is replaced by a new one, after 5 seconds and then twice as long each time, up to five times a call, so the notes carry on. The new connection doesn't introduce itself again; what was handed to the lost one and not acknowledged is marked "may not have reached the channel" and isn't said twice. If someone still holds the old nick, it joins as `concord_` and asks for the nick back as after a handover. Being removed from the channel, or asked to leave, is never undone this way, and a stop, or the call ending, while it waits to reconnect means it doesn't.
 - **Leaving** (**Stop reading #channel**, `concord, bye`, being removed, or five lost connections) doesn't end the call. It can read the channel again; what it heard before is kept.
-- **When the call ends,** before it is analysed, Concord leaves the channel and merges the two: the channel's whole log is read as one IRC log, with corrections applied, and each line read goes into the transcript after the spoken lines that came before it was typed. The minutes are what the channel marked (Topic, RESOLVED, ACTION, issues), pointing at their own lines, so the analysis looks only for what nobody marked.
+- **When the call ends,** before it is analysed, Concord leaves the channel and merges the two: the channel's whole log is read as one IRC log, with corrections applied, and each line read goes into the transcript after the spoken lines that came before it was typed. The minutes are what the channel marked (Topic, RESOLVED, ACTION, issues), pointing at their own lines, so the analysis looks only for what nobody marked. If nobody typed `present+`, the minutes list who **took part** instead (labelled so, not as present): the people heard on the call, then anyone else who typed in the channel, leaving out bots and Concord. A nick that is a speaker's first name, last name or whole name run together (`rosa`, `lind`, `rosalind` for Rosa Lind) is taken as that speaker. A `present+` from anyone means the list is the channel's, as typed.
 
 ### Concord as scribe
 
@@ -91,7 +91,7 @@ Once Concord leaves the channel (asked to, stopped, removed, or out of reconnect
 
 Everyone in the group sees the status and what Concord wrote; only those who run calls see the suggestions and controls. A simulated call, the demo ontology and a simulated persona can't be scribed outside the tests (`IRC_SCRIBE_TEST`), and a real call needs a real model. Summaries already in the channel can't be withdrawn; anyone can correct one there with `s/old/new/`.
 
-Not in this release: gb's `Note owner/repo#N:` lines from the issue cards (Copy for IRC remains), `present+` and Zakim commands, matching call names to IRC nicks, and calls on Zoom (Concord's bot joins Google Meet so far).
+Not in this release: gb's `Note owner/repo#N:` lines from the issue cards (Copy for IRC remains), Concord typing `present+` for people or Zakim commands, matching call names to IRC nicks beyond who took part, and calls on Zoom (Concord's bot joins Google Meet so far).
 
 ## Posting the comments
 

@@ -411,6 +411,33 @@ const CONTINUED = /^(?:\.\.\.|…)\s?/;
 const nickKey = (nick: string) => nick.toLowerCase().replace(/_+$/, '').replace(/^@/, '');
 
 /**
+ * Who took part, for minutes where nobody typed present+: the names heard on the call, then each other nick that typed
+ * in the channel (not a bot, not Concord). A nick that is a speaker's first name, last name or whole name run together
+ * ("rosa", "lind", "rosalind", "rosa_lind") is that speaker, not someone else.
+ */
+export function tookPart(speakers: string[], nicks: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const forms = new Set<string>();
+  const flat = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  for (const raw of speakers) {
+    const name = raw.trim().replace(/\s+/g, ' ');
+    if (!name || /\bconcord\b/i.test(name) || name === 'Notes' || name === 'Unknown' || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push(name);
+    forms.add(flat(name));
+    for (const part of name.split(' ')) if (flat(part).length >= 2) forms.add(flat(part));
+  }
+  for (const nick of nicks) {
+    const key = nickKey(nick);
+    if (!key || BOTS.has(key) || key.startsWith('concord') || forms.has(flat(key))) continue;
+    forms.add(flat(key));
+    out.push(key);
+  }
+  return out;
+}
+
+/**
  * Whether a line typed in a channel says someone else is scribing now: "scribe: harsh", "scribenick: harsh",
  * "scribe+ harsh", or a bare "scribe+" from them. The nick of the new scribe, or undefined. Concord itself
  * (`self`, and "concord") is never the answer: those are Concord's own commands, or someone giving it the job.

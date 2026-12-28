@@ -103,6 +103,9 @@ test('an owner has Concord write the minutes: a summary per turn, and a decision
   await expect(page.getByRole('radiogroup', { name: 'Meeting views' })).toBeVisible({ timeout: 45_000 });
   // The decision is in the minutes as put in; Concord's summaries are kept with the call, not in its transcript.
   await expect(page.getByRole('list', { name: 'Decisions in the minutes' }).getByText('Add an expenses flag')).toBeVisible();
+  // Nobody typed present+, so the minutes say who took part (the call's speakers), labelled as that, not "present".
+  await page.getByRole('button', { name: '3 took part' }).click();
+  await expect(page.getByText(': Mei Chen, Aisha Rahman, Tom Okafor')).toBeVisible();
   await page.getByText(/What Concord wrote in #port-/).click();
   await expect(page.getByText('TomOkafor: says the codes come from the port authority list')).toBeVisible();
   await page.getByRole('radio', { name: 'Transcript' }).click();

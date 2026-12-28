@@ -152,6 +152,8 @@ describe('reading the channel beside a call', () => {
     expect(done.minutes?.decisions.map((d) => d.text)).toEqual([expect.stringMatching(/berth codes follow the port authority list/)]);
     expect(done.minutes?.decisions[0].line).toBe(decision);
     expect(done.minutes?.actions[0]).toMatchObject({ line: action });
+    // Nobody typed present+, so the minutes say who took part: the call's speakers, with "ana" read as Ana Ruiz.
+    expect(done.minutes).toMatchObject({ present: ['Ana Ruiz', 'Tom Okafor'], presentFrom: 'took-part' });
     expect(done.irc).toMatchObject({ state: 'stopped', merged: 3 });
     // Only its one line was ever said in the channel.
     expect(irc.state().said.filter((s) => s.nick === 'concord' && s.channel === channel)).toHaveLength(1);

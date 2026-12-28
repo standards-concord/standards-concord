@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { issueComment, issuesDiscussed, asMinutesLine } from '@concord/shared';
 import { heuristicAnalysis, parseTranscript } from '../src/services/meetings.js';
-import { detectMinutes, htmlToText, issueRefs, linesForAnalysis, looksHtml, meetingMinutes, mergeMarked, minutedItems, minutesDay, parseAction, parseMinutes, readIrcLog } from '../src/services/w3cMinutes.js';
+import { detectMinutes, htmlToText, issueRefs, linesForAnalysis, looksHtml, meetingMinutes, mergeMarked, minutedItems, minutesDay, parseAction, parseMinutes, readIrcLog, tookPart } from '../src/services/w3cMinutes.js';
 
 /**
  * Minutes written the W3C way (scribe.perl's conventions), read as the scribe wrote them. What used to go wrong:
@@ -588,5 +588,17 @@ describe('what the fourth review found', () => {
   it('does not take unstamped markup for a log', () => {
     // "<p>Alice said <em>this</em>" lines were read as a log from someone called p.
     expect(detectMinutes('<p>Alice said <em>this</em>\n<li><a href="#x">Agenda</a>\n<p>Bob: fine')).toBeUndefined();
+  });
+});
+
+describe('who took part, when nobody typed present+', () => {
+  it('lists the call’s speakers, then each other nick, once, leaving out bots, Concord and nicks that are a speaker', () => {
+    expect(
+      tookPart(
+        ['Rosa Lind', 'Ken Ito', 'Notes', 'Unknown', 'Concord co-facilitator', 'Rosa Lind', 'Zoë Brandt'],
+        ['rosa', 'lind_', 'kenito', 'zoe', 'Zakim', 'RRSAgent', 'concord', 'concord_', 'harsh', 'harsh_', '@mei'],
+      ),
+    ).toEqual(['Rosa Lind', 'Ken Ito', 'Zoë Brandt', 'harsh', 'mei']);
+    expect(tookPart([], [])).toEqual([]);
   });
 });

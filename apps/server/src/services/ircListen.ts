@@ -12,7 +12,7 @@ import { CHANNEL, NICK } from '../irc/relay.mjs';
 import { analyseMeeting, canFacilitate, emit, getMeeting, listMeetings, meetingLock, newMeeting, requireFacilitator, saveMeeting, simulationRunning, tellCall } from './meetings.js';
 import { logActivity } from './users.js';
 import { getProject } from './ontologies.js';
-import { meetingMinutes, minutedItems, parseIrcEvents, scribeCommand } from './w3cMinutes.js';
+import { meetingMinutes, minutedItems, parseIrcEvents, scribeCommand, tookPart } from './w3cMinutes.js';
 import * as scribe from './ircScribe.js';
 import { llm } from '../llm/provider.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -1090,6 +1090,11 @@ export async function mergeIntoCall(meetingId: string): Promise<void> {
     x.transcript = merged;
     if (parsed) {
       const minutes = meetingMinutes(parsed);
+      // Nobody typed present+: say who took part instead (the call's speakers and the channel's other nicks), marked.
+      if (!minutes.present.length) {
+        const who = tookPart(said.map((l) => l.speaker), log.filter((h) => !h.ours).map((h) => h.nick));
+        if (who.length) Object.assign(minutes, { present: who, presentFrom: 'took-part' as const });
+      }
       // Re-read over the merged transcript, so each item points at its own line.
       x.minutes = { ...minutes, ...minutedItems(merged, minutes) };
     }
