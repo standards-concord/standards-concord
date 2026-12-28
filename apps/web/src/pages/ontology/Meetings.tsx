@@ -147,16 +147,30 @@ function UploadDialog({ open, onClose }: { open: boolean; onClose: () => void })
  * Concord listens to the group's IRC channel during a call: owners and stewards set the channel (once), and anyone who
  * runs calls starts it. It only listens: it says once who it is, and leaves when asked.
  */
-function IrcDialog({ onClose, server }: { onClose: () => void; server: string }) {
+/** Whether a channel is the one a Concord administrator allowed for the group (when the server asks for that). */
+export const channelAllowed = (approval: 'admin' | 'none' | undefined, allowed: { channel: string } | undefined, channel: string) => {
+  const c = channel.trim().startsWith('#') ? channel.trim() : `#${channel.trim()}`;
+  return approval !== 'admin' || allowed?.channel.toLowerCase() === c.toLowerCase();
+};
+
+function IrcDialog({ onClose, server, approval }: { onClose: () => void; server: string; approval?: 'admin' | 'none' }) {
   const { id, ontology, hasRole, reload } = useOntology();
+  const { session } = useSession();
+  const admin = !!session?.user?.isPlatformAdmin;
   const nav = useNavigate();
   const mayChange = hasRole('owner', 'steward');
   const [channel, setChannel] = useState(ontology?.ircChannel ?? '');
   const [title, setTitle] = useState('');
+  const allowed = channelAllowed(approval, ontology?.ircAllowed, channel);
+  const [allow, setAllow] = useState(false);
   const start = useAction(async () => {
     const want = channel.trim();
     if (mayChange && want !== (ontology?.ircChannel ?? '')) {
       await api.updateOntology(id, { ircChannel: want });
+      await reload();
+    }
+    if (!allowed && admin && allow) {
+      await api.allowIrcChannel(id, want);
       await reload();
     }
     const m = await api.listenToIrc(id, title.trim() || undefined);
@@ -173,7 +187,7 @@ function IrcDialog({ onClose, server }: { onClose: () => void; server: string })
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" loading={start.pending} disabled={!channel.trim()} onClick={() => void start.run()}>
+          <Button variant="primary" loading={start.pending} disabled={!channel.trim() || (!allowed && !(admin && allow))} onClick={() => void start.run()}>
             Start listening
           </Button>
         </>
@@ -189,12 +203,60 @@ function IrcDialog({ onClose, server }: { onClose: () => void; server: string })
         <Field label="Title (optional)">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={channel.trim() ? `Call in ${channel.trim().startsWith('#') ? channel.trim() : `#${channel.trim()}`}` : 'Working group call'} />
         </Field>
+        {channel.trim() && !allowed && (
+          <IrcAllowNote admin={admin} allow={allow} setAllow={setAllow} />
+        )}
         <p className="text-xs text-muted">
           W3C channels are public and logged. Concord says once who it is and that it only listens, and writes nothing else there. Anyone in the channel can make it leave by saying “concord, bye”.
         </p>
         <InlineError error={start.error} />
       </div>
     </Dialog>
+  );
+}
+
+/** A channel no Concord administrator has allowed for the group yet: why Concord can't join, or (for one) the tick to allow it. */
+export function IrcAllowNote({ admin, allow, setAllow }: { admin: boolean; allow: boolean; setAllow: (v: boolean) => void }) {
+  if (!admin)
+    return (
+      <p className="text-sm text-warn" data-testid="irc-not-allowed">
+        A Concord administrator has to allow this channel for the group before Concord joins it, so that the channel’s operators can be asked first.
+      </p>
+    );
+  return (
+    <label className="flex items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1" checked={allow} onChange={(e) => setAllow(e.target.checked)} />
+      <span>Allow Concord in this channel for this group (you are a Concord administrator). Check that the channel’s operators have agreed.</span>
+    </label>
+  );
+}
+
+/** For a Concord administrator: whether Concord may join the group's channel, and the switch to allow it or not. */
+function IrcAllowControl() {
+  const { id, ontology, reload } = useOntology();
+  const channel = ontology?.ircChannel;
+  const allowed = !!channel && channelAllowed('admin', ontology?.ircAllowed, channel);
+  const change = useAction(async (to: string | null) => {
+    await api.allowIrcChannel(id, to);
+    await reload();
+  });
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm" data-testid="irc-allow">
+      <Hash className="size-4 text-muted" aria-hidden />
+      <span>
+        {!channel
+          ? 'The group hasn’t set an IRC channel yet.'
+          : allowed
+            ? `Concord may join ${channel} for this group (you allowed it as a Concord administrator).`
+            : `Concord may not join ${channel} for this group yet. Allow it once the channel’s operators have agreed.`}
+      </span>
+      {channel && (
+        <Button size="sm" variant={allowed ? 'ghost' : 'secondary'} loading={change.pending} onClick={() => void change.run(allowed ? null : channel)}>
+          {allowed ? `No longer allow ${channel}` : `Allow Concord in ${channel}`}
+        </Button>
+      )}
+      <InlineError error={change.error} />
+    </div>
   );
 }
 
@@ -593,6 +655,7 @@ export function MeetingsTab() {
           </Popover>
         )}
       </div>
+      {irc?.approval === 'admin' && session?.user?.isPlatformAdmin && <IrcAllowControl />}
       {list.data && !populated && (
       <div className="mb-6 grid gap-3 md:grid-cols-3">
         <ActionCard icon={FileUp} title="Upload a transcript" body="From Google Meet, Gemini notes, Zoom (.vtt) or subtitles (.srt), or your own minutes." onClick={() => setDialog('upload')} cta="Upload" />
@@ -652,7 +715,7 @@ export function MeetingsTab() {
         </Card>
       )}
       <UploadDialog open={dialog === 'upload'} onClose={() => setDialog(undefined)} />
-      {dialog === 'irc' && irc && <IrcDialog onClose={() => setDialog(undefined)} server={irc.server} />}
+      {dialog === 'irc' && irc && <IrcDialog onClose={() => setDialog(undefined)} server={irc.server} approval={irc.approval} />}
       {dialog === 'bot' && <BotDialog open onClose={() => setDialog(undefined)} onScheduled={(n) => {
             setNotice(n);
             void list.reload();

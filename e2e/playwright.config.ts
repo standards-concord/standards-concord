@@ -107,6 +107,8 @@ const apiEnv = {
   IRC_LISTEN: 'on',
   IRC_SERVER: `irc://127.0.0.1:${IRC_STUB_PORT}`,
   IRC_RELAY: 'in-process',
+  // The shared server has no administrator to allow a channel (tested in apps/server/test/ircAttach.test.ts).
+  IRC_CHANNEL_APPROVAL: 'none',
   // The welcome page's videos come from this folder, not a GitHub release.
   MEDIA_DIR: path.join(root, 'e2e', 'fixtures', 'media'),
 };

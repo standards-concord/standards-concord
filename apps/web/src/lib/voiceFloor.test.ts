@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressed, cutsIn, Floor, FOLLOW_UP_MS, isAck } from './voiceFloor';
+import { addressed, cutsIn, Floor, FOLLOW_UP_MS, isAck, saidInCall } from './voiceFloor';
 
 const BOT = 'Concord co-facilitator';
 const line = (speaker: string, text: string, final = true) => ({ speaker, text, final });
@@ -79,5 +79,14 @@ describe('when Concord speaks in a call', () => {
     expect(isAck('OK so the session class')).toBe(false);
     expect(cutsIn('Sorry')).toBe(true);
     expect(cutsIn('no')).toBe(false);
+  });
+});
+
+// A line typed in the group's IRC channel used to reach the voice as if said in the call: "concord, …" typed there was
+// answered aloud, and any typed line cut Concord off.
+describe('lines typed in the IRC channel', () => {
+  it('are not heard as speech', () => {
+    expect(saidInCall({ speaker: 'ana', text: 'concord, what is a berth?', from: 'irc' })).toBe(false);
+    expect(saidInCall({ speaker: 'Ana Ruiz', text: 'Concord, what is a berth?' })).toBe(true);
   });
 });

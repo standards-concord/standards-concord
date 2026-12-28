@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Meeting, MeetingAnalysis, UseCase } from '@concord/shared';
 import { callDraftRunning, useCaseLabel } from '@concord/shared';
-import { ArrowLeft, Bot, CircleHelp, ClipboardList, Gavel, Lightbulb, ListChecks, MessageSquare, MessageSquareWarning, Pencil, PhoneOff, Presentation, Repeat, Send, ScanSearch, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bot, Hash, CircleHelp, ClipboardList, Gavel, Lightbulb, ListChecks, MessageSquare, MessageSquareWarning, Pencil, PhoneOff, Presentation, Repeat, Send, ScanSearch, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useAction, useAsync } from '../../lib/hooks';
 import { formatDate, plural, relativeTime, titleCase } from '../../lib/format';
@@ -11,6 +11,7 @@ import { Disclosure } from '../../components/Disclosure';
 import { Markdown } from '../../components/Markdown';
 import { UseCaseRefLink } from '../../components/UseCaseSharing';
 import { useOntology } from './Layout';
+import { channelAllowed } from './Meetings';
 import { useSession } from '../../lib/session';
 import { usePageTitle } from '../../lib/pageTitle';
 import { DeleteMeetingDialog, EditMeetingDialog, TranscriptEditor } from '../../components/MeetingEdit';
@@ -42,7 +43,7 @@ const LIVE_POLL_MS = 2000;
 
 export function MeetingDetailPage() {
   const { meetingId = '' } = useParams();
-  const { id, userById } = useOntology();
+  const { id, userById, ontology } = useOntology();
   const nav = useNavigate();
   const [dialog, setDialog] = useState<'edit' | 'delete'>();
   const [editing, setEditing] = useState(false);
@@ -60,6 +61,9 @@ export function MeetingDetailPage() {
   // only grows, so the lines the page has are the cursor; asking again (or twice at once) never duplicates a line.
   const transcriptLength = useRef(0);
   transcriptLength.current = m.data?.transcript.length ?? 0;
+  // Whether the lines the page has are in the order the channel's merge gave them (ircListen.mergeIntoCall).
+  const hasMerged = useRef(false);
+  hasMerged.current = m.data?.irc?.merged !== undefined;
   useEffect(() => {
     if (!live) return;
     let asking = false;
@@ -70,7 +74,7 @@ export function MeetingDetailPage() {
       if (asking) return;
       asking = true;
       try {
-        const u = await api.meetingUpdates(meetingId, transcriptLength.current);
+        const u = await api.meetingUpdates(meetingId, transcriptLength.current, hasMerged.current);
         if (gone || u.meeting.id !== meetingId) return;
         m.setData((p) => ({ ...u.meeting, transcript: [...(p?.transcript ?? []).slice(0, u.from), ...u.lines] }));
         if (u.meeting.status !== 'live') void m.reload();
@@ -140,6 +144,7 @@ export function MeetingDetailPage() {
     }
   });
   const stopIrc = useAction(async () => m.setData(await api.stopIrc(meetingId)));
+  const readIrc = useAction(async () => m.setData(await api.readIrc(meetingId)));
   const dismiss = useAction(async () => {
     try {
       m.setData(await api.dismissBooking(meetingId));
@@ -183,6 +188,10 @@ export function MeetingDetailPage() {
   const mayEdit = mayAnalyse && !live && !scheduled && !waitingBot;
   const removedBy = mt.linesRemoved && userById(mt.linesRemoved.by)?.name;
   const botInCall = mt.bot?.status === 'joining' || mt.bot?.status === 'in-call';
+  // Reading the group's IRC channel beside a call Concord's bot is in (services/ircListen.ts attachChannel).
+  const reading = !!mt.irc && ['starting', 'listening', 'stopping'].includes(mt.irc.state);
+  const canRead = !!botInfo.data?.irc?.enabled && (mt.source === 'simulation' ? !!mt.simulation && !mt.simulation.stopped && !mt.simulation.finished : botInCall);
+  const readAllowed = channelAllowed(botInfo.data?.irc?.approval, ontology.ircAllowed, ontology.ircChannel ?? '');
   const hasChat = mt.source === 'simulation' || mt.source === 'google-meet-bot' || mt.source === 'calendar-invite';
   const canPostNow = live && (mt.source === 'simulation' || (mt.bot?.provider === 'recall' && ['joining', 'in-call'].includes(mt.bot.status)));
 
@@ -238,6 +247,11 @@ export function MeetingDetailPage() {
                 {l.speaker}
               </span>
               <LineMarkBadge l={l} />
+              {l.from === 'irc' && (
+                <span className="ml-1.5 rounded bg-surface-2 px-1 font-mono text-[0.65rem] text-muted" title="Typed in the group’s IRC channel, not said in the call">
+                  in {mt.irc?.channel ?? 'IRC'}
+                </span>
+              )}
               <p className={`text-sm leading-relaxed ${l.mark === 'topic' || l.mark === 'subtopic' ? 'font-semibold' : ''}`}>{lineText(l, mt.minutes)}</p>
               {lineUseCases.get(i)?.map((u) => (
                 <Link key={u.id} to={`/o/${id}/use-cases/${u.id}`} className="mt-1 mr-1 inline-block rounded-full bg-accent-soft px-1.5 py-0.5 font-mono text-[0.65rem] text-accent hover:underline" title="This line fed into a use case">
@@ -393,6 +407,16 @@ export function MeetingDetailPage() {
               {mt.irc?.state === 'stopping' ? 'Leaving the channel…' : 'Stop listening'}
             </Button>
           )}
+          {live && mayRun && mt.source !== 'irc' && reading && (
+            <Button icon={Hash} loading={stopIrc.pending} disabled={mt.irc?.state === 'stopping'} onClick={() => void stopIrc.run()}>
+              {mt.irc?.state === 'stopping' ? 'Leaving the channel…' : `Stop reading ${mt.irc!.channel}`}
+            </Button>
+          )}
+          {live && mayRun && mt.source !== 'irc' && !reading && canRead && ontology.ircChannel && (
+            <Button icon={Hash} loading={readIrc.pending} disabled={!readAllowed} title={readAllowed ? undefined : 'A Concord administrator has to allow the channel first, on the Meetings page.'} onClick={() => void readIrc.run()}>
+              Read {ontology.ircChannel}
+            </Button>
+          )}
           {live && mayRun && mt.source !== 'irc' && (
             <Button icon={PhoneOff} loading={end.pending} onClick={() => void end.run()}>
               End call and analyse
@@ -420,7 +444,7 @@ export function MeetingDetailPage() {
           )}
         </div>
       </div>
-      <InlineError error={analyse.error || propose.error || update.error || end.error || stopIrc.error} />
+      <InlineError error={analyse.error || propose.error || update.error || end.error || stopIrc.error || readIrc.error} />
       {dialog === 'edit' && <EditMeetingDialog m={mt} onClose={() => setDialog(undefined)} onSaved={(x) => m.setData(x)} />}
       {dialog === 'delete' && <DeleteMeetingDialog m={mt} onClose={() => setDialog(undefined)} onDeleted={() => nav(`/o/${id}/meetings`)} />}
       {proposed && !proposed.useCases.length && <Card className="mb-4 p-4 text-sm">Its use cases were made before, and their authors have since taken them back.</Card>}
@@ -650,8 +674,17 @@ function ExtractedView({ a }: { a: MeetingAnalysis }) {
 function IrcStatus({ m }: { m: Meeting }) {
   const irc = m.irc!;
   const where = `${irc.channel} on ${irc.server}`;
-  const text =
-    irc.state === 'starting'
+  const text = irc.attached
+    ? irc.state === 'starting'
+      ? `Joining ${where}…`
+      : irc.state === 'listening'
+        ? `Reading ${where}${irc.nick ? ` as ${irc.nick}` : ''} beside the call. What is typed there goes into the minutes with what is said. Concord only listens; anyone in the channel can say “concord, bye” to make it leave.`
+        : irc.state === 'stopping'
+          ? `Leaving ${where}. ${irc.stopReason ?? ''}`
+          : irc.state === 'error' && !irc.joinedAt
+            ? `Concord couldn’t join ${where}. ${irc.error ?? irc.stopReason ?? ''}`
+            : `Concord read ${where} and has left.${irc.merged !== undefined ? ` ${irc.merged} ${irc.merged === 1 ? 'line' : 'lines'} from the channel went into the transcript.` : ''} ${irc.stopReason ?? ''}`
+    : irc.state === 'starting'
       ? `Joining ${where}…`
       : irc.state === 'listening'
         ? `Listening in ${where}${irc.nick ? ` as ${irc.nick}` : ''}. Concord only listens; anyone in the channel can say “concord, bye” to make it leave.`

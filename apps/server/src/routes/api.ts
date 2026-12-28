@@ -788,7 +788,7 @@ export function apiRouter(): Router {
     const delay = Number(req.query.delayMs ?? req.body?.delayMs);
     // Anyone signed in can watch the demo's own script. A script of their own (put in other people's mouths, and
     // turned into drafts "asked by" them), or Concord's voice, is for the ontology's facilitators.
-    if (req.body?.lines !== undefined || req.body?.voice === true) {
+    if (req.body?.lines !== undefined || req.body?.voice === true || req.body?.keepOpen === true) {
       await meetings.requireFacilitator({ ontologyId: (await project(req)).id }, requireUser(req), 'script a simulated call');
     }
     res.status(201).json(
@@ -798,6 +798,7 @@ export function apiRouter(): Router {
         shareBoard: req.body?.shareBoard === true,
         voice: req.body?.voice === true,
         ...(req.body?.lines !== undefined ? { lines: scriptLines(req.body.lines) } : {}),
+        keepOpen: req.body?.keepOpen === true,
       }),
     );
   });
@@ -812,7 +813,7 @@ export function apiRouter(): Router {
     // An analysis whose run died is started again (see meetings.recoverAnalysis).
     if (m) meetings.recoverAnalysis(m);
     // So is a channel Concord was listening to and lost (see ircListen.checkLost).
-    if (m?.source === 'irc' && m.status === 'live') void keepAlive(ircListen.checkLost(m)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
+    if (m?.irc && m.status === 'live') void keepAlive(ircListen.checkLost(m)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
     res.json(m);
   });
   r.patch('/meetings/:id', async (req, res) => {
@@ -892,7 +893,7 @@ export function apiRouter(): Router {
     const m = await meetings.getMeeting(String(req.params.id));
     await meetings.requireFacilitator(m, requireUser(req), 'end this call');
     // A call followed in an IRC channel ends by Concord leaving the channel.
-    if (m.source === 'irc') return void res.json(await ircListen.stopListening(m.id, requireUser(req)));
+    if (ircListen.standalone(m)) return void res.json(await ircListen.stopListening(m.id, requireUser(req)));
     await meetings.stopSimulation(m.id);
     res.json(await voted(await meetings.endLiveMeeting(m.id)));
   });
@@ -925,6 +926,22 @@ export function apiRouter(): Router {
   r.post('/ontologies/:id/meetings/irc', async (req, res) => {
     const p = await project(req);
     res.status(201).json(await ircListen.startListening(p, requireUser(req), optStr(req.body?.title)));
+  });
+  // Reading the channel during a call Concord's bot is in.
+  r.put('/meetings/:id/irc', async (req, res) => {
+    const user = requireUser(req);
+    await meetingFor(req);
+    res.json(await ircListen.attachChannel(String(req.params.id), user, req.body?.mode));
+  });
+  // A platform administrator allows Concord in a group's channel (IRC_CHANNEL_APPROVAL=admin).
+  r.put('/ontologies/:id/irc-allowed', async (req, res) => {
+    const user = requireUser(req);
+    const found = await project(req);
+    const p = await transaction(async () => {
+      const current = await mustFindProject(found.id);
+      return updateProject(await ircListen.allowChannel(current, user, req.body?.channel ?? null));
+    });
+    res.json(await summary(p, { withHealth: false, viewer: user }));
   });
   r.post('/meetings/:id/irc/stop', async (req, res) => {
     const user = requireUser(req);
@@ -971,10 +988,13 @@ export function apiRouter(): Router {
     const m = await visible(req);
     if (meetings.simulationRunning(m)) void keepAlive(meetings.advanceSimulation(m.id)).catch((err) => console.warn(`[meeting-sim] ${(err as Error).message}`));
     meetings.recoverAnalysis(m);
-    if (m.source === 'irc' && m.status === 'live') void keepAlive(ircListen.checkLost(m)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
+    if (m.irc && m.status === 'live') void keepAlive(ircListen.checkLost(m)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
     const asked = Math.floor(Number(req.query.from));
     // A cursor past the end (or none) gets the whole transcript.
-    const from = Number.isFinite(asked) && asked >= 0 && asked <= m.transcript.length ? asked : 0;
+    // Once the channel's lines have been merged in (ircListen.mergeIntoCall) the transcript is in a new order: whole.
+    // A page's cursor from before the merge is the one to reset: the page sends `merged` once it has the new order.
+    const fresh = m.irc?.merged === undefined || req.query.merged === '1';
+    const from = Number.isFinite(asked) && asked >= 0 && asked <= m.transcript.length && fresh ? asked : 0;
     res.json({ meeting: { ...m, transcript: [] }, from, lines: m.transcript.slice(from) });
   });
   // The address the bot opens to share the board: for the people who run the call, to see what the call sees.

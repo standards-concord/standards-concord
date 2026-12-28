@@ -128,7 +128,7 @@ export function CallBoardPage() {
   const ontology = useAsync(() => (ontologyId ? api.ontology(ontologyId) : new Promise<never>(() => {})), [ontologyId]);
   const view = useAsync(() => (ontologyId ? api.view(ontologyId, 'working') : new Promise<never>(() => {})), [ontologyId]);
   usePageTitle('item', m.data ? `Call board: ${m.data.title}` : undefined);
-  const { failures, lost } = useFollow(meetingId, m.data, m.setData, m.reload, (from) => api.meetingUpdates(meetingId, from));
+  const { failures, lost } = useFollow(meetingId, m.data, m.setData, m.reload, (from) => api.meetingUpdates(meetingId, from, m.data?.irc?.merged !== undefined));
   const { refresh } = useSession();
   // A reload of the call (before or after it) can find it gone too, not just the live ask.
   const goneError = lost ?? (isGone(m.error) ? m.error : undefined);

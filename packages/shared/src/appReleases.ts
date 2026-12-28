@@ -53,6 +53,23 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.91.0',
+    date: '2026-12-28',
+    pr: 74,
+    title: 'Read the group’s IRC channel during a call Concord’s bot is in',
+    changes: [
+      {
+        id: 'irc-read-beside-call',
+        type: 'feat',
+        title: 'What is typed in the channel goes into the minutes with what is said',
+        detail: 'When Concord’s bot is in a call, whoever runs it can have Concord read the group’s IRC channel too. It only listens. What the scribe types (topics, RESOLVED, ACTION, issues) shows beside what is said, and when the call ends the two are merged, so the analysis looks only for what nobody marked. A Concord administrator allows each group’s channel first. Off on a server until its operator switches it on, and not on the hosted site until W3C has agreed.',
+        roles: ['steward'],
+        to: '{o}/meetings',
+        ask: 'Did the minutes put what was typed in the right places next to what was said?',
+      },
+    ],
+  },
+  {
     version: '0.90.0',
     date: '2026-12-28',
     pr: 73,

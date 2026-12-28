@@ -66,6 +66,11 @@ export default defineConfig({
         // A local, plain-http Solid server: only providers listed here may be private or http.
         SOLID_TRUSTED_ISSUERS: `${css}/`,
         ADMIN_WEBIDS: SOLID.admin.webId,
+        // An administrator allowing a group's IRC channel (e2e/solid-irc-allow.spec.ts). Nothing here joins a channel:
+        // the server is a local port with nothing on it, never irc.w3.org.
+        IRC_LISTEN: 'on',
+        IRC_SERVER: 'irc://127.0.0.1:9',
+        IRC_RELAY: 'in-process',
         // People who sign in with Solid keep their private data in their own pod (step 5e), as on Vercel. Their login
         // is sealed with this key (a test value, made for this suite only).
         CONCORD_SOLID_OWN_PODS: 'true',

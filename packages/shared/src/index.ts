@@ -414,6 +414,11 @@ export interface OntologyProject {
   committedFederations?: string[];
   /** The IRC channel the group minutes its calls in, such as #dpvcg: Concord can listen there during a call. Set by its owners and stewards. */
   ircChannel?: string;
+  /**
+   * The channel a platform administrator allowed Concord to join for this group (IRC_CHANNEL_APPROVAL=admin, the
+   * default): Concord joins only when the group's channel is this one. Changing the channel needs allowing again.
+   */
+  ircAllowed?: { channel: string; by: string; at: string };
 }
 
 /** One ontology in a federation: at a release, following its working draft ('draft'), or one of its development forks ('fork:<slug>'). */
@@ -862,6 +867,8 @@ export interface TranscriptLine {
   t?: number;
   /** What W3C-style minutes marked the line as (a topic, RESOLVED, ACTION…): read as written, never by AI. */
   mark?: LineMark;
+  /** Typed in the group's IRC channel during a call Concord's bot was in, rather than said in the call. */
+  from?: 'irc';
 }
 
 /** The speaker of lines that name nobody: minutes, notes and headings, kept as written. */
@@ -1095,7 +1102,7 @@ export interface Meeting {
   /** How many lines the transcript had when the co-lead bot last looked for a suggestion (paces its suggestions). */
   promptedAtLine?: number;
   /** A simulated call's progress, kept on the record so whichever server instance is asked can carry it on. */
-  simulation?: { startedAt: number; delayMs: number; next: number; stopped?: boolean; finished?: boolean; /** Lines given for this simulated call, in place of the usual script. */ lines?: TranscriptLine[] };
+  simulation?: { startedAt: number; delayMs: number; next: number; stopped?: boolean; finished?: boolean; /** Lines given for this simulated call, in place of the usual script. */ lines?: TranscriptLine[]; /** Stays live after its last line, until End call. */ keepOpen?: boolean };
   /** While 'processing': which server run is analysing the call, until when (ms). A run that dies lets it lapse. */
   analysisClaim?: { token: string; until: number };
   transcript: TranscriptLine[];
@@ -1140,6 +1147,13 @@ export interface MeetingIrc {
   stoppedAt?: string;
   /** Why it left, in words: "Stopped by Priya", "Asked to leave in the channel by mei", "The channel went quiet". */
   stopReason?: string;
+  /**
+   * Read alongside a call Concord's bot is in (not a call that only follows the channel): leaving the channel doesn't
+   * end the call, and when the call ends what was typed is merged with what was said.
+   */
+  attached?: boolean;
+  /** For an attached call, once merged: how many lines from the channel went into the transcript. */
+  merged?: number;
 }
 
 /** When a meeting was held, or for an upload nobody has dated, when it was uploaded. */
@@ -1174,7 +1188,7 @@ export interface MeetBotInfo {
   /** Bots Concord is still trying to cancel (Recall.ai hasn't confirmed yet). */
   cancelling?: number;
   /** Whether facilitators can have Concord listen to an IRC channel during a call, and on which server. */
-  irc?: { enabled: boolean; server: string };
+  irc?: { enabled: boolean; server: string; approval: 'admin' | 'none' };
 }
 
 /* ------------------------------------------------------------------------ */
