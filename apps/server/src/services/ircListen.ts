@@ -1069,7 +1069,7 @@ export async function mergeIntoCall(meetingId: string): Promise<void> {
     const log = [...(rec?.log ?? []), ...unsaid];
     // Each event's time is its place in the log, so every line read can be traced back to when it was typed. Concord's
     // own lines are read as concord's, whatever nick it had: as scribe (after its scribe+) they are the scribe's.
-    const parsed = log.length ? parseIrcEvents(log.map((h, i) => ({ nick: h.ours ? 'concord' : h.nick, text: h.text, t: i }))) : undefined;
+    const parsed = log.length ? parseIrcEvents(log.map((h, i) => ({ nick: h.ours ? 'concord' : h.nick, text: h.text, t: i })), { keepEmpty: true }) : undefined;
     const typed = (parsed?.lines ?? [])
       // Concord's summaries stay out of the transcript (what they summarise is in it already), and so do its notices.
       // A line the channel may never have got stays in, where it was put in, so a decision put in is still in the
@@ -1090,9 +1090,11 @@ export async function mergeIntoCall(meetingId: string): Promise<void> {
     x.transcript = merged;
     if (parsed) {
       const minutes = meetingMinutes(parsed);
-      // Nobody typed present+: say who took part instead (the call's speakers and the channel's other nicks), marked.
-      if (!minutes.present.length) {
-        const who = tookPart(said.map((l) => l.speaker), log.filter((h) => !h.ours).map((h) => h.nick));
+      // Nobody typed present+ (or Present:): say who took part instead (the call's speakers and the channel's other
+      // nicks), marked. A list someone kept, even one emptied again by present-, is theirs.
+      const kept = log.some((h) => !h.ours && /^\s*present\s*[:+-]/i.test(h.text));
+      if (!minutes.present.length && !kept) {
+        const who = tookPart(said.map((l) => l.speaker), log.filter((h) => !h.ours).map((h) => h.nick), { speakers: [config.meetBot.botName], nicks: [config.irc.nick] });
         if (who.length) Object.assign(minutes, { present: who, presentFrom: 'took-part' as const });
       }
       // Re-read over the merged transcript, so each item points at its own line.

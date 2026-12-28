@@ -597,8 +597,27 @@ describe('who took part, when nobody typed present+', () => {
       tookPart(
         ['Rosa Lind', 'Ken Ito', 'Notes', 'Unknown', 'Concord co-facilitator', 'Rosa Lind', 'Zoë Brandt'],
         ['rosa', 'lind_', 'kenito', 'zoe', 'Zakim', 'RRSAgent', 'concord', 'concord_', 'harsh', 'harsh_', '@mei'],
+        { speakers: ['Concord co-facilitator'], nicks: ['concord'] },
       ),
     ).toEqual(['Rosa Lind', 'Ken Ito', 'Zoë Brandt', 'harsh', 'mei']);
     expect(tookPart([], [])).toEqual([]);
+  });
+
+  it('leaves out the call’s bot and Concord by their actual names only, and a middle name is someone else', () => {
+    // A renamed call bot used to be listed, a person nicked "concordance" left out, and "lee" taken as Alice Lee Smith.
+    expect(tookPart(['Minutes helper', 'Alice Lee Smith', 'Concord Ito'], ['lee', 'alice', 'smith', 'concordance', 'scribebot', 'scribebot_'], { speakers: ['Minutes helper'], nicks: ['scribebot'] })).toEqual([
+      'Alice Lee Smith',
+      'Concord Ito',
+      'lee',
+      'concordance',
+    ]);
+  });
+
+  it('doesn’t take who took part as everyone there: an action can still go to someone who never spoke', () => {
+    // Owners used to be checked against the took-part list, so "Pat to draft" lost its owner when Pat was silent.
+    const lines = [{ speaker: 'ana', text: 'Pat to draft the berth list', mark: 'action' as const }];
+    const header = { repos: [], chairs: [], scribes: [], present: ['Ana Ruiz'] };
+    expect(minutedItems(lines, { ...header, presentFrom: 'took-part' }).actions[0]).toMatchObject({ owner: 'Pat' });
+    expect(minutedItems(lines, header).actions[0].owner).toBeUndefined();
   });
 });
