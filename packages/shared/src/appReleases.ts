@@ -53,6 +53,23 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.92.1',
+    date: '2026-12-28',
+    pr: 76,
+    title: 'Concord keeps taking notes after a dropped connection',
+    changes: [
+      {
+        id: 'irc-reconnect',
+        type: 'fix',
+        title: 'A lost connection to the IRC channel no longer ends Concord’s notes',
+        detail: 'If the network drops or the IRC server restarts during a call, Concord joins the channel again after a few seconds and carries on, up to five times a call. During a handover to a fresh connection it now waits a moment for its own nick, so every line it writes comes from the same nick and the channel’s own minutes take them all as the scribe’s.',
+        roles: ['steward'],
+        to: '{o}/meetings',
+        ask: 'If your connection dropped during a call, did Concord come back?',
+      },
+    ],
+  },
+  {
     version: '0.92.0',
     date: '2026-12-28',
     pr: 75,

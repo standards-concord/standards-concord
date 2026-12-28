@@ -9,6 +9,7 @@
 //   POST /kick  { channel, nick, by }     someone removes a nick from the channel
 //   GET  /state                            { clients: [{ nick, channels }], said: [{ nick, channel, text }], quits: [nick], commands: [line] }
 //   POST /reset                            forget what was said and who quit
+//   (in-process only) drop(nick)           the nick's connection is lost, without a QUIT
 
 import http from 'node:http';
 import net from 'node:net';
@@ -111,6 +112,11 @@ export async function startIrcStub({ port = 0, host = '127.0.0.1' } = {}) {
       if (!c) return;
       for (const o of inChannel(channel)) send(o, `:${by}!u@stub KICK ${channel} ${nick} :out`);
       c.channels.delete(channel.toLowerCase());
+    },
+    /** The connection of a nick is lost (no QUIT): as when the network drops. */
+    drop(nick) {
+      const c = byNick(nick);
+      if (c) c.sock.destroy();
     },
     state: () => ({ clients: [...clients].map((c) => ({ nick: c.nick, channels: [...c.channels] })), said: [...said], quits: [...quits], commands: [...log] }),
     reset() {

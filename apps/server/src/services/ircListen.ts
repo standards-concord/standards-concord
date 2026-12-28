@@ -44,6 +44,11 @@ const QUIET_MS = 20 * 60_000;
 const LOST_MS = 90_000;
 /** How long one relay may run: a sandbox's limit, or (in this server) none unless the operator sets one. */
 const lifetime = () => (config.irc.runner === 'vercel-sandbox' ? config.irc.sandboxMaxMs : config.irc.relayMaxMs);
+/** How long a relay runs before it leaves by itself (its limit, a little before it; or the longest call). Reaching it is no lost connection. */
+const relayMaxMs = () => {
+  const limit = lifetime();
+  return limit ? limit - Math.min(30_000, limit / 8) : MAX_CALL_MS + 60_000;
+};
 /** A relay with a limit hands over this long before it: five minutes, or a quarter of a short limit. */
 const handoverLead = (limit: number) => Math.min(5 * 60_000, limit / 4);
 /** A line both relays heard during a handover arrives twice, a moment apart: kept once. */
@@ -59,6 +64,9 @@ const NICK_ASKS = 3;
 const NICK_ASK_GAP_MS = 60_000;
 /** A handover is tried at most this many times per relay limit, this far apart. */
 const HANDOVER_TRIES = 3;
+/** A connection lost in the middle of a call (the network, the server restarting) is replaced this often at most, after a pause that doubles each time. */
+const RECONNECTS = 5;
+const reconnectDelay = (n: number) => Math.min(60_000, 5_000 * 2 ** n);
 const HANDOVER_GAP_MS = 60_000;
 
 type Relay = {
@@ -105,6 +113,8 @@ type IrcRecord = {
   /** Handovers tried (a successor started), and when last: a successor that can't join isn't retried every report. */
   handovers?: number;
   handoverAt?: number;
+  /** Times a lost connection was replaced by a new one during this call (RECONNECTS at most). */
+  reconnects?: number;
   /** While Concord writes the minutes (ircScribe.ts). */
   scribe?: scribe.ScribeRecord;
 };
@@ -337,7 +347,6 @@ export const running = new Map<string, Promise<string>>();
 async function launch(meetingId: string, relay: Relay, key: string, channel: string) {
   const rec = await readRecord(meetingId);
   const { host, port, secure } = config.irc.server;
-  const limit = lifetime();
   const settings = {
     host,
     port,
@@ -347,7 +356,7 @@ async function launch(meetingId: string, relay: Relay, key: string, channel: str
     realname: `Concord, ${rec?.scribe ? 'taking notes' : 'listening'} for ${(rec?.ontologyTitle ?? 'a group').slice(0, 60)}`,
     quitMessage: 'Concord has stopped listening',
     sayGapMs: config.irc.sayGapMs,
-    maxMs: limit ? limit - Math.min(30_000, limit / 8) : MAX_CALL_MS + 60_000,
+    maxMs: relayMaxMs(),
   };
   if (config.irc.runner === 'in-process') {
     const { runRelay } = await import('../irc/relay.mjs');
@@ -412,6 +421,7 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
   const known = await readRecord(meetingId);
   if (!known?.relays.some((r) => sameHash(r.keyHash, kh))) throw new HttpError(401, 'Not a relay of this call');
   let successor: { relay: Relay; key: string; channel: string } | undefined;
+  let reconnect: { relay: Relay; key: string; channel: string; after: number } | undefined;
   let endedSandbox: Relay | undefined;
   let runs: scribe.Run[] = [];
   let ended = false;
@@ -594,7 +604,8 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
         }
         // Lines for the minutes go only to the writer: the oldest relay that is in the channel, not leaving, and new
         // enough to say which lines it said.
-        if (sc && scribe.scribing(x) && writer(rec) === relay) {
+        if (sc && scribe.scribing(x) && writer(rec, now) === relay) {
+          scribe.writingAs(sc, relay.nick, now);
           const lines = scribe.handOut(sc, relay.id, (id) => rec.relays.some((r) => r.id === id && live(r)));
           if (lines.length) answer.say = [...(answer.say ?? []), ...lines];
         }
@@ -607,6 +618,20 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
     }
     if (rec.stop && x.irc && x.irc.state !== 'stopping' && x.irc.state !== 'stopped' && x.irc.state !== 'error') {
       x.irc = { ...x.irc, state: 'stopping', stopReason: rec.stop };
+      changed = true;
+    }
+    // The last connection was lost without anyone asking Concord to leave, after it had been in the channel: a new one
+    // takes its place, a few times a call, so a dropped network doesn't end the notes. A relay told to leave, removed
+    // from the channel or out of tries ends as before.
+    if (
+      !rec.relays.some(live) && x.status === 'live' && x.irc && inChannel(x) && x.irc.joinedAt && !rec.stop &&
+      body?.final === true && !relay.leaving && (rec.reconnects ?? 0) < RECONNECTS && now - relay.startedAt < relayMaxMs() - 5_000
+    ) {
+      const k = newToken();
+      const next: Relay = { id: newToken().slice(4, 16), keyHash: hash(k), nick: config.irc.nick, startedAt: now, successor: true };
+      rec.relays.push(next);
+      reconnect = { relay: next, key: k, channel: x.irc.channel, after: reconnectDelay(rec.reconnects ?? 0) };
+      rec.reconnects = (rec.reconnects ?? 0) + 1;
       changed = true;
     }
     if (!rec.relays.some(live) && x.status === 'live' && x.irc) {
@@ -642,6 +667,19 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
       if (over) await checkLost(await getMeeting(meetingId));
     }).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
   }
+  if (reconnect) {
+    const s = reconnect;
+    console.warn(`[irc] ${meetingId}: the connection to ${s.channel} was lost; reconnecting in ${s.after / 1000} s`);
+    void keepAlive(
+      new Promise((r) => setTimeout(r, s.after))
+        .then(() => launch(meetingId, s.relay, s.key, s.channel))
+        .catch(async (err) => {
+          console.warn(`[irc] reconnecting failed: ${(err as Error).message}`);
+          // As a relay that ended without a word: it is marked gone, and the call stops following the channel.
+          await relayReport(meetingId, s.key, { lines: [], events: [], nick: s.relay.nick, joined: false, ageMs: 0, final: true }).catch(() => undefined);
+        }),
+    );
+  }
   if (ended) void keepAlive(finish(meetingId)).catch((err) => console.warn(`[irc] ${(err as Error).message}`));
   startRuns(meetingId, runs);
   return answer;
@@ -651,7 +689,19 @@ export async function relayReport(meetingId: string, key: string | undefined, bo
 const HANDOVER_SAY_MS = 20_000;
 
 /** The relay that writes: the oldest one in the channel, not leaving, that acknowledges what it says. */
-const writer = (rec: IrcRecord) => rec.relays.find((r) => live(r) && r.joined && !r.leaving && (r.v ?? 1) >= 2);
+const writer = (rec: IrcRecord, now = Date.now()) => {
+  const can = rec.relays.filter((r) => live(r) && r.joined && !r.leaving && (r.v ?? 1) >= 2);
+  // The one with Concord's nick, so the channel's minutes see one scribe. During a handover the new one has it a
+  // moment after the old one leaves (it asks as soon as it is alone): nothing is written meanwhile. If the ask doesn't
+  // work (someone, perhaps a lost connection not yet timed out, holds the nick), the oldest writes as it is.
+  const plain = can.find((r) => r.nick === config.irc.nick);
+  if (plain) return plain;
+  if (rec.relays.some((r) => live(r) && r.leaving)) return undefined;
+  const r = can[0];
+  return r && (r.nickAsks ?? 0) >= 1 && now - (r.nickAskedAt ?? now) >= NICK_WAIT_MS ? r : undefined;
+};
+/** How long a writer that asked for Concord's nick waits for it before writing under its own. */
+const NICK_WAIT_MS = 10_000;
 
 /** Lines said in the call that the scribe hasn't seen yet, in order. */
 function catchUp(sc: scribe.ScribeRecord, x: Meeting, now: number) {
