@@ -887,7 +887,7 @@ async function facilitate(m: Meeting): Promise<string | undefined> {
     messages: [
       {
         role: 'user',
-        content: `Ontology: ${project.title}. ${project.description}\n\nPrompts you already raised in this call:\n${m.facilitatorPrompts.map((p) => `- ${p.text}`).join('\n') || '(none)'}\n\nRecent transcript:\n${recent.map((l) => `${l.speaker}: ${l.text}`).join('\n')}`,
+        content: `Ontology: ${project.title}. ${project.description}\n\nPrompts you already raised in this call:\n${m.facilitatorPrompts.filter((p) => !p.callVote).map((p) => `- ${p.text}`).join('\n') || '(none)'}\n\nRecent transcript:\n${recent.map((l) => `${l.speaker}: ${l.text}`).join('\n')}`,
       },
     ],
     fallback: () => heuristicFacilitation(m),
@@ -1048,6 +1048,8 @@ export function finishCall(meetingId: string): Promise<Meeting> {
   const run = (async () => {
     // The bot has gone, and with it the shared board: its key opens nothing from now on.
     await forgetBoardKey(meetingId);
+    // A change request put to the call is put to it only while the call is on (services/callVotes.ts).
+    if ((await getMeeting(meetingId)).callVote) await mutateMeeting(meetingId, (x) => void delete x.callVote);
     const m = await getMeeting(meetingId);
     emit(m, { type: 'status', status: m.status, bot: m.bot });
     return m.transcript.length && m.status !== 'analysed' && !analysing(m) ? analyseMeeting(m) : m;
@@ -1201,6 +1203,8 @@ async function finishSimulation(id: string): Promise<false> {
     if (!x.simulation || x.simulation.finished || x.simulation.stopped) return;
     x.simulation.finished = true;
     x.bot = { provider: 'simulated', status: 'done' };
+    // As in finishCall: a change request is put to the call only while it is on.
+    delete x.callVote;
     mine = true;
   });
   if (!mine) return false;

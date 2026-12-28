@@ -22,6 +22,7 @@ import { listAgentReports } from './agents.js';
 import { detail, listCRs } from './changeRequests.js';
 import { listForks } from './forks.js';
 import { listInvites } from './invites.js';
+import { withVote } from './callVotes.js';
 import { listMeetings, meetingView } from './meetings.js';
 import { members, rolesFor, stageOf } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
@@ -87,7 +88,8 @@ async function recordFor(project: OntologyProject, viewer: User) {
   for (const m of await listMeetings(id)) {
     if (m.withdrawn || m.calendar?.approval === 'pending') continue;
     const v = await meetingView(m, viewer);
-    if (v) meetings.push(meetingToKeep(v, sharedIds));
+    // As the call's page shows it: a vote's note whose change request isn't shown any more is blanked (callVotes.ts).
+    if (v) meetings.push(meetingToKeep(await withVote(v), sharedIds));
   }
 
   const anonymous = new Set(all.filter((u) => u.anonymous).map((u) => u.id));

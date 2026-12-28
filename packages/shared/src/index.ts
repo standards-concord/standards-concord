@@ -885,6 +885,8 @@ export interface FacilitatorPrompt {
   postClaim?: { token: string; until: number };
   /** The call's draft this says was drafted (docs/call-drafts.md): the call board shows the draft itself instead. */
   callDraft?: string;
+  /** The change request this asks the call to vote on (docs/call-votes.md): the board shows the vote itself instead. */
+  callVote?: string;
   /** A post was interrupted before Concord heard whether it went through, so it may already be in the chat. */
   postUncertain?: boolean;
 }
@@ -929,6 +931,26 @@ export interface CallDraft {
   /** A run opening it as a change request right now, until when (ms): one at a time, on any server. */
   openClaim?: { token: string; until: number };
   changeRequest?: { id: string; number: number; openedBy: string; openedAt: string };
+}
+
+/**
+ * A change request shown in the call for people to vote on (docs/call-votes.md). Votes are the ontology's ordinary
+ * votes, cast signed in on the change request's page. What is stored is which request and who brought it; the rest
+ * is worked out each time the call is read, and is only counts, never who voted which way.
+ */
+export interface CallVote {
+  changeRequestId: string;
+  number: number;
+  title: string;
+  /** The facilitator who put it to the call. */
+  by: string;
+  at: string;
+  status?: ChangeRequestStatus;
+  /** Whether its vote is open now. */
+  open?: boolean;
+  cast?: number;
+  eligible?: number;
+  closesAt?: string;
 }
 
 /** How long a drafting run of a call's draft may take before it counts as stopped (docs/call-drafts.md). */
@@ -1062,6 +1084,8 @@ export interface Meeting {
   facilitatorPrompts: FacilitatorPrompt[];
   /** Changes people asked Concord to draft during the call (“Concord, propose that…”), oldest first. */
   callDrafts?: CallDraft[];
+  /** A change request a facilitator put to the call, so people vote on it (docs/call-votes.md). */
+  callVote?: CallVote;
   analysis?: MeetingAnalysis;
   /** What W3C-style minutes (an IRC log, scribe notes or scribe.perl's HTML) said for themselves. */
   minutes?: MeetingMinutes;

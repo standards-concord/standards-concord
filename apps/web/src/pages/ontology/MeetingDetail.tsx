@@ -17,6 +17,7 @@ import { DeleteMeetingDialog, EditMeetingDialog, TranscriptEditor } from '../../
 import { ChatToggle, MeetingStatus, ShareToggle, useCanFacilitate, whenHeld } from './Meetings';
 import { IssuesCard, LineMarkBadge, MarkedItems, MinutesCard, lineText } from './MinutesRecord';
 import { CallDraftsCard } from '../../components/CallDrafts';
+import { CallVoteCard } from '../../components/CallVote';
 
 const SPEAKER_COLORS = ['#2563eb', '#c2410c', '#15803d', '#9333ea', '#be185d', '#0e7490', '#a16207', '#4f46e5'];
 
@@ -289,6 +290,8 @@ export function MeetingDetailPage() {
   const showViews = !live && !scheduled && !processing;
   // Changes drafted in the call: asked for during it, and kept after it until a facilitator opens them.
   const draftsCard = !scheduled && <CallDraftsCard m={mt} ontologyId={id} mayOpen={mayRun} onChange={(x) => m.setData(x)} />;
+  // While the call is on: facilitators put a change request to it; everyone sees the one put.
+  const voteCard = live && (mayRun || !!mt.callVote) && <CallVoteCard m={mt} ontologyId={id} mayPut={mayRun} onChange={(x) => m.setData(x)} />;
 
   return (
     <div>
@@ -464,6 +467,7 @@ export function MeetingDetailPage() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
           {transcriptCard}
           <div className="space-y-4">
+            {voteCard}
             {(live || !!mt.callDrafts?.length) && draftsCard}
             {promptsCard}
             <MinutesCard m={mt} mayEdit={mayEdit} onSaved={(x) => m.setData(x)} />
