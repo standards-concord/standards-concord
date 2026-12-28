@@ -287,12 +287,17 @@ describe('Concord as scribe', () => {
     const [first] = await until('in the channel', () => inIt().length === 1 && inIt());
     irc.drop(first);
     await until('gone', () => inIt().length === 0);
-    await until('waiting to reconnect', async () => (await get<{ relays: { pending?: boolean }[] }>('kv', `irc:${m.id}`))?.relays.some((r) => r.pending) ?? false);
+    // The reconnect is listed (it waits 5 s before it starts).
+    await until('waiting to reconnect', async () => ((await get<{ relays: unknown[] }>('kv', `irc:${m.id}`))?.relays.length ?? 0) >= 2);
     expect((await as(owner, 'post', `/meetings/${m.id}/irc/stop`)).status).toBe(200);
+    // From the stop to past the first reconnect's delay (5 s), watched all the way: nobody joined, not even for a moment.
+    const seen: string[][] = [];
+    for (const until = Date.now() + 9000; Date.now() < until; await new Promise((r) => setTimeout(r, 50))) {
+      const nicks = irc.state().clients.filter((c) => c.nick?.startsWith('concord') && c.channels.includes(channel)).map((c) => c.nick!);
+      if (nicks.length) seen.push(nicks);
+    }
+    expect(seen).toEqual([]);
     await until('stopped', async () => (await meeting(m.id)).irc?.state === 'stopped', 15_000);
-    // Past the first reconnect's delay (5 s): nobody joined.
-    await new Promise((r) => setTimeout(r, 8000));
-    expect(irc.state().clients.filter((c) => c.nick?.startsWith('concord') && c.channels.includes(channel))).toEqual([]);
     expect((await meeting(m.id)).irc?.state).toBe('stopped');
     await as(owner, 'post', `/meetings/${m.id}/end`);
   }, 120_000);
