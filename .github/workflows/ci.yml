@@ -136,10 +136,12 @@ jobs:
       fail-fast: false
       matrix:
         mode: [dev]
-        # The whole suite on one runner came close to the limit above, and passed it on a slow one.
+        # The whole suite on one runner came close to the limit above, and passed it on a slow one; by December two
+        # halves did too (one was cancelled at 40 minutes with every test passing), so it runs in three.
         include:
           - { mode: preview, shard: 1 }
           - { mode: preview, shard: 2 }
+          - { mode: preview, shard: 3 }
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -150,7 +152,7 @@ jobs:
         run: pnpm --filter @concord/web build
       - name: Playwright
         run: |
-          if [ "$E2E_MODE" = dev ]; then pnpm test:e2e:smoke; else pnpm test:e2e $(node scripts/e2e-shards.mjs 2 | sed -n "${SHARD}p"); fi
+          if [ "$E2E_MODE" = dev ]; then pnpm test:e2e:smoke; else pnpm test:e2e $(node scripts/e2e-shards.mjs 3 | sed -n "${SHARD}p"); fi
         env:
           E2E_MODE: ${{ matrix.mode }}
           SHARD: ${{ matrix.shard }}
