@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import type { OntologySummary } from '@concord/shared';
 import { api, type GithubHome } from '../api';
 import { useAction, useAsync } from '../lib/hooks';
+import { DoiRow } from './Doi';
 import { Button, Dialog, Field, InlineError, Input } from './ui';
 
 const proseLink = 'text-accent hover:underline';
@@ -35,29 +36,32 @@ export function GithubHomeRow({ o, isOwner, canRetry }: { o: OntologySummary; is
   if (!h.repo && !mayOffer) return null;
   const state = publishingState(h, { isOwner, canRetry, mayOffer });
   return (
-    <RowShell>
-      {h.repo ? (
-        <span className="block space-y-1">
-          <a className={proseLink} href={h.repo.url} target="_blank" rel="noreferrer">github.com/{h.repo.name}</a>
-          <span className={`block text-xs${state.quiet ? ' text-muted' : ''}`} role="status" aria-label="How publishing to GitHub is going">{state.message}</span>
-          {(state.retry || state.setUpAgain || state.stop) && (
-            <span className="flex flex-wrap gap-2">
-              {state.retry && <Button variant="ghost" size="sm" loading={retry.pending} onClick={() => void retry.run()}>Try again</Button>}
-              {state.setUpAgain && <Button variant="ghost" size="sm" onClick={() => setSetting(true)}>Set it up again</Button>}
-              {state.stop && <Button variant="ghost" size="sm" onClick={() => setStopping(true)}>Stop publishing there</Button>}
-            </span>
-          )}
-          {!!retry.error && <InlineError error={retry.error} />}
-        </span>
-      ) : (
-        <span className="block space-y-1">
-          <span className="block text-muted">Not on GitHub yet. A repository there lets others find it, report problems and cite it.</span>
-          <Button variant="secondary" size="sm" onClick={() => setSetting(true)}>Give it a home on GitHub</Button>
-        </span>
-      )}
-      {setting && h.enabled && <SetUpDialog o={o} home={h} onClose={() => setSetting(false)} />}
-      {stopping && h.repo && <StopDialog o={o} repo={h.repo.name} onClose={() => setStopping(false)} onStopped={() => { setStopping(false); void home.reload(); }} />}
-    </RowShell>
+    <>
+      <RowShell>
+        {h.repo ? (
+          <span className="block space-y-1">
+            <a className={proseLink} href={h.repo.url} target="_blank" rel="noreferrer">github.com/{h.repo.name}</a>
+            <span className={`block text-xs${state.quiet ? ' text-muted' : ''}`} role="status" aria-label="How publishing to GitHub is going">{state.message}</span>
+            {(state.retry || state.setUpAgain || state.stop) && (
+              <span className="flex flex-wrap gap-2">
+                {state.retry && <Button variant="ghost" size="sm" loading={retry.pending} onClick={() => void retry.run()}>Try again</Button>}
+                {state.setUpAgain && <Button variant="ghost" size="sm" onClick={() => setSetting(true)}>Set it up again</Button>}
+                {state.stop && <Button variant="ghost" size="sm" onClick={() => setStopping(true)}>Stop publishing there</Button>}
+              </span>
+            )}
+            {!!retry.error && <InlineError error={retry.error} />}
+          </span>
+        ) : (
+          <span className="block space-y-1">
+            <span className="block text-muted">Not on GitHub yet. A repository there lets others find it, report problems and cite it.</span>
+            <Button variant="secondary" size="sm" onClick={() => setSetting(true)}>Give it a home on GitHub</Button>
+          </span>
+        )}
+        {setting && h.enabled && <SetUpDialog o={o} home={h} onClose={() => setSetting(false)} />}
+        {stopping && h.repo && <StopDialog o={o} repo={h.repo.name} onClose={() => setStopping(false)} onStopped={() => { setStopping(false); void home.reload(); }} />}
+      </RowShell>
+      <DoiRow o={o} home={h} isOwner={isOwner} canCheck={canRetry} onChanged={() => void home.reload()} />
+    </>
   );
 }
 

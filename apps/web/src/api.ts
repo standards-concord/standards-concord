@@ -35,6 +35,7 @@ import type {
   FederationDetail,
   FederationMember,
   FederationRelease,
+  Release,
   FederationReleasePlan,
   ForkSummary,
   ForkSyncResult,
@@ -245,6 +246,7 @@ export type W3idNameCheck = { state: 'free' } | { state: 'taken' | 'invalid' | '
 export type GithubHome = ({ enabled: true; url: string; newOrganisation: string } | { enabled: false }) & {
   repo?: { name: string; url: string; lost?: 'uninstalled' | 'removed' | 'deleted'; throughApp: boolean };
   job?: { status: 'pending' | 'done' | 'quarantined' | 'cancelled'; reason?: string };
+  zenodo?: { on: boolean; since: string; conceptDoi?: string };
 };
 export type W3idRequest = { name: string; file: string; rules: string; url: string; w3id?: W3idState };
 
@@ -379,6 +381,9 @@ export const api = {
   githubHome: (id: string) => get<GithubHome>(`/api/ontologies/${e(id)}/github`),
   connectGithub: (id: string, body: { mode: 'new' | 'existing'; name: string }) => post<{ url: string }>(`/api/ontologies/${e(id)}/github/connect`, body),
   retryGithubPublish: (id: string) => post<unknown>(`/api/ontologies/${e(id)}/github/retry`, {}),
+  setZenodo: (id: string, on: boolean) => put<{ zenodo?: GithubHome['zenodo'] }>(`/api/ontologies/${e(id)}/zenodo`, { on }),
+  checkDois: (id: string) => post<{ found: number; waiting: number }>(`/api/ontologies/${e(id)}/zenodo/check`, {}),
+  setReleaseDoi: (id: string, releaseId: string, doi: string | null) => put<Release>(`/api/ontologies/${e(id)}/releases/${e(releaseId)}/doi`, { doi }),
   disconnectGithub: (id: string) => del<unknown>(`/api/ontologies/${e(id)}/github`),
   checkW3idAddress: (id: string) => post<{ w3id?: W3idState }>(`/api/ontologies/${e(id)}/w3id/check`, {}),
   updateOntology: (id: string, body: { title?: string; description?: string; domain?: string }) => patch<OntologySummary>(`/api/ontologies/${e(id)}`, body),

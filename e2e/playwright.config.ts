@@ -87,6 +87,7 @@ const apiEnv = {
   GITHUB_PUBLISH_APP_WEBHOOK_SECRET: GITHUB_PUBLISH_WEBHOOK_SECRET,
   GITHUB_PUBLISH_APP_CLIENT_ID: githubApp.clientId,
   GITHUB_PUBLISH_APP_CLIENT_SECRET: githubApp.clientSecret,
+  DATACITE_API_URL: `http://localhost:${GITHUB_STUB_PORT}/__datacite`,
   W3ID_RAW_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/raw`,
   W3ID_RESOLVER_URL: `http://localhost:${GITHUB_STUB_PORT}/__w3id/r`,
   GITHUB_OIDC_ISSUER: `http://localhost:${GITHUB_STUB_PORT}`,

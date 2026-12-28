@@ -59,6 +59,7 @@ export function createGithubStub(opts = {}) {
   };
   resetApp();
 
+  const datacite = { records: [], concepts: new Map(), next: 9000000, queries: [] };
   const repoNamed = (fullName) => {
     let r = app.repos.get(fullName.toLowerCase());
     if (!r) {
@@ -148,6 +149,29 @@ export function createGithubStub(opts = {}) {
         const rest = mm[2].slice(1);
         return res.writeHead(303, { location: rest ? `${target}/${rest}` : target }).end();
       }
+
+      /* ---------------- DataCite (where Zenodo registers its DOIs) ---------------- */
+      // POST /__datacite/mint { repo, version } plays Zenodo archiving that GitHub release: a version DOI, and the
+      // repository's concept DOI (made once), shaped like Zenodo's own records at DataCite.
+      if (req.method === 'POST' && p === '/__datacite/mint') {
+        // tagOf: another repository's tag, for a record someone uploaded naming it.
+        const { repo, version, tagOf } = json();
+        const tag = `https://github.com/${tagOf ?? repo}/tree/v${version}`;
+        let concept = datacite.concepts.get(repo.toLowerCase());
+        if (!concept) datacite.concepts.set(repo.toLowerCase(), (concept = `10.5281/zenodo.${++datacite.next}`));
+        const doi = `10.5281/zenodo.${++datacite.next}`;
+        datacite.records.push({ id: doi, attributes: { version: `v${version}`, relatedIdentifiers: [{ relationType: 'IsSupplementTo', relatedIdentifier: tag, relatedIdentifierType: 'URL' }, { relationType: 'IsVersionOf', relatedIdentifier: concept, relatedIdentifierType: 'DOI' }] } });
+        // The concept record names the newest tag, like Zenodo's.
+        datacite.records = datacite.records.filter((r) => r.id !== concept);
+        datacite.records.push({ id: concept, attributes: { version: `v${version}`, relatedIdentifiers: [{ relationType: 'IsSupplementTo', relatedIdentifier: tag, relatedIdentifierType: 'URL' }, { relationType: 'HasVersion', relatedIdentifier: doi, relatedIdentifierType: 'DOI' }] } });
+        return send(200, { doi, conceptDoi: concept });
+      }
+      if (req.method === 'GET' && p === '/__datacite/dois') {
+        datacite.queries.push(url.searchParams.get('query'));
+        const wanted = /relatedIdentifiers\.relatedIdentifier:"([^"]+)"/.exec(url.searchParams.get('query') ?? '')?.[1];
+        return send(200, { data: datacite.records.filter((r) => r.attributes.relatedIdentifiers.some((x) => x.relatedIdentifier === wanted)) });
+      }
+      if (req.method === 'GET' && p === '/__datacite') return send(200, { queries: datacite.queries });
 
       /* ---------------- issues (feedback summaries) ---------------- */
       if (req.method === 'GET' && p === '/__issues') return send(200, issues);

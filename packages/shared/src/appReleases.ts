@@ -53,7 +53,7 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
-    version: '0.87.0',
+    version: '0.88.0',
     date: '2026-12-28',
     pr: 71,
     title: 'Concord can speak in a call (a trial)',
@@ -66,6 +66,22 @@ export const APP_RELEASES: AppRelease[] = [
         roles: ['steward'],
         to: '{o}/meetings',
         ask: 'Did Concord stop quickly enough when someone talked over it? Did it speak when it shouldn’t have?',
+      },
+    ],
+  },
+  {
+    version: '0.87.0',
+    date: '2026-12-27',
+    pr: 70,
+    title: 'A DOI for each version',
+    changes: [
+      {
+        id: 'zenodo-doi',
+        type: 'feat',
+        title: 'Get a DOI for each version through Zenodo',
+        detail: 'An ontology with a home on GitHub can now get a DOI for each version: switch its repository on at Zenodo, press I’ve switched it on, and Concord finds each new version’s DOI and puts it in the version’s citation, its CITATION.cff and its public page. A DOI can also be added to a version by hand.',
+        roles: ['steward'],
+        ask: 'Were the steps on Zenodo clear?',
       },
     ],
   },
