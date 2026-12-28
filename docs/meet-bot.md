@@ -51,7 +51,7 @@ Each call also has a **Share the call board in the call** switch: the bot shows 
    vercel env add MEET_BOT_ICS_URL production    # the secret iCal address
    ```
 
-   Optional: `RECALL_REGION`, `MEET_BOT_NAME` (the name shown in the call, "Concord co-facilitator" by default), `MEET_BOT_DEFAULT_ONTOLOGY`, `MEET_BOT_POST_TO_CHAT`, `MEET_BOT_SHARE_BOARD` and `RECALL_BOT_VARIANT`.
+   Optional: `RECALL_REGION`, `MEET_BOT_NAME` (the name shown in the call, "Concord co-facilitator" by default), `MEET_BOT_DEFAULT_ONTOLOGY`, `MEET_BOT_POST_TO_CHAT`, `MEET_BOT_SHARE_BOARD` and `RECALL_BOT_VARIANT`. For the bot to speak in calls, `OPENAI_API_KEY` and the `VOICE_*` settings in [call-voice.md](call-voice.md).
 
    `PUBLIC_URL` must be the server's public HTTPS address, because Recall.ai sends the live transcript to `PUBLIC_URL/api/webhooks/recall`.
 

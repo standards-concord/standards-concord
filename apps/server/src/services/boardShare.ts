@@ -23,9 +23,12 @@ export async function boardKey(meetingId: string) { return transaction(async () 
   return key;
 }); }
 
-/** The address the bot opens to share the board. */
-export async function boardUrl(meetingId: string) {
-  const hash = new URLSearchParams({ meeting: meetingId, key: await boardKey(meetingId) });
+/**
+ * The address the bot opens to share the board. Only the bot's own copy may speak in the call (`voice`): a
+ * facilitator looking at what Concord shares mustn't start a second voice, with their own microphone.
+ */
+export async function boardUrl(meetingId: string, opts: { bot?: boolean } = {}) {
+  const hash = new URLSearchParams({ meeting: meetingId, key: await boardKey(meetingId), ...(opts.bot ? { voice: '1' } : {}) });
   return `${config.webUrl}/call-board#${hash}`;
 }
 
@@ -78,6 +81,8 @@ export function boardMeeting(m: Meeting): Meeting {
     createdBy: '',
     postPromptsToChat: m.postPromptsToChat,
     shareBoard: m.shareBoard,
+    // Whether Concord speaks (the board's footer says how to stop it); how it speaks is the board route's to say.
+    ...(m.voice ? { voice: true } : {}),
     ...(m.bot ? { bot: { provider: m.bot.provider, status: m.bot.status } } : {}),
     transcript: m.transcript.map((l) => ({ speaker: l.speaker, text: l.text, ...(l.t !== undefined ? { t: l.t } : {}) })),
     // A vote's own note isn't shown (the board shows the vote itself, and only while it may be shown: callVotes.withVote).

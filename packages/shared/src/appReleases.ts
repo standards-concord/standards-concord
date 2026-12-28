@@ -53,6 +53,23 @@ export interface AppRelease {
 /** Newest first. */
 export const APP_RELEASES: AppRelease[] = [
   {
+    version: '0.87.0',
+    date: '2026-12-28',
+    pr: 0,
+    title: 'Concord can speak in a call',
+    changes: [
+      {
+        id: 'call-voice',
+        type: 'feat',
+        title: 'Let Concord answer out loud in a call',
+        detail: 'With the call board shared, a facilitator can turn on Speak in the call. Concord then answers when someone starts with “Concord,”, keeps it short, looks terms up in the ontology, and stops the moment someone talks over it. Anyone can say “Concord, be quiet” or “Concord, chat only” to turn it down. In a simulated call, the board shows what it would say instead.',
+        roles: ['steward'],
+        to: '{o}/meetings',
+        ask: 'Did Concord stop quickly enough when someone talked over it? Did it speak when it shouldn’t have?',
+      },
+    ],
+  },
+  {
     version: '0.86.0',
     date: '2026-12-27',
     pr: 69,

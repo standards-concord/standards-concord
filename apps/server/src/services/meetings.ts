@@ -20,6 +20,7 @@ import { adoptInPlace, background, beginBooking, beginRelease, bump, dismissUnco
 import { recall } from './recall.js';
 import { boardUrl, forgetBoardKey } from './boardShare.js';
 import { onCallLine } from './callDrafts.js';
+import { endVoiceSession, onVoiceLine, voiceKind } from './callVoice.js';
 import { allUseCases, canSee, createUseCase, getUseCase, inMeetingAudience, refOf, setMeetingRule } from './useCases.js';
 import { logActivity } from './users.js';
 import { htmlToText, linesForAnalysis, looksHtml, meetingMinutes, mergeMarked, parseMinutes } from './w3cMinutes.js';
@@ -631,6 +632,8 @@ export async function onLiveLine(
   emit(m, { type: 'line', line });
   // “Concord, propose that…”: drafted in the background (callDrafts.ts).
   onCallLine(m, line);
+  // “Concord, be quiet”, from anyone (callVoice.ts).
+  onVoiceLine(m, line);
   // A notice about chat posting that failed earlier is retried as the call goes on.
   if (m.chatNoticeError || (m.bot?.status === 'in-call' && m.source !== 'simulation' && !!m.postPromptsToChat !== !!m.chatModeAnnounced)) await announceChatMode(meetingId).catch(() => undefined);
   // So is a shared board that couldn't be started or stopped.
@@ -790,7 +793,7 @@ export async function syncBoardShare(meetingId: string) {
   });
   if (!claimed) return;
   // Both can be sent again safely, so a claim that lapsed only means trying again.
-  const r = want ? await recall.shareBoard(botId, await boardUrl(meetingId)) : await recall.stopSharingBoard(botId);
+  const r = want ? await recall.shareBoard(botId, await boardUrl(meetingId, { bot: true })) : await recall.stopSharingBoard(botId);
   const fresh = await mutateMeeting(meetingId, (x) => {
     if (x.boardShareClaim?.token !== token) return;
     delete x.boardShareClaim;
@@ -811,7 +814,7 @@ const SHARE_RETRY = 'retry';
 export const SHARE_RETRY_MS = 30_000;
 
 /** Meeting options facilitators can change before or during a call. Every change is logged. */
-export async function updateMeeting(meetingId: string, user: User, patch: { postPromptsToChat?: boolean; shareBoard?: boolean; skip?: boolean; approve?: boolean }) {
+export async function updateMeeting(meetingId: string, user: User, patch: { postPromptsToChat?: boolean; shareBoard?: boolean; voice?: boolean; skip?: boolean; approve?: boolean }) {
   const before = await getMeeting(meetingId);
   await requireFacilitator(before, user, 'change this call');
   const changes: string[] = [];
@@ -829,6 +832,20 @@ export async function updateMeeting(meetingId: string, user: User, patch: { post
       // A simulated call has no bot to share anything: it pretends to, at once.
       if (m.source === 'simulation') m.boardShared = patch.shareBoard;
       changes.push(patch.shareBoard ? 'had the co-lead bot share the call board in' : 'stopped the co-lead bot sharing the call board in');
+      // Concord speaks through the board it shares, so it stops speaking when the board goes.
+      if (!m.shareBoard && m.voice) {
+        m.voice = false;
+        changes.push('stopped the co-lead bot speaking in');
+      }
+    }
+    if (patch.voice !== undefined && patch.voice !== !!m.voice) {
+      if (patch.voice) {
+        if (!voiceKind(m)) throw new HttpError(409, 'Concord can’t speak in calls here: its server has no OpenAI key (docs/call-voice.md).');
+        if (!m.shareBoard) throw new HttpError(409, 'Share the call board in the call first: Concord speaks through it.');
+        delete m.quieted;
+      }
+      m.voice = patch.voice;
+      changes.push(patch.voice ? 'had the co-lead bot speak in' : 'stopped the co-lead bot speaking in');
     }
     if (patch.skip !== undefined || patch.approve !== undefined) {
       if (!m.calendar) throw new HttpError(400, 'Only calls from a calendar invite can be skipped or approved');
@@ -872,6 +889,7 @@ export async function updateMeeting(meetingId: string, user: User, patch: { post
   if (patch.skip) await drive(meetingId);
   if (patch.postPromptsToChat !== undefined) await announceChatMode(meetingId).catch(() => undefined);
   if (patch.shareBoard !== undefined) await syncBoardShare(meetingId).catch(() => undefined);
+  if (!m.voice) await endVoiceSession(meetingId).catch(() => undefined);
   return await getMeeting(meetingId);
 }
 
@@ -1048,6 +1066,7 @@ export function finishCall(meetingId: string): Promise<Meeting> {
   const run = (async () => {
     // The bot has gone, and with it the shared board: its key opens nothing from now on.
     await forgetBoardKey(meetingId);
+    await endVoiceSession(meetingId).catch(() => undefined);
     // A change request put to the call is put to it only while the call is on (services/callVotes.ts).
     if ((await getMeeting(meetingId)).callVote) await mutateMeeting(meetingId, (x) => void delete x.callVote);
     const m = await getMeeting(meetingId);
@@ -1144,15 +1163,16 @@ export const SIMULATED_CALL: TranscriptLine[] = [
  * adds the lines whose time has come (advanceSimulation): this one carries it on while it runs, and on Vercel,
  * where an instance may stop once it has answered, reading the call carries it on.
  */
-export async function simulateCall(project: OntologyProject, user: User, title: string, opts: { delayMs?: number; postPromptsToChat?: boolean; shareBoard?: boolean } = {}) {
+export async function simulateCall(project: OntologyProject, user: User, title: string, opts: { delayMs?: number; postPromptsToChat?: boolean; shareBoard?: boolean; voice?: boolean; lines?: TranscriptLine[] } = {}) {
   const delay = Math.max(0, opts.delayMs ?? 1800);
   const m = await newMeeting(project, user, title || 'Volunteering standard: use case call (simulated)', 'simulation', {
     meetingUrl: 'https://meet.google.com/sim-ulat-ion',
     postPromptsToChat: !!opts.postPromptsToChat,
     bot: { provider: 'simulated', status: 'in-call' },
-    shareBoard: !!opts.shareBoard,
-    boardShared: !!opts.shareBoard,
-    simulation: { startedAt: Date.now(), delayMs: delay, next: 0 },
+    shareBoard: !!opts.shareBoard || !!opts.voice,
+    boardShared: !!opts.shareBoard || !!opts.voice,
+    ...(opts.voice ? { voice: true } : {}),
+    simulation: { startedAt: Date.now(), delayMs: delay, next: 0, ...(opts.lines?.length ? { lines: opts.lines } : {}) },
   });
   if (delay) void keepAlive(carryOn(m.id, delay)).catch((err) => console.warn(`[meeting-sim] ${(err as Error).message}`));
   else await advanceSimulation(m.id);
@@ -1181,13 +1201,14 @@ async function advanceNow(id: string): Promise<boolean> {
     const m = await get<Meeting>('meetings', id);
     const sim = m?.simulation;
     if (!m || !sim || sim.stopped || sim.finished) return false;
-    if (sim.next >= SIMULATED_CALL.length) return finishSimulation(id);
-    const due = sim.delayMs ? Math.floor((Date.now() - sim.startedAt) / sim.delayMs) : SIMULATED_CALL.length;
+    const script = sim.lines?.length ? sim.lines : SIMULATED_CALL;
+    if (sim.next >= script.length) return finishSimulation(id);
+    const due = sim.delayMs ? Math.floor((Date.now() - sim.startedAt) / sim.delayMs) : script.length;
     if (sim.next >= due) return true;
     const i = sim.next;
     await onLiveLine(
       id,
-      { ...SIMULATED_CALL[i], t: m.transcript.length * 20 },
+      { ...script[i], t: m.transcript.length * 20 },
       {
         minGapLines: 4,
         accept: (x) => x.simulation?.next === i && !x.simulation.stopped,
@@ -1209,6 +1230,7 @@ async function finishSimulation(id: string): Promise<false> {
   });
   if (!mine) return false;
   await forgetBoardKey(id);
+  await endVoiceSession(id).catch(() => undefined);
   emit(done, { type: 'status', status: done.status, bot: done.bot });
   await analyseMeeting(done);
   return false;

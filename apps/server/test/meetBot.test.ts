@@ -443,7 +443,11 @@ describe('invite-by-email', () => {
     const key = hash.get('key')!;
     // The key is in the #fragment, which a browser never sends to a server.
     expect(shared.search).toBe('');
-    expect((await sam.get(`/api/meetings/${m.id}/board-link`)).body.url).toBe(shared.href);
+    // The bot's own copy is the one that may speak in the call (services/callVoice.ts); the one facilitators open isn't.
+    expect(hash.get('voice')).toBe('1');
+    const preview = new URL((await sam.get(`/api/meetings/${m.id}/board-link`)).body.url);
+    expect(preview.pathname).toBe('/call-board');
+    expect(Object.fromEntries(new URLSearchParams(preview.hash.slice(1)))).toEqual({ meeting: m.id, key });
 
     // Review r1: the bot opens the board as it joins, before Concord has heard anyone and marked the call live, and the
     // key used to open nothing then, so the shared board said it had finished for the whole call. A booked call opens.

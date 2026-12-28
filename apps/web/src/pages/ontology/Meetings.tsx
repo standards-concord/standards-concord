@@ -190,6 +190,34 @@ export function ShareToggle({ m, onChange, disabled }: { m: Meeting; onChange: (
   );
 }
 
+/** Whether Concord speaks in the call (docs/call-voice.md), through the board it shares. */
+export function VoiceToggle({ m, available, onChange, disabled }: { m: Meeting; available: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  const on = !!m.voice;
+  const quieted = m.quieted;
+  const state = !available
+    ? 'Concord can’t speak in calls here yet: its server needs an OpenAI key.'
+    : on
+      ? m.source === 'simulation'
+        ? 'Concord answers when someone says its name, and stops when someone talks over it. This call is simulated, so the board shows what it would say instead of saying it.'
+        : 'Concord answers out loud when someone says its name, keeps it short, and stops as soon as someone talks over it. Anyone can say “Concord, be quiet”.'
+      : m.shareBoard
+        ? 'Concord doesn’t speak. Turn this on to let it answer out loud when someone says its name.'
+        : 'Concord speaks through the board it shares, so share the board first.';
+  return (
+    <div className="rounded-lg border border-line p-3">
+      <Toggle checked={on} onChange={onChange} disabled={disabled || !available || (!on && !m.shareBoard)} label="Speak in the call" />
+      <p className="mt-1 pl-11 text-xs text-muted" data-testid="voice-state">
+        {state} Agree it with the people in the call.
+      </p>
+      {quieted && !on && (
+        <p className="mt-1 pl-11 text-xs text-warn" data-testid="voice-quieted">
+          {quieted.by} asked Concord to be quiet, so it stopped {quieted.what === 'voice' ? 'speaking' : quieted.what === 'board' ? 'speaking and sharing the board' : 'posting in the chat'}.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function BotDialog({
   open,
   onClose,

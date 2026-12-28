@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { addressed, cutsIn, Floor, FOLLOW_UP_MS, isAck } from './voiceFloor';
+
+const BOT = 'Concord co-facilitator';
+const line = (speaker: string, text: string, final = true) => ({ speaker, text, final });
+
+describe('when Concord speaks in a call', () => {
+  it('answers only when addressed by name, at the start of a sentence or the end of a question', () => {
+    expect(addressed('Concord, what does the ontology say a session is?')).toBe(true);
+    expect(addressed('Hey Concorde can you look that up')).toBe(true);
+    expect(addressed('Right. Concord, is that in there?')).toBe(true);
+    expect(addressed('What do you think, Concord?')).toBe(true);
+    // Talk about Concord isn't talk to it.
+    expect(addressed('The Concord draft looks good to me')).toBe(false);
+    expect(addressed('Does Concord make these public?')).toBe(false);
+  });
+
+  it('takes a follow-up question from the person it just answered, without its name, for a short while', () => {
+    const f = new Floor(BOT);
+    expect(f.hear(line('Tom', 'Concord, what is a session?'), 0)).toBe('respond');
+    f.started();
+    f.finished(1000);
+    expect(f.hear(line('Tom', 'And does it have an end time?'), 5000)).toBe('respond');
+    // Someone else asking isn't a follow-up.
+    expect(f.hear(line('Priya', 'Is that right?'), 6000)).toBe('ignore');
+    // Nor is a statement, or a question long after.
+    expect(f.hear(line('Tom', 'I think that covers it.'), 7000)).toBe('ignore');
+    expect(f.hear(line('Tom', 'What about volunteers?'), 7000 + FOLLOW_UP_MS + 1)).toBe('ignore');
+  });
+
+  it('stops at the first words of someone talking over it, but not for acknowledgements', () => {
+    // The model's own turn-taking takes about a second to stop, so the board stops it sooner, on the captions' first guess.
+    const f = new Floor(BOT);
+    f.started();
+    expect(f.hear(line('Priya', 'mm-hm', false))).toBe('ignore');
+    expect(f.hear(line('Priya', 'yeah right', false))).toBe('ignore');
+    expect(f.hear(line('Priya', 'Hang', false))).toBe('ignore');
+    expect(f.hear(line('Priya', 'Hang on', false))).toBe('stop');
+    expect(f.hear(line('Priya', 'No that', false))).toBe('stop');
+    expect(f.hear(line('Gareth', 'wait', false))).toBe('stop');
+    expect(f.hear(line('Gareth', 'Concord', false))).toBe('stop');
+  });
+
+  it('never hears itself, and ignores rough captions unless it is speaking', () => {
+    const f = new Floor(BOT);
+    expect(f.hear(line(BOT, 'Concord, the ontology says…'))).toBe('ignore');
+    expect(f.hear(line('Tom', 'Concord, what', false))).toBe('ignore');
+    f.started();
+    expect(f.hear(line(BOT, 'Stop and think about it'))).toBe('ignore');
+  });
+
+  it('tells acknowledgements from speech', () => {
+    expect(isAck('Mm-hm.')).toBe(true);
+    expect(isAck('OK, got it')).toBe(true);
+    expect(isAck('OK so the session class')).toBe(false);
+    expect(cutsIn('Sorry')).toBe(true);
+    expect(cutsIn('no')).toBe(false);
+  });
+});
