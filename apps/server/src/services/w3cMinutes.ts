@@ -435,7 +435,8 @@ export function tookPart(speakers: string[], nicks: string[], not: { speakers?: 
   }
   for (const nick of nicks) {
     const key = nickKey(nick);
-    if (!key || BOTS.has(key) || notNicks.has(key) || forms.has(flat(key))) continue;
+    // Concord by its configured nick only: someone else may be called concord when Concord isn't.
+    if (!key || (BOTS.has(key) && key !== 'concord') || notNicks.has(key) || forms.has(flat(key))) continue;
     forms.add(flat(key));
     out.push(key);
   }

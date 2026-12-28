@@ -611,6 +611,8 @@ describe('who took part, when nobody typed present+', () => {
       'lee',
       'concordance',
     ]);
+    // Someone nicked concord, when Concord's own nick is another.
+    expect(tookPart(['Ana Ruiz'], ['concord', 'scribebot'], { nicks: ['scribebot'] })).toEqual(['Ana Ruiz', 'concord']);
   });
 
   it('doesn’t take who took part as everyone there: an action can still go to someone who never spoke', () => {
