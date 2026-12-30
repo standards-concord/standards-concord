@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { test, expect, signIn, demoOntology } from './fixtures';
+import { test, expect, signIn, demoOntology, uniq } from './fixtures';
 
 /**
  * The generated JavaScript classes and SHACL compact syntax, at the ontology's
@@ -63,6 +63,41 @@ test.describe('Generated classes at the ontology URI', () => {
     expect(result.places).toEqual(['12', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger']);
     expect(result.volunteerIsPerson).toBe(true);
     expect(result.version).toBe('https://w3id.org/odi/volunteering/1.0.0');
+  });
+
+  test('writing an allowed mood or rating uses the datatype in the shapes', async ({ page }) => {
+    // The classes wrote the name of the list as the datatype, so their own SHACL rejected the value.
+    const id = uniq();
+    const ns = `https://example.org/diary-${id}#`;
+    await signIn(page, { name: `Writer ${id}`, role: 'steward' });
+    const turtle = `@prefix d: <${ns}> . @prefix owl: <http://www.w3.org/2002/07/owl#> .
+      @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+      d:Entry a owl:Class ; rdfs:label "entry"@en .
+      d:Mood a rdfs:Datatype ; owl:equivalentClass [ a rdfs:Datatype ; owl:oneOf ( "good" "bad" ) ] .
+      d:Rating a rdfs:Datatype ; owl:equivalentClass [ a rdfs:Datatype ; owl:oneOf ( 4.5 5.0 ) ] .
+      d:mood a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:domain d:Entry ; rdfs:range d:Mood .
+      d:rating a owl:DatatypeProperty ; rdfs:domain d:Entry ; rdfs:range d:Rating .`;
+    const response = await page.request.post('/api/ontologies', {
+      data: { title: `Diary ${id}`, description: 'Personal entries.', prefix: `d${id}`, governanceTemplate: 'solo-maintainer', license: 'https://creativecommons.org/licenses/by/4.0/', turtle },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    const { slug } = await response.json();
+    await page.context().clearCookies();
+    await localWrapperCdn(page);
+    await page.goto(`/def/${slug}/draft`);
+    await page.addScriptTag({ path: N3_BROWSER });
+    const result = await page.evaluate(async (ns) => {
+      const N3 = (window as any).N3;
+      const { Entry } = await import(/* @vite-ignore */ `${location.origin}${location.pathname}.js`);
+      const store = new N3.Store(new N3.Parser().parse(`<https://example.org/item> <${ns}mood> "bad"^^<${ns}Mood> .`));
+      const entry = new Entry('https://example.org/item', store, N3.DataFactory);
+      const old = entry.mood;
+      entry.mood = 'good';
+      entry.rating.add('4.5');
+      const types = store.getObjects(null, null, null).map((o: any) => o.datatype.value).sort();
+      return { old, mood: entry.mood, ratings: [...entry.rating], types };
+    }, ns);
+    expect(result).toEqual({ old: 'bad', mood: 'good', ratings: ['4.5'], types: ['http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#string'] });
   });
 
   test('the version URL answers JavaScript, TypeScript, SHACLC and an npm package by Accept or extension', async ({ request }) => {

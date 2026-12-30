@@ -210,7 +210,10 @@ function indexedDataset(store: Store) {
 export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOptions = {}): Promise<GeneratedModule> {
   const derived = deriveShapes(graph);
   const { store, model, classes, thing, datatypes } = converterShapes(derived);
-  const meta = graph.view().metadata;
+  const { metadata: meta, datatypes: definitions } = graph.view();
+  // An owl:oneOf list has no owl:onDatatype. Its literals give the exact datatype sh:in checks.
+  const listed = new Map(definitions?.filter((d) => d.values).map((d) => [d.iri, d.base]));
+  const writeType = (dt: string) => listed.get(dt) ?? writtenAs(dt, derived.datatypeBases);
   const ontology = { iri: graph.ontologyIRI || undefined, versionIRI: meta.versionIRI, version: opts.version ?? meta.versionInfo, namespace: graph.namespace };
 
   const [{ ClassGenerator }, { ShaclDataset }] = await Promise.all([
@@ -250,7 +253,7 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
     for (const [path, declared] of datatypes.get(c.name) ?? []) {
       // The accessor keeps the declared datatype's value type (an integer the ontology defines stays a string, so
       // nothing past 2^53 is rounded); only the datatype it is written as changes.
-      const dt = writtenAs(declared, derived.datatypeBases);
+      const dt = writeType(declared);
       if (dt === declared && EXACT_WRITERS.has(dt)) continue;
       const iri = JSON.stringify(path);
       const writer = `literalWriter(${JSON.stringify(dt)})`;
@@ -277,7 +280,7 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
       const links = nodes.filter((n) => n !== THING).map((n) => ({ iri: model.byShape.get(n)!.targetClass, name: model.byShape.get(n)!.name }));
       // Several classes, and data that names none of them: any resource.
       const other = nodes.includes(THING) || links.length > 1 ? model.thingName : undefined;
-      text = withEither(text, p.name, p.path, eitherCode(links, other, texts, (dt) => writtenAs(dt, derived.datatypeBases)));
+      text = withEither(text, p.name, p.path, eitherCode(links, other, texts, writeType));
       needsEither = true;
     }
     for (const p of model.byShape.get(c.shapeIRI)?.declared ?? []) if (p.ordered) {

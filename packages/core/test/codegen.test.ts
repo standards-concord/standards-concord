@@ -5,7 +5,7 @@ import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
 import { DataFactory, Parser, Store } from 'n3';
 import * as wrapper from '@rdfjs/wrapper';
-import { NS, OntologyGraph, applyChangeOps, npmPackage, serialize, toShacl, toShaclc, toWrapperClasses, withWrapperImport, WRAPPER_CDN } from '../src/index.js';
+import { NS, OntologyGraph, ShapesValidator, applyChangeOps, npmPackage, serialize, toShacl, toShaclc, toWrapperClasses, withWrapperImport, WRAPPER_CDN } from '../src/index.js';
 import { canonical } from '../src/rdf.js';
 import { parseShaclc } from '../src/shacl.js';
 import { RESERVED_CLASSES } from '../src/codemodel.js';
@@ -309,6 +309,35 @@ describe('Generated JavaScript classes', () => {
       expect(obj('endDateTime').datatype.value).toBe(NS.xsd + 'dateTime');
       expect(obj('endDateTime').value).toBe('2026-01-01T10:00:00.000Z');
       expect(new Volunteer('https://example.org/v', store, DataFactory)).toBeInstanceOf(Person);
+    } finally {
+      rmSync(file, { force: true });
+    }
+  });
+
+  it('writes a listed literal with its exact datatype and spelling, as sh:in requires', async () => {
+    const graph = await OntologyGraph.fromTurtle(`
+      @prefix owl: <http://www.w3.org/2002/07/owl#> .
+      @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+      @prefix e: <https://example.org/e#> .
+      <https://example.org/e> a owl:Ontology .
+      e:Entry a owl:Class .
+      e:Score a rdfs:Datatype ; owl:equivalentClass [ a rdfs:Datatype ; owl:oneOf ( 4.50 5.00 ) ] .
+      e:score a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:domain e:Entry ; rdfs:range e:Score .`);
+    const mod = await toWrapperClasses(graph);
+    mkdirSync(GEN, { recursive: true });
+    const file = path.join(GEN, `listed-${process.pid}.mjs`);
+    writeFileSync(file, mod.js);
+    try {
+      const { Entry } = await import(file);
+      const store = new Store(new Parser().parse('<https://example.org/a> a <https://example.org/e#Entry> .'));
+      const entry = new Entry('https://example.org/a', store, DataFactory);
+      entry.score = '4.50';
+      // The writer used e:Score instead of xsd:decimal, so even an allowed score failed its own shape.
+      const validator = ShapesValidator.fromTurtle(await toShacl(graph));
+      expect((await validator.validate(store.getQuads(null, null, null, null))).conforms).toBe(true);
+      expect(entry.score).toBe('4.50');
+      entry.score = '4.75';
+      expect((await validator.validate(store.getQuads(null, null, null, null))).conforms).toBe(false);
     } finally {
       rmSync(file, { force: true });
     }
