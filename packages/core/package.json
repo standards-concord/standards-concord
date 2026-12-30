@@ -24,6 +24,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "solid-model": "tsx src/solidModel.ts",
     "rust-proof": "tsx test/rust-proof.ts"
   },
   "dependencies": {

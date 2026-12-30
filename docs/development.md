@@ -79,6 +79,25 @@ The browser tests start their own API server (on port 8797, with a throwaway dat
 
 Every feature comes with Playwright tests, and **every bug fix comes with a Playwright test that reproduces the bug**, so it can't come back. [docs/e2e-coverage.md](e2e-coverage.md) maps each page, role and flow to the spec that covers it. More in [CLAUDE.md](../CLAUDE.md).
 
+## Build a Solid SDK model
+
+For a trusted Solid SDK checkout, Concord can make the JavaScript, types, model,
+shapes, manifest and lock that a package ships. Use Node 24, install both
+workspaces and build `@jeswr/federation-codegen` in the SDK first.
+
+```sh
+pkg=/path/to/solid-sdk/packages/solid-journal
+pnpm --filter @concord/core run solid-model --package "$pkg" --out /tmp/journal-model
+pnpm --filter @concord/core run solid-model --package "$pkg" --check
+```
+
+This local command derives fresh SHACL from the pinned ontology. To check a
+release from elsewhere, add `--ontology /path/to/release.ttl`. The SDK checks
+both files against the pin before running its installed generator. It supplies
+the field names, older addresses and rules for nested records. `--check`
+compares every file in `src/generated` without changing it. The public
+JavaScript classes at the ontology address stay independent of the SDK.
+
 ## More docs
 
 - [What Concord does](features.md)
