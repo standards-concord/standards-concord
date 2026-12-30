@@ -128,6 +128,25 @@ test.describe('app checks through the Concord GitHub App', () => {
     await expectNoCrash(page);
   });
 
+  // A second repository in the same installation used to start another installation.
+  // GitHub can send the installer back from sign-in with just a code and state.
+  test('connect a second repository through the same installation with a fresh sign-in', async ({ page }) => {
+    const repos = [`example/sdk-${uniq()}`, `example/mortgage-${uniq()}`];
+    await nextInstall(page.request, repos);
+    await signIn(page, { name: `Several apps ${uniq()}`, role: 'reviewer' });
+    for (const repo of repos) {
+      const name = `Model ${uniq()}`;
+      await connectApp(page, demo.id, name, repo);
+      const started = page.waitForRequest((r) => r.isNavigationRequest() && r.url().startsWith(STUB));
+      await card(page, name).getByRole('button', { name: 'Connect with GitHub' }).click();
+      const url = new URL((await started).url());
+      expect(url.pathname).toBe(repo === repos[0] ? '/apps/concord-e2e/installations/new' : '/login/oauth/authorize');
+      await expect(page.getByRole('status')).toContainText(`Connected ${name} through GitHub`);
+      await expect(card(page, name)).toContainText('connected through GitHub');
+    }
+    expect((await stub(page.request)).installations.filter((i) => i.repos.includes(repos[0]))).toHaveLength(1);
+  });
+
   test('only the app’s owner can connect it through GitHub; other members see that it is', async ({ page }) => {
     const repo = `example/shared-${uniq()}`;
     await nextInstall(page.request, [repo]);

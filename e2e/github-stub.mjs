@@ -200,7 +200,10 @@ export function createGithubStub(opts = {}) {
         // A sign-in that isn't part of an install: the person, who can see every installation (as '*').
         const code = `stub-code-${randomUUID()}`;
         app.codes.set(code, '*');
-        const back = new URL((opts.callbackUrl ?? 'http://localhost/api/github-app/setup').replace('/api/github-app/setup', '/api/github-minutes/setup'));
+        const callback = opts.callbackUrl ?? 'http://localhost/api/github-app/setup';
+        const redirect = url.searchParams.get('redirect_uri');
+        if (redirect && redirect !== callback) return send(400, { message: 'Redirect URI mismatch' });
+        const back = new URL(redirect ?? callback.replace('/api/github-app/setup', '/api/github-minutes/setup'));
         back.searchParams.set('code', code);
         if (url.searchParams.get('state')) back.searchParams.set('state', url.searchParams.get('state'));
         return res.writeHead(302, { location: back.toString() }).end();
@@ -434,7 +437,9 @@ export function createGithubStub(opts = {}) {
         const inst = app.installations.get(mm[1]);
         // As GitHub does, each repository says what the signed-in person may do with it.
         const permissions = (id) => (inst.readOnly?.includes(id) ? { admin: false, maintain: false, push: false, triage: false, pull: true } : { admin: false, maintain: false, push: true, triage: true, pull: true });
-        return send(200, { total_count: inst.repos.length, repositories: inst.repos.map((id) => repoById(id)).map((r) => ({ id: Number(r.id), full_name: r.full_name, permissions: permissions(r.id) })) });
+        const per = Math.min(100, Number(url.searchParams.get('per_page') ?? 30));
+        const start = (Number(url.searchParams.get('page') ?? 1) - 1) * per;
+        return send(200, { total_count: inst.repos.length, repositories: inst.repos.slice(start, start + per).map((id) => repoById(id)).map((r) => ({ id: Number(r.id), full_name: r.full_name, permissions: permissions(r.id) })) });
       }
       // The installations the signed-in person can see: theirs.
       if (req.method === 'GET' && p === '/user/installations') {
@@ -459,8 +464,10 @@ export function createGithubStub(opts = {}) {
         return send(201, { id: Number(r.id), full_name: r.full_name, default_branch: r.default_branch, private: r.private });
       }
       if (req.method === 'DELETE' && m(/^\/applications\/[^/]+\/token$/)) {
+        if (p !== `/applications/${opts.clientId}/token` || auth !== `Basic ${Buffer.from(`${opts.clientId}:${opts.clientSecret}`).toString('base64')}`) return send(401, { message: 'Bad credentials' });
         const token = json().access_token;
-        app.revoked.push(token);
+        if (!app.userTokens.has(token)) return send(404, { message: 'Not Found' });
+        app.revoked.push(app.userTokens.get(token));
         app.userTokens.delete(token);
         return send(204);
       }

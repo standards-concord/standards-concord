@@ -5,9 +5,9 @@ import type { ConnectedApp, User } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, list, transaction } from '../db.js';
-import { baselineRevision, getAppDoc, openForChecks, ownApp, publicAppById, revisionOf, saveApp, stillConnected, type AppDoc, type GithubLink } from './appChecks.js';
+import { baselineRevision, openForChecks, ownApp, publicAppById, revisionOf, saveApp, stillConnected, type AppDoc, type GithubLink } from './appChecks.js';
 import { listCRs } from './changeRequests.js';
-import { gh, GithubError, githubAppSettings, installationToken, installUrl, mustSettings, readState, reposTheInstallerCanSee, signState, type GithubAppSettings } from './githubApp.js';
+import { appJwt, gh, GithubError, githubAppSettings, installationToken, installUrl, mustSettings, readState, reposTheInstallerCanSee, signState, type GithubAppSettings } from './githubApp.js';
 import { getProject } from './ontologies.js';
 import { logActivity } from './users.js';
 
@@ -44,11 +44,26 @@ export const appWorkflow = (appId: string) => workflowYaml(config.webUrl, { app:
 /* Installing                                                               */
 /* ------------------------------------------------------------------------ */
 
-/** Where to send the app's owner to install the App, with a signed state that brings them back. */
+/** The same installation can already cover another app, or an entire organisation. */
+async function installationFor(s: GithubAppSettings, repo: string) {
+  try {
+    return String((await gh<{ id: number }>(s, `/repos/${repoPath(repo)}/installation`, { token: appJwt(s) })).id);
+  } catch (err) {
+    if (err instanceof GithubError && err.githubStatus === 404) return undefined;
+    throw err;
+  }
+}
+
+/** Install if needed. Even with an existing installation, check this person's access afresh. */
 export async function startInstall(appId: string, actor: User): Promise<{ url: string }> {
   const s = mustSettings();
   const app = await ownApp(appId, actor);
-  return { url: installUrl(s, signState(s, { a: app.id, o: app.ontologyId, u: actor.id })) };
+  const state = signState(s, { a: app.id, o: app.ontologyId, u: actor.id });
+  if (app.repo && (await installationFor(s, app.repo))) {
+    const query = new URLSearchParams({ client_id: s.clientId, state, redirect_uri: `${config.webUrl}/api/github-app/setup` });
+    return { url: `${s.webUrl}/login/oauth/authorize?${query}` };
+  }
+  return { url: installUrl(s, state) };
 }
 
 const appsPage = (ontologyId: string, query: string) => `${config.webUrl}/o/${encodeURIComponent(ontologyId)}/apps?${query}`;
@@ -66,13 +81,15 @@ export async function finishInstall(query: Record<string, unknown>, actor: User 
   const fail = (message: string) => appsPage(state.o, `github_error=${encodeURIComponent(message)}`);
   if (!actor) return fail('Sign in to Concord in this browser first, then connect through GitHub again.');
   if (actor.id !== state.u) return fail('You were signed in as someone else when you started connecting. Start again from the App checks page.');
-  const installationId = typeof query.installation_id === 'string' && /^\d{1,20}$/.test(query.installation_id) ? query.installation_id : undefined;
+  if (query.setup_action === 'request') return fail('An organisation owner must approve the App on GitHub. Connect again once they have.');
+  const given = typeof query.installation_id === 'string' && /^\d{1,20}$/.test(query.installation_id) ? query.installation_id : undefined;
   const code = typeof query.code === 'string' && query.code.length < 256 ? query.code : undefined;
-  if (!installationId) return fail('GitHub didn’t say which installation to link. Try again.');
   if (!code) return fail('GitHub didn’t confirm who installed the app. In the App’s settings, “Request user authorization (OAuth) during installation” must be on.');
   try {
-    const repos = await reposTheInstallerCanSee(s, code, installationId);
-    const app = await getAppDoc(state.a);
+    const app = await ownApp(state.a, actor);
+    // OAuth promises a code and state. Only an installation redirect may also give us its id.
+    const id = given ?? (app.repo ? await installationFor(s, app.repo) : undefined);
+    const { installationId, repos } = await reposTheInstallerCanSee(s, code, id);
     const wanted = app.repo?.toLowerCase();
     const repo = wanted ? repos.find((r) => r.fullName.toLowerCase() === wanted) : repos.length === 1 ? repos[0] : undefined;
     if (!repo) {

@@ -22,7 +22,7 @@ const app = createApp();
 type Agent = ReturnType<typeof request.agent>;
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
 const SECRET = 'unit-test-webhook-secret';
-const stub = createGithubStub({ appId: '77', publicKey: keys.publicKey, clientId: 'Iv1.unit', clientSecret: 'unit-client-secret', callbackUrl: 'http://concord.test/api/github-app/setup' });
+const stub = createGithubStub({ appId: '77', publicKey: keys.publicKey, clientId: 'Iv1.unit', clientSecret: 'unit-client-secret', callbackUrl: `${config.webUrl}/api/github-app/setup` });
 let base = '';
 let demoId = '';
 const ENV = ['GITHUB_APP_ID', 'GITHUB_APP_SLUG', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_WEBHOOK_SECRET', 'GITHUB_APP_CLIENT_ID', 'GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_API_URL', 'GITHUB_APP_WEB_URL', 'GITHUB_OIDC_ISSUER'];
@@ -155,6 +155,47 @@ describe('the Concord GitHub App', () => {
     // What the page gets leaves out the installation and bookkeeping.
     const listed = ((await owner.get(`/api/ontologies/${demoId}/apps`)).body as ConnectedApp[]).find((x) => x.id === a.id)!;
     expect(Object.keys(listed.github!).sort()).toEqual(['linkedAt', 'repo']);
+  });
+
+  // GitHub's OAuth callback promises a code and state, not an installation id. A second
+  // repository in an existing installation used to send its owner through installation again.
+  it('finds the installation by repository and reuses it after a fresh sign-in', async () => {
+    const owner = await login('Two repositories');
+    const repos = ['team/first', 'team/second', 'team/read-only'];
+    const ids = await nextInstall(repos, [repos[2]]);
+    const first = await newApp(owner, repos[0]);
+    expect((await install(owner, first.id, (q) => q.delete('installation_id'))).searchParams.get('github')).toBe('connected');
+    const second = await newApp(owner, repos[1]);
+    const url = new URL((await owner.post(`/api/apps/${second.id}/github/install`)).body.url);
+    expect(url.pathname).toBe('/login/oauth/authorize');
+    expect((await install(owner, second.id)).searchParams.get('github')).toBe('connected');
+    const installationId = (await doc(first.id))!.github!.installationId;
+    expect((await doc(second.id))!.github).toMatchObject({ installationId, repoId: ids[1].id });
+    const third = await newApp(owner, repos[2]);
+    expect((await install(owner, third.id)).searchParams.get('github_error')).toMatch(/can’t push/);
+    expect((await doc(third.id))!.github).toBeUndefined();
+    expect((await state()).installations.filter((i) => i.repos.includes(repos[0]))).toHaveLength(1);
+  });
+
+  it('uses the one installation the user can see if the callback omits its id and no repository was named', async () => {
+    const owner = await login('Just one');
+    await nextInstall(['team/only']);
+    const a = await newApp(owner);
+    expect((await install(owner, a.id, (q) => q.delete('installation_id'))).searchParams.get('github')).toBe('connected');
+    expect((await doc(a.id))!.github?.repo).toBe('team/only');
+  });
+
+  it('explains when an organisation must approve an installation before connecting', async () => {
+    const owner = await login('Waiting');
+    await nextInstall(['team/approval']);
+    const a = await newApp(owner, 'team/approval');
+    const back = await install(owner, a.id, (q) => {
+      q.set('setup_action', 'request');
+      q.delete('code');
+      q.delete('installation_id');
+    });
+    expect(back.searchParams.get('github_error')).toMatch(/approve/);
+    expect((await doc(a.id))!.github).toBeUndefined();
   });
 
   // An installation id in the redirect is just a number: it must be one the installer can see.

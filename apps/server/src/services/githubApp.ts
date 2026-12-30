@@ -242,8 +242,16 @@ export interface InstalledRepo {
  * person may only read, so this is what stops someone linking a repository they don't control.
  * The person's token is used for this one question and revoked straight after.
  */
-export async function reposTheInstallerCanSee(s: GithubAppSettings, code: string, installationId: string): Promise<InstalledRepo[]> {
-  return await withInstallerToken(s, code, (token) => installerRepos(s, token, installationId));
+export async function reposTheInstallerCanSee(s: GithubAppSettings, code: string, id?: string) {
+  return withInstallerToken(s, code, async (token) => {
+    let installationId = id;
+    if (!installationId) {
+      const visible = await gh<{ total_count: number; installations: { id: number }[] }>(s, '/user/installations?per_page=2', { token });
+      if (visible.total_count !== 1 || !visible.installations[0]) throw new HttpError(400, 'Name the repository on Concord so it can find the right GitHub installation.');
+      installationId = String(visible.installations[0].id);
+    }
+    return { installationId, repos: await installerRepos(s, token, installationId) };
+  });
 }
 
 /**
