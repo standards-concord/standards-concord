@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ConnectedApp } from '@concord/shared';
+import type { ConnectedApp, PendingAppChecks } from '@concord/shared';
 // The same stand-in GitHub the browser tests use.
 import { createGithubStub } from '../../../e2e/github-stub.mjs';
 import { createApp } from '../src/app.js';
@@ -15,7 +15,7 @@ import { config } from '../src/config.js';
 import { get as getDoc, openDb, put } from '../src/db.js';
 import type { AppDoc } from '../src/services/appChecks.js';
 import { dispatchIfNeeded, nudgeRuns } from '../src/services/appGithub.js';
-import { githubAppSettings, readState, signState } from '../src/services/githubApp.js';
+import { githubAppSettings, installationToken, readState, signState, signedByGithub } from '../src/services/githubApp.js';
 import { seedDemo } from '../src/services/simulation.js';
 
 const app = createApp();
@@ -28,6 +28,8 @@ let demoId = '';
 const ENV = ['GITHUB_APP_ID', 'GITHUB_APP_SLUG', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_WEBHOOK_SECRET', 'GITHUB_APP_CLIENT_ID', 'GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_API_URL', 'GITHUB_APP_WEB_URL', 'GITHUB_OIDC_ISSUER'];
 
 interface StubState {
+  checks: { repo: string; head_sha: string; name: string; conclusion: string; status: string; details_url: string; external_id: string; output: { title: string; summary: string } }[];
+  repositoryLookups: string[][];
   dispatches: { repo: string }[];
   tokenRequests: { repoIds: string[]; permissions: Record<string, string> }[];
   revoked: string[];
@@ -66,6 +68,20 @@ const doc = (id: string) => getDoc<AppDoc>('apps', id);
 const runsIn = async (repo: string) => (await state()).dispatches.filter((d) => d.repo === repo).length;
 const session = async (appId: string, repository: string) => request(app).post('/api/app-checks/session').send({ app: appId, oidc: await oidc({ audience: `concord-app-check:${appId}`, repository }) });
 const asRun = (token: string) => request(app).get('/api/app-checks/pending').set('Authorization', `Bearer ${token}`);
+const checksIn = async (repo: string) => (await state()).checks.filter((c) => c.repo === repo);
+const sha = 'ae7d620265d939ece116abdfef782059ba007de2';
+
+async function verifiedDraft(a: ConnectedApp, outcome = 'passed') {
+  const proof = () => oidc({ audience: `concord-app-check:${a.id}`, repository: a.repo!, sha });
+  const session = await request(app).post('/api/app-checks/session').send({ app: a.id, oidc: await proof() });
+  expect(session.status).toBe(200);
+  const { token } = session.body;
+  const pending = (await asRun(token)).body as PendingAppChecks;
+  const send = (data: object) => request(app).post('/api/app-checks').set('Authorization', `Bearer ${token}`).send({ attempt: pending.attempt, commit: sha, summary: 'private test output', ...data });
+  const baseline = await send({ target: 'baseline', revision: pending.baseline.revision, outcome, oidc: await proof() });
+  expect(baseline.status).toBe(200);
+  return { send, pending, keys: baseline.body.runKeys as Record<string, string> };
+}
 
 /** A linked app whose repository has the workflow on main, and whose last run was long enough ago. */
 async function readyToRun(agent: Agent, repo: string) {
@@ -143,6 +159,13 @@ describe('the Concord GitHub App', () => {
     const old = Buffer.from(JSON.stringify({ a: 'app_1', o: 'ont_1', u: 'usr_1', e: Math.floor(Date.now() / 1000) - 1 })).toString('base64url');
     const oldMac = createHmac('sha256', s.clientSecret).update(`concord-github-app-state\n${old}`).digest('base64url');
     expect(readState(s, `${old}.${oldMac}`)).toBeUndefined();
+  });
+
+  it('accepts GitHub’s published webhook test vector only for the exact payload', () => {
+    const s = { ...githubAppSettings()!, webhookSecret: "It's a Secret to Everybody" };
+    const signature = 'sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17';
+    expect(signedByGithub(s, Buffer.from('Hello, World!'), signature)).toBe(true);
+    expect(signedByGithub(s, Buffer.from('Hello, World!\n'), signature)).toBe(false);
   });
 
   it('links the repository the installer can see, pins its id, and revokes the installer’s token', async () => {
@@ -305,6 +328,100 @@ describe('the Concord GitHub App', () => {
     expect((await request(app).post('/api/app-checks/session').send({ app: plain.id, oidc: await oidc({ audience: `concord-app-check:${plain.id}`, repository: 'example/plain' }) })).status).toBe(401);
   });
 
+  // A green Actions job used to be the only thing on GitHub, even when the model broke the app.
+  it('posts verified results on the app commit with a link to the change, without private output or duplicate reports', async () => {
+    const owner = await login('Check runner');
+    const repo = 'example/results';
+    const { app: a, repoId, installationId } = await linked(owner, repo);
+    const { send, pending, keys } = await verifiedDraft(a);
+    const cr = pending.targets[0];
+    const body = { target: cr.changeRequestId, revision: cr.revision, outcome: 'failed', runKey: keys[cr.changeRequestId] };
+    const failed = await send(body);
+    expect(failed.body.check).toMatchObject({ verified: true, commit: sha, outcome: 'failed' });
+    expect((await send(body)).body.replay).toBe(true);
+    await expect.poll(() => checksIn(repo)).toHaveLength(2);
+    const checks = await checksIn(repo);
+    expect(checks).toContainEqual(expect.objectContaining({ head_sha: sha, status: 'completed', conclusion: 'success', details_url: `${config.webUrl}/o/${demoId}/apps` }));
+    const result = checks.find((c) => c.conclusion === 'failure')!;
+    expect(result).toMatchObject({ head_sha: sha, status: 'completed', details_url: `${config.webUrl}${cr.page}?view=checks` });
+    expect(result.name).toContain(`#${cr.number}`);
+    expect(result.name).toContain(pending.ontology.slug);
+    expect(result.output.summary).toContain(cr.revision);
+    expect(JSON.stringify(checks)).not.toContain('private test output');
+    expect((await state()).tokenRequests.filter((r) => r.repoIds.includes(repoId))).toContainEqual({ installationId, repoIds: [repoId], permissions: { checks: 'write' } });
+    await verifiedDraft(a, 'error');
+    await expect.poll(() => checksIn(repo)).toHaveLength(3);
+    expect((await checksIn(repo)).at(-1)).toMatchObject({ conclusion: 'action_required' });
+  });
+
+  it('never posts an unverified, owner-simulated, stale or wrong-repository result on GitHub', async () => {
+    const owner = await login('Proof required');
+    const repo = 'example/check-origin';
+    const { app: a } = await linked(owner, repo);
+    const p = (await asRun(a.token!)).body as PendingAppChecks;
+    const data = { target: 'baseline', attempt: p.attempt, revision: p.baseline.revision, outcome: 'passed', commit: sha };
+    const send = (body: object) => request(app).post('/api/app-checks').set('Authorization', `Bearer ${a.token}`).send(body);
+    const proof = { audience: `concord-app-check:${a.id}`, repository: repo, sha };
+    expect((await send({ ...data, oidc: await oidc({ ...proof, repository_id: '88' }) })).status).toBe(400);
+    expect((await send(data)).body.verified).toBe(false);
+    const fresh = (await asRun(a.token!)).body as PendingAppChecks;
+    expect((await owner.post('/api/app-checks').send({ ...data, attempt: fresh.attempt, appId: a.id })).body.verified).toBe(true);
+    expect((await send({ ...data, oidc: await oidc(proof) })).body.stale).toBe(true);
+    expect(await checksIn(repo)).toEqual([]);
+  });
+
+  it('keeps Concord’s result if GitHub loses the reply and finds the posted check before retrying', async () => {
+    const owner = await login('Retry a check');
+    const repo = 'example/uncertain';
+    const { app: a } = await linked(owner, repo);
+    await fetch(`${base}/__app/next-check`, { method: 'POST', body: JSON.stringify({ fail: 503, create: true }) });
+    await verifiedDraft(a, 'failed');
+    expect((await doc(a.id))!.baseline).toMatchObject({ outcome: 'failed', verified: true });
+    await expect.poll(async () => (await doc(a.id))!.github?.lastCheck?.message).toMatch(/retry/i);
+    const { sweepGithubChecks } = await import('../src/services/githubChecks.js');
+    const later = Date.now() + 20 * 60_000;
+    await Promise.all([sweepGithubChecks(later), sweepGithubChecks(later)]);
+    expect((await doc(a.id))!.github?.lastCheck?.url).toContain('/runs/');
+    expect(await checksIn(repo)).toHaveLength(1);
+  });
+
+  // A slow draft delivery used to hide the link to a later, failed proposal.
+  it('keeps the latest reported check linked when an earlier delivery finishes last', async () => {
+    const owner = await login('Last result');
+    const repo = 'example/last-check';
+    const { app: a } = await linked(owner, repo);
+    await fetch(`${base}/__app/next-check`, { method: 'POST', body: JSON.stringify({ fail: 503 }) });
+    const { send, pending, keys } = await verifiedDraft(a);
+    await expect.poll(async () => (await doc(a.id))!.github?.lastCheck?.message).toMatch(/retry/i);
+    const cr = pending.targets[0];
+    expect((await send({ target: cr.changeRequestId, revision: cr.revision, outcome: 'failed', runKey: keys[cr.changeRequestId] })).status).toBe(200);
+    const latest = async () => (await doc(a.id))!.github?.lastCheck?.url;
+    await expect.poll(latest).toContain('/runs/');
+    const failed = await latest();
+    const { sweepGithubChecks } = await import('../src/services/githubChecks.js');
+    await sweepGithubChecks(Date.now() + 20 * 60_000);
+    expect(await checksIn(repo)).toHaveLength(2);
+    expect(await latest()).toBe(failed);
+  });
+
+  it('the stand-in enforces the installation, repository, Checks permission and completed check fields', async () => {
+    const owner = await login('Scoped checks');
+    const repo = 'example/scoped';
+    const { repoId, installationId } = await linked(owner, repo);
+    const settings = githubAppSettings()!;
+    const post = async (path: string, token: string, body: object) =>
+      (await fetch(`${base}/repos/${path}/check-runs`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status;
+    const read = await installationToken(settings, installationId, repoId, { checks: 'read' });
+    const write = await installationToken(settings, installationId, repoId, { checks: 'write' });
+    const body = { head_sha: sha, name: 'Checks', status: 'completed', conclusion: 'failure' };
+    expect(await post(repo, read, body)).toBe(403);
+    expect(await post('team/first', write, body)).toBe(404);
+    expect(await post(repo, write, { ...body, conclusion: undefined })).toBe(422);
+    expect(await post(repo, write, { ...body, output: { title: 'Missing summary' } })).toBe(422);
+    expect(await post(repo, write, { ...body, head_sha: 'main' })).toBe(422);
+    expect(await checksIn(repo)).toEqual([]);
+  });
+
   it('starts one run for each new thing to test, with a token for just that repository and Actions', async () => {
     const owner = await login('Dispatcher');
     const { app: a, repoId } = await linked(owner, 'example/dispatch');
@@ -341,6 +458,7 @@ describe('the Concord GitHub App', () => {
     expect(await runs()).toBe(1);
     await put('apps', { ...(await doc(a.id))!, github: { ...(await doc(a.id))!.github!, fingerprint: now.github!.fingerprint } }, now.ontologyId);
     expect((await state()).tokenRequests.filter((t) => t.repoIds[0] === repoId).map((t) => t.permissions)).toContainEqual({ actions: 'write' });
+    expect((await state()).repositoryLookups).toContainEqual([repoId]);
 
     // Nothing new to test: no new run. Something new, but within two minutes of the last: wait.
     expect(await dispatchIfNeeded(a.id)).toBe('skipped');

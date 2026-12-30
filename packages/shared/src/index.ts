@@ -2155,6 +2155,8 @@ export interface ConnectedAppGithub {
   suspended?: boolean;
   /** When Concord last started the app's workflow, and how that went. */
   lastDispatch?: { at: string; ok: boolean; message?: string };
+  /** The latest GitHub check, or news that Concord is retrying it. */
+  lastCheck?: { url?: string; message?: string };
   /** The pull request Concord opened to add the workflow file. */
   workflowPr?: { number: number; url: string };
 }

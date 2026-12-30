@@ -158,6 +158,12 @@ function GithubSteps({ app, onChange }: { app: ConnectedApp; onChange: (a: Conne
           </Button>
         </div>
         <InlineError error={run.error ?? unlink.error} />
+        {gh.lastCheck?.message && <p className="mt-2 text-warn">{gh.lastCheck.message}</p>}
+        {gh.lastCheck?.url && (
+          <a className="mt-2 inline-flex items-center gap-1 text-accent hover:underline" href={gh.lastCheck.url} target="_blank" rel="noreferrer">
+            View the latest check on GitHub <ExternalLink className="size-3" />
+          </a>
+        )}
       </li>
     </ol>
   );

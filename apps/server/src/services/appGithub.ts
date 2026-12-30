@@ -7,7 +7,8 @@ import { config } from '../config.js';
 import { get, HttpError, list, transaction } from '../db.js';
 import { baselineRevision, openForChecks, ownApp, publicAppById, revisionOf, saveApp, stillConnected, type AppDoc, type GithubLink } from './appChecks.js';
 import { listCRs } from './changeRequests.js';
-import { appJwt, gh, GithubError, githubAppSettings, installationToken, installUrl, mustSettings, readState, reposTheInstallerCanSee, signState, type GithubAppSettings } from './githubApp.js';
+import { appJwt, gh, GithubError, githubAppSettings, installationToken, installedRepo, installUrl, mustSettings, readState, reposTheInstallerCanSee, signState, type GithubAppSettings } from './githubApp.js';
+import { sweepGithubChecks } from './githubChecks.js';
 import { getProject } from './ontologies.js';
 import { logActivity } from './users.js';
 
@@ -211,12 +212,6 @@ async function fingerprint(ontologyId: string): Promise<string> {
   return createHash('sha256').update([await baselineRevision(project), ...revs.sort()].join('\n')).digest('hex').slice(0, 24);
 }
 
-interface RepoInfo {
-  full_name: string;
-  default_branch: string;
-}
-
-const repoInfo = (s: GithubAppSettings, link: GithubLink, token: string) => gh<RepoInfo>(s, `/repositories/${encodeURIComponent(link.repoId)}`, { token });
 const repoPath = (fullName: string) => fullName.split('/').map(encodeURIComponent).join('/');
 
 /** Is the app's owner still a member? Its runs couldn't sign in otherwise, so none are started. */
@@ -256,7 +251,7 @@ export async function dispatchIfNeeded(appId: string, now = Date.now()): Promise
   let renamed: string | undefined;
   try {
     const token = await installationToken(s, link.installationId, link.repoId, { actions: 'write' });
-    const repo = await repoInfo(s, link, token);
+    const repo = await installedRepo(s, link.repoId, token);
     if (repo.full_name !== link.repo) renamed = repo.full_name;
     try {
       await gh(s, `/repos/${repoPath(repo.full_name)}/actions/workflows/${WORKFLOW_FILE}/dispatches`, { token, method: 'POST', body: { ref: repo.default_branch } });
@@ -320,6 +315,7 @@ export const nudgeRunsSoon = (ontologyId: string) => void keepAlive(nudgeRuns(on
 /** The periodic sweep: catches what a request didn't (a gap still running, a retry due, another process). */
 export async function sweepRuns(): Promise<void> {
   if (!githubAppSettings()) return;
+  await sweepGithubChecks();
   for (const doc of await list<AppDoc>('apps')) {
     if (!doc.github) continue;
     await dispatchIfNeeded(doc.id).catch((err) => console.warn(`[github-app] ${doc.id}:`, (err as Error).message));
@@ -344,7 +340,7 @@ export async function openWorkflowPr(appId: string, actor: User): Promise<{ app:
   if (link.suspended) throw new HttpError(409, 'The Concord app is suspended on this repository; unsuspend it on GitHub first');
   const yaml = appWorkflow(doc.id);
   const token = await installationToken(s, link.installationId, link.repoId, { contents: 'write', pull_requests: 'write', workflows: 'write' });
-  const repo = await repoInfo(s, link, token);
+  const repo = await installedRepo(s, link.repoId, token);
   const r = repoPath(repo.full_name);
   const fileAt = async (ref: string) => {
     try {

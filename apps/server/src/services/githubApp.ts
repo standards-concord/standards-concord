@@ -162,6 +162,14 @@ export async function installationToken(s: GithubAppSettings, installationId: st
   return out.token;
 }
 
+/** The token was narrowed to one repository. Its current name and default branch follow renames. */
+export async function installedRepo(s: GithubAppSettings, repoId: string, token: string) {
+  const result = await gh<{ repositories: { id: number; full_name: string; default_branch: string }[] }>(s, '/installation/repositories', { token });
+  const repo = result.repositories.find((r) => String(r.id) === repoId);
+  if (!repo) throw new GithubError(404, 'The installation no longer includes this repository.');
+  return repo;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Installing: the signed state, and proving who installed                  */
 /* ------------------------------------------------------------------------ */

@@ -15,6 +15,7 @@ const STUB = `http://localhost:${process.env.E2E_GITHUB_STUB_PORT ?? 8799}`;
 const WEBHOOK_SECRET = 'e2e-only-github-app-webhook-secret';
 
 interface StubApp {
+  checks: { repo: string; head_sha: string; conclusion: string; name: string; details_url: string; html_url: string }[];
   dispatches: { repo: string; workflow: string; ref: string }[];
   tokenRequests: { repoIds: string[]; permissions: Record<string, string> }[];
   revoked: string[];
@@ -126,6 +127,36 @@ test.describe('app checks through the Concord GitHub App', () => {
     const other = await page.request.post('/api/app-checks/session', { data: { app: appId, oidc: await oidcFor(page.request, { audience, repository: 'example/someone-else', repository_id: '1' }) } });
     expect(other.status()).toBe(403);
     await expectNoCrash(page);
+  });
+
+  // Concord used to record the failure without telling GitHub. A workflow could look green.
+  test('a broken proposal shows on the change and as a failed check on the tested commit', async ({ page }) => {
+    const repo = `example/results-${uniq()}`;
+    await nextInstall(page.request, [repo]);
+    await signIn(page, { name: `App tester ${uniq()}`, role: 'reviewer' });
+    const name = `Model tests ${uniq()}`;
+    const app = await connectApp(page, demo.id, name, repo);
+    await card(page, name).getByRole('button', { name: 'Connect with GitHub' }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${demo.id}/apps\\?github=connected&app=${app}`));
+    await expect(page.getByRole('status')).toContainText(`Connected ${name} through GitHub`);
+    await expect(card(page, name)).toContainText('connected through GitHub');
+    const sha = 'ea1964fee1b2a0839af25ff40e9005781d8f705d';
+    const proof = () => oidcFor(page.request, { audience: `concord-app-check:${app}`, repository: repo, sha });
+    const session = await page.request.post('/api/app-checks/session', { data: { app, oidc: await proof() } });
+    const headers = { Authorization: `Bearer ${(await session.json()).token}` };
+    const pending = await (await page.request.get('/api/app-checks/pending', { headers })).json();
+    const cr = pending.targets[0];
+    const send = (data: object) => page.request.post('/api/app-checks', { headers, data: { attempt: pending.attempt, commit: sha, ...data } });
+    const draft = await (await send({ target: 'baseline', revision: pending.baseline.revision, outcome: 'passed', oidc: await proof() })).json();
+    const result = await send({ target: cr.changeRequestId, revision: cr.revision, outcome: 'failed', runKey: draft.runKeys[cr.changeRequestId] });
+    expect(result.status()).toBe(200);
+    await page.goto(`${cr.page}?view=checks`);
+    await expect(page.getByTestId('app-check').filter({ hasText: name })).toContainText('Failed');
+    const failure = async () => (await stub(page.request)).checks?.find((c) => c.repo === repo && c.conclusion === 'failure');
+    await expect.poll(failure).toMatchObject({ head_sha: sha, name: expect.stringContaining(`#${cr.number}`), details_url: page.url() });
+    await page.goto(`/o/${demo.id}/apps`);
+    await card(page, name).getByRole('button', { name: 'Set up CI' }).click();
+    await expect(card(page, name).getByRole('link', { name: 'View the latest check on GitHub' })).toHaveAttribute('href', (await failure())!.html_url);
   });
 
   // A second repository in the same installation used to start another installation.

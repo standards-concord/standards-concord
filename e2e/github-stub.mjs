@@ -5,7 +5,7 @@
 //   lists, PATCH /repos/:owner/:repo/issues/:n edits; GET /__issues lists everything received;
 // - the Concord GitHub App: installing (the install page sends the browser straight back to
 //   Concord's callback), the installer's one-time code, installation tokens (checking the App's
-//   JWT against its public key), starting workflows, branches, files and pull requests;
+//   JWT against its public key), starting workflows, branches, files, pull requests and check runs;
 //   GET /__app shows what happened, POST /__app/next-install sets up the next installation,
 //   POST /__app/merge merges a pull request, POST /__app/hold and /__app/release keep workflow
 //   dispatches unanswered until released, POST /__app/reset forgets everything;
@@ -16,7 +16,7 @@
 //
 // Run as a script (`node e2e/github-stub.mjs`, PORT, GITHUB_APP_ID, GITHUB_APP_PUBLIC_KEY,
 // GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, CALLBACK_URL) or imported (createGithubStub).
-import { createPublicKey, createSign, generateKeyPairSync, randomUUID, verify } from 'node:crypto';
+import { createHash, createPublicKey, createSign, generateKeyPairSync, randomUUID, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -55,6 +55,8 @@ export function createGithubStub(opts = {}) {
       held: [],
       revoked: [],
       tokenRequests: [],
+      repositoryLookups: [],
+      checks: [],
       /** Comments the minutes App posted: { id, repo, number, body, created_at, html_url, appId } */
       comments: [],
       nextComment: 7000,
@@ -81,7 +83,8 @@ export function createGithubStub(opts = {}) {
     return r;
   };
   const repoById = (id) => [...app.repos.values()].find((r) => r.id === String(id));
-  const sha = (text) => b64url(text ?? '').slice(0, 40);
+  const sha = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex');
+  const headOf = (r, branch) => r.single === branch ? `${branch}-head` : r.head ?? sha(JSON.stringify([...r.branches.get(branch)]));
 
   /** Is this the App's JWT, signed with its key and still valid? */
   const appJwtOk = (auth) => {
@@ -90,7 +93,8 @@ export function createGithubStub(opts = {}) {
     if (!h || !p || !s) return false;
     if (!verify('RSA-SHA256', Buffer.from(`${h}.${p}`), createPublicKey(opts.publicKey), Buffer.from(s, 'base64url'))) return false;
     const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
-    return String(claims.iss) === String(opts.appId) && claims.exp > Date.now() / 1000;
+    const now = Date.now() / 1000;
+    return JSON.parse(Buffer.from(h, 'base64url')).alg === 'RS256' && [opts.appId, opts.clientId].includes(String(claims.iss)) && claims.iat <= now && claims.exp > now && claims.exp <= now + 600;
   };
 
   const mintOidc = (claims) => {
@@ -319,6 +323,8 @@ export function createGithubStub(opts = {}) {
           held: app.held.length,
           revoked: app.revoked,
           tokenRequests: app.tokenRequests,
+          repositoryLookups: app.repositoryLookups,
+          checks: app.checks,
           comments: app.comments,
           commentQueries: app.commentQueries,
           installations: [...app.installations].map(([id, i]) => ({ id, account: i.account, repos: i.repos.map((r) => repoById(r)?.full_name) })),
@@ -344,6 +350,10 @@ export function createGithubStub(opts = {}) {
         pr.state = 'closed';
         pr.merged = true;
         return send(200, pr);
+      }
+      if (req.method === 'POST' && p === '/__app/next-check') {
+        app.nextCheck = json();
+        return send(200, {});
       }
       // { fail: status, create: true } makes the next comment POST (or PATCH) answer that status (after posting it, with create).
       if (req.method === 'POST' && p === '/__app/next-comment') {
@@ -476,17 +486,27 @@ export function createGithubStub(opts = {}) {
         const inst = app.installations.get(mm[1]);
         if (!inst) return send(404, { message: 'Not Found' });
         const b = json();
-        const repoIds = (b.repository_ids ?? []).map(String);
+        const repoIds = (b.repository_ids ?? inst.repos).map(String);
         if (repoIds.some((id) => !inst.repos.includes(id))) return send(422, { message: 'There is at least one repository that does not exist or is not accessible to the parent installation.' });
-        if (b.permissions?.issues && inst.permissions && inst.permissions.issues !== 'write' && inst.permissions.issues !== b.permissions.issues) return send(422, { message: 'The permissions requested are not granted to this installation.' });
+        const granted = inst.permissions ?? { actions: 'write', checks: 'write', contents: 'write', pull_requests: 'write', workflows: 'write', issues: 'write', metadata: 'read' };
+        const permissions = b.permissions ?? granted;
+        if (Object.entries(permissions).some(([p, level]) => !['read', 'write'].includes(level) || (granted[p] !== 'write' && granted[p] !== level))) return send(422, { message: 'The permissions requested are not granted to this installation.' });
         const token = `ghs_${randomUUID()}`;
-        app.tokens.set(token, { installationId: mm[1], repoIds, permissions: b.permissions ?? {} });
-        app.tokenRequests.push({ installationId: mm[1], repoIds, permissions: b.permissions ?? {} });
-        return send(201, { token, permissions: b.permissions });
+        const expires = Date.now() + 3600_000;
+        app.tokens.set(token, { installationId: mm[1], repoIds, permissions, expires });
+        app.tokenRequests.push({ installationId: mm[1], repoIds, permissions });
+        return send(201, { token, permissions, expires_at: new Date(expires).toISOString() });
       }
       // Everything below acts as an installation, on the repositories and permissions its token has.
       const inst = app.tokens.get(auth?.replace(/^Bearer /, '') ?? '');
-      const may = (r, perm, level = 'write') => inst && inst.repoIds.includes(r.id) && (perm === undefined || inst.permissions[perm] === level || inst.permissions[perm] === 'write');
+      if (inst && inst.expires <= Date.now()) return send(401, { message: 'Bad credentials' });
+      const may = (r, perm, level = 'write') => inst && inst.repoIds.includes(r.id) && app.installations.get(inst.installationId)?.repos.includes(r.id) && (perm === undefined || inst.permissions[perm] === level || inst.permissions[perm] === 'write');
+      if (req.method === 'GET' && p === '/installation/repositories') {
+        if (!inst) return send(401, { message: 'Bad credentials' });
+        const repos = inst.repoIds.map(repoById).filter((r) => may(r));
+        app.repositoryLookups.push(repos.map((r) => r.id));
+        return send(200, { total_count: repos.length, repositories: repos.map((r) => ({ id: Number(r.id), full_name: r.full_name, default_branch: r.default_branch })) });
+      }
       if (req.method === 'GET' && (mm = m(/^\/repositories\/(\d+)$/))) {
         const r = repoById(mm[1]);
         if (!r || !may(r)) return send(404, { message: 'Not Found' });
@@ -497,6 +517,32 @@ export function createGithubStub(opts = {}) {
         const r = app.repos.get(`${decodeURIComponent(repoPath[1])}/${decodeURIComponent(repoPath[2])}`.toLowerCase());
         if (!r || !may(r)) return send(404, { message: 'Not Found' });
         const rest = repoPath[3];
+        // Subset used by Concord. See the GitHub REST links in docs/github-app.md.
+        if (req.method === 'POST' && rest === '/check-runs') {
+          if (!may(r, 'checks')) return send(403, { message: 'Resource not accessible by integration' });
+          const b = json();
+          const invalid = () => send(422, { message: 'Validation Failed' });
+          if (!b.name || !/^[0-9a-f]{40}$/i.test(b.head_sha)) return invalid();
+          if (b.status && !['queued', 'in_progress', 'completed'].includes(b.status)) return invalid();
+          if ((b.status === 'completed' || b.completed_at) && !b.conclusion) return invalid();
+          if (b.conclusion && !['action_required', 'cancelled', 'failure', 'neutral', 'success', 'skipped', 'timed_out'].includes(b.conclusion)) return invalid();
+          if (b.output && (!b.output.title || !b.output.summary || b.output.summary.length > 65535)) return invalid();
+          const fail = app.nextCheck;
+          app.nextCheck = undefined;
+          const id = app.checks.length + 1;
+          const check = { ...b, id, app: { id: Number(opts.appId) }, status: b.conclusion ? 'completed' : b.status ?? 'queued', html_url: `https://github.com/${r.full_name}/runs/${id}` };
+          if (!fail || fail.create) app.checks.push({ ...check, repo: r.full_name });
+          return fail ? send(fail.fail, { message: 'Check failed' }) : send(201, check);
+        }
+        const byCommit = rest.match(/^\/commits\/([0-9a-f]{40})\/check-runs$/);
+        if (req.method === 'GET' && byCommit) {
+          if (!may(r, 'checks', 'read')) return send(403, { message: 'Resource not accessible by integration' });
+          const name = url.searchParams.get('check_name');
+          const runs = app.checks.filter((c) => c.repo === r.full_name && c.head_sha === byCommit[1] && (!name || c.name === name)).reverse();
+          const per = Math.min(100, Number(url.searchParams.get('per_page') ?? 30));
+          const start = (Number(url.searchParams.get('page') ?? 1) - 1) * per;
+          return send(200, { total_count: runs.length, check_runs: runs.slice(start, start + per) });
+        }
         if (req.method === 'POST' && (mm = rest.match(/^\/actions\/workflows\/([^/]+)\/dispatches$/))) {
           if (!may(r, 'actions')) return send(403, { message: 'Resource not accessible by integration' });
           const ref = json().ref;
@@ -512,8 +558,9 @@ export function createGithubStub(opts = {}) {
         if ((mm = rest.match(/^\/contents\/(.+)$/))) {
           const path = decodeURIComponent(mm[1]);
           if (req.method === 'GET') {
+            if (!may(r, 'contents', 'read')) return send(403, { message: 'Resource not accessible by integration' });
             const text = r.branches.get(url.searchParams.get('ref') ?? r.default_branch)?.get(path);
-            return text === undefined ? send(404, { message: 'Not Found' }) : send(200, { sha: sha(text), content: Buffer.from(text).toString('base64') });
+            return text === undefined ? send(404, { message: 'Not Found' }) : send(200, { type: 'file', encoding: 'base64', sha: sha(text), content: Buffer.from(text).toString('base64') });
           }
           if (req.method === 'PUT') {
             if (!may(r, 'contents') || (path.startsWith('.github/workflows/') && !may(r, 'workflows'))) return send(403, { message: 'Resource not accessible by integration' });
@@ -527,15 +574,17 @@ export function createGithubStub(opts = {}) {
             const files = r.branches.get(b.branch ?? r.default_branch);
             if (!files) return send(404, { message: 'Branch not found' });
             if (files.has(path) && b.sha !== sha(files.get(path))) return send(409, { message: 'sha does not match' });
+            const status = files.has(path) ? 200 : 201;
             const text = Buffer.from(b.content, 'base64').toString('utf8');
             files.set(path, text);
-            return send(201, { content: { sha: sha(text) }, commit: { sha: `${b.branch ?? r.default_branch}-head` } });
+            return send(status, { content: { sha: sha(text) }, commit: { sha: headOf(r, b.branch ?? r.default_branch) } });
           }
         }
         if (req.method === 'GET' && (mm = rest.match(/^\/git\/ref\/heads\/(.+)$/))) {
+          if (!may(r, 'contents', 'read')) return send(403, { message: 'Resource not accessible by integration' });
           if (r.branches.size === 0) return send(409, { message: 'Git Repository is empty.' });
           const b = decodeURIComponent(mm[1]);
-          return r.branches.has(b) ? send(200, { object: { sha: `${b}-head` } }) : send(404, { message: 'Not Found' });
+          return r.branches.has(b) ? send(200, { object: { sha: headOf(r, b) } }) : send(404, { message: 'Not Found' });
         }
         // Every branch here has history: a commit with a parent, so not a placeholder Concord made.
         // A branch whose only commit is the first file put in the empty repository has no parent; any other has one.
@@ -549,18 +598,21 @@ export function createGithubStub(opts = {}) {
         }
         if (req.method === 'POST' && rest === '/git/refs') {
           if (!may(r, 'contents')) return send(403, { message: 'Resource not accessible by integration' });
+          if (!json().ref?.startsWith('refs/heads/') || json().sha !== headOf(r, r.default_branch)) return send(422, { message: 'Invalid reference' });
           const b = json().ref.replace(/^refs\/heads\//, '');
           if (r.branches.has(b)) return send(422, { message: 'Reference already exists' });
           r.branches.set(b, new Map(r.branches.get(r.default_branch)));
           return send(201, { ref: `refs/heads/${b}` });
         }
         if (rest === '/pulls' && req.method === 'GET') {
+          if (!may(r, 'pull_requests', 'read')) return send(403, { message: 'Resource not accessible by integration' });
           const head = url.searchParams.get('head')?.split(':')[1];
           return send(200, r.pulls.filter((x) => x.state === 'open' && (!head || x.head === head)));
         }
         if (rest === '/pulls' && req.method === 'POST') {
           if (!may(r, 'pull_requests')) return send(403, { message: 'Resource not accessible by integration' });
           const b = json();
+          if (!b.title || !r.branches.has(b.head) || !r.branches.has(b.base) || r.pulls.some((pr) => pr.state === 'open' && pr.head === b.head && pr.base === b.base)) return send(422, { message: 'Validation Failed' });
           const pr = { number: app.nextPr++, html_url: `https://github.com/${r.full_name}/pull/${app.nextPr - 1}`, state: 'open', head: b.head, base: b.base, title: b.title, body: b.body };
           r.pulls.push(pr);
           return send(201, pr);

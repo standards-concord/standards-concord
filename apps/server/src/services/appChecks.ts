@@ -27,6 +27,7 @@ import { canVote, effectiveRule } from './governance.js';
 import { ensureContributor, getProject, rolesFor } from './ontologies.js';
 import { ontologyStore } from './ontologyStore.js';
 import { consumeRunProof, runAudience, verifyGithubRun, type VerifiedRun } from './ciIdentity.js';
+import { queueGithubResult, sendGithubCheckSoon } from './githubChecks.js';
 import { getUser, logActivity, publicUser } from './users.js';
 
 /**
@@ -56,6 +57,8 @@ export interface AppDoc extends ConnectedApp {
       verified?: boolean;
       /** The GitHub token that proved the run, so a retry of the same report may bring it again. */
       jti?: string;
+      /** A change key may post a check only on the link that earned it. */
+      githubRepoId?: string;
       /** Hashes of each change's key, which its result from this run presents to count as verified. */
       keys?: Record<string, string>;
       /** When those keys stop working. */
@@ -85,6 +88,8 @@ export interface AppDoc extends ConnectedApp {
 export interface GithubLink extends ConnectedAppGithub {
   installationId: string;
   repoId: string;
+  /** Only this delivery may update the link on the page, even when replies arrive out of order. */
+  lastCheckId?: string;
   /** What the last run Concord started was for (the draft and every open change's revision). */
   fingerprint?: string;
   /**
@@ -132,7 +137,7 @@ async function publicApp(doc: AppDoc): Promise<ConnectedApp> {
 }
 
 /** What the page sees of the link: named fields only, so new bookkeeping never leaks by default. */
-const publicGithub = ({ repo, linkedAt, suspended, lastDispatch, workflowPr }: GithubLink): ConnectedAppGithub => ({ repo, linkedAt, ...(suspended && { suspended }), ...(lastDispatch && { lastDispatch }), ...(workflowPr && { workflowPr }) });
+const publicGithub = ({ repo, linkedAt, suspended, lastDispatch, lastCheck, workflowPr }: GithubLink): ConnectedAppGithub => ({ repo, linkedAt, ...(suspended && { suspended }), ...(lastDispatch && { lastDispatch }), ...(lastCheck && { lastCheck }), ...(workflowPr && { workflowPr }) });
 
 export const listApps = async (ontologyId: string) => Promise.all((await list<AppDoc>('apps', ontologyId)).map(publicApp));
 export const getAppDoc = (id: string) => mustGet<AppDoc>('apps', id);
@@ -556,6 +561,7 @@ export async function report(appIn: AppDoc, input: ReportInput, by: ReportedBy =
   // overwritten by what was read before, and a report that fails leaves its proof unused.
   const proof = input.target === 'baseline' && input.oidc !== undefined ? await verifyGithubRun(input.oidc, runAudience(appId)) : undefined;
   const step = await transaction(() => applyReport(appId, input, by, proof));
+  if (step.kind !== 'done' && step.githubCheck) sendGithubCheckSoon(step.githubCheck);
   // What a stored result sets off (the change's timeline note, autopilot) runs after its
   // transaction, from a follow-up recorded with it. If that fails part way (the database busy,
   // the process stopped), the same report sent again finishes it, and so does the sweep.
@@ -637,8 +643,8 @@ export async function finishFollowUps(olderThanMs = 60_000) {
 
 type Step =
   | { kind: 'done'; reply: Record<string, unknown> }
-  | { kind: 'baseline'; reply: Record<string, unknown>; ontologyId: string; ownerId: string; attempt: number }
-  | { kind: 'change'; reply: Record<string, unknown>; crId: string; ownerId: string };
+  | { kind: 'baseline'; reply: Record<string, unknown>; ontologyId: string; ownerId: string; attempt: number; githubCheck?: string }
+  | { kind: 'change'; reply: Record<string, unknown>; crId: string; ownerId: string; githubCheck?: string };
 
 const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -676,7 +682,7 @@ async function applyReport(appId: string, input: ReportInput, by: ReportedBy, pr
       if (!app.repo) throw new HttpError(400, 'Set the app’s GitHub repository on Concord, so it can check the run comes from there');
       if (proof.repository.toLowerCase() !== app.repo.toLowerCase()) throw new HttpError(400, `The run is from ${proof.repository}, not this app’s repository ${app.repo}`);
       // The repository's id is pinned on first use, so a deleted and re-created repository of the same name doesn't count.
-      if (app.repoId && app.repoId !== proof.repositoryId)
+      if ((app.repoId && app.repoId !== proof.repositoryId) || (app.github && app.github.repoId !== proof.repositoryId))
         throw new HttpError(400, `${app.repo} isn’t the repository this app first ran from (its id changed). If you re-created it, set the repository on Concord again.`);
       if (commit && commit !== proof.sha) throw new HttpError(400, `The run tested commit ${proof.sha}, not ${commit}`);
       // Used once, in this transaction; the same report retried with the same proof may use it again.
@@ -704,7 +710,8 @@ async function applyReport(appId: string, input: ReportInput, by: ReportedBy, pr
         keysUntil = prior.keysUntil;
       }
     }
-    run.reported = { outcome, commit, verified, jti, keys, keysUntil };
+    const githubRepoId = proof ? app.github?.repoId : prior?.githubRepoId;
+    run.reported = { outcome, commit, verified, jti, keys, keysUntil, githubRepoId };
     await saveApp(app);
     const keyReply = runKeys ? { runKeys, runKeysUntil: keysUntil } : {};
     const order = ordering(app.baseline, { revision, attempt, outcome, verified }, await baselineRevision(project));
@@ -719,7 +726,8 @@ async function applyReport(appId: string, input: ReportInput, by: ReportedBy, pr
     await saveApp(app);
     if (before !== outcome && outcome === 'failed')
       await logActivity({ ontologyId: project.id, actorId: app.ownerId, type: 'app.baseline-failed', message: `reports that their app ${app.name} fails against the current working draft`, link: `/o/${project.id}/apps` });
-    return { kind: 'baseline', reply: { stale: false, verified, ...keyReply }, ontologyId: project.id, ownerId: app.ownerId, attempt };
+    const githubCheck = proof && await queueGithubResult(app, { attempt, revision, outcome, sha: proof.sha });
+    return { kind: 'baseline', reply: { stale: false, verified, ...keyReply }, ontologyId: project.id, ownerId: app.ownerId, attempt, githubCheck };
   }
 
   if (typeof input.target !== 'string') throw new HttpError(400, "target must be 'baseline' or a change request id");
@@ -774,7 +782,10 @@ async function applyReport(appId: string, input: ReportInput, by: ReportedBy, pr
       await logActivity({ ontologyId: cr.ontologyId, actorId: app.ownerId, type: 'app.failed', message: `reports that their app ${app.name} breaks with #${cr.number} ${cr.title}`, link: `/o/${cr.ontologyId}/changes/${cr.id}` });
   }
   await put('appFollowUps', { id: followUpId(app.id, cr.id), appId: app.id, ontologyId: app.ontologyId, ownerId: app.ownerId, crId: cr.id, note, at: new Date().toISOString() } satisfies FollowUp, app.ontologyId);
-  return { kind: 'change', reply: { check, stale: false }, crId: cr.id, ownerId: app.ownerId };
+  const githubCheck = verified && input.runKey && commit && app.github && run.reported.githubRepoId === app.github.repoId
+    ? await queueGithubResult(app, { attempt, revision, outcome, sha: commit, change: { id: cr.id, number: cr.number } })
+    : undefined;
+  return { kind: 'change', reply: { check, stale: false }, crId: cr.id, ownerId: app.ownerId, githubCheck };
 }
 
 /** Report a result as an app, without its token (the demo's simulated CI, which is trusted). */
