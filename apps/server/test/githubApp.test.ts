@@ -46,8 +46,8 @@ async function login(name: string, role = 'reviewer'): Promise<Agent> {
   return agent;
 }
 let n = 0;
-async function newApp(agent: Agent, repo?: string): Promise<ConnectedApp> {
-  const res = await agent.post(`/api/ontologies/${demoId}/apps`).send({ name: `App ${++n}`, repo });
+async function newApp(agent: Agent, repo?: string, ontologyId = demoId): Promise<ConnectedApp> {
+  const res = await agent.post(`/api/ontologies/${ontologyId}/apps`).send({ name: `App ${++n}`, repo });
   expect(res.status, res.text).toBe(201);
   return res.body as ConnectedApp;
 }
@@ -70,6 +70,19 @@ const session = async (appId: string, repository: string) => request(app).post('
 const asRun = (token: string) => request(app).get('/api/app-checks/pending').set('Authorization', `Bearer ${token}`);
 const checksIn = async (repo: string) => (await state()).checks.filter((c) => c.repo === repo);
 const sha = 'ae7d620265d939ece116abdfef782059ba007de2';
+
+async function startModel(agent: Agent) {
+  const iri = `https://example.org/app-model${++n}`;
+  const turtle = `@prefix owl: <http://www.w3.org/2002/07/owl#> .
+    @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+    @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+    @prefix x: <${iri}#> .
+    <${iri}> a owl:Ontology ; owl:versionInfo "2.0.0" .
+    x:Entry a owl:Class ; rdfs:label "entry"@en ; skos:definition "A journal entry."@en .`;
+  const made = await agent.post('/api/ontologies').send({ title: `Journal ${n}`, description: 'A journal.', prefix: `jo${n}`, governanceTemplate: 'solo-maintainer', turtle, license: 'https://creativecommons.org/licenses/by/4.0/' });
+  expect(made.status, made.text).toBe(201);
+  return made.body as { id: string; slug: string; ontologyIRI: string };
+}
 
 async function verifiedDraft(a: ConnectedApp, outcome = 'passed') {
   const proof = () => oidc({ audience: `concord-app-check:${a.id}`, repository: a.repo!, sha });
@@ -326,6 +339,90 @@ describe('the Concord GitHub App', () => {
     // An app connected with only a token can't sign in this way.
     const plain = await newApp(owner, 'example/plain');
     expect((await request(app).post('/api/app-checks/session').send({ app: plain.id, oidc: await oidc({ audience: `concord-app-check:${plain.id}`, repository: 'example/plain' }) })).status).toBe(401);
+  });
+
+  // Publishing a model used to tell none of its app repositories.
+  it('notifies each linked repository on its default branch only for a published release', async () => {
+    const owner = await login('Model steward', 'steward');
+    const other = await login('Model reader');
+    const model = await startModel(owner);
+    const repos = ['team/consumer', 'team/other-app'];
+    const [first, second] = await nextInstall(repos);
+    for (const repo of repos) {
+      const a = await newApp(owner, repo, model.id);
+      expect((await install(owner, a.id)).searchParams.get('github')).toBe('connected');
+    }
+    const draft = await owner.post(`/api/ontologies/${model.id}/releases`).send({ notes: 'Release the model.' });
+    expect(draft.status, draft.text).toBe(201);
+    const publish = (agent: Agent) => agent.post(`/api/releases/${draft.body.id}/publish`).send({});
+    expect((await publish(other)).status).toBe(403);
+    for (const repo of repos) expect(await checksIn(repo)).toHaveLength(0);
+    const done = await publish(owner);
+    expect(done.status, done.text).toBe(200);
+    const version = done.body.version;
+    expect(version).toBe('2.1.0');
+    const url = `${config.publicUrl}/def/${model.slug}/${version}`;
+    for (const repo of repos) {
+      await expect.poll(() => checksIn(repo), { timeout: 10_000 }).toHaveLength(1);
+      const [check] = await checksIn(repo);
+      expect(check).toMatchObject({ details_url: url, status: 'completed', conclusion: 'neutral', head_sha: expect.stringMatching(/^[a-f0-9]{40}$/) });
+      expect(check.name).toContain(model.slug);
+      expect(check.output.title).toContain(version);
+      expect(check.output.summary).toContain(`${url}.ttl`);
+      expect(check.output.summary).toContain(`${url}.shacl.ttl`);
+      expect(check.output.summary).toMatch(/pin.*regenerate/i);
+    }
+    for (const { id } of [first, second]) {
+      const requests = (await state()).tokenRequests.filter((t) => t.repoIds.includes(id));
+      expect(requests).toContainEqual(expect.objectContaining({ repoIds: [id], permissions: { contents: 'read', checks: 'write' } }));
+    }
+    expect((await publish(owner)).status).toBe(409);
+    for (const repo of repos) expect(await checksIn(repo)).toHaveLength(1);
+  });
+
+  it('keeps a release notice on the same commit after a lost reply, even if the default branch moves', async () => {
+    const owner = await login('Release retry', 'steward');
+    const repo = 'team/news';
+    const model = await startModel(owner);
+    const chooseHead = (head: string) => fetch(`${base}/__app/next-install`, { method: 'POST', body: JSON.stringify({ repos: [repo], defaultBranch: 'stable/models', head }) });
+    await chooseHead(sha);
+    const a = await newApp(owner, repo, model.id);
+    expect((await install(owner, a.id)).searchParams.get('github')).toBe('connected');
+    await fetch(`${base}/__app/next-check`, { method: 'POST', body: JSON.stringify({ fail: 503, create: true }) });
+    const draft = await owner.post(`/api/ontologies/${model.id}/releases`).send({});
+    expect((await owner.post(`/api/releases/${draft.body.id}/publish`).send({})).status).toBe(200);
+    await expect.poll(async () => (await doc(a.id))!.github?.lastCheck?.message, { timeout: 10_000 }).toMatch(/retry/i);
+    expect((await checksIn(repo))[0]).toMatchObject({ head_sha: sha });
+    await chooseHead('1'.repeat(40));
+    const { sweepGithubChecks } = await import('../src/services/githubChecks.js');
+    await sweepGithubChecks(Date.now() + 20 * 60_000);
+    expect((await doc(a.id))!.github?.lastCheck?.url).toContain('/runs/');
+    expect(await checksIn(repo)).toHaveLength(1);
+  });
+
+  it('waits for publication approval and drops a queued notice if the repository was unlinked', async () => {
+    const owner = await login('Approval', 'steward');
+    const model = await startModel(owner);
+    const hold = { id: `public-hold:${model.id}`, ontologyId: model.id, versions: ['draft'], since: new Date().toISOString() };
+    await put('kv', hold);
+    const repos = ['team/still-linked', 'team/no-longer-linked'];
+    await nextInstall(repos);
+    const apps = [];
+    for (const repo of repos) {
+      const a = await newApp(owner, repo, model.id);
+      expect((await install(owner, a.id)).searchParams.get('github')).toBe('connected');
+      apps.push(a);
+    }
+    const draft = await owner.post(`/api/ontologies/${model.id}/releases`).send({});
+    expect((await owner.post(`/api/releases/${draft.body.id}/publish`).send({})).status).toBe(200);
+    const { sweepGithubChecks } = await import('../src/services/githubChecks.js');
+    await sweepGithubChecks(Date.now() + 10 * 60_000);
+    for (const repo of repos) expect(await checksIn(repo)).toHaveLength(0);
+    expect((await owner.delete(`/api/apps/${apps[1].id}/github`)).status).toBe(200);
+    await put('kv', { ...hold, versions: [] });
+    await sweepGithubChecks(Date.now() + 20 * 60_000);
+    expect(await checksIn(repos[0])).toHaveLength(1);
+    expect(await checksIn(repos[1])).toHaveLength(0);
   });
 
   // A green Actions job used to be the only thing on GitHub, even when the model broke the app.

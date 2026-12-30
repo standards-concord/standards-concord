@@ -338,7 +338,16 @@ export function createGithubStub(opts = {}) {
         // installer: who installs it (their login), when not the account itself.
         // permissions: what the installation was granted, for GET /repos/{repo}/installation (issues: write by default).
         app.nextInstall = { repos: b.repos ?? ['example/family-finder'], readOnly: b.readOnly ?? [], account: b.account, cannotCreate: !!b.cannotCreate, installer: b.installer, permissions: b.permissions };
-        for (const name of app.nextInstall.repos) repoNamed(name);
+        for (const name of app.nextInstall.repos) {
+          const r = repoNamed(name);
+          if (b.defaultBranch && b.defaultBranch !== r.default_branch) {
+            const files = r.branches.get(r.default_branch);
+            r.branches.delete(r.default_branch);
+            r.default_branch = b.defaultBranch;
+            if (files) r.branches.set(r.default_branch, files);
+          }
+          if (b.head) r.head = b.head;
+        }
         return send(200, { repos: app.nextInstall.repos.map((n) => ({ full_name: n, id: repoNamed(n).id })) });
       }
       if (req.method === 'POST' && p === '/__app/merge') {

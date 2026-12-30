@@ -35,6 +35,19 @@ async function webhook(request: APIRequestContext, event: string, payload: unkno
   });
 }
 
+async function startModel(page: Page) {
+  const iri = `https://example.org/journal${uniq()}`;
+  const turtle = `@prefix owl: <http://www.w3.org/2002/07/owl#> .
+    @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+    @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+    @prefix x: <${iri}#> .
+    <${iri}> a owl:Ontology ; owl:versionInfo "2.0.0" .
+    x:Entry a owl:Class ; rdfs:label "entry"@en ; skos:definition "A journal entry."@en .`;
+  const made = await page.request.post('/api/ontologies', { data: { title: `Journal ${uniq()}`, description: 'A journal.', prefix: `jo${uniq()}`, governanceTemplate: 'solo-maintainer', turtle, license: 'https://creativecommons.org/licenses/by/4.0/' } });
+  expect(made.status()).toBe(201);
+  return await made.json() as { id: string; slug: string; ontologyIRI: string };
+}
+
 /** Connect an app on the page as the signed-in person; returns its id. */
 async function connectApp(page: Page, ontologyId: string, name: string, repo?: string) {
   await page.goto(`/o/${ontologyId}/apps`);
@@ -127,6 +140,42 @@ test.describe('app checks through the Concord GitHub App', () => {
     const other = await page.request.post('/api/app-checks/session', { data: { app: appId, oidc: await oidcFor(page.request, { audience, repository: 'example/someone-else', repository_id: '1' }) } });
     expect(other.status()).toBe(403);
     await expectNoCrash(page);
+  });
+
+  // Publishing a model previously left the repositories using it unaware.
+  test('publishing a model gives the repository a check to update its pin and regenerate code', async ({ page, browser }) => {
+    await signIn(page, { name: `Publisher ${uniq()}`, role: 'steward' });
+    const model = await startModel(page);
+    const repo = `example/release-${uniq()}`;
+    await nextInstall(page.request, [repo]);
+    const name = `Journal ${uniq()}`;
+    await connectApp(page, model.id, name, repo);
+    await card(page, name).getByRole('button', { name: 'Connect with GitHub' }).click();
+    await expect(page.getByRole('status')).toContainText(`Connected ${name} through GitHub`);
+    await expect(card(page, name)).toContainText('connected through GitHub');
+    const draft = await page.request.post(`/api/ontologies/${model.id}/releases`, { data: { notes: 'First release here.' } });
+    expect(draft.status()).toBe(201);
+    const { id, version } = await draft.json();
+    const path = `/o/${model.id}/releases/${id}`;
+    const other = await browser.newPage();
+    try {
+      await signIn(other, { name: `Reader ${uniq()}`, role: 'contributor' });
+      await other.goto(path);
+      await settle(other);
+      await expect(other.getByRole('button', { name: `Publish v${version}`, disabled: false })).toHaveCount(0);
+      expect((await other.request.post(`/api/releases/${id}/publish`, { data: {} })).status()).toBe(403);
+    } finally {
+      await other.close();
+    }
+    const check = async () => (await stub(page.request)).checks.find((c) => c.repo === repo);
+    expect(await check()).toBeUndefined();
+    await page.goto(path);
+    await page.getByRole('button', { name: `Publish v${version}` }).click();
+    await expect(page.getByRole('group', { name: 'Release status' })).toContainText('Published', { timeout: 30_000 });
+    await expect.poll(check).toMatchObject({ name: expect.stringContaining(model.slug), conclusion: 'neutral', details_url: expect.stringContaining(`/def/${model.slug}/${version}`) });
+    await page.goto(`/o/${model.id}/apps`);
+    await card(page, name).getByRole('button', { name: 'Set up CI' }).click();
+    await expect(card(page, name).getByRole('link', { name: 'View the latest check on GitHub' })).toHaveAttribute('href', (await check())!.html_url);
   });
 
   // Concord used to record the failure without telling GitHub. A workflow could look green.

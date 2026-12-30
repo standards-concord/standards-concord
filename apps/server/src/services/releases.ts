@@ -28,6 +28,8 @@ import { assertStillHeld, withWorkingDraftLock } from './repoLock.js';
 import { effectiveRule, evaluate, voteOnlyIfOpposed } from './governance.js';
 import { getProject, members, refuseArchived, requireRole, rolesFor, updateProject } from './ontologies.js';
 import { enqueueGitHubPublish, runGitHubPublish, runGitHubPublishes } from './githubOutbox.js';
+import { queueGithubRelease, sendGithubCheckSoon } from './githubChecks.js';
+import { nudgeRunsSoon } from './appGithub.js';
 import { ontologyStore } from './ontologyStore.js';
 import { draftNotes, type NoteLabels, noteLabels } from './releaseNotes.js';
 import { draftForRelease, markPublished, prepareForRelease, renderMarkdown, stillPublishable, withdrawnSince } from './requirements.js';
@@ -677,6 +679,7 @@ async function publishNow(stale: Release, actor: User | undefined, expectedVersi
   // commits carry no names.
   // README, LICENSE, CITATION.cff and the rest at the top of the repository, from this version's metadata.
   const rootFiles = repoFiles(project, stamped, { version: r.version, date: publishedAt.slice(0, 10) });
+  let notices: string[] = [];
   await ontologyStore.writeRelease(project, r.version, stamped, files, publicNotes, { name: 'Concord' }, base, async (commit) => {
     // Compare with the original draft, but check and commit the contents used to build the files.
     const latest = await mustGet<Release>('releases', r.id);
@@ -700,9 +703,12 @@ async function publishNow(stale: Release, actor: User | undefined, expectedVersi
     p.currentVersion = r.version;
     p.stage = 'released';
     await updateProject(p);
+    notices = await queueGithubRelease(r);
     // With the database store, publishing to GitHub is a job recorded with the release (see githubOutbox.ts).
     if (ontologyStore.kind === 'db') await enqueueGitHubPublish(p, r);
   }, rootFiles);
+  for (const id of notices) sendGithubCheckSoon(id);
+  if (notices.length) nudgeRunsSoon(project.id);
   Object.assign(project, await getProject(r.ontologyId));
   // The requirements document is published with the version (it may need the model, so not in the transaction).
   if (doc) await markPublished(doc, r);
