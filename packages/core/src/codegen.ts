@@ -167,6 +167,21 @@ function literalWriter<T>(datatype: string): ITermFromValueMapping<T> {
   };
 }`;
 
+// SetFrom uses its writer for has and delete too. Keep both term spellings visible without rewriting the graph.
+const LISTED_SET = `/** Reads the values of a property written with either the listed type or its base datatype. */
+function listedSet<T>(current: Set<T>, previous: Set<T>): Set<T> {
+  const has = current.has.bind(current);
+  const add = current.add.bind(current);
+  const remove = current.delete.bind(current);
+  current.has = (value) => has(value) || previous.has(value);
+  current.add = (value) => previous.has(value) ? current : add(value);
+  current.delete = (value) => {
+    const removed = previous.delete(value);
+    return remove(value) || removed;
+  };
+  return current;
+}`;
+
 /** Runs a function with the converter's progress logging silenced (it logs a line per shape). */
 function quietly<T>(fn: () => T): T {
   const log = console.log;
@@ -232,6 +247,7 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
 
   const wrapperImports = new Set<string>(['DatasetWrapper']);
   let needsWriter = false;
+  let needsListedSet = false;
   let needsLangString = false;
   let needsEither = false;
   let needsOrdered = false;
@@ -249,6 +265,7 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
       body.push(line);
     }
     let text = body.join('\n').trim();
+    const setWriters = new Map<string, [current: string, previous: string]>();
     // Exact literal writers for datatypes the converter would write with the wrong (or a missing) datatype.
     for (const [path, declared] of datatypes.get(c.name) ?? []) {
       // The accessor keeps the declared datatype's value type (an integer the ontology defines stays a string, so
@@ -257,6 +274,7 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
       if (dt === declared && EXACT_WRITERS.has(dt)) continue;
       const iri = JSON.stringify(path);
       const writer = `literalWriter(${JSON.stringify(dt)})`;
+      if (listed.has(declared)) setWriters.set(path, [writer, `literalWriter(${JSON.stringify(declared)})`]);
       const before = text;
       text = text
         // Replacer functions, so `$&` or `$1` in a datatype IRI stays literal text.
@@ -280,12 +298,25 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
       const links = nodes.filter((n) => n !== THING).map((n) => ({ iri: model.byShape.get(n)!.targetClass, name: model.byShape.get(n)!.name }));
       // Several classes, and data that names none of them: any resource.
       const other = nodes.includes(THING) || links.length > 1 ? model.thingName : undefined;
-      text = withEither(text, p.name, p.path, eitherCode(links, other, texts, writeType));
+      const mapping = eitherCode(links, other, texts, writeType);
+      text = withEither(text, p.name, p.path, mapping);
+      if (texts.some((dt) => listed.has(dt))) {
+        const previous = eitherCode(links, other, texts, (dt) => writtenAs(dt, derived.datatypeBases));
+        if (previous.write !== mapping.write) setWriters.set(p.path, [mapping.write, previous.write]);
+      }
       needsEither = true;
     }
     for (const p of model.byShape.get(c.shapeIRI)?.declared ?? []) if (p.ordered) {
       text = withOrder(text, p.name, p.path);
       needsOrdered = true;
+    }
+    // After ordered properties have become arrays, only live sets still use this call.
+    for (const [path, [current, previous]] of setWriters) {
+      const call = new RegExp(`(SetFrom\\.subjectPredicate\\(this, ${escapeRe(JSON.stringify(path))}, .+, )${escapeRe(current)}\\)`, 'g');
+      text = text.replaceAll(call, (match, head: string) => {
+        needsListedSet = true;
+        return `listedSet(${match}, ${head}${previous}))`;
+      });
     }
     if (/\bILangString\b/.test(text)) needsLangString = true;
     const doc = c === thing
@@ -330,7 +361,7 @@ export async function toWrapperClasses(graph: OntologyGraph, opts: CodegenOption
     ...(needsOrdered ? [`import type { ${[...new Set([...ORDERED_TYPES, ...(needsEither ? EITHER_TYPES.split(', ').filter(Boolean) : [])])].sort().join(', ')} } from "@rdfjs/types";`]
       : needsWriter || needsEither ? [`import type { DataFactory, ${needsEither ? EITHER_TYPES : ''}Term } from "@rdfjs/types";`] : []),
   ];
-  const ts = [header, imports.join('\n'), ontologyConst, ...(needsWriter ? [LITERAL_WRITER] : []), ...(needsEither ? [EITHER_HELPERS] : []), ...(needsOrdered ? [ORDERED_HELPERS] : []), ...bodies, dataset].join('\n\n') + '\n';
+  const ts = [header, imports.join('\n'), ontologyConst, ...(needsWriter ? [LITERAL_WRITER] : []), ...(needsListedSet ? [LISTED_SET] : []), ...(needsEither ? [EITHER_HELPERS] : []), ...(needsOrdered ? [ORDERED_HELPERS] : []), ...bodies, dataset].join('\n\n') + '\n';
 
   const esbuild = await import('esbuild');
   const { code } = await esbuild.transform(ts, { loader: 'ts', format: 'esm', target: 'es2022', legalComments: 'none' });

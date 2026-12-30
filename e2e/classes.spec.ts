@@ -89,15 +89,21 @@ test.describe('Generated classes at the ontology URI', () => {
     const result = await page.evaluate(async (ns) => {
       const N3 = (window as any).N3;
       const { Entry } = await import(/* @vite-ignore */ `${location.origin}${location.pathname}.js`);
-      const store = new N3.Store(new N3.Parser().parse(`<https://example.org/item> <${ns}mood> "bad"^^<${ns}Mood> .`));
+      const store = new N3.Store(new N3.Parser().parse(`<https://example.org/item> <${ns}mood> "bad"^^<${ns}Mood> ;
+        <${ns}rating> "5.0"^^<${ns}Rating> .`));
       const entry = new Entry('https://example.org/item', store, N3.DataFactory);
       const old = entry.mood;
       entry.mood = 'good';
+      // Changing the writer alone left old ratings visible in the set but impossible to find or delete.
+      const found = entry.rating.has('5.0');
+      entry.rating.add('5.0');
+      const count = entry.rating.size;
+      const removed = entry.rating.delete('5.0');
       entry.rating.add('4.5');
       const types = store.getObjects(null, null, null).map((o: any) => o.datatype.value).sort();
-      return { old, mood: entry.mood, ratings: [...entry.rating], types };
+      return { old, found, count, removed, mood: entry.mood, ratings: [...entry.rating], types };
     }, ns);
-    expect(result).toEqual({ old: 'bad', mood: 'good', ratings: ['4.5'], types: ['http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#string'] });
+    expect(result).toEqual({ old: 'bad', found: true, count: 1, removed: true, mood: 'good', ratings: ['4.5'], types: ['http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#string'] });
   });
 
   test('the version URL answers JavaScript, TypeScript, SHACLC and an npm package by Accept or extension', async ({ request }) => {

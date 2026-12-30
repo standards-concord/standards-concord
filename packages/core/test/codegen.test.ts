@@ -322,7 +322,9 @@ describe('Generated JavaScript classes', () => {
       <https://example.org/e> a owl:Ontology .
       e:Entry a owl:Class .
       e:Score a rdfs:Datatype ; owl:equivalentClass [ a rdfs:Datatype ; owl:oneOf ( 4.50 5.00 ) ] .
-      e:score a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:domain e:Entry ; rdfs:range e:Score .`);
+      e:score a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:domain e:Entry ; rdfs:range e:Score .
+      e:ratings a owl:DatatypeProperty ; rdfs:domain e:Entry ; rdfs:range e:Score .
+      e:choice a owl:AnnotationProperty ; rdfs:domain e:Entry ; <http://purl.org/dc/dcam/rangeIncludes> e:Score, e:Entry .`);
     const mod = await toWrapperClasses(graph);
     mkdirSync(GEN, { recursive: true });
     const file = path.join(GEN, `listed-${process.pid}.mjs`);
@@ -336,8 +338,30 @@ describe('Generated JavaScript classes', () => {
       const validator = ShapesValidator.fromTurtle(await toShacl(graph));
       expect((await validator.validate(store.getQuads(null, null, null, null))).conforms).toBe(true);
       expect(entry.score).toBe('4.50');
+      // The set looks up values with its writer, which must still find the old spelling.
+      store.addQuads(new Parser().parse(`<https://example.org/a> <https://example.org/e#ratings>
+        "5.00"^^<https://example.org/e#Score>, 4.50 .`));
+      const ratings = entry.ratings;
+      expect(ratings.has('5.00')).toBe(true);
+      expect(ratings.has('4.50')).toBe(true);
+      expect(ratings.add('5.00').size).toBe(2);
+      expect(ratings.delete('5.00')).toBe(true);
+      expect(ratings.delete('5.00')).toBe(false);
+      expect([...ratings]).toEqual(['4.50']);
+      ratings.add('5.00');
+      expect((await validator.validate(store.getQuads(null, null, null, null))).conforms).toBe(true);
+      expect(mod.dts).toContain('get ratings(): Set<string>');
+      expect(mod.dts).not.toContain('listedSet');
       entry.score = '4.75';
       expect((await validator.validate(store.getQuads(null, null, null, null))).conforms).toBe(false);
+      // The same lookup applies when a value can also be a link.
+      store.addQuads(new Parser().parse(`<https://example.org/a> <https://example.org/e#choice>
+        "5.00"^^<https://example.org/e#Score>, 5.00, <https://example.org/b> .`));
+      expect(entry.choice.delete('5.00')).toBe(true);
+      expect([...entry.choice].map((value) => value.value)).toEqual(['https://example.org/b']);
+      entry.choice.add('4.50');
+      expect(entry.choice.has('4.50')).toBe(true);
+      expect(store.countQuads(null, 'https://example.org/e#choice', DataFactory.literal('4.50', DataFactory.namedNode(NS.xsd + 'decimal')), null)).toBe(1);
     } finally {
       rmSync(file, { force: true });
     }
