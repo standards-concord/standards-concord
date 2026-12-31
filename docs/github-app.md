@@ -53,6 +53,10 @@ You can [rehearse the connection on your machine](github-app-rehearsal.md) witho
 5. For a model list, choose **Connect models from .github/concord.json**. Check the count. Choose **Open a pull request that adds it**, review `.github/workflows/concord.yml` and merge. Repeat the connection for each repository. One installation can cover several repositories in the same account.
 6. Open **Actions → Concord model checks** on GitHub. Check the working draft job and the matching check on the commit. If the webhook was missed, choose **Start a run now** on Concord. For a first trial submit a harmless change for review. Look under its **App checks** on Concord and under the tested commit’s **Checks** on GitHub. A deliberately incompatible proposal should give a red result in both places. Withdraw the trial changes after checking.
 
+Already using the standard token workflow? Connect the existing app through GitHub and open the workflow pull request. Your old workflow stays on the default branch until you merge. Keep any custom install and test steps when reviewing the change. Once the new workflow works, remove the old repository secret if nothing else uses it. The token route remains available for other CI.
+
+On a fork look at the commit in the fork itself. GitHub [does not link checks on a fork to pull requests in the upstream repository](https://docs.github.com/en/rest/checks/runs#create-a-check-run). A red check informs the group. The group’s own governance rules decide whether a proposal can merge.
+
 ## One file for pinned models
 
 Add `.github/concord.json` to the default branch. Use the ontology **IRI** from the release pin, including any trailing slash. A small example for a repository with two packages follows. Replace the command with the repository’s own install, pin, generate and test commands.

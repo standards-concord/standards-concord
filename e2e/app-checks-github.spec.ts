@@ -181,6 +181,32 @@ test.describe('app checks through the Concord GitHub App', () => {
     await expect(card(page, name).getByRole('link', { name: /Pull request #/ })).toHaveAttribute('href', `https://github.com/${repo}/pull/${saved.pulls[0].number}`);
   });
 
+  // Protecting the first model’s workflow also blocked upgrades from the older token template.
+  test('offers a pull request to replace the token workflow without touching the default branch', async ({ page }) => {
+    await signIn(page, { name: `Existing owner ${uniq()}`, role: 'steward' });
+    const model = await startModel(page);
+    const name = `Reader ${uniq()}`;
+    const repo = `example/upgrade-${uniq()}`;
+    const id = await connectApp(page, model.id, name, repo);
+    const origin = new URL(page.url()).origin;
+    const path = '.github/workflows/concord.yml';
+    const old = workflowYaml(origin);
+    expect(old).toContain('secrets.CONCORD_APP_TOKEN');
+    await page.request.post(`${STUB}/__app/next-install`, { data: { repos: [repo], files: { [path]: old } } });
+    const section = card(page, name);
+    await section.getByRole('button', { name: 'Connect with GitHub' }).click();
+    await expect(page.getByRole('status')).toContainText(`Connected ${name} through GitHub`);
+    const creating = page.waitForResponse((r) => r.url().endsWith(`/api/apps/${id}/github/workflow-pr`));
+    await section.getByRole('button', { name: 'Open a pull request that adds it' }).click();
+    expect((await creating).status()).toBe(200);
+    await expect(section.getByRole('link', { name: /Pull request #/ })).toBeVisible();
+    const remote = (await stub(page.request)).repos.find((r) => r.full_name === repo);
+    assert(remote);
+    expect(remote.files.main[path]).toBe(old);
+    expect(remote.files['concord/app-checks'][path]).toBe(workflowYaml(origin, { app: id }));
+    expect(remote.files['concord/app-checks'][path]).not.toContain('secrets.');
+  });
+
   // Publishing a model previously left the repositories using it unaware.
   test('publishing a model gives the repository a check to update its pin and regenerate code', async ({ page, browser }) => {
     await signIn(page, { name: `Publisher ${uniq()}`, role: 'steward' });

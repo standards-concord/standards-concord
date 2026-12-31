@@ -453,7 +453,8 @@ export async function openWorkflowPr(appId: string, actor: User): Promise<{ app:
     try {
       const f = await gh<{ sha: string; content?: string }>(s, `/repos/${r}/contents/${WORKFLOW_PATH}?ref=${encodeURIComponent(ref)}`, { token });
       const text = f.content ? asText(f.content) : undefined;
-      if (!link.models && text?.includes('standards-concord/app-check@') && !text.includes(`app: ${JSON.stringify(doc.id)}`))
+      // A stock token workflow has no app id. Its owner can still switch to GitHub through a PR.
+      if (!link.models && text?.includes('standards-concord/app-check@') && text !== workflowYaml(config.webUrl) && !text.includes(`app: ${JSON.stringify(doc.id)}`))
         throw new HttpError(409, `This repository already checks another model. Connect them together with ${MODEL_FILE}.`);
       return { sha: f.sha, text };
     } catch (err) {
