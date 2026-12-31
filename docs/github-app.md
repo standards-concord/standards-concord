@@ -44,6 +44,8 @@ All six, or the App is off and the App checks page shows only the token route.
 
 ## Install and try it
 
+You can [rehearse the connection on your machine](github-app-rehearsal.md) without registering anything.
+
 1. Save the six settings in the production environment, redeploy Concord and open **Changes → App checks** on the model. Check that **Connect with GitHub** is available after you add an app. For a different host change both URLs above, the webhook and Concord’s public and web URLs together.
 2. Make sure the maintainer has released the action in this checkout to [standards-concord/app-check@v1](https://github.com/standards-concord/app-check/tree/v1). The pinned-model workflow requires its `config` input. Review [the action](../actions/app-check) and [the release script](../scripts/publish-action.sh) before moving the tag. The local rehearsal uses the checked-out source.
 3. For pinned models, review and merge the [model list](#one-file-for-pinned-models) in the consuming repository first. Enable Actions, including [scheduled workflows on a fork](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows). Check that the repository’s Actions policy allows the three actions in the workflow.
@@ -119,7 +121,7 @@ The local stand-in in `e2e/github-stub.mjs` implements the requests below for [R
 
 # Concord publishing (an ontology's home on GitHub)
 
-A second, narrower App lets an ontology's owner give it a repository on GitHub from its Overview (**Ontology details → On GitHub → Give it a home on GitHub**). The app-checks App keeps its permissions, so nobody who installed it is asked to approve more.
+A separate App lets an ontology's owner give it a repository on GitHub from its Overview (**Ontology details → On GitHub → Give it a home on GitHub**). Connecting a consumer for checks does not require this publishing App.
 
 Code: `apps/server/src/services/githubRepo.ts` (connecting, webhooks), `apps/server/src/routes/githubRepo.ts`, the publishing App's settings in `githubApp.ts` (`publishAppSettings`), publishing itself in `githubOutbox.ts` and `githubPublisher.ts`, the page in `apps/web/src/components/GithubHome.tsx`. Tests: `apps/server/test/githubRepo.test.ts`, `githubPublisher.test.ts` and `e2e/github-home.spec.ts`, against the same stand-in GitHub.
 

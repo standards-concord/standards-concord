@@ -87,3 +87,5 @@ In the app, forks are under *Changes → Forks*. Over MCP: `create_fork`, `edit_
 ## Test an app against proposed changes
 
 Connect the app under *Changes → App checks* in any ontology, then add the [Concord app check action](../actions/app-check) to its CI. Results appear on each change request, and autopilot can approve or vote for you when your apps pass.
+
+For GitHub, [connect the repository once](github-app.md#install-and-try-it). A single [model list](github-app.md#one-file-for-pinned-models) can cover several packages. GitHub shows a check for each tested change and a notice when a new release is available. No repository secret is needed.

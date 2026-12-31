@@ -5,7 +5,7 @@ import { keepAlive } from '../keepAlive.js';
 import { isHeld } from '../public/holds.js';
 import { publishedRelease } from '../public/published.js';
 import { versionUrl } from '../public/w3id.js';
-import { baselineRevision, checksFor, openForChecks, saveApp, stillConnected, type AppDoc } from './appChecks.js';
+import { baselineRevision, checksFor, openForChecks, saveApp, stillConnected, type AppDoc, type GithubLink } from './appChecks.js';
 import { gh, GithubError, githubAppSettings, installationToken, installedRepo } from './githubApp.js';
 import { getProject } from './ontologies.js';
 
@@ -32,7 +32,7 @@ interface Job {
 export async function queueGithubResult(app: AppDoc, result: Result) {
   const link = app.github;
   if (!link || link.suspended || !/^[0-9a-f]{40}$/i.test(result.sha)) return;
-  return queue(app, `${result.attempt}:${result.change?.id ?? 'draft'}`, result);
+  return queue(app, link, `${result.attempt}:${result.change?.id ?? 'draft'}`, result);
 }
 
 /** Record the intended recipients in the same transaction as publication, even without a workflow. */
@@ -40,13 +40,12 @@ export async function queueGithubRelease(release: Release) {
   const ids: string[] = [];
   for (const app of await list<AppDoc>('apps', release.ontologyId)) {
     if (!app.github) continue;
-    ids.push(await queue(app, release.id, { releaseId: release.id, version: release.version }));
+    ids.push(await queue(app, app.github, release.id, { releaseId: release.id, version: release.version }));
   }
   return ids;
 }
 
-async function queue(app: AppDoc, key: string, result: Job['result']) {
-  const link = app.github!;
+async function queue(app: AppDoc, link: GithubLink, key: string, result: Job['result']) {
   const id = `github-check:${app.id}:${key}`;
   await put<Job>('kv', { id, appId: app.id, installationId: link.installationId, repoId: link.repoId, result }, QUEUE);
   link.lastCheckId = id;

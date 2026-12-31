@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHmac, generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
@@ -13,9 +14,9 @@ import { createGithubStub } from '../../../e2e/github-stub.mjs';
 import { createApp } from '../src/app.js';
 import { config } from '../src/config.js';
 import { get as getDoc, openDb, put } from '../src/db.js';
-import type { AppDoc } from '../src/services/appChecks.js';
+import { getAppDoc, type AppDoc } from '../src/services/appChecks.js';
 import { dispatchIfNeeded, nudgeRuns } from '../src/services/appGithub.js';
-import { githubAppSettings, installationToken, readState, signState, signedByGithub } from '../src/services/githubApp.js';
+import { githubAppSettings, installationToken, mustSettings, readState, signState, signedByGithub } from '../src/services/githubApp.js';
 import { seedDemo } from '../src/services/simulation.js';
 
 const app = createApp();
@@ -85,7 +86,9 @@ async function startModel(agent: Agent) {
 }
 
 async function verifiedDraft(a: ConnectedApp, outcome = 'passed') {
-  const proof = () => oidc({ audience: `concord-app-check:${a.id}`, repository: a.repo!, sha });
+  const repository = a.repo;
+  assert(repository);
+  const proof = () => oidc({ audience: `concord-app-check:${a.id}`, repository, sha });
   const session = await request(app).post('/api/app-checks/session').send({ app: a.id, oidc: await proof() });
   expect(session.status).toBe(200);
   const { token } = session.body;
@@ -175,7 +178,7 @@ describe('the Concord GitHub App', () => {
   });
 
   it('accepts GitHub’s published webhook test vector only for the exact payload', () => {
-    const s = { ...githubAppSettings()!, webhookSecret: "It's a Secret to Everybody" };
+    const s = { ...mustSettings(), webhookSecret: "It's a Secret to Everybody" };
     const signature = 'sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17';
     expect(signedByGithub(s, Buffer.from('Hello, World!'), signature)).toBe(true);
     expect(signedByGithub(s, Buffer.from('Hello, World!\n'), signature)).toBe(false);
@@ -205,11 +208,12 @@ describe('the Concord GitHub App', () => {
     const url = new URL((await owner.post(`/api/apps/${second.id}/github/install`)).body.url);
     expect(url.pathname).toBe('/login/oauth/authorize');
     expect((await install(owner, second.id)).searchParams.get('github')).toBe('connected');
-    const installationId = (await doc(first.id))!.github!.installationId;
-    expect((await doc(second.id))!.github).toMatchObject({ installationId, repoId: ids[1].id });
+    const installationId = (await getAppDoc(first.id)).github?.installationId;
+    assert(installationId);
+    expect((await getAppDoc(second.id)).github).toMatchObject({ installationId, repoId: ids[1].id });
     const third = await newApp(owner, repos[2]);
     expect((await install(owner, third.id)).searchParams.get('github_error')).toMatch(/can’t push/);
-    expect((await doc(third.id))!.github).toBeUndefined();
+    expect((await getAppDoc(third.id)).github).toBeUndefined();
     expect((await state()).installations.filter((i) => i.repos.includes(repos[0]))).toHaveLength(1);
   });
 
@@ -218,7 +222,7 @@ describe('the Concord GitHub App', () => {
     await nextInstall(['team/only']);
     const a = await newApp(owner);
     expect((await install(owner, a.id, (q) => q.delete('installation_id'))).searchParams.get('github')).toBe('connected');
-    expect((await doc(a.id))!.github?.repo).toBe('team/only');
+    expect((await getAppDoc(a.id)).github?.repo).toBe('team/only');
   });
 
   it('explains when an organisation must approve an installation before connecting', async () => {
@@ -231,7 +235,7 @@ describe('the Concord GitHub App', () => {
       q.delete('installation_id');
     });
     expect(back.searchParams.get('github_error')).toMatch(/approve/);
-    expect((await doc(a.id))!.github).toBeUndefined();
+    expect((await getAppDoc(a.id)).github).toBeUndefined();
   });
 
   // An installation id in the redirect is just a number: it must be one the installer can see.
@@ -377,18 +381,23 @@ describe('the Concord GitHub App', () => {
     const { number } = opened.body.app.github.workflowPr;
     expect((await list())[0].github?.workflowPr?.number).toBe(number);
     expect((await pr(b.id)).body.app.github.workflowPr.number).toBe(number);
-    const saved = (await state()).repos.find((r) => r.full_name === repo)!;
+    const saved = (await state()).repos.find((r) => r.full_name === repo);
+    assert(saved);
     const yaml = saved.files['concord/app-checks']['.github/workflows/concord.yml'];
     expect(yaml).toContain(JSON.stringify(ids));
     expect(yaml).not.toMatch(/repo-only|secrets\./);
     expect(saved.pulls).toHaveLength(1);
     await fetch(`${base}/__app/merge`, { method: 'POST', body: JSON.stringify({ repo, number }) });
-    const { installationId, repoId } = (await doc(a.id))!.github!;
+    const link = (await getAppDoc(a.id)).github;
+    assert(link);
+    const { installationId, repoId } = link;
     const merged = { action: 'closed', installation: { id: Number(installationId) }, repository: { id: Number(repoId) }, pull_request: { number, merged: true, merge_commit_sha: sha, head: { ref: 'concord/app-checks' } } };
     expect((await signed('pull_request', merged)).body.apps).toBe(2);
     const dispatches = async () => (await state()).dispatches.filter((d) => d.repo === repo);
     await expect.poll(dispatches, { timeout: 10_000 }).toHaveLength(1);
-    expect(JSON.parse((await dispatches())[0].inputs!.apps!).sort()).toEqual([...ids].sort());
+    const apps = (await dispatches())[0].inputs?.apps;
+    assert(apps);
+    expect(JSON.parse(apps).sort()).toEqual([...ids].sort());
     expect((await signed('pull_request', merged)).body.apps).toBe(0);
     await expect.poll(async () => (await doc(b.id))?.github?.lastDispatch?.ok, { timeout: 10_000 }).toBe(true);
     const later = Date.now() + 5 * 60_000;
@@ -449,7 +458,8 @@ describe('the Concord GitHub App', () => {
     const second = await owner.post(`/api/apps/${b.id}/github/workflow-pr`);
     expect(second.status).toBe(409);
     expect(second.body.error).toContain('.github/concord.json');
-    const saved = (await state()).repos.find((r) => r.full_name === repo)!;
+    const saved = (await state()).repos.find((r) => r.full_name === repo);
+    assert(saved);
     expect(saved.files['concord/app-checks']['.github/workflows/concord.yml']).toContain(a.id);
   });
 
@@ -503,12 +513,12 @@ describe('the Concord GitHub App', () => {
     await fetch(`${base}/__app/next-check`, { method: 'POST', body: JSON.stringify({ fail: 503, create: true }) });
     const draft = await owner.post(`/api/ontologies/${model.id}/releases`).send({});
     expect((await owner.post(`/api/releases/${draft.body.id}/publish`).send({})).status).toBe(200);
-    await expect.poll(async () => (await doc(a.id))!.github?.lastCheck?.message, { timeout: 10_000 }).toMatch(/retry/i);
+    await expect.poll(async () => (await getAppDoc(a.id)).github?.lastCheck?.message, { timeout: 10_000 }).toMatch(/retry/i);
     expect((await checksIn(repo))[0]).toMatchObject({ head_sha: sha });
     await chooseHead('1'.repeat(40));
     const { sweepGithubChecks } = await import('../src/services/githubChecks.js');
     await sweepGithubChecks(Date.now() + 20 * 60_000);
-    expect((await doc(a.id))!.github?.lastCheck?.url).toContain('/runs/');
+    expect((await getAppDoc(a.id)).github?.lastCheck?.url).toContain('/runs/');
     expect(await checksIn(repo)).toHaveLength(1);
   });
 
@@ -551,7 +561,8 @@ describe('the Concord GitHub App', () => {
     await expect.poll(() => checksIn(repo)).toHaveLength(2);
     const checks = await checksIn(repo);
     expect(checks).toContainEqual(expect.objectContaining({ head_sha: sha, status: 'completed', conclusion: 'success', details_url: `${config.webUrl}/o/${demoId}/apps` }));
-    const result = checks.find((c) => c.conclusion === 'failure')!;
+    const result = checks.find((c) => c.conclusion === 'failure');
+    assert(result);
     expect(result).toMatchObject({ head_sha: sha, status: 'completed', details_url: `${config.webUrl}${cr.page}?view=checks` });
     expect(result.name).toContain(`#${cr.number}`);
     expect(result.name).toContain(pending.ontology.slug);
@@ -567,13 +578,14 @@ describe('the Concord GitHub App', () => {
     const owner = await login('Proof required');
     const repo = 'example/check-origin';
     const { app: a } = await linked(owner, repo);
-    const p = (await asRun(a.token!)).body as PendingAppChecks;
+    assert(a.token);
+    const p = (await asRun(a.token)).body as PendingAppChecks;
     const data = { target: 'baseline', attempt: p.attempt, revision: p.baseline.revision, outcome: 'passed', commit: sha };
     const send = (body: object) => request(app).post('/api/app-checks').set('Authorization', `Bearer ${a.token}`).send(body);
     const proof = { audience: `concord-app-check:${a.id}`, repository: repo, sha };
     expect((await send({ ...data, oidc: await oidc({ ...proof, repository_id: '88' }) })).status).toBe(400);
     expect((await send(data)).body.verified).toBe(false);
-    const fresh = (await asRun(a.token!)).body as PendingAppChecks;
+    const fresh = (await asRun(a.token)).body as PendingAppChecks;
     expect((await owner.post('/api/app-checks').send({ ...data, attempt: fresh.attempt, appId: a.id })).body.verified).toBe(true);
     expect((await send({ ...data, oidc: await oidc(proof) })).body.stale).toBe(true);
     expect(await checksIn(repo)).toEqual([]);
@@ -585,12 +597,12 @@ describe('the Concord GitHub App', () => {
     const { app: a } = await linked(owner, repo);
     await fetch(`${base}/__app/next-check`, { method: 'POST', body: JSON.stringify({ fail: 503, create: true }) });
     await verifiedDraft(a, 'failed');
-    expect((await doc(a.id))!.baseline).toMatchObject({ outcome: 'failed', verified: true });
-    await expect.poll(async () => (await doc(a.id))!.github?.lastCheck?.message).toMatch(/retry/i);
+    expect((await getAppDoc(a.id)).baseline).toMatchObject({ outcome: 'failed', verified: true });
+    await expect.poll(async () => (await getAppDoc(a.id)).github?.lastCheck?.message).toMatch(/retry/i);
     const { sweepGithubChecks } = await import('../src/services/githubChecks.js');
     const later = Date.now() + 20 * 60_000;
     await Promise.all([sweepGithubChecks(later), sweepGithubChecks(later)]);
-    expect((await doc(a.id))!.github?.lastCheck?.url).toContain('/runs/');
+    expect((await getAppDoc(a.id)).github?.lastCheck?.url).toContain('/runs/');
     expect(await checksIn(repo)).toHaveLength(1);
   });
 
@@ -601,10 +613,10 @@ describe('the Concord GitHub App', () => {
     const { app: a } = await linked(owner, repo);
     await fetch(`${base}/__app/next-check`, { method: 'POST', body: JSON.stringify({ fail: 503 }) });
     const { send, pending, keys } = await verifiedDraft(a);
-    await expect.poll(async () => (await doc(a.id))!.github?.lastCheck?.message).toMatch(/retry/i);
+    await expect.poll(async () => (await getAppDoc(a.id)).github?.lastCheck?.message).toMatch(/retry/i);
     const cr = pending.targets[0];
     expect((await send({ target: cr.changeRequestId, revision: cr.revision, outcome: 'failed', runKey: keys[cr.changeRequestId] })).status).toBe(200);
-    const latest = async () => (await doc(a.id))!.github?.lastCheck?.url;
+    const latest = async () => (await getAppDoc(a.id)).github?.lastCheck?.url;
     await expect.poll(latest).toContain('/runs/');
     const failed = await latest();
     const { sweepGithubChecks } = await import('../src/services/githubChecks.js');
@@ -617,7 +629,7 @@ describe('the Concord GitHub App', () => {
     const owner = await login('Scoped checks');
     const repo = 'example/scoped';
     const { repoId, installationId } = await linked(owner, repo);
-    const settings = githubAppSettings()!;
+    const settings = mustSettings();
     const post = async (path: string, token: string, body: object) =>
       (await fetch(`${base}/repos/${path}/check-runs`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status;
     const read = await installationToken(settings, installationId, repoId, { checks: 'read' });
@@ -636,7 +648,7 @@ describe('the Concord GitHub App', () => {
     const owner = await login('Runner', 'steward');
     const repo = 'example/job';
     const { repoId, installationId } = await linked(owner, repo);
-    const token = await installationToken(githubAppSettings()!, installationId, repoId, { actions: 'write' });
+    const token = await installationToken(mustSettings(), installationId, repoId, { actions: 'write' });
     const setFile = (yaml: string) => fetch(`${base}/__app/next-install`, { method: 'POST', body: JSON.stringify({ repos: [repo], head: sha, files: { '.github/workflows/concord.yml': yaml } }) });
     const dispatch = (more = {}) => fetch(`${base}/repos/${repo}/actions/workflows/concord.yml/dispatches`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ ref: 'main', ...more }) });
     await setFile('on: [push]');
@@ -1010,7 +1022,8 @@ describe('the GitHub Action, for an app connected through the Concord GitHub App
     let remaining = 1;
     const issuer = http.createServer(async (req, res) => {
       if (!remaining--) return res.writeHead(403).end();
-      const audience = new URL(req.url!, base).searchParams.get('audience')!;
+      const audience = new URL(req.url ?? '/', base).searchParams.get('audience');
+      if (!audience) return res.writeHead(400).end();
       res.end(JSON.stringify({ value: await oidc({ audience, repository: repo, sha }) }));
     });
     await new Promise<void>((resolve) => issuer.listen(0, '127.0.0.1', resolve));
@@ -1022,7 +1035,7 @@ describe('the GitHub Action, for an app connected through the Concord GitHub App
       });
       expect(res.code, res.out).toBe(1);
       expect(res.out).toMatch(/verify the result/);
-      expect((await doc(a.id))!.baseline).toBeUndefined();
+      expect((await getAppDoc(a.id)).baseline).toBeUndefined();
       expect(await checksIn(repo)).toHaveLength(0);
     } finally {
       issuer.close();

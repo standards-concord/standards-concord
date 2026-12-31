@@ -16,7 +16,7 @@ describe('workflowYaml', () => {
     expect(job.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
     expect(job.steps[0].with['persist-credentials']).toBe(false);
     expect(job.steps[1].with['node-version']).toBe(24);
-    expect(job.steps.at(-1)).toMatchObject({ uses: 'standards-concord/app-check@v1', with: { app: '${{ matrix.app }}', config: '.github/concord.json', 'fail-on-break': true } });
+    expect(job.steps.at(-1)).toMatchObject({ uses: 'standards-concord/app-check@v1', with: { app: `\${{ matrix.app }}`, config: '.github/concord.json', 'fail-on-break': true } });
     expect(yaml).not.toMatch(/secrets\.|npm ci|npm test/);
     expect(() => workflowYaml('https://example.org', { app: models[0], models: [...models, "x') }}\n - run: true"] })).toThrow();
   });

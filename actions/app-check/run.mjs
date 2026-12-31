@@ -134,7 +134,9 @@ async function api(method, p, body, { tries = 3 } = {}) {
       let msg = text;
       try {
         msg = JSON.parse(text).error ?? text;
-      } catch {}
+      } catch {
+        // Keep the response text if the server sent plain text.
+      }
       const e = new Error(`${method} ${url.pathname}: ${res.status} ${msg}`);
       e.status = res.status;
       e.transient = res.status >= 500;
@@ -156,7 +158,9 @@ function stop(child, signal) {
   } catch {
     try {
       child.kill(signal);
-    } catch {}
+    } catch {
+      // The test process may already have exited.
+    }
   }
 }
 

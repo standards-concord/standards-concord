@@ -523,7 +523,7 @@ export function createGithubStub(opts = {}) {
       // Everything below acts as an installation, on the repositories and permissions its token has.
       const inst = app.tokens.get(auth?.replace(/^Bearer /, '') ?? '');
       if (inst && inst.expires <= Date.now()) return send(401, { message: 'Bad credentials' });
-      const may = (r, perm, level = 'write') => inst && inst.repoIds.includes(r.id) && app.installations.get(inst.installationId)?.repos.includes(r.id) && (perm === undefined || inst.permissions[perm] === level || inst.permissions[perm] === 'write');
+      const may = (r, perm, level = 'write') => inst?.repoIds.includes(r.id) && app.installations.get(inst.installationId)?.repos.includes(r.id) && (perm === undefined || inst.permissions[perm] === level || inst.permissions[perm] === 'write');
       if (req.method === 'GET' && p === '/installation/repositories') {
         if (!inst) return send(401, { message: 'Bad credentials' });
         const repos = inst.repoIds.map(repoById).filter((r) => may(r));

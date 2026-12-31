@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createSign, generateKeyPairSync, randomUUID } from 'node:crypto';
@@ -351,8 +352,10 @@ describe('connected apps', () => {
   it('previews the requested revision as one matching ontology and shape pair for that app only', async () => {
     const owner = await login('editor', 'Preview owner');
     const a = (await owner.post(`/api/ontologies/${demoId}/apps`).send({ name: 'Preview app' })).body as ConnectedApp;
-    const run = await pending(a.token!);
-    const change = run.targets.find((t) => t.changeRequestId === minorId)!;
+    assert(a.token);
+    const run = await pending(a.token);
+    const change = run.targets.find((t) => t.changeRequestId === minorId);
+    assert(change);
     const preview = (target: string, revision: string) => `/api/app-checks/preview?${new URLSearchParams({ target, revision })}`;
     const read = (path: string) => request(app).get(path).set('Authorization', `Bearer ${a.token}`);
     const proposed = preview(minorId, change.revision);
@@ -1608,6 +1611,7 @@ describe('the GitHub Action script', () => {
     const owner = await login('reviewer', 'Monorepo CI');
     const repo = 'example/models';
     const a = (await owner.post(`/api/ontologies/${demoId}/apps`).send({ name: 'Many models', repo })).body as ConnectedApp;
+    assert(a.token);
     const breaking = await detail(await freshCR('Add a property the old reader rejects', 'unknownToReader'));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'concord-packages-'));
     const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
@@ -1647,7 +1651,7 @@ describe('the GitHub Action script', () => {
       git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'App');
       const sha = git('rev-parse', 'HEAD');
       const result = await runAction(dir, {
-        CONCORD_APP_TOKEN: a.token!, CONCORD_CONFIG: file, CONCORD_FAIL_ON_BREAK: 'true', CONCORD_MAX_CHANGES: '100',
+        CONCORD_APP_TOKEN: a.token, CONCORD_CONFIG: file, CONCORD_FAIL_ON_BREAK: 'true', CONCORD_MAX_CHANGES: '100',
         ACTIONS_ID_TOKEN_REQUEST_URL: `${issuer}/token?repo=${repo}&sha=${sha}`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'gh-request-token',
         GITHUB_SHA: sha, GH_TOKEN: 'unused', GITHUB_TOKEN: 'unused',
       });
@@ -1668,6 +1672,7 @@ describe('the GitHub Action script', () => {
   it('refuses a missing or ambiguous model instead of running another package’s command', async () => {
     const owner = await login('reviewer', 'Config owner');
     const a = (await owner.post(`/api/ontologies/${demoId}/apps`).send({ name: 'Misconfigured' })).body as ConnectedApp;
+    assert(a.token);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'concord-config-'));
     const ontology = (await getProject(demoId)).ontologyIRI;
     const git = (...args: string[]) => execFileSync('git', args, { cwd: dir });
@@ -1677,12 +1682,12 @@ describe('the GitHub Action script', () => {
         fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify({ models, test: 'echo unexpected' }));
         git('add', 'models.json');
         git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'Models');
-        const result = await runAction(dir, { CONCORD_CONFIG: 'models.json', CONCORD_APP_TOKEN: a.token! });
+        const result = await runAction(dir, { CONCORD_CONFIG: 'models.json', CONCORD_APP_TOKEN: a.token });
         expect(result.code).toBe(1);
         expect(result.out).toContain(`one entry for ${ontology}`);
         expect(result.out).not.toContain('unexpected');
       }
-      const wrong = await runAction(dir, { CONCORD_CONFIG: 'models.json', CONCORD_APP_TOKEN: a.token!, GITHUB_SHA: '1'.repeat(40) });
+      const wrong = await runAction(dir, { CONCORD_CONFIG: 'models.json', CONCORD_APP_TOKEN: a.token, GITHUB_SHA: '1'.repeat(40) });
       expect(wrong.code).toBe(1);
       expect(wrong.out).toMatch(/different commit/);
     } finally {

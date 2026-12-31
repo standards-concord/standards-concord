@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { workflowYaml } from '../packages/shared/src/workflowYaml';
@@ -168,7 +169,8 @@ test.describe('app checks through the Concord GitHub App', () => {
     await expect(workflow).toContainText('.github/concord.json');
     await section.getByRole('button', { name: 'Open a pull request that adds it' }).click();
     await expect(section.getByRole('link', { name: /Pull request #/ })).toBeVisible();
-    const saved = (await stub(page.request)).repos.find((r) => r.full_name === repo)!;
+    const saved = (await stub(page.request)).repos.find((r) => r.full_name === repo);
+    assert(saved);
     expect(saved.pulls).toHaveLength(1);
     const yaml = saved.files['concord/app-checks']['.github/workflows/concord.yml'];
     expect(yaml).toContain(JSON.stringify([id, apps[0].id]));
@@ -212,7 +214,9 @@ test.describe('app checks through the Concord GitHub App', () => {
     await expect.poll(check).toMatchObject({ name: expect.stringContaining(model.slug), conclusion: 'neutral', details_url: expect.stringContaining(`/def/${model.slug}/${version}`) });
     await page.goto(`/o/${model.id}/apps`);
     await card(page, name).getByRole('button', { name: 'Set up CI' }).click();
-    await expect(card(page, name).getByRole('link', { name: 'View the latest check on GitHub' })).toHaveAttribute('href', (await check())!.html_url);
+    const posted = await check();
+    assert(posted);
+    await expect(card(page, name).getByRole('link', { name: 'View the latest check on GitHub' })).toHaveAttribute('href', posted.html_url);
   });
 
   // Concord used to record the failure without telling GitHub. A workflow could look green.
@@ -252,7 +256,9 @@ test.describe('app checks through the Concord GitHub App', () => {
     await expect.poll(failure).toMatchObject({ head_sha: sha, name: expect.stringContaining(`#${cr.number}`), details_url: page.url() });
     await page.goto(`/o/${demo.id}/apps`);
     await card(page, name).getByRole('button', { name: 'Set up CI' }).click();
-    await expect(card(page, name).getByRole('link', { name: 'View the latest check on GitHub' })).toHaveAttribute('href', (await failure())!.html_url);
+    const posted = await failure();
+    assert(posted);
+    await expect(card(page, name).getByRole('link', { name: 'View the latest check on GitHub' })).toHaveAttribute('href', posted.html_url);
   });
 
   // A second repository in the same installation used to start another installation.

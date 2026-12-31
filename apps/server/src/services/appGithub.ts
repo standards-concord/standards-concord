@@ -194,8 +194,8 @@ export async function onWebhook(event: string, payload: Record<string, unknown>)
     const remaining = new Set(changed.map((doc) => doc.id));
     const start = async () => {
       for (const doc of changed) {
-        if (!remaining.has(doc.id)) continue;
-        const link = doc.github!;
+        if (!doc.github || !remaining.has(doc.id)) continue;
+        const link = doc.github;
         const ids = (link.models ?? [doc.id]).filter((id) => remaining.delete(id));
         await dispatchRuns(ids, Date.now(), link).catch((err) => console.warn(`[github-app] ${doc.id}:`, (err as Error).message));
       }
@@ -361,7 +361,8 @@ const asText = (b64: string) => Buffer.from(b64.replace(/\n/g, ''), 'base64').to
 const MODEL_FILE = '.github/concord.json';
 
 function readModels(content: string): { ontology: string; pin?: string }[] {
-  let file;
+  type Entry = { ontology?: unknown; pin?: unknown; directory?: unknown; test?: unknown };
+  let file: { models?: Entry[]; test?: unknown };
   try {
     file = JSON.parse(asText(content));
   } catch {
@@ -369,8 +370,8 @@ function readModels(content: string): { ontology: string; pin?: string }[] {
   }
   if (!Array.isArray(file?.models) || !file.models.length || file.models.length > 256) throw new HttpError(400, `List 1 to 256 models in ${MODEL_FILE}`);
   const iris = new Set<string>();
-  const path = (v: unknown) => typeof v === 'string' && v.split('/').every((part) => /^[\w.-]+$/.test(part) && !/^(\.{1,2}|\.git)$/i.test(part));
-  return file.models.map((entry: { ontology?: unknown; pin?: unknown; directory?: unknown; test?: unknown }) => {
+  const path = (v: unknown): v is string => typeof v === 'string' && v.split('/').every((part) => /^[\w.-]+$/.test(part) && !/^(\.{1,2}|\.git)$/i.test(part));
+  return file.models.map((entry) => {
     const iri = entry?.ontology;
     if (typeof iri !== 'string' || !iri || iris.has(iri)) throw new HttpError(400, `Give each model’s ontology IRI once in ${MODEL_FILE}`);
     iris.add(iri);
@@ -393,9 +394,9 @@ export async function connectGithubModels(appId: string, actor: User): Promise<C
   const token = await installationToken(s, link.installationId, link.repoId, { contents: 'read' });
   const repo = await installedRepo(s, link.repoId, token);
   const url = `/repos/${repoPath(repo.full_name)}/contents/${MODEL_FILE}?ref=${encodeURIComponent(repo.default_branch)}`;
-  let file;
+  let file: { type: string; encoding?: string; content?: string };
   try {
-    file = await gh<{ type: string; encoding?: string; content?: string }>(s, url, { token });
+    file = await gh<typeof file>(s, url, { token });
   } catch (err) {
     if (err instanceof GithubError && err.githubStatus === 404) throw new HttpError(409, `Add ${MODEL_FILE} to ${repo.default_branch} first`);
     throw err;
