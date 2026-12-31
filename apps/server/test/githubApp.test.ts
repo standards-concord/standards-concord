@@ -30,7 +30,7 @@ const ENV = ['GITHUB_APP_ID', 'GITHUB_APP_SLUG', 'GITHUB_APP_PRIVATE_KEY', 'GITH
 interface StubState {
   checks: { repo: string; head_sha: string; name: string; conclusion: string; status: string; details_url: string; external_id: string; output: { title: string; summary: string } }[];
   repositoryLookups: string[][];
-  dispatches: { repo: string }[];
+  dispatches: { repo: string; ref: string; inputs?: { apps?: string } }[];
   tokenRequests: { repoIds: string[]; permissions: Record<string, string> }[];
   revoked: string[];
   installations: { id: string; repos: string[] }[];
@@ -341,6 +341,118 @@ describe('the Concord GitHub App', () => {
     expect((await request(app).post('/api/app-checks/session').send({ app: plain.id, oidc: await oidc({ audience: `concord-app-check:${plain.id}`, repository: 'example/plain' }) })).status).toBe(401);
   });
 
+  // The branch and workflow file are shared. A second app used to replace the first one.
+  it('connects the pinned models once, opens one workflow PR and dispatches just the changed package', async () => {
+    const owner = await login('Package owner', 'steward');
+    const other = await login('Other member');
+    const repo = 'example/workspace';
+    const first = await startModel(owner);
+    const second = await startModel(owner);
+    const models = [first, second].map((p) => ({ ontology: p.ontologyIRI, directory: `packages/${p.slug}`, pin: `packages/${p.slug}/codegen/concord.json` }));
+    const files = { '.github/concord.json': JSON.stringify({ models, test: 'node repo-only.mjs' }) };
+    await fetch(`${base}/__app/next-install`, { method: 'POST', body: JSON.stringify({ repos: [repo], defaultBranch: 'stable', files }) });
+    const a = await newApp(owner, repo, first.id);
+    const url = `/api/apps/${a.id}/github/models`;
+    expect((await owner.post(url)).status).toBe(409);
+    expect((await install(owner, a.id)).searchParams.get('github')).toBe('connected');
+    expect((await other.post(url)).status).toBe(403);
+    const linked = await owner.post(url);
+    expect(linked.status, linked.text).toBe(200);
+    const list = async () => (await owner.get(`/api/ontologies/${second.id}/apps`)).body as ConnectedApp[];
+    const [b] = await list();
+    const ids = [a.id, b.id];
+    expect(linked.body.github.models).toEqual(ids);
+    expect(b).toMatchObject({ name: a.name, ownerId: a.ownerId, repo, github: { repo, models: ids }, autopilot: { enabled: false } });
+    expect(b).not.toHaveProperty('token');
+    expect(JSON.stringify(linked.body)).not.toMatch(/installationId|repoId|tokenHash|repo-only/);
+    expect((await state()).tokenRequests.at(-1)?.permissions).toEqual({ contents: 'read' });
+    expect((await owner.post(url)).body.github.models).toEqual(ids);
+    expect(await list()).toHaveLength(1);
+    expect((await session(b.id, repo)).status).toBe(200);
+    expect((await session(b.id, 'other/consumer')).status).toBe(403);
+
+    const pr = (id: string) => owner.post(`/api/apps/${id}/github/workflow-pr`);
+    const opened = await pr(a.id);
+    expect(opened.status, opened.text).toBe(200);
+    const { number } = opened.body.app.github.workflowPr;
+    expect((await list())[0].github?.workflowPr?.number).toBe(number);
+    expect((await pr(b.id)).body.app.github.workflowPr.number).toBe(number);
+    const saved = (await state()).repos.find((r) => r.full_name === repo)!;
+    const yaml = saved.files['concord/app-checks']['.github/workflows/concord.yml'];
+    expect(yaml).toContain(JSON.stringify(ids));
+    expect(yaml).not.toMatch(/repo-only|secrets\./);
+    expect(saved.pulls).toHaveLength(1);
+    await fetch(`${base}/__app/merge`, { method: 'POST', body: JSON.stringify({ repo, number }) });
+    const { installationId, repoId } = (await doc(a.id))!.github!;
+    const merged = { action: 'closed', installation: { id: Number(installationId) }, repository: { id: Number(repoId) }, pull_request: { number, merged: true, merge_commit_sha: sha, head: { ref: 'concord/app-checks' } } };
+    expect((await signed('pull_request', merged)).body.apps).toBe(2);
+    const dispatches = async () => (await state()).dispatches.filter((d) => d.repo === repo);
+    await expect.poll(dispatches, { timeout: 10_000 }).toHaveLength(1);
+    expect(JSON.parse((await dispatches())[0].inputs!.apps!).sort()).toEqual([...ids].sort());
+    expect((await signed('pull_request', merged)).body.apps).toBe(0);
+    await expect.poll(async () => (await doc(b.id))?.github?.lastDispatch?.ok, { timeout: 10_000 }).toBe(true);
+    const later = Date.now() + 5 * 60_000;
+    for (const id of ids) expect(await dispatchIfNeeded(id, later)).toBe('skipped');
+    const proposal = await owner.post(`/api/ontologies/${second.id}/change-requests`).send({ title: 'Add pages', description: 'Pages.', submit: true, ops: [{ op: 'addClass', localName: 'Page', label: 'page', definition: 'A page in a journal.' }] });
+    expect(proposal.status, proposal.text).toBe(201);
+    expect(await dispatchIfNeeded(b.id, later)).toBe('started');
+    expect((await dispatches()).at(-1)).toMatchObject({ ref: 'stable', inputs: { apps: JSON.stringify([b.id]) } });
+    expect(await runsIn(repo)).toBe(2);
+    expect((await pr(a.id)).body.alreadyThere).toBe(true);
+
+    const draft = await owner.post(`/api/ontologies/${first.id}/releases`).send({});
+    expect((await owner.post(`/api/releases/${draft.body.id}/publish`).send({})).status).toBe(200);
+    await expect.poll(async () => (await checksIn(repo))[0]?.output.summary, { timeout: 10_000 }).toContain(models[0].pin);
+    expect((await checksIn(repo))[0].output.summary).not.toContain(models[1].pin);
+  });
+
+  it('rejects missing, duplicate, unknown and unsafe model entries without a partial connection', async () => {
+    const owner = await login('Invalid config', 'steward');
+    const repo = 'example/invalid-models';
+    const first = await startModel(owner);
+    const second = await startModel(owner);
+    await nextInstall([repo]);
+    const a = await newApp(owner, repo, first.id);
+    await install(owner, a.id);
+    const sync = () => owner.post(`/api/apps/${a.id}/github/models`);
+    expect((await sync()).status).toBe(409);
+    const entry = { ontology: first.ontologyIRI };
+    const b = { ontology: second.ontologyIRI };
+    const write = (models: object[]) => fetch(`${base}/__app/next-install`, { method: 'POST', body: JSON.stringify({ repos: [repo], files: { '.github/concord.json': JSON.stringify({ test: 'pnpm test', models }) } }) });
+    for (const [models, status] of [
+      [[], 400], [[entry, entry], 400], [[b], 409], [[entry, { ...b, pin: '../file' }], 400],
+      [[entry, b, { ontology: 'https://example.org/missing' }], 409],
+    ] as [object[], number][]) {
+      await write(models);
+      expect((await sync()).status).toBe(status);
+    }
+    expect((await doc(a.id))?.github?.models).toBeUndefined();
+    expect((await owner.get(`/api/ontologies/${second.id}/apps`)).body).toHaveLength(0);
+    await write([entry, b]);
+    const synced = await sync();
+    const secondId = synced.body.github.models[1];
+    const run = await session(secondId, repo);
+    expect(run.status).toBe(200);
+    await write([entry]);
+    expect((await sync()).body.github.models).toEqual([a.id]);
+    expect((await doc(secondId))?.github).toBeUndefined();
+    expect((await asRun(run.body.token)).status).toBe(401);
+  });
+
+  it('does not replace another model’s single-app workflow with the next one', async () => {
+    const owner = await login('Existing workflow', 'steward');
+    const repo = 'example/two-pins';
+    const { app: a } = await linked(owner, repo);
+    const b = await newApp(owner, repo, (await startModel(owner)).id);
+    await install(owner, b.id);
+    expect((await owner.post(`/api/apps/${a.id}/github/workflow-pr`)).status).toBe(200);
+    const second = await owner.post(`/api/apps/${b.id}/github/workflow-pr`);
+    expect(second.status).toBe(409);
+    expect(second.body.error).toContain('.github/concord.json');
+    const saved = (await state()).repos.find((r) => r.full_name === repo)!;
+    expect(saved.files['concord/app-checks']['.github/workflows/concord.yml']).toContain(a.id);
+  });
+
   // Publishing a model used to tell none of its app repositories.
   it('notifies each linked repository on its default branch only for a published release', async () => {
     const owner = await login('Model steward', 'steward');
@@ -518,6 +630,52 @@ describe('the Concord GitHub App', () => {
     expect(await post(repo, write, { ...body, head_sha: 'main' })).toBe(422);
     expect(await checksIn(repo)).toEqual([]);
   });
+
+  // The stand-in used to accept a dispatch with unknown inputs and a workflow with no trigger.
+  it('checks the dispatch trigger and inputs and signs jobs for the dispatched commit', async () => {
+    const owner = await login('Runner', 'steward');
+    const repo = 'example/job';
+    const { repoId, installationId } = await linked(owner, repo);
+    const token = await installationToken(githubAppSettings()!, installationId, repoId, { actions: 'write' });
+    const setFile = (yaml: string) => fetch(`${base}/__app/next-install`, { method: 'POST', body: JSON.stringify({ repos: [repo], head: sha, files: { '.github/workflows/concord.yml': yaml } }) });
+    const dispatch = (more = {}) => fetch(`${base}/repos/${repo}/actions/workflows/concord.yml/dispatches`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ ref: 'main', ...more }) });
+    await setFile('on: [push]');
+    expect((await dispatch()).status).toBe(422);
+    await setFile('on:\n  workflow_dispatch:\n    inputs:\n      apps:\n        type: string\njobs:\n  concord:\n    permissions:\n      id-token: write\n');
+    expect((await dispatch({ inputs: { unknown: 'x' } })).status).toBe(422);
+    expect((await dispatch({ ref: 'missing' })).status).toBe(422);
+    expect((await dispatch()).status).toBe(204);
+    const accepted = await dispatch({ return_run_details: true, inputs: { apps: '[]' } });
+    expect(accepted.status).toBe(200);
+    const { workflow_run_id: runId } = await accepted.json() as { workflow_run_id: number };
+    const job = stub.issueJob(runId);
+    const url = `${job.url}?audience=concord-app-check:app_x&sha=wrong&repository=other/app`;
+    expect((await fetch(url)).status).toBe(401);
+    const response = await fetch(url, { headers: { authorization: `Bearer ${job.token}` } });
+    const proof = (await response.json() as { value: string }).value;
+    const claims = JSON.parse(Buffer.from(proof.split('.')[1], 'base64url').toString());
+    expect(claims).toMatchObject({ repository: repo, repository_id: repoId, sha, aud: 'concord-app-check:app_x', event_name: 'workflow_dispatch', run_id: String(runId), workflow_ref: `${repo}/.github/workflows/concord.yml@refs/heads/main` });
+    expect(claims).not.toHaveProperty('job_workflow_ref');
+    expect(JSON.stringify(await state())).not.toContain(job.token);
+  });
+
+  // GitHub times out the webhook if Concord waits for a slow workflow dispatch.
+  it('acknowledges a merge even when GitHub holds the dispatch open', async () => {
+    const owner = await login('Slow dispatch', 'steward');
+    const repo = 'example/slow-dispatch';
+    const { repoId, installationId } = await readyToRun(owner, repo);
+    await fetch(`${base}/__app/hold`, { method: 'POST', body: JSON.stringify({ hold: true }) });
+    try {
+      const reply = await signed('pull_request', { action: 'closed', installation: { id: Number(installationId) }, repository: { id: Number(repoId) }, pull_request: { number: 8, merged: true, merge_commit_sha: sha, head: { ref: 'concord/app-checks' } } }).timeout({ response: 8_000 });
+      expect(reply.body).toEqual({ handled: true, apps: 1 });
+      expect(await runsIn(repo)).toBe(0);
+      expect((await (await fetch(`${base}/__app`)).json() as { held: number }).held).toBe(1);
+    } finally {
+      await fetch(`${base}/__app/hold`, { method: 'POST', body: JSON.stringify({ hold: false }) });
+      await fetch(`${base}/__app/release`, { method: 'POST' });
+    }
+    await expect.poll(() => runsIn(repo)).toBe(1);
+  }, 15_000);
 
   it('starts one run for each new thing to test, with a token for just that repository and Actions', async () => {
     const owner = await login('Dispatcher');

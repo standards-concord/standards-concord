@@ -142,6 +142,43 @@ test.describe('app checks through the Concord GitHub App', () => {
     await expectNoCrash(page);
   });
 
+  // A second model used to overwrite the first model's workflow in a shared repository.
+  test('one GitHub connection reads two pinned models and opens one workflow pull request', async ({ page }) => {
+    await signIn(page, { name: `Model owner ${uniq()}`, role: 'steward' });
+    const first = await startModel(page);
+    const second = await startModel(page);
+    const repo = `example/models-${uniq()}`;
+    const name = `Reader ${uniq()}`;
+    const models = [first, second].map((p) => ({ ontology: p.ontologyIRI, directory: `packages/${p.slug}`, pin: `packages/${p.slug}/codegen/concord.json` }));
+    const files = { '.github/concord.json': JSON.stringify({ test: 'node check.mjs', models }) };
+    await page.request.post(`${STUB}/__app/next-install`, { data: { repos: [repo], files } });
+    const id = await connectApp(page, first.id, name, repo);
+    const section = card(page, name);
+    await section.getByRole('button', { name: 'Connect with GitHub' }).click();
+    await expect(page.getByRole('status')).toContainText(`Connected ${name} through GitHub`);
+    const connect = section.getByRole('button', { name: 'Connect models from .github/concord.json' });
+    await expect(connect).toBeVisible();
+    await connect.click();
+    await expect(section).toContainText('2 models connected');
+    const apps = await (await page.request.get(`/api/ontologies/${second.id}/apps`)).json();
+    expect(apps).toHaveLength(1);
+    expect(apps[0].github).toMatchObject({ repo, models: [id, apps[0].id] });
+    const workflow = section.getByRole('region', { name: 'Workflow file' });
+    await expect(workflow).toContainText('matrix.app');
+    await expect(workflow).toContainText('.github/concord.json');
+    await section.getByRole('button', { name: 'Open a pull request that adds it' }).click();
+    await expect(section.getByRole('link', { name: /Pull request #/ })).toBeVisible();
+    const saved = (await stub(page.request)).repos.find((r) => r.full_name === repo)!;
+    expect(saved.pulls).toHaveLength(1);
+    const yaml = saved.files['concord/app-checks']['.github/workflows/concord.yml'];
+    expect(yaml).toContain(JSON.stringify([id, apps[0].id]));
+    expect(yaml).not.toMatch(/secrets\.|node check\.mjs/);
+    await page.goto(`/o/${second.id}/apps`);
+    await card(page, name).getByRole('button', { name: 'Set up CI' }).click();
+    await expect(card(page, name)).toContainText('2 models connected');
+    await expect(card(page, name).getByRole('link', { name: /Pull request #/ })).toHaveAttribute('href', `https://github.com/${repo}/pull/${saved.pulls[0].number}`);
+  });
+
   // Publishing a model previously left the repositories using it unaware.
   test('publishing a model gives the repository a check to update its pin and regenerate code', async ({ page, browser }) => {
     await signIn(page, { name: `Publisher ${uniq()}`, role: 'steward' });
@@ -251,8 +288,8 @@ test.describe('app checks through the Concord GitHub App', () => {
     await settle(page);
     const row = page.getByRole('listitem').filter({ hasText: name });
     await expect(row.getByText('Connected with GitHub')).toBeVisible();
-    await expect(row.getByRole('button', { name: /Connect with GitHub|Open a pull request|Start a run now/ })).toHaveCount(0);
-    for (const path of ['install', 'workflow-pr', 'run']) expect((await page.request.post(`/api/apps/${appId}/github/${path}`)).status(), path).toBe(403);
+    await expect(row.getByRole('button', { name: /Connect with GitHub|Open a pull request|Start a run now|Connect models|Read the model list/ })).toHaveCount(0);
+    for (const path of ['install', 'workflow-pr', 'run', 'models']) expect((await page.request.post(`/api/apps/${appId}/github/${path}`)).status(), path).toBe(403);
     expect((await page.request.delete(`/api/apps/${appId}/github`)).status()).toBe(403);
     await expectNoCrash(page);
   });

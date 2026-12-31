@@ -6,6 +6,8 @@ Code: `apps/server/src/services/githubApp.ts` (talking to GitHub), `apps/server/
 
 ## Registering the App
 
+Register **one** App for all consumer repositories. The publishing and minutes Apps below have different jobs. For an existing installation, check that it has **Checks** write access. If you add a permission, the account owner must [approve the change](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#changing-the-permissions-of-a-github-app).
+
 Owned by the standards-concord organisation: in its Settings on GitHub, Developer settings → GitHub Apps → **New GitHub App**.
 
 | Setting | Value |
@@ -39,6 +41,45 @@ All six, or the App is off and the App checks page shows only the token route.
 | `GITHUB_APP_CLIENT_SECRET` | From "Generate a new client secret". |
 
 `GITHUB_APP_API_URL` and `GITHUB_APP_WEB_URL` point it at another GitHub (the tests' stand-in). Secrets go in Vercel's environment (Production, Sensitive). Never in the repository, a repository secret or a chat. If the private key leaks, generate a new one on the App's page and delete the old one: installation tokens last an hour.
+
+## Install and try it
+
+1. Save the six settings in the production environment, redeploy Concord and open **Changes → App checks** on the model. Check that **Connect with GitHub** is available after you add an app. For a different host change both URLs above, the webhook and Concord’s public and web URLs together.
+2. Make sure the maintainer has released the action in this checkout to [standards-concord/app-check@v1](https://github.com/standards-concord/app-check/tree/v1). The pinned-model workflow requires its `config` input. Review [the action](../actions/app-check) and [the release script](../scripts/publish-action.sh) before moving the tag. The local rehearsal uses the checked-out source.
+3. For pinned models, review and merge the [model list](#one-file-for-pinned-models) in the consuming repository first. Enable Actions, including [scheduled workflows on a fork](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows). Check that the repository’s Actions policy allows the three actions in the workflow.
+4. Add the app on one of its models. Give the GitHub repository as `owner/name`. Choose **Connect with GitHub**, sign in, choose the account, select only the repositories you want and authorise. You need permission to push. An organisation owner may have to approve. Come back to Concord and connect again after approval. Keep the token for other CI out of GitHub. The GitHub connection needs no repository secret.
+5. For a model list, choose **Connect models from .github/concord.json**. Check the count. Choose **Open a pull request that adds it**, review `.github/workflows/concord.yml` and merge. Repeat the connection for each repository. One installation can cover several repositories in the same account.
+6. Open **Actions → Concord model checks** on GitHub. Check the working draft job and the matching check on the commit. If the webhook was missed, choose **Start a run now** on Concord. For a first trial submit a harmless change for review. Look under its **App checks** on Concord and under the tested commit’s **Checks** on GitHub. A deliberately incompatible proposal should give a red result in both places. Withdraw the trial changes after checking.
+
+## One file for pinned models
+
+Add `.github/concord.json` to the default branch. Use the ontology **IRI** from the release pin, including any trailing slash. A small example for a repository with two packages follows. Replace the command with the repository’s own install, pin, generate and test commands.
+
+```json
+{
+  "test": "node scripts/test-model.mjs",
+  "models": [
+    {
+      "ontology": "https://example.org/journal",
+      "directory": "packages/journal",
+      "pin": "packages/journal/codegen/concord.json"
+    },
+    {
+      "ontology": "https://example.org/mortgage",
+      "directory": "packages/data-model",
+      "pin": "vocab/concord.json",
+      "test": "node scripts/test-mortgage.mjs"
+    }
+  ]
+}
+```
+
+- Give each IRI once. Include the model you started from. The limit is [256 jobs in one matrix](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstrategymatrix). Concord checks all entries before connecting them. You join each group as a contributor if needed. Each new app starts with autopilot off.
+- `pin` and `directory` are optional paths from the root. Use letters, numbers, dots, underscores, hyphens and slashes. A model’s `test` overrides the shared command. The command runs from the root of a clean checkout for each draft and proposal. It must install what it needs and exit non-zero on failure. Concord reads the list with Contents read access. Only the runner executes commands from the reviewed commit.
+- The [action](../actions/app-check/README.md) sets `CONCORD_DIRECTORY` (default `.`), `CONCORD_PIN` and `CONCORD_MODEL`. The last is an absolute path without the ending. The files are `$CONCORD_MODEL.ttl` and `$CONCORD_MODEL.shacl.ttl`. Use the same release tool you use for published versions. The preview pin and generated files are discarded after each test.
+- After adding or removing entries, merge the list, choose **Read the model list again** from a model that remains and update the workflow pull request. Removed entries stop using GitHub and their run tokens stop working. The app records and older reports remain. A change to just a command needs no new workflow.
+
+The shared workflow uses [checkout](https://github.com/actions/checkout/blob/v6/action.yml) without saved credentials, [setup-node](https://github.com/actions/setup-node/blob/v6/action.yml) with Node 24 and [Corepack](https://github.com/nodejs/corepack) for the pinned package manager. A [matrix](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/run-job-variations) runs up to two jobs together. A failure leaves the other jobs running. Concord sends the affected app ids in the `apps` input. [fromJSON](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#fromjson) reads that list. A scheduled run or a manual run with a blank input checks every model.
 
 ## How it works
 
@@ -74,6 +115,7 @@ The local stand-in in `e2e/github-stub.mjs` implements the requests below for [R
 - [POST actions/workflows/concord.yml/dispatches](https://docs.github.com/en/rest/actions/workflows?apiVersion=2022-11-28#create-a-workflow-dispatch-event) needs Actions write and a [workflow on the default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch). The [workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions) allow checkout and [requesting a signed OIDC token](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-cloud-providers). Concord checks the [issuer, audience and run claims](https://docs.github.com/en/actions/reference/security/oidc) with the [signing keys listed by the issuer](https://token.actions.githubusercontent.com/.well-known/openid-configuration).
 - [POST check-runs](https://docs.github.com/en/rest/checks/runs#create-a-check-run) needs Checks write and a commit SHA. On retry, [GET commits/{sha}/check-runs](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference) needs Checks read. Concord looks for its own App id and delivery id.
 - GitHub signs the [exact webhook body](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) with HMAC-SHA256 in `X-Hub-Signature-256`. Concord handles [installation](https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation), [installation_repositories](https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation_repositories) and a [closed pull_request](https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request) with `merged` true.
+- GitHub expects a [reply within ten seconds](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks#respond-within-10-seconds). Concord records a merge before replying and waits up to three seconds for the dispatch, which can finish afterwards. [Workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) accepted for run proofs are `workflow_dispatch`, `schedule`, `push` and `repository_dispatch`.
 
 # Concord publishing (an ontology's home on GitHub)
 

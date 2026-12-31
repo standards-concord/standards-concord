@@ -1,7 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { workflowYaml } from '@concord/shared';
+import { parse } from 'yaml';
 
 describe('workflowYaml', () => {
+  // Each new connection used to replace the workflow of the previous model.
+  it('runs the requested model or the entire list, with isolated failures and no saved credentials', () => {
+    const models = ['app_123', 'app_456'];
+    const yaml = workflowYaml('https://example.org', { app: models[0], models });
+    const workflow = parse(yaml);
+    expect(workflow.on.workflow_dispatch.inputs.apps).toMatchObject({ type: 'string', required: false });
+    expect(workflow.on.schedule).toHaveLength(1);
+    const job = workflow.jobs.concord;
+    expect(job.strategy).toMatchObject({ 'fail-fast': false, 'max-parallel': 2 });
+    expect(job.strategy.matrix.app).toBe(`\${{ fromJSON(inputs.apps || '${JSON.stringify(models)}') }}`);
+    expect(job.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+    expect(job.steps[0].with['persist-credentials']).toBe(false);
+    expect(job.steps[1].with['node-version']).toBe(24);
+    expect(job.steps.at(-1)).toMatchObject({ uses: 'standards-concord/app-check@v1', with: { app: '${{ matrix.app }}', config: '.github/concord.json', 'fail-on-break': true } });
+    expect(yaml).not.toMatch(/secrets\.|npm ci|npm test/);
+    expect(() => workflowYaml('https://example.org', { app: models[0], models: [...models, "x') }}\n - run: true"] })).toThrow();
+  });
+
   it('writes the Concord URL as a quoted string', () => {
     const yaml = workflowYaml('https://standards-concord.vercel.app');
     expect(yaml).toContain('concord-url: "https://standards-concord.vercel.app"');

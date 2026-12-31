@@ -2,7 +2,7 @@ import express, { type Express, type Router } from 'express';
 import { requireUser } from '../auth.js';
 import { HttpError } from '../db.js';
 import { exchangeRunProof } from '../services/appChecks.js';
-import { finishInstall, githubAppStatus, onWebhook, openWorkflowPr, runNow, startInstall, unlinkGithub } from '../services/appGithub.js';
+import { connectGithubModels, finishInstall, githubAppStatus, onWebhook, openWorkflowPr, runNow, startInstall, unlinkGithub } from '../services/appGithub.js';
 import { mustSettings, signedByGithub } from '../services/githubApp.js';
 
 /**
@@ -33,6 +33,7 @@ export function mountGithubApp(r: Router) {
   r.get('/github-app/setup', async (req, res) => res.redirect(303, await finishInstall(req.query as Record<string, unknown>, req.user)));
   r.delete('/apps/:id/github', async (req, res) => res.json(await unlinkGithub(String(req.params.id), requireUser(req))));
   r.post('/apps/:id/github/run', async (req, res) => res.json(await runNow(String(req.params.id), requireUser(req))));
+  r.post('/apps/:id/github/models', async (req, res) => res.json(await connectGithubModels(String(req.params.id), requireUser(req))));
   r.post('/apps/:id/github/workflow-pr', async (req, res) => res.json(await openWorkflowPr(String(req.params.id), requireUser(req))));
   // A run of an app connected through GitHub trades GitHub's proof for a run token.
   r.post('/app-checks/session', async (req, res) => {

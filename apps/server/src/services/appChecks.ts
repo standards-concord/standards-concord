@@ -87,6 +87,8 @@ export interface AppDoc extends ConnectedApp {
 }
 
 export interface GithubLink extends ConnectedAppGithub {
+  /** Repository path shown in release notices. */
+  pin?: string;
   installationId: string;
   repoId: string;
   /** Only this delivery may update the link on the page, even when replies arrive out of order. */
@@ -138,7 +140,7 @@ async function publicApp(doc: AppDoc): Promise<ConnectedApp> {
 }
 
 /** What the page sees of the link: named fields only, so new bookkeeping never leaks by default. */
-const publicGithub = ({ repo, linkedAt, suspended, lastDispatch, lastCheck, workflowPr }: GithubLink): ConnectedAppGithub => ({ repo, linkedAt, ...(suspended && { suspended }), ...(lastDispatch && { lastDispatch }), ...(lastCheck && { lastCheck }), ...(workflowPr && { workflowPr }) });
+const publicGithub = ({ repo, linkedAt, suspended, lastDispatch, lastCheck, workflowPr, models }: GithubLink): ConnectedAppGithub => ({ repo, linkedAt, ...(suspended && { suspended }), ...(lastDispatch && { lastDispatch }), ...(lastCheck && { lastCheck }), ...(workflowPr && { workflowPr }), ...(models && { models }) });
 
 export const listApps = async (ontologyId: string) => Promise.all((await list<AppDoc>('apps', ontologyId)).map(publicApp));
 export const getAppDoc = (id: string) => mustGet<AppDoc>('apps', id);

@@ -2148,6 +2148,8 @@ export interface ConnectedApp {
 }
 
 export interface ConnectedAppGithub {
+  /** The apps in this repository’s shared workflow, in .github/concord.json order. */
+  models?: string[];
   /** The repository the app was installed on, as owner/name (kept up to date if it is renamed). */
   repo: string;
   linkedAt: string;

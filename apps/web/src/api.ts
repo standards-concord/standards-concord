@@ -620,6 +620,7 @@ export const api = {
   startGithubInstall: (appId: string) => post<{ url: string }>(`/api/apps/${e(appId)}/github/install`),
   unlinkGithub: (appId: string) => del<ConnectedApp>(`/api/apps/${e(appId)}/github`),
   openWorkflowPr: (appId: string) => post<{ app: ConnectedApp; alreadyThere?: boolean }>(`/api/apps/${e(appId)}/github/workflow-pr`),
+  connectGithubModels: (appId: string) => post<ConnectedApp>(`/api/apps/${e(appId)}/github/models`),
   runGithubNow: (appId: string) => post<ConnectedApp>(`/api/apps/${e(appId)}/github/run`),
 
   // Simulation

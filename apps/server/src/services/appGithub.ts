@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { workflowYaml } from '@concord/shared';
 import { keepAlive } from '../keepAlive.js';
-import type { ConnectedApp, User } from '@concord/shared';
+import type { ConnectedApp, OntologyProject, User } from '@concord/shared';
 import { clock } from '../clock.js';
 import { config } from '../config.js';
 import { get, HttpError, list, transaction } from '../db.js';
-import { baselineRevision, openForChecks, ownApp, publicAppById, revisionOf, saveApp, stillConnected, type AppDoc, type GithubLink } from './appChecks.js';
+import { baselineRevision, createApp, getAppDoc, openForChecks, ownApp, publicAppById, revisionOf, saveApp, stillConnected, type AppDoc, type GithubLink } from './appChecks.js';
 import { listCRs } from './changeRequests.js';
 import { appJwt, gh, GithubError, githubAppSettings, installationToken, installedRepo, installUrl, mustSettings, readState, reposTheInstallerCanSee, signState, type GithubAppSettings } from './githubApp.js';
 import { sweepGithubChecks } from './githubChecks.js';
@@ -39,7 +39,7 @@ export const githubAppStatus = () => {
 };
 
 /** The workflow for an app connected through GitHub: no secret, it names the app instead. */
-export const appWorkflow = (appId: string) => workflowYaml(config.webUrl, { app: appId });
+export const appWorkflow = (appId: string, models?: string[]) => workflowYaml(config.webUrl, { app: appId, models });
 
 /* ------------------------------------------------------------------------ */
 /* Installing                                                               */
@@ -190,7 +190,17 @@ export async function onWebhook(event: string, payload: Record<string, unknown>)
       l.generation = (l.generation ?? 0) + 1;
       l.fingerprint = l.retryAt = l.dispatchAt = undefined;
     });
-    for (const doc of changed) await dispatchIfNeeded(doc.id).catch((err) => console.warn(`[github-app] ${doc.id}:`, (err as Error).message));
+    // One matrix run per connected list. A slow GitHub API must not hold up the webhook.
+    const remaining = new Set(changed.map((doc) => doc.id));
+    const start = async () => {
+      for (const doc of changed) {
+        if (!remaining.has(doc.id)) continue;
+        const link = doc.github!;
+        const ids = (link.models ?? [doc.id]).filter((id) => remaining.delete(id));
+        await dispatchRuns(ids, Date.now(), link).catch((err) => console.warn(`[github-app] ${doc.id}:`, (err as Error).message));
+      }
+    };
+    await Promise.race([keepAlive(start()), new Promise((resolve) => setTimeout(resolve, 3000).unref())]);
   } else if (event === 'installation_repositories' && payload.action === 'removed') {
     const removed = new Set(((payload.repositories_removed as { id?: unknown }[] | undefined) ?? []).map((r) => String(r.id)));
     changed = await changeLinked((l) => sameInstallation(l) && removed.has(l.repoId), unlink);
@@ -227,16 +237,19 @@ const ownerStillHere = (doc: AppDoc) =>
  * start a run for the same thing. Only a run GitHub accepted counts as done; a refusal is retried
  * after a pause, and a claim whose process never finished runs out after a few minutes.
  */
-export async function dispatchIfNeeded(appId: string, now = Date.now()): Promise<'started' | 'skipped' | 'failed'> {
-  const s = githubAppSettings();
-  if (!s) return 'skipped';
+export function dispatchIfNeeded(appId: string, now = Date.now()) {
+  return dispatchRuns([appId], now);
+}
+
+async function claimRun(appId: string, now: number, group?: GithubLink) {
   const first = await get<AppDoc>('apps', appId);
-  if (!first?.github || first.github.suspended || !(await ownerStillHere(first))) return 'skipped';
+  if (!first?.github || first.github.suspended || !(await ownerStillHere(first))) return;
   const fp = await fingerprint(first.ontologyId);
   const link = await transaction(async () => {
     const doc = await get<AppDoc>('apps', appId);
     const l = doc?.github;
     if (!doc || !l || l.suspended || l.fingerprint === fp) return undefined;
+    if (group && (l.installationId !== group.installationId || l.repoId !== group.repoId || !!l.models !== !!group.models)) return undefined;
     if (l.pending && now < l.pending.until) return undefined;
     if ((l.dispatchAt && now - l.dispatchAt < DISPATCH_GAP_MS) || (l.retryAt && now < l.retryAt)) return undefined;
     if (!(await ownerStillHere(doc))) return undefined;
@@ -245,7 +258,19 @@ export async function dispatchIfNeeded(appId: string, now = Date.now()): Promise
     await saveApp(doc);
     return { ...l };
   });
-  if (!link) return 'skipped';
+  if (link) return { appId, link, fp };
+}
+
+async function dispatchRuns(ids: string[], now: number, group?: GithubLink): Promise<'started' | 'skipped' | 'failed'> {
+  const s = githubAppSettings();
+  if (!s) return 'skipped';
+  const claims = [];
+  for (const id of ids) {
+    const claim = await claimRun(id, now, group);
+    if (claim) claims.push(claim);
+  }
+  if (!claims.length) return 'skipped';
+  const { link } = claims[0];
   let ok = true;
   let message: string | undefined;
   let renamed: string | undefined;
@@ -254,7 +279,8 @@ export async function dispatchIfNeeded(appId: string, now = Date.now()): Promise
     const repo = await installedRepo(s, link.repoId, token);
     if (repo.full_name !== link.repo) renamed = repo.full_name;
     try {
-      await gh(s, `/repos/${repoPath(repo.full_name)}/actions/workflows/${WORKFLOW_FILE}/dispatches`, { token, method: 'POST', body: { ref: repo.default_branch } });
+      const inputs = link.models ? { apps: JSON.stringify(claims.map((c) => c.appId)) } : undefined;
+      await gh(s, `/repos/${repoPath(repo.full_name)}/actions/workflows/${WORKFLOW_FILE}/dispatches`, { token, method: 'POST', body: { ref: repo.default_branch, inputs } });
     } catch (err) {
       if (err instanceof GithubError && err.githubStatus === 404) throw new GithubError(404, `There’s no ${WORKFLOW_PATH} on ${repo.default_branch} yet. Merge the pull request that adds it, or add the file yourself.`);
       throw err;
@@ -263,6 +289,11 @@ export async function dispatchIfNeeded(appId: string, now = Date.now()): Promise
     ok = false;
     message = err instanceof GithubError && (err.githubStatus === 401 || err.githubStatus === 403 || err.githubStatus === 404) && /installation|access_tokens/i.test(err.message) ? 'GitHub refused: is the Concord app still installed on this repository?' : (err as Error).message;
   }
+  for (const claim of claims) await finishDispatch(claim, now, ok, message, renamed);
+  return ok ? 'started' : 'failed';
+}
+
+async function finishDispatch({ appId, link, fp }: { appId: string; link: GithubLink; fp: string }, now: number, ok: boolean, message?: string, renamed?: string) {
   const generation = link.pending!.generation;
   const overtaken = await transaction(async () => {
     const doc = await get<AppDoc>('apps', appId);
@@ -283,7 +314,6 @@ export async function dispatchIfNeeded(appId: string, now = Date.now()): Promise
   });
   if (!ok) console.warn(`[github-app] couldn't start a run for app ${appId}: ${message}`);
   if (overtaken) await dispatchIfNeeded(appId, now);
-  return ok ? 'started' : 'failed';
 }
 
 /** The app's owner asks for a run now (after adding the workflow by hand, say): no waiting on a gap or a retry. */
@@ -328,6 +358,82 @@ export async function sweepRuns(): Promise<void> {
 
 const asText = (b64: string) => Buffer.from(b64.replace(/\n/g, ''), 'base64').toString('utf8');
 
+const MODEL_FILE = '.github/concord.json';
+
+function readModels(content: string): { ontology: string; pin?: string }[] {
+  let file;
+  try {
+    file = JSON.parse(asText(content));
+  } catch {
+    throw new HttpError(400, `Check the JSON in ${MODEL_FILE}`);
+  }
+  if (!Array.isArray(file?.models) || !file.models.length || file.models.length > 256) throw new HttpError(400, `List 1 to 256 models in ${MODEL_FILE}`);
+  const iris = new Set<string>();
+  const path = (v: unknown) => typeof v === 'string' && v.split('/').every((part) => /^[\w.-]+$/.test(part) && !/^(\.{1,2}|\.git)$/i.test(part));
+  return file.models.map((entry: { ontology?: unknown; pin?: unknown; directory?: unknown; test?: unknown }) => {
+    const iri = entry?.ontology;
+    if (typeof iri !== 'string' || !iri || iris.has(iri)) throw new HttpError(400, `Give each model’s ontology IRI once in ${MODEL_FILE}`);
+    iris.add(iri);
+    const command = entry.test ?? file.test;
+    if (typeof command !== 'string' || !command.trim()) throw new HttpError(400, `Give each model a test command in ${MODEL_FILE}`);
+    if ((entry.pin !== undefined && !path(entry.pin)) || (entry.directory !== undefined && entry.directory !== '.' && !path(entry.directory)))
+      throw new HttpError(400, `Use paths inside the repository for pin and directory in ${MODEL_FILE}`);
+    return { ontology: iri, pin: entry.pin };
+  });
+}
+
+/** The repository owns the commands. Keep only the links and paths needed for dispatch and release notices. */
+export async function connectGithubModels(appId: string, actor: User): Promise<ConnectedApp> {
+  const app = await ownApp(appId, actor);
+  const link = app.github;
+  if (!link) throw new HttpError(409, 'Connect this app through GitHub first');
+  if (link.suspended) throw new HttpError(409, 'Unsuspend the Concord app on GitHub first');
+  if (app.ownerId !== actor.id) throw new HttpError(403, 'Only the app’s owner can connect more models');
+  const s = mustSettings();
+  const token = await installationToken(s, link.installationId, link.repoId, { contents: 'read' });
+  const repo = await installedRepo(s, link.repoId, token);
+  const url = `/repos/${repoPath(repo.full_name)}/contents/${MODEL_FILE}?ref=${encodeURIComponent(repo.default_branch)}`;
+  let file;
+  try {
+    file = await gh<{ type: string; encoding?: string; content?: string }>(s, url, { token });
+  } catch (err) {
+    if (err instanceof GithubError && err.githubStatus === 404) throw new HttpError(409, `Add ${MODEL_FILE} to ${repo.default_branch} first`);
+    throw err;
+  }
+  if (file.type !== 'file' || file.encoding !== 'base64' || !file.content) throw new HttpError(400, `Use a JSON file under 1 MB for ${MODEL_FILE}`);
+  const entries = readModels(file.content);
+  await transaction(async () => {
+    const current = await ownApp(appId, actor);
+    const same = (doc: AppDoc) => doc.ownerId === actor.id && doc.github?.installationId === link.installationId && doc.github.repoId === link.repoId;
+    if (!same(current) || current.github?.suspended) throw new HttpError(409, 'The GitHub connection changed. Check it and try again.');
+    const all = await list<OntologyProject>('ontologies');
+    const projects = entries.map(({ ontology }) => {
+      const p = all.find((p) => p.ontologyIRI === ontology && !p.archivedAt);
+      if (!p) throw new HttpError(409, `No active model on Concord has the IRI ${ontology}`);
+      return p;
+    });
+    if (!projects.some((p) => p.id === current.ontologyId)) throw new HttpError(409, `Include this model’s ontology IRI in ${MODEL_FILE}`);
+    const linked = (await list<AppDoc>('apps')).filter(same);
+    const docs: AppDoc[] = [];
+    for (const project of projects) {
+      const existing = project.id === current.ontologyId ? current : linked.find((d) => d.ontologyId === project.id);
+      docs.push(existing ?? await getAppDoc((await createApp(project, actor, { name: current.name, repo: repo.full_name })).id));
+    }
+    const models = docs.map((d) => d.id);
+    for (const doc of linked) {
+      if (!current.github?.models?.includes(doc.id) || models.includes(doc.id)) continue;
+      unlink(doc);
+      await saveApp(doc);
+    }
+    for (const [i, doc] of docs.entries()) {
+      doc.repo = repo.full_name;
+      doc.github = { installationId: link.installationId, repoId: link.repoId, linkedAt: clock.iso(), ...doc.github, repo: doc.repo, models, pin: entries[i].pin };
+      await saveApp(doc);
+    }
+  });
+  return publicAppById(appId);
+}
+
 /**
  * Open (or update) the pull request that adds the Concord workflow to the app's repository, on
  * its own branch. If the default branch already has exactly this workflow, there is nothing to do.
@@ -338,14 +444,17 @@ export async function openWorkflowPr(appId: string, actor: User): Promise<{ app:
   const link = doc.github;
   if (!link) throw new HttpError(409, 'Connect this app through GitHub first');
   if (link.suspended) throw new HttpError(409, 'The Concord app is suspended on this repository; unsuspend it on GitHub first');
-  const yaml = appWorkflow(doc.id);
+  const yaml = appWorkflow(doc.id, link.models);
   const token = await installationToken(s, link.installationId, link.repoId, { contents: 'write', pull_requests: 'write', workflows: 'write' });
   const repo = await installedRepo(s, link.repoId, token);
   const r = repoPath(repo.full_name);
   const fileAt = async (ref: string) => {
     try {
       const f = await gh<{ sha: string; content?: string }>(s, `/repos/${r}/contents/${WORKFLOW_PATH}?ref=${encodeURIComponent(ref)}`, { token });
-      return { sha: f.sha, text: f.content ? asText(f.content) : undefined };
+      const text = f.content ? asText(f.content) : undefined;
+      if (!link.models && text?.includes('standards-concord/app-check@') && !text.includes(`app: ${JSON.stringify(doc.id)}`))
+        throw new HttpError(409, `This repository already checks another model. Connect them together with ${MODEL_FILE}.`);
+      return { sha: f.sha, text };
     } catch (err) {
       if (err instanceof GithubError && err.githubStatus === 404) return undefined;
       throw err;
@@ -380,20 +489,22 @@ export async function openWorkflowPr(appId: string, actor: User): Promise<{ app:
         head: BRANCH,
         base: repo.default_branch,
         body: [
-          `This adds the workflow that tests **${doc.name}** against every change proposed to the ontology on [Concord](${config.webUrl}/o/${doc.ontologyId}/apps).`,
+          link.models ? 'This tests the models in `.github/concord.json` against proposed changes on Concord.' : `This adds the workflow that tests **${doc.name}** against every change proposed to the ontology on [Concord](${config.webUrl}/o/${doc.ontologyId}/apps).`,
           '',
-          'Concord starts it whenever there is something new to test; the daily schedule is a backstop. It needs no secret: the run signs in with GitHub’s own token for this repository (`id-token: write`).',
+          'Concord starts it when there is something new to test. It also runs daily. It signs in with GitHub’s proof for this repository (`id-token: write`). No secret is needed.',
           '',
-          'Change `npm ci` and `npm test` to however this app installs and tests itself.',
+          link.models ? 'Review the commands in `.github/concord.json` before merging.' : 'Change `npm ci` and `npm test` to however this app installs and tests itself.',
         ].join('\n'),
       },
     }));
   await transaction(async () => {
-    const now = await get<AppDoc>('apps', appId);
-    if (!now?.github || now.github.repoId !== link.repoId) return;
-    now.github.workflowPr = { number: pr.number, url: pr.html_url };
-    if (repo.full_name !== now.github.repo) now.github.repo = now.repo = repo.full_name;
-    await saveApp(now);
+    for (const id of link.models ?? [appId]) {
+      const now = await get<AppDoc>('apps', id);
+      if (!now?.github || now.github.repoId !== link.repoId || now.github.installationId !== link.installationId || now.ownerId !== doc.ownerId) continue;
+      now.github.workflowPr = { number: pr.number, url: pr.html_url };
+      if (repo.full_name !== now.github.repo) now.github.repo = now.repo = repo.full_name;
+      await saveApp(now);
+    }
   });
   return { app: await publicAppById(appId) };
 }

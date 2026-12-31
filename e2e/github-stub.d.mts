@@ -5,6 +5,7 @@ export interface GithubStub {
   server: http.Server;
   listen(port?: number, host?: string): Promise<string>;
   callbackUrl: string;
+  issueJob(runId: number): { url: string; token: string };
   mintOidc(claims: Record<string, unknown>): string;
 }
 

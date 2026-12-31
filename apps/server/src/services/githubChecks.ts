@@ -70,7 +70,7 @@ async function current(app: AppDoc, result: Job['result']) {
   return cr && openForChecks(cr) && (await checksFor(cr)).some((c) => c.appId === app.id && c.attempt === result.attempt && c.current && c.verified);
 }
 
-function checkDetails(project: OntologyProject, result: Job['result']) {
+function checkDetails(project: OntologyProject, result: Job['result'], pin?: string) {
   const { slug } = project;
   if ('version' in result) {
     const url = versionUrl(project, result.version);
@@ -80,7 +80,7 @@ function checkDetails(project: OntologyProject, result: Job['result']) {
       conclusion: 'neutral',
       output: {
         title: `${slug} ${result.version} is available`,
-        summary: `Update the pinned release to **${result.version}** and regenerate the code. Check both SHA-256 hashes and run the app tests.\n\n[Ontology](${url}.ttl) · [SHACL shapes](${url}.shacl.ttl)`,
+        summary: `Update the pinned release${pin ? ` in \`${pin}\`` : ''} to **${result.version}** and regenerate the code. Check both SHA-256 hashes and run the app tests.\n\n[Ontology](${url}.ttl) · [SHACL shapes](${url}.shacl.ttl)`,
       },
     };
   }
@@ -141,7 +141,7 @@ async function send(id: string, now: number) {
         });
         if (!saved) return;
       }
-      const details = checkDetails(project, result);
+      const details = checkDetails(project, result, app.github?.pin);
       const { sha } = result;
       if (job.after) {
         // The previous POST may have succeeded even though its response never reached us.

@@ -19,8 +19,10 @@
 import { createHash, createPublicKey, createSign, generateKeyPairSync, randomUUID, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+const { parse: parseYaml } = createRequire(new URL('../apps/server/package.json', import.meta.url))('yaml');
 const b64url = (v) => Buffer.from(v).toString('base64url');
 
 /**
@@ -50,6 +52,7 @@ export function createGithubStub(opts = {}) {
       /** installation token -> { installationId, repoIds, permissions } */
       tokens: new Map(),
       dispatches: [],
+      jobs: new Map(),
       /** While `holdDispatches`, workflow dispatches wait here (unanswered) until POST /__app/release. */
       holdDispatches: false,
       held: [],
@@ -84,7 +87,7 @@ export function createGithubStub(opts = {}) {
   };
   const repoById = (id) => [...app.repos.values()].find((r) => r.id === String(id));
   const sha = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex');
-  const headOf = (r, branch) => r.single === branch ? `${branch}-head` : r.head ?? sha(JSON.stringify([...r.branches.get(branch)]));
+  const headOf = (r, branch) => r.single === branch ? `${branch}-head` : r.head && branch === r.default_branch ? r.head : sha(JSON.stringify([...r.branches.get(branch)]));
 
   /** Is this the App's JWT, signed with its key and still valid? */
   const appJwtOk = (auth) => {
@@ -309,6 +312,15 @@ export function createGithubStub(opts = {}) {
 
       /* ---------------- OIDC issuer (GitHub Actions) ---------------- */
       if (req.method === 'GET' && p === '/.well-known/jwks') return send(200, { keys: [oidcJwk] });
+      if (req.method === 'GET' && p === '/__oidc/job') {
+        const job = app.jobs.get(auth);
+        if (!job) return send(401, { message: 'Bad credentials' });
+        const aud = url.searchParams.get('audience') ?? `https://github.com/${job.repo.split('/')[0]}`;
+        return send(200, { value: mintOidc({
+          aud, repository: job.repo, repository_id: job.repoId, sha: job.sha, run_id: String(job.runId),
+          workflow_ref: `${job.repo}/.github/workflows/${job.workflow}@refs/heads/${job.ref}`, job_workflow_ref: undefined,
+        }) });
+      }
       if (req.method === 'GET' && p === '/__oidc/token') {
         const claims = Object.fromEntries(url.searchParams);
         if (claims.audience) claims.aud = claims.audience;
@@ -347,15 +359,17 @@ export function createGithubStub(opts = {}) {
             if (files) r.branches.set(r.default_branch, files);
           }
           if (b.head) r.head = b.head;
+          for (const [path, text] of Object.entries(b.files ?? {})) r.branches.get(r.default_branch).set(path, text);
         }
         return send(200, { repos: app.nextInstall.repos.map((n) => ({ full_name: n, id: repoNamed(n).id })) });
       }
       if (req.method === 'POST' && p === '/__app/merge') {
-        const { repo, number } = json();
+        const { repo, number, head } = json();
         const r = repoNamed(repo);
         const pr = r.pulls.find((x) => x.number === number);
         if (!pr) return send(404, { message: 'Not Found' });
         for (const [path, text] of r.branches.get(pr.head) ?? []) r.branches.get(r.default_branch).set(path, text);
+        if (head) r.head = head;
         pr.state = 'closed';
         pr.merged = true;
         return send(200, pr);
@@ -554,11 +568,33 @@ export function createGithubStub(opts = {}) {
         }
         if (req.method === 'POST' && (mm = rest.match(/^\/actions\/workflows\/([^/]+)\/dispatches$/))) {
           if (!may(r, 'actions')) return send(403, { message: 'Resource not accessible by integration' });
-          const ref = json().ref;
-          if (!r.branches.get(ref)?.has(`.github/workflows/${decodeURIComponent(mm[1])}`)) return send(404, { message: 'Not Found' });
+          const { ref, inputs = {}, return_run_details } = json();
           const workflow = decodeURIComponent(mm[1]);
+          const path = `.github/workflows/${workflow}`;
+          if (!r.branches.get(r.default_branch)?.has(path)) return send(404, { message: 'Not Found' });
+          const text = r.branches.get(ref)?.get(path);
+          const invalid = () => send(422, { message: 'Invalid workflow dispatch' });
+          if (!text) return invalid();
+          let yaml;
+          try {
+            yaml = parseYaml(text);
+          } catch {
+            return invalid();
+          }
+          const on = yaml?.on;
+          if (!(Array.isArray(on) ? on.includes('workflow_dispatch') : on === 'workflow_dispatch' || Object.hasOwn(on ?? {}, 'workflow_dispatch'))) return invalid();
+          const declared = on.workflow_dispatch?.inputs ?? {};
+          if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs) || Object.keys(inputs).length > 25 || Object.keys(inputs).some((key) => !Object.hasOwn(declared, key))) return invalid();
+          for (const [key, input] of Object.entries(declared)) {
+            if (inputs[key] === undefined && input.default !== undefined) inputs[key] = input.default;
+            if (inputs[key] === undefined && input.required) return invalid();
+          }
+          const commit = headOf(r, ref);
+          const oidc = (yaml.jobs?.concord?.permissions ?? yaml.permissions)?.['id-token'] === 'write';
           const accept = () => {
-            app.dispatches.push({ repo: r.full_name, workflow, ref, at: new Date().toISOString() });
+            const runId = app.dispatches.length + 1;
+            app.dispatches.push({ runId, repo: r.full_name, repoId: r.id, workflow, ref, inputs, sha: commit, oidc, at: new Date().toISOString() });
+            if (return_run_details) return send(200, { workflow_run_id: runId, run_url: `${base}/repos/${r.full_name}/actions/runs/${runId}`, html_url: `https://github.com/${r.full_name}/actions/runs/${runId}` });
             send(204);
           };
           if (app.holdDispatches) return void app.held.push(accept);
@@ -645,6 +681,14 @@ export function createGithubStub(opts = {}) {
     /** For a test that wants to set the callback after it knows its own port. */
     set callbackUrl(v) {
       opts.callbackUrl = v;
+    },
+    /** A runner can choose the audience, but the dispatch fixes its repository, workflow and commit. */
+    issueJob(runId) {
+      const run = app.dispatches.find((run) => run.runId === runId);
+      if (!run?.oidc) throw new Error('No dispatched job with id-token write permission');
+      const token = randomUUID();
+      app.jobs.set(`Bearer ${token}`, run);
+      return { url: `${base}/__oidc/job`, token };
     },
     mintOidc,
   };

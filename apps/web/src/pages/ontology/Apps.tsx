@@ -105,8 +105,12 @@ function GithubSteps({ app, onChange }: { app: ConnectedApp; onChange: (a: Conne
   const { now } = useSession();
   const gh = app.github!;
   const origin = typeof location !== 'undefined' ? location.origin : '';
-  const yaml = workflowYaml(origin, { app: app.id });
+  const yaml = workflowYaml(origin, { app: app.id, models: gh.models });
   const [already, setAlready] = useState(false);
+  const models = useAction(async () => {
+    onChange(await api.connectGithubModels(app.id));
+    setAlready(false);
+  });
   const pr = useAction(async () => {
     const out = await api.openWorkflowPr(app.id);
     setAlready(!!out.alreadyThere);
@@ -123,15 +127,26 @@ function GithubSteps({ app, onChange }: { app: ConnectedApp; onChange: (a: Conne
       <li>
         <div className="mb-1 font-medium">1. Add the workflow to {gh.repo}</div>
         <p className="mb-2 text-muted">
-          It has no secret: the run signs in with GitHub’s proof that it runs in {gh.repo}. Change <code className="font-mono">npm ci</code> and <code className="font-mono">npm test</code> to however your app installs and tests itself.
+          GitHub proves the run is in {gh.repo}. It needs no secret.{' '}
+          {gh.models ? 'Check the commands in .github/concord.json before you merge.' : <>Change <code className="font-mono">npm ci</code> and <code className="font-mono">npm test</code> to match your app.</>}
         </p>
+        <div className="mb-3">
+          <p className="mb-1 text-muted">
+            {gh.models ? <strong>{gh.models.length} {gh.models.length === 1 ? 'model' : 'models'} connected. </strong> : 'Using pinned models? '}
+            List them in <code>.github/concord.json</code> on the default branch. You join each group as a contributor if needed. Removing a model from the list stops its GitHub checks when you read it again.
+          </p>
+          <Button size="sm" variant="ghost" loading={models.pending} disabled={gh.suspended || pr.pending} onClick={() => void models.run()}>
+            {gh.models ? 'Read the model list again' : 'Connect models from .github/concord.json'}
+          </Button>
+          <InlineError error={models.error} />
+        </div>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           {gh.workflowPr ? (
             <a className="inline-flex items-center gap-1 font-medium text-accent hover:underline" href={gh.workflowPr.url} target="_blank" rel="noreferrer">
               <GitPullRequest className="size-4" /> Pull request #{gh.workflowPr.number} adds it <ExternalLink className="size-3" />
             </a>
           ) : null}
-          <Button size="sm" variant={gh.workflowPr ? 'ghost' : 'primary'} icon={GitPullRequest} loading={pr.pending} disabled={gh.suspended} onClick={() => void pr.run()}>
+          <Button size="sm" variant={gh.workflowPr ? 'ghost' : 'primary'} icon={GitPullRequest} loading={pr.pending} disabled={gh.suspended || models.pending} onClick={() => void pr.run()}>
             {gh.workflowPr ? 'Update the pull request' : 'Open a pull request that adds it'}
           </Button>
         </div>
