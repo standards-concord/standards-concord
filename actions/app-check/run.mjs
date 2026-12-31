@@ -16,6 +16,11 @@
  *   CONCORD_TARGET          "baseline" or "cr-<number>"
  *   CONCORD_CHANGE_REQUEST  the change request number (unset for the baseline)
  *   CONCORD_REVISION        fingerprint of the version under test
+ * With CONCORD_CONFIG, the repository supplies its test command and a list of models.
+ *   CONCORD_DIRECTORY       package directory, relative to the repository
+ *   CONCORD_PIN             pin file, if specified
+ *   CONCORD_MODEL           local path without .ttl or .shacl.ttl
+ *   CONCORD_SHACL_FILE      matching SHACL shapes
  *
  * An app connected through the Concord GitHub App needs no token: set CONCORD_APP to the app's id
  * instead, and on GitHub Actions (with `permissions: id-token: write`) the run signs in with
@@ -32,8 +37,10 @@ const env = process.env;
 const flag = (v) => /^(1|true|yes|on)$/i.test(String(v ?? '').trim());
 const base = (env.CONCORD_URL || 'https://standards-concord.vercel.app').replace(/\/+$/, '');
 let token = (env.CONCORD_APP_TOKEN ?? '').trim();
+const githubSignIn = !token;
 const appId = (env.CONCORD_APP ?? '').trim();
-const command = env.CONCORD_TEST_COMMAND ?? '';
+const configFile = (env.CONCORD_CONFIG ?? '').trim();
+let command = env.CONCORD_TEST_COMMAND ?? '';
 const format = env.CONCORD_FORMAT || 'turtle';
 const maxChanges = Math.max(1, Number(env.CONCORD_MAX_CHANGES) || 20);
 const timeoutMs = (Number(env.CONCORD_TIMEOUT_MINUTES) > 0 ? Number(env.CONCORD_TIMEOUT_MINUTES) : 15) * 60_000;
@@ -58,7 +65,8 @@ function appCommit() {
     return undefined;
   }
 }
-const commit = appCommit();
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+let commit = appCommit();
 
 const EXT = { turtle: 'ttl', ntriples: 'nt', rdfxml: 'owl', jsonld: 'jsonld', manchester: 'omn', linkml: 'linkml.yaml', shacl: 'shacl.ttl', jsonschema: 'schema.json', context: 'context.jsonld', rust: 'rs' };
 
@@ -72,7 +80,17 @@ const endGroup = () => quiet || (env.GITHUB_ACTIONS && console.log('::endgroup::
 
 if (token && !token.startsWith('cna_')) fail('The app token should start with cna_. Create one on the App checks page of your ontology in Concord.');
 if (!token && !appId) fail('Set the app token (it starts with cna_), or, for an app connected through the Concord GitHub App, app: the app’s id. Both are on the App checks page of your ontology in Concord.');
-if (!command.trim()) fail('Set test-command to the command that tests your app, e.g. "npm test".');
+if (configFile) {
+  if (command.trim() || env.CONCORD_ONTOLOGY_PATH) fail('Use config on its own, without test-command or ontology-file.');
+  let head;
+  try {
+    head = git('rev-parse', 'HEAD').trim();
+  } catch {
+    fail('Check out the repository before testing its models.');
+  }
+  if (commit && head !== commit) fail('The checkout is at a different commit from this run.');
+  commit = head;
+} else if (!command.trim()) fail('Set test-command to the command that tests your app, e.g. "npm test".');
 if (env.GITHUB_ACTIONS && token) console.log(`::add-mask::${token}`);
 
 /** Call Concord, trying again (up to `tries` times) when it can't be reached or has a server error. */
@@ -143,7 +161,7 @@ function stop(child, signal) {
 }
 
 /** Run the test command; resolves with its exit code (or null if it couldn't run or timed out). */
-function runTests(extraEnv) {
+function runTests(extraEnv, cwd) {
   return new Promise((resolve) => {
     const tail = [];
     const keep = (chunk, stream) => {
@@ -154,7 +172,9 @@ function runTests(extraEnv) {
       }
     };
     // Its own process group, so stopping it stops the processes it spawned too.
-    const child = spawn(command, { shell: true, detached: groupKill, env: { ...env, ...extraEnv, CONCORD_APP_TOKEN: '', ACTIONS_ID_TOKEN_REQUEST_TOKEN: '', ACTIONS_ID_TOKEN_REQUEST_URL: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const testEnv = { ...env, ...extraEnv, CONCORD_APP_TOKEN: '', ACTIONS_ID_TOKEN_REQUEST_TOKEN: '', ACTIONS_ID_TOKEN_REQUEST_URL: '' };
+    if (configFile) for (const key of ['GH_TOKEN', 'GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STEP_SUMMARY']) delete testEnv[key];
+    const child = spawn(command, { cwd, shell: true, detached: groupKill, env: testEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     running = child;
     let timedOut = false;
     let settled = false;
@@ -211,6 +231,30 @@ async function runIdentity(appId) {
 
 // Where each version of the ontology goes while the tests run.
 const tmpDir = fs.mkdtempSync(path.join(env.RUNNER_TEMP || os.tmpdir(), 'concord-'));
+const checkout = path.join(tmpDir, 'checkout');
+const modelPath = path.join(tmpDir, 'model');
+let model;
+// Only the repository at the tested commit supplies commands. Nothing from the
+// proposed ontology is interpreted as a command, a path or a workflow expression.
+function readModel(iri) {
+  let config;
+  try {
+    config = JSON.parse(git('show', `${commit}:./${configFile}`));
+  } catch {
+    fail(`Could not read ${configFile} at this commit. Check the file and its JSON.`);
+  }
+  const matches = Array.isArray(config?.models) ? config.models.filter((entry) => entry?.ontology === iri) : [];
+  if (matches.length !== 1) fail(`Give exactly one entry for ${iri} in ${configFile}.`);
+  const entry = matches[0];
+  command = entry.test ?? config.test;
+  if (typeof command !== 'string' || !command.trim()) fail(`Give a test command for ${iri} in ${configFile}.`);
+  return entry;
+}
+
+function removeCheckout() {
+  if (fs.existsSync(checkout)) git('worktree', 'remove', '--force', checkout);
+}
+
 const target = env.CONCORD_ONTOLOGY_PATH ? path.resolve(env.CONCORD_ONTOLOGY_PATH) : path.join(tmpDir, `ontology.${EXT[format] ?? 'txt'}`);
 const original = env.CONCORD_ONTOLOGY_PATH && fs.existsSync(target) ? fs.readFileSync(target) : undefined;
 const restore = () => {
@@ -221,6 +265,8 @@ const restore = () => {
 process.on('exit', () => {
   if (running) stop(running, 'SIGKILL');
   restore();
+  if (configFile) removeCheckout();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 // A cancelled job: stop the tests, put the ontology file back, and exit.
 for (const sig of ['SIGINT', 'SIGTERM'])
@@ -235,22 +281,49 @@ const withFormat = (p) => {
   return u.toString();
 };
 
-async function check(label, source, extraEnv) {
-  const url = withFormat(source);
-  group(`${label}: ${command}`);
+async function check(label, source, extraEnv, targetId = 'baseline') {
+  const url = model
+    ? new URL(`/api/app-checks/preview?${new URLSearchParams({ target: targetId, revision: extraEnv.CONCORD_REVISION })}`, base).toString()
+    : withFormat(source);
+  const description = model ? 'Model tests' : `\`${command}\``;
+  group(`${label}: ${model ? model.directory ?? 'model tests' : command}`);
   try {
     const file = await api('GET', url);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, file.text);
+    if (model) {
+      const pair = file.json();
+      if (pair.revision !== extraEnv.CONCORD_REVISION || !pair.turtle || !pair.shacl) throw new Error('Missing or out of date model files.');
+      fs.writeFileSync(`${modelPath}.ttl`, pair.turtle);
+      fs.writeFileSync(`${modelPath}.shacl.ttl`, pair.shacl);
+    } else {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, file.text);
+    }
   } catch (err) {
     endGroup();
     return { outcome: 'error', summary: `Could not download this version: ${err.message}` };
   }
-  const r = await runTests({ ...extraEnv, CONCORD_ONTOLOGY_FILE: target, CONCORD_ONTOLOGY_URL: url });
-  endGroup();
-  if (r.code === 0) return { outcome: 'passed', summary: `\`${command}\` passed.` };
-  if (r.code === null) return { outcome: 'error', summary: `\`${command}\` could not run: ${r.error}` };
-  const summary = `\`${command}\` exited with code ${r.code}.${shareOutput && r.tail ? `\n\n${r.tail.slice(-1500)}` : ''}`;
+  let r;
+  try {
+    if (model) {
+      // Pin updates and generated files from one proposal must never affect the next one.
+      git('worktree', 'add', '--detach', '--quiet', checkout, commit);
+      r = await runTests({
+        ...extraEnv, CONCORD_ONTOLOGY_URL: url, CONCORD_ONTOLOGY_FILE: `${modelPath}.ttl`,
+        CONCORD_SHACL_FILE: `${modelPath}.shacl.ttl`, CONCORD_MODEL: modelPath,
+        CONCORD_DIRECTORY: model.directory ?? '.', CONCORD_PIN: model.pin ?? '',
+      }, checkout);
+    } else {
+      r = await runTests({ ...extraEnv, CONCORD_ONTOLOGY_FILE: target, CONCORD_ONTOLOGY_URL: url });
+    }
+  } catch {
+    return { outcome: 'error', summary: 'Could not prepare the test checkout.' };
+  } finally {
+    if (model) removeCheckout();
+    endGroup();
+  }
+  if (r.code === 0) return { outcome: 'passed', summary: `${description} passed.` };
+  if (r.code === null) return { outcome: 'error', summary: `${description} could not run: ${r.error}` };
+  const summary = `${description} exited with code ${r.code}.${shareOutput && r.tail ? `\n\n${r.tail.slice(-1500)}` : ''}`;
   return { outcome: 'failed', summary };
 }
 
@@ -281,6 +354,7 @@ try {
 }
 log(`Concord: ${pending.app.name} on ${pending.ontology.title} (${pending.ontology.ontologyIRI})${commit ? `, app commit ${commit.slice(0, 12)}` : ''}`);
 
+if (configFile) model = readModel(pending.ontology.ontologyIRI);
 let exitCode = 0;
 // Always test the working draft first: if the app fails there, its results say nothing about the changes.
 const baseline = await check('Working draft', pending.baseline.source, { CONCORD_TARGET: 'baseline', CONCORD_REVISION: pending.baseline.revision });
@@ -288,6 +362,7 @@ const attempt = pending.attempt;
 // Ask GitHub to vouch for this run (needs `permissions: id-token: write`), just before reporting,
 // because the proof is short-lived. Only results from a vouched-for run move autopilot.
 const oidc = await runIdentity(pending.app.id);
+if (githubSignIn && !oidc) fail('GitHub could not verify the result. Run the workflow again.');
 const baselineReply = (await api('POST', '/api/app-checks', { target: 'baseline', revision: pending.baseline.revision, attempt, outcome: baseline.outcome, summary: baseline.summary, runUrl, commit, ...(oidc && { oidc }) })).json();
 // One key per change: it proves that change's result comes from the run GitHub vouched for.
 const runKeys = baselineReply.runKeys ?? {};
@@ -315,7 +390,7 @@ if (baseline.outcome !== 'passed') {
     exitCode = 1;
   }
   for (const t of targets) {
-    const r = await check(`#${t.number} ${t.title}`, t.source, { CONCORD_TARGET: `cr-${t.number}`, CONCORD_CHANGE_REQUEST: String(t.number), CONCORD_REVISION: t.revision });
+    const r = await check(`#${t.number} ${t.title}`, t.source, { CONCORD_TARGET: `cr-${t.number}`, CONCORD_CHANGE_REQUEST: String(t.number), CONCORD_REVISION: t.revision }, t.changeRequestId);
     const out = (await api('POST', '/api/app-checks', { target: t.changeRequestId, revision: t.revision, attempt, outcome: r.outcome, summary: r.summary, runUrl, commit, ...(runKeys[t.changeRequestId] && { runKey: runKeys[t.changeRequestId] }) })).json();
     const note = out.stale ? 'the change moved on while testing (or a newer run reported first); it will be tested again' : out.autopilot && out.autopilot.action !== 'none' ? `autopilot: ${out.autopilot.message}` : '';
     rows.push([`[#${t.number} ${t.title}](${new URL(t.page, `${base}/`)})`, t.level ?? '', r.outcome, note]);

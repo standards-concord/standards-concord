@@ -845,6 +845,32 @@ describe('the GitHub Action, for an app connected through the Concord GitHub App
     expect((await doc(a.id))!.runTokens).toHaveLength(2);
   }, 60_000);
 
+  // Losing the second OIDC proof used to let a job pass without any verified check.
+  it('fails the job when GitHub can sign it in but cannot verify the result', async () => {
+    const repo = 'example/second-proof';
+    const { app: a } = await linked(await login('Second proof'), repo);
+    let remaining = 1;
+    const issuer = http.createServer(async (req, res) => {
+      if (!remaining--) return res.writeHead(403).end();
+      const audience = new URL(req.url!, base).searchParams.get('audience')!;
+      res.end(JSON.stringify({ value: await oidc({ audience, repository: repo, sha }) }));
+    });
+    await new Promise<void>((resolve) => issuer.listen(0, '127.0.0.1', resolve));
+    try {
+      const res = await runAction({
+        CONCORD_APP: a.id, CONCORD_TEST_COMMAND: 'node -e ""', GITHUB_SHA: sha,
+        ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${(issuer.address() as AddressInfo).port}/token`,
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'job-request-token',
+      });
+      expect(res.code, res.out).toBe(1);
+      expect(res.out).toMatch(/verify the result/);
+      expect((await doc(a.id))!.baseline).toBeUndefined();
+      expect(await checksIn(repo)).toHaveLength(0);
+    } finally {
+      issuer.close();
+    }
+  });
+
   it('without a proof from GitHub, says how to give the job one', async () => {
     const owner = await login('No id-token');
     const { app: a } = await linked(owner, 'example/no-id-token');

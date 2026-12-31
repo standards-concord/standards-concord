@@ -40,6 +40,33 @@ On the ontology's **App checks** page, connect your app and choose **Connect wit
 
 Uninstalling the Concord app on GitHub, or removing the repository from it, disconnects the app on Concord. **Stop using GitHub** on the App checks page does the same from Concord's side (uninstall on GitHub too, to remove its access). Results already reported stay.
 
+The App posts verified results as checks on the tested commit. If GitHub cannot verify the result, the job fails. On release the App posts a separate notice to update the pin and regenerate the code.
+
+## Repositories with pinned models
+
+Commit `.github/concord.json` on the default branch. Set the action input `config: .github/concord.json` and `fail-on-break: true`. Omit `test-command` and `ontology-file`.
+
+```json
+{
+  "test": "node scripts/check-model.mjs",
+  "models": [
+    {
+      "ontology": "https://example.org/journal",
+      "directory": "packages/journal",
+      "pin": "packages/journal/codegen/concord.json"
+    }
+  ]
+}
+```
+
+Give each model’s exact ontology IRI once. The command is yours to supply. A model can have its own `test` to override the shared one. Keep credentials out of the file. Run from a Git checkout of the workflow commit.
+
+For each target the action makes a clean temporary worktree and runs the command at its root. Install dependencies there, pull the preview, regenerate the code and run the package tests. Exit with a non-zero status on failure. The worktree is removed afterwards. A baseline failure stops the run.
+
+- `CONCORD_DIRECTORY` and `CONCORD_PIN` give the package directory and pin file.
+- `CONCORD_MODEL` is a local path without an extension. Pass it to tools that append `.ttl` and `.shacl.ttl`.
+- `CONCORD_ONTOLOGY_FILE` and `CONCORD_SHACL_FILE` give the two full paths. The preview has a temporary version shared by both files. Never commit it.
+
 ## Set up with a token
 
 1. On the ontology's **App checks** page, connect your app. Copy the token (it starts `cna_`) into a repository secret named `CONCORD_APP_TOKEN`.
@@ -96,7 +123,8 @@ Either give `ontology-file`, the path of the copy your app already reads, and it
 | --- | --- | --- |
 | `token` | | The app token. Required unless `app` is set. |
 | `app` | | For an app connected through the Concord GitHub App: its id. The run signs in with GitHub's proof instead of a token. |
-| `test-command` | (required) | The command that tests your app. Exit code 0 means it passed. |
+| `test-command` | | Required unless `config` is set. Exit code 0 means the command passed. |
+| `config` | | Path to the repository’s model list and test command. In other CI use `CONCORD_CONFIG`. |
 | `concord-url` | `https://standards-concord.vercel.app` | Where Concord runs. |
 | `ontology-file` | | Copy of the ontology to swap for each version. |
 | `format` | `turtle` | `turtle`, `jsonld`, `rdfxml`, `ntriples`, `manchester`, `linkml`, `shacl`, `jsonschema` (JSON Schema), `context` (JSON-LD context for data) or `rust` (Rust types for data). |
@@ -131,6 +159,7 @@ The script uses two endpoints, authenticated with `Authorization: Bearer cna_…
 
 - `POST /api/app-checks/session` with `{ app: <app id>, oidc: <GitHub Actions OIDC token for audience concord-app-check:<app id>> }`, for an app connected through the Concord GitHub App, returns `{ token, expiresAt }`: a run token (`cnr_…`, six hours) to send as `Authorization: Bearer` with the calls below, in place of the app token. The OIDC token must meet the same rules as below and come from the repository the app was installed on (by numeric id); it is used up. Ask GitHub for a fresh one for the working-draft result.
 - `GET /api/app-checks/pending?commit=<app commit>` starts a run. Changes already tested by this same app commit are left out; without `commit`, every open change is listed. The reply to the run's working-draft result carries `targets` again: what the run should test now that its draft result is in, longest waiting first (since the app last tested it, or since it was proposed). Use that list. It returns the run's `attempt` number and lists the baseline and open change requests, each with a `revision` and a `source` path. `GET /api/change-requests/:id/proposed?format=turtle` is the ontology after a change. Send the app token with it, as with the other calls: change requests are only for signed-in people and the CI of apps connected to that ontology.
+- `GET /api/app-checks/preview?target=<baseline or change id>&revision=<revision>` returns `turtle` and `shacl` together for CI, with their temporary `version` and `revision`. It needs the app or run token. Start a new run if the revision has changed.
 - `POST /api/app-checks` with `{ target: "baseline" | <change request id>, revision, attempt, outcome: "passed" | "failed" | "error", summary?, runUrl?, commit?, oidc? }`. `oidc`, sent with the working-draft result, is a GitHub Actions OIDC token for the audience `concord-app-check:<app id>`. If it checks out, the run is verified, and the reply says `verified: true` and carries `runKeys`, one key per change in the run, valid until `runKeysUntil` (six hours). To check out, the token must be:
   - signed by GitHub, with numeric `iat`, `exp` and an optional `nbf`, valid for at most an hour;
   - from the app's repository (name and pinned id), with its workflow in that repository;
@@ -138,4 +167,4 @@ The script uses two endpoints, authenticated with `Authorization: Bearer cna_…
   - for the reported commit (`sha` is required);
   - not used before (recorded per issuer and token id in the database). Retrying the same report with the same token is allowed.
 
-  Send each change's key as `runKey` with its result: only results that carry their own change's key count as verified. Repository dispatch is accepted because only people with write access to the repository can send one, the same as a push, and it is how a future Concord GitHub App could start runs straight away. The app's owner can also call both endpoints signed in, without the token, by sending `appId`; those runs count as verified. A run may only report the targets and revisions it was given, and must report the working draft first: change results are tied to that run's working-draft pass and app commit, and count only while that commit's pass is the one in force. If the reply for the working draft says `stale`, a newer run has taken over and this one should stop. The reply says whether the result was `stale` (the change moved on while it was being tested, or a newer run already reported) or a `replay` of one already recorded, and what autopilot did. Within a revision, a newer attempt's result replaces an older one's; a run can't report two different outcomes for one target.
+  Send each change's key as `runKey` with its result: only results that carry their own change's key count as verified. Repository dispatch is accepted because only people with write access to the repository can send one, the same as a push, and the Concord GitHub App starts runs with workflow dispatch. The app's owner can also call both endpoints signed in, without the token, by sending `appId`; those runs count as verified. A run may only report the targets and revisions it was given, and must report the working draft first: change results are tied to that run's working-draft pass and app commit, and count only while that commit's pass is the one in force. If the reply for the working draft says `stale`, a newer run has taken over and this one should stop. The reply says whether the result was `stale` (the change moved on while it was being tested, or a newer run already reported) or a `replay` of one already recorded, and what autopilot did. Within a revision, a newer attempt's result replaces an older one's; a run can't report two different outcomes for one target.

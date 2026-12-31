@@ -1602,6 +1602,94 @@ describe('the GitHub Action script', () => {
       child.on('close', (code) => resolve({ code, out }));
     });
 
+  // A monorepo used to get one raw ontology for npm test, with no way to pin its shapes.
+  // Exercise the real process because a browser can't check what its command inherited or wrote.
+  it('tests the matching package with a fresh pair and a clean checkout for each target', async () => {
+    const owner = await login('reviewer', 'Monorepo CI');
+    const repo = 'example/models';
+    const a = (await owner.post(`/api/ontologies/${demoId}/apps`).send({ name: 'Many models', repo })).body as ConnectedApp;
+    const breaking = await detail(await freshCR('Add a property the old reader rejects', 'unknownToReader'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'concord-packages-'));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+    try {
+      git('init', '-q');
+      fs.mkdirSync(path.join(dir, '.github'));
+      fs.mkdirSync(path.join(dir, 'journal'));
+      const pin = 'journal/concord.json';
+      fs.writeFileSync(path.join(dir, pin), 'old pin');
+      const cfg = { test: 'node test.mjs', models: [
+        { ontology: 'https://example.org/another', directory: 'unused', test: 'exit 45' },
+        { ontology: (await getProject(demoId)).ontologyIRI, directory: 'journal', pin },
+      ] };
+      const file = '.github/concord.json';
+      fs.writeFileSync(path.join(dir, file), JSON.stringify(cfg));
+      fs.writeFileSync(path.join(dir, 'test.mjs'), `
+        import fs from 'node:fs';
+        import assert from 'node:assert/strict';
+        const e = process.env;
+        for (const key of ['CONCORD_APP_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN'])
+          assert(!e[key], key);
+        assert.equal(e.CONCORD_DIRECTORY, 'journal');
+        assert.equal(e.CONCORD_PIN, 'journal/concord.json');
+        assert.equal(fs.readFileSync(e.CONCORD_PIN, 'utf8'), 'old pin');
+        assert(!fs.existsSync('generated.txt'));
+        assert.equal(e.CONCORD_ONTOLOGY_FILE, e.CONCORD_MODEL + '.ttl');
+        assert.equal(e.CONCORD_SHACL_FILE, e.CONCORD_MODEL + '.shacl.ttl');
+        const ttl = fs.readFileSync(e.CONCORD_ONTOLOGY_FILE, 'utf8');
+        const shapes = fs.readFileSync(e.CONCORD_SHACL_FILE, 'utf8');
+        assert(ttl.includes(e.CONCORD_REVISION));
+        assert(shapes.includes(e.CONCORD_REVISION));
+        fs.writeFileSync(e.CONCORD_PIN, 'changed');
+        fs.writeFileSync('generated.txt', 'changed');
+        if (ttl.includes('unknownToReader')) process.exit(9);
+      `);
+      git('add', '.');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'App');
+      const sha = git('rev-parse', 'HEAD');
+      const result = await runAction(dir, {
+        CONCORD_APP_TOKEN: a.token!, CONCORD_CONFIG: file, CONCORD_FAIL_ON_BREAK: 'true', CONCORD_MAX_CHANGES: '100',
+        ACTIONS_ID_TOKEN_REQUEST_URL: `${issuer}/token?repo=${repo}&sha=${sha}`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'gh-request-token',
+        GITHUB_SHA: sha, GH_TOKEN: 'unused', GITHUB_TOKEN: 'unused',
+      });
+      expect(result.code, result.out).toBe(1);
+      expect(result.out).toContain('Working draft |  | ✅ passed');
+      expect(result.out).toContain(`#${breaking.number}: failed`);
+      const check = (await detail(breaking.id)).appChecks?.find((c) => c.appId === a.id);
+      expect(check).toMatchObject({ commit: sha, verified: true, outcome: 'failed', current: true });
+      expect(check?.summary).toContain('code 9');
+      expect(git('status', '--porcelain')).toBe('');
+      expect(git('worktree', 'list').split('\n')).toHaveLength(1);
+      expect(fs.readFileSync(path.join(dir, pin), 'utf8')).toBe('old pin');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a missing or ambiguous model instead of running another package’s command', async () => {
+    const owner = await login('reviewer', 'Config owner');
+    const a = (await owner.post(`/api/ontologies/${demoId}/apps`).send({ name: 'Misconfigured' })).body as ConnectedApp;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'concord-config-'));
+    const ontology = (await getProject(demoId)).ontologyIRI;
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir });
+    try {
+      git('init', '-q');
+      for (const models of [[{ ontology: 'https://example.org/other' }], [{ ontology }, { ontology }]]) {
+        fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify({ models, test: 'echo unexpected' }));
+        git('add', 'models.json');
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'Models');
+        const result = await runAction(dir, { CONCORD_CONFIG: 'models.json', CONCORD_APP_TOKEN: a.token! });
+        expect(result.code).toBe(1);
+        expect(result.out).toContain(`one entry for ${ontology}`);
+        expect(result.out).not.toContain('unexpected');
+      }
+      const wrong = await runAction(dir, { CONCORD_CONFIG: 'models.json', CONCORD_APP_TOKEN: a.token!, GITHUB_SHA: '1'.repeat(40) });
+      expect(wrong.code).toBe(1);
+      expect(wrong.out).toMatch(/different commit/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('tests an app against the working draft and each open change, and reports back', async () => {
     const gil = await login('reviewer', 'Developer Gil');
     const created = (await gil.post(`/api/ontologies/${demoId}/apps`).send({ name: 'Single-site map' })).body as ConnectedApp;

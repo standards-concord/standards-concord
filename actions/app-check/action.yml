@@ -26,7 +26,14 @@ inputs:
     description: >-
       The command that tests your app, e.g. "npm test". It runs once against the current working draft and once
       per proposed change, with CONCORD_ONTOLOGY_FILE pointing at that version of the ontology.
-    required: true
+    required: false
+    default: ''
+  config:
+    description: >-
+      Path to the repository's model list and test command. Each preview is tested in a clean
+      Git worktree with both the ontology and its SHACL shapes. Use this or test-command.
+    required: false
+    default: ''
   concord-url:
     description: Where Concord runs.
     required: false
@@ -88,6 +95,7 @@ runs:
         CONCORD_APP: ${{ inputs.app }}
         CONCORD_URL: ${{ inputs.concord-url }}
         CONCORD_TEST_COMMAND: ${{ inputs.test-command }}
+        CONCORD_CONFIG: ${{ inputs.config }}
         CONCORD_ONTOLOGY_PATH: ${{ inputs.ontology-file }}
         CONCORD_FORMAT: ${{ inputs.format }}
         CONCORD_MAX_CHANGES: ${{ inputs.max-changes }}
