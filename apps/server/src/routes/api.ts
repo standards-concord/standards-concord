@@ -202,7 +202,7 @@ const PUBLIC_READS = [
 ];
 
 /** An app's CI also reads the ontology each proposed change would produce, with its app token. */
-const APP_TOKEN_READS = [/^\/change-requests\/[^/]+\/proposed$/];
+const APP_TOKEN_READS = [/^\/change-requests\/[^/]+\/proposed$/, /^\/app-checks\/preview$/];
 /** The app token, or a run token a run of an app connected through GitHub got for GitHub's proof. */
 const hasAppToken = (req: Request) => /^Bearer\s+cn[ar]_\S+$/i.test(req.get('authorization') ?? '');
 

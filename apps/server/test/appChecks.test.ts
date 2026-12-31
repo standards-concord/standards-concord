@@ -346,6 +346,50 @@ describe('connected apps', () => {
     expect(JSON.parse(jsonld.text)).toBeTruthy();
   });
 
+  // The old endpoint sent a single serialisation under the last release number. Neither
+  // pin tool accepts a changed file under that number, or a shape from another version.
+  it('previews the requested revision as one matching ontology and shape pair for that app only', async () => {
+    const owner = await login('editor', 'Preview owner');
+    const a = (await owner.post(`/api/ontologies/${demoId}/apps`).send({ name: 'Preview app' })).body as ConnectedApp;
+    const run = await pending(a.token!);
+    const change = run.targets.find((t) => t.changeRequestId === minorId)!;
+    const preview = (target: string, revision: string) => `/api/app-checks/preview?${new URLSearchParams({ target, revision })}`;
+    const read = (path: string) => request(app).get(path).set('Authorization', `Bearer ${a.token}`);
+    const proposed = preview(minorId, change.revision);
+    expect((await request(app).get(proposed)).status).toBe(401);
+    expect((await owner.get(proposed)).status).toBe(401);
+    expect((await read(preview('baseline', change.revision))).status).toBe(409);
+    expect((await read(preview(minorId, run.baseline.revision))).status).toBe(409);
+    const draft = await read(preview('baseline', run.baseline.revision));
+    const after = await read(proposed);
+    for (const res of [draft, after]) {
+      expect(res.status, res.text.slice(0, 160)).toBe(200);
+      expect(res.headers['cache-control']).toContain('no-store');
+      const { version, revision, turtle, shacl } = res.body;
+      expect(version).toMatch(/^\d+\.\d+\.\d+-concord\.r[0-9a-f]+$/);
+      expect(version).toContain(revision);
+      const versionIRI = `${run.ontology.ontologyIRI.replace(/[#/]$/, '')}/${version}`;
+      expect(turtle).toContain(`owl:versionInfo "${version}"`);
+      expect(turtle).toContain(`owl:versionIRI <${versionIRI}>`);
+      expect(shacl).toContain(`dcterms:source <${versionIRI}>`);
+    }
+    expect(after.body.revision).toBe(change.revision);
+    expect(after.body.turtle).toContain('accessNote');
+    expect(draft.body.revision).toBe(run.baseline.revision);
+    expect(draft.body.turtle).not.toContain('accessNote');
+    expect((await read(preview('baseline', run.baseline.revision))).body).toEqual(draft.body);
+    const privateChange = await owner.post(`/api/ontologies/${demoId}/change-requests`).send({ title: 'Private preview', description: 'Draft.', kind: 'editorial', ops: [{ op: 'updateAnnotations', iri: `${VOL}Session`, set: { comment: 'Private.' } }] });
+    expect(privateChange.status).toBe(201);
+    expect((await read(preview(privateChange.body.id, change.revision))).status).toBe(404);
+    const other = await owner.post('/api/ontologies').send({ title: 'Other model', description: 'Other.', prefix: 'other' });
+    expect(other.status).toBe(201);
+    const stranger = await owner.post(`/api/ontologies/${other.body.id}/apps`).send({ name: 'Other app' });
+    expect((await request(app).get(proposed).set('Authorization', `Bearer ${stranger.body.token}`)).status).toBe(404);
+    const otherRun = await pending(stranger.body.token);
+    await put('kv', { id: `public-hold:${other.body.id}`, ontologyId: other.body.id, versions: ['draft'], since: clock.iso() });
+    expect((await request(app).get(preview('baseline', otherRun.baseline.revision)).set('Authorization', `Bearer ${stranger.body.token}`)).status).toBe(503);
+  });
+
   it('records results on the change request without autopilot', async () => {
     const run = await ciRun(created.token!);
     expect((await run.post('baseline', 'passed', { commit: 'abc123' })).stale).toBe(false);

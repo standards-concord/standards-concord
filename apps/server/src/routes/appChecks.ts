@@ -66,6 +66,11 @@ export function mountAppChecks(r: Router) {
     const { app, by } = await caller(req, req.query.appId);
     res.json(await onOntologyClock(app.ontologyId, () => apps.pending(app, req.query.all === '1' || req.query.all === 'true', req.query.commit, by)));
   });
+  r.get('/app-checks/preview', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const app = await apps.appForToken(req.get('authorization'));
+    res.json(await apps.modelPreview(app, req.query.target, req.query.revision));
+  });
   r.post('/app-checks', async (req, res) => {
     const { app, by } = await caller(req, req.body?.appId);
     res.json(await onOntologyClock(app.ontologyId, () => apps.report(app, req.body ?? {}, by)));

@@ -187,6 +187,7 @@ test.describe('app checks through the Concord GitHub App', () => {
     const app = await connectApp(page, demo.id, name, repo);
     await card(page, name).getByRole('button', { name: 'Connect with GitHub' }).click();
     await expect(page).toHaveURL(new RegExp(`/o/${demo.id}/apps\\?github=connected&app=${app}`));
+    await settle(page);
     await expect(page.getByRole('status')).toContainText(`Connected ${name} through GitHub`);
     await expect(card(page, name)).toContainText('connected through GitHub');
     const sha = 'ea1964fee1b2a0839af25ff40e9005781d8f705d';
@@ -195,6 +196,15 @@ test.describe('app checks through the Concord GitHub App', () => {
     const headers = { Authorization: `Bearer ${(await session.json()).token}` };
     const pending = await (await page.request.get('/api/app-checks/pending', { headers })).json();
     const cr = pending.targets[0];
+    // CI used to get only one file under the last release number. A pin needs a matching pair.
+    const url = `/api/app-checks/preview?target=${cr.changeRequestId}&revision=${cr.revision}`;
+    expect((await page.request.get(url)).status()).toBe(401);
+    const preview = await page.request.get(url, { headers });
+    expect(preview.status()).toBe(200);
+    const { version, turtle, shacl } = await preview.json();
+    expect(version).toContain(cr.revision);
+    expect(turtle).toContain(`owl:versionInfo "${version}"`);
+    expect(shacl).toContain(`/${version}>`);
     const send = (data: object) => page.request.post('/api/app-checks', { headers, data: { attempt: pending.attempt, commit: sha, ...data } });
     const draft = await (await send({ target: 'baseline', revision: pending.baseline.revision, outcome: 'passed', oidc: await proof() })).json();
     const result = await send({ target: cr.changeRequestId, revision: cr.revision, outcome: 'failed', runKey: draft.runKeys[cr.changeRequestId] });

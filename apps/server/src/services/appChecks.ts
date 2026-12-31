@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { applyChangeOps, FORMAT_INFO, serialize } from '@concord/core';
+import { applyChangeOps, bumpVersion, FORMAT_INFO, serialize, setMetadata } from '@concord/core';
 import type { OutputFormat } from '@concord/core/types';
 import type {
   AppCheck,
@@ -21,6 +21,7 @@ import type {
 import { clock, onOntologyClock } from '../clock.js';
 import { get, HttpError, list, mustGet, put, remove, transaction } from '../db.js';
 import { newId } from '../ids.js';
+import { HELD_MESSAGE, isHeld } from '../public/holds.js';
 import { addReview, addVote, advance, changeCR, getCR, listCRs, mergeContext, peopleWhoSpoke, reviewsFor, sayIsCurrent, votesFor } from './changeRequests.js';
 import { policyForChange } from '@concord/shared';
 import { canVote, effectiveRule } from './governance.js';
@@ -323,7 +324,33 @@ export const baselineRevision = async (project: OntologyProject) => (await ontol
  */
 export async function revisionOf(cr: ChangeRequest, projectIn?: OntologyProject): Promise<string> {
   const project = projectIn ?? (await getProject(cr.ontologyId));
-  return hash(`${await ontologyStore.head(project)}\n${cr.id}\n${cr.opsUpdatedAt ?? cr.createdAt}\n${JSON.stringify(cr.ops)}`).slice(0, 16);
+  return revisionAt(cr, await ontologyStore.head(project));
+}
+
+const revisionAt = (cr: ChangeRequest, head: string) => hash(`${head}\n${cr.id}\n${cr.opsUpdatedAt ?? cr.createdAt}\n${JSON.stringify(cr.ops)}`).slice(0, 16);
+
+/** Both pin tools require matching version IRIs and reject different bytes for a published version.
+ * Use a distinct pre-release number on a copy, without stamping or publishing a release. */
+export async function modelPreview(app: AppDoc, target: unknown, expected: unknown) {
+  if (typeof target !== 'string' || !target || typeof expected !== 'string' || !expected) throw new HttpError(400, 'Give the target and revision from the pending checks.');
+  const project = await getProject(app.ontologyId);
+  if (await isHeld(project, 'draft')) throw new HttpError(503, HELD_MESSAGE);
+  const cr = target === 'baseline' ? undefined : await getCR(target);
+  if (cr && (cr.ontologyId !== app.ontologyId || !openForChecks(cr))) throw new HttpError(404, 'No such change request open for app checks');
+  const { graph: working, head } = await ontologyStore.workingAt(project);
+  const revision = cr ? revisionAt(cr, head) : head.slice(0, 12);
+  if (expected !== revision) throw new HttpError(409, 'This revision has changed. Start a new run.');
+  const base = project.currentVersion === '0.0.0' ? project.importedVersion ?? '0.0.0' : project.currentVersion;
+  const version = `${bumpVersion(base, 'patch')}-concord.r${revision}`;
+  // Use the date of the edits so a retry tomorrow sees the same preview.
+  try {
+    const graph = cr ? applyChangeOps(working, cr.ops, mergeContext(project, cr, (cr.opsUpdatedAt ?? cr.createdAt).slice(0, 10))).graph : working.clone();
+    setMetadata(graph, { versionInfo: version, versionIRI: `${project.ontologyIRI.replace(/[#/]$/, '')}/${version}` });
+    const [turtle, shacl] = await Promise.all([serialize(graph, 'turtle'), serialize(graph, 'shacl')]);
+    return { revision, version, turtle, shacl };
+  } catch {
+    throw new HttpError(409, 'Could not prepare the model and its shapes for this revision.');
+  }
 }
 
 const proposedCache = new Map<string, string>();
